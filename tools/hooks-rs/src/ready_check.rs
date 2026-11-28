@@ -1,0 +1,322 @@
+use crate::common::git;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::process::{exit, Command};
+
+const PR_FIELDS: &str =
+    "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,statusCheckRollup,reviews,title,body";
+
+// gh's statusCheckRollup drops a status's description, and the poster's count of importants
+// lives there, so the status is read again here, by the head's id rather than by the PR's
+// current head: a push between the two reads must not pair one head's checks with another's
+// verdict.
+const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObjectID!){\
+repository(owner:$owner,name:$name){\
+pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}\
+object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}}}}}";
+
+/// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
+fn gh_json(args: &[&str]) -> Result<Value, String> {
+    let call = format!("gh {} {}", args[0], args[1]);
+    let out = Command::new("gh")
+        .args(args)
+        .output()
+        .map_err(|error| format!("{call}: {error}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("{call} failed: {}", stderr.trim()));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|error| format!("{call}: {error}"))
+}
+
+fn sha7(oid: &str) -> &str {
+    oid.get(..7).unwrap_or(oid)
+}
+
+fn level(pass: bool) -> &'static str {
+    if pass {
+        "PASS"
+    } else {
+        "FAIL"
+    }
+}
+
+/// Judge one PR from its `PR_FIELDS` JSON and its `HEAD_STATE` reply: `(level, check, detail)`
+/// per printed line.
+fn evaluate(
+    pr: &Value,
+    state: &Value,
+    waived: &[&str],
+) -> Vec<(&'static str, &'static str, String)> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let (head, branch) = (text(&pr["headRefOid"]), text(&pr["headRefName"]));
+    let (title, body) = (text(&pr["title"]), text(&pr["body"]));
+    let mut rows = vec![(
+        "INFO",
+        "pr",
+        format!(
+            "#{} {} {} {branch} {title}",
+            pr["number"],
+            text(&pr["state"]),
+            sha7(&head)
+        ),
+    )];
+
+    let draft = pr["isDraft"] == true;
+    let detail = if draft {
+        "still a draft"
+    } else {
+        "marked ready for review"
+    };
+    rows.push((level(!draft), "draft", detail.to_owned()));
+
+    let mut runs: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
+    let mut red_statuses = 0;
+    for context in pr["statusCheckRollup"].as_array().into_iter().flatten() {
+        if context["__typename"] == "StatusContext" {
+            red_statuses += usize::from(context["state"] != "SUCCESS");
+        } else {
+            let check = (text(&context["workflowName"]), text(&context["name"]));
+            runs.entry(check).or_default().push(context);
+        }
+    }
+    let on_waived_branch = waived.contains(&branch.as_str());
+    let (mut judged, mut size_waived) = (0, false);
+    let (mut pending, mut failed) = (Vec::new(), Vec::new());
+    for ((workflow, name), group) in &runs {
+        // Under cancel-in-progress a new run cancels the one before it. The cancelled one is
+        // dropped only when the same check has a run that ended some other way than
+        // cancelled or skipped: a skipped run must not excuse it, nor hide a failure.
+        let replaced = group
+            .iter()
+            .any(|run| run["conclusion"] != "CANCELLED" && run["conclusion"] != "SKIPPED");
+        for run in group {
+            let conclusion = text(&run["conclusion"]);
+            if conclusion == "CANCELLED" && replaced {
+                continue;
+            }
+            // The workflow and job of pr-size.yml, which knows nothing of the local waiver
+            // file and so goes red on a waived branch too.
+            if on_waived_branch
+                && (workflow.as_str(), name.as_str()) == ("PR Size", "PR size")
+                && conclusion == "FAILURE"
+            {
+                size_waived = true;
+                continue;
+            }
+            judged += 1;
+            if run["status"] != "COMPLETED" {
+                pending.push(format!("{name}=PENDING"));
+            } else if !["SUCCESS", "SKIPPED", "NEUTRAL"].contains(&conclusion.as_str()) {
+                failed.push(format!("{name}={conclusion}"));
+            }
+        }
+    }
+    if size_waived {
+        let detail = "the size-waiver file lists this branch, so its failed PR size is left out";
+        rows.push(("WARN", "checks", detail.to_owned()));
+    }
+    let green = failed.is_empty() && pending.is_empty();
+    let detail = if green {
+        format!("all {judged} check runs are green")
+    } else {
+        format!(
+            "{} of {judged} check runs are red or pending: {}",
+            failed.len() + pending.len(),
+            [failed.as_slice(), pending.as_slice()].concat().join(", ")
+        )
+    };
+    rows.push((level(green), "checks", detail));
+
+    let status = &state["object"]["status"]["context"];
+    let description = text(&status["description"]);
+    let reviewed = status["state"] == "SUCCESS";
+    let detail = match status["state"].as_str() {
+        Some(state) => format!("{state} ({description})"),
+        None => "no status on the head".to_owned(),
+    };
+    rows.push((level(reviewed), "claude-review", detail));
+
+    // An inline comment the poster had to send on its own shows up as a review too, with an
+    // empty body, so a round is a bot review whose body opens with the poster's heading.
+    let mut rounds: Vec<(String, String)> = pr["reviews"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|review| {
+            ["github-actions", "github-actions[bot]"]
+                .contains(&text(&review["author"]["login"]).as_str())
+                && text(&review["body"]).starts_with("## Claude code review")
+        })
+        .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
+        .collect();
+    rounds.sort_by(|a, b| a.0.cmp(&b.0));
+    let newest = rounds.last().cloned();
+    let (on_head, detail) = match &newest {
+        None => (false, "the review bot has posted no review".to_owned()),
+        Some((at, oid)) if *oid == head => (true, format!("reviewed at {at}, on the head commit")),
+        Some((_, oid)) => (
+            false,
+            format!(
+                "last reviewed on {}, but the head is {}",
+                if oid.is_empty() { "?" } else { sha7(oid) },
+                sha7(&head)
+            ),
+        ),
+    };
+    rows.push((level(on_head), "review", detail));
+
+    // The count comes from the status, not from a review body. The poster computes it from
+    // the findings it posted, while a body carries finding text that can quote a count line;
+    // and a quick or area-restricted pass posts a body without being the head's verdict,
+    // which only the status of a full pass is.
+    let importants = match description.strip_suffix(" important finding(s)") {
+        _ if !reviewed => None,
+        Some(count) => count.parse::<u64>().ok(),
+        None => (description == "no blocking issues").then_some(0),
+    };
+    let detail = match importants {
+        Some(0) => "no blocking important in the head's verdict".to_owned(),
+        Some(count) => format!("{count} blocking important finding(s) in the head's verdict"),
+        None if reviewed => format!("the status counts no importants: {description}"),
+        None if description.is_empty() => "no verdict on the head".to_owned(),
+        None => format!("no verdict on the head: {description}"),
+    };
+    rows.push((level(importants == Some(0)), "importants", detail));
+
+    let threads = &state["pullRequest"]["reviewThreads"];
+    let total = threads["totalCount"].as_u64().unwrap_or(0);
+    let read = threads["nodes"].as_array().map_or(&[][..], Vec::as_slice);
+    let open = read
+        .iter()
+        .filter(|thread| thread["isResolved"] != true)
+        .count();
+    let all_read = read.len() as u64 >= total;
+    let detail = if all_read {
+        format!("{open} of {total} threads unresolved")
+    } else {
+        format!("only {} of {total} threads were read", read.len())
+    };
+    rows.push((level(all_read && open == 0), "threads", detail));
+
+    let merge = text(&pr["mergeStateStatus"]);
+    // GitHub reports UNSTABLE, not CLEAN, for a PR it can merge while a run it lists is not a
+    // success, the waived size and a cancelled run a rerun replaced included: it passes when
+    // the checks row excused every such run. A draft reports DRAFT, which the draft check
+    // already fails: passing it here lets a draft that is otherwise ready fail on that check
+    // alone.
+    let mergeable =
+        merge == "CLEAN" || merge == "DRAFT" || (merge == "UNSTABLE" && green && red_statuses == 0);
+    rows.push((level(mergeable), "merge-state", merge));
+
+    let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
+        .iter()
+        .filter(|heading| !body.lines().any(|line| line.trim_end() == **heading))
+        .map(|heading| format!("no {heading} heading"))
+        .collect();
+    let lines: Vec<&str> = body.lines().collect();
+    // Directly under a ticked item the line would read as that item's evidence, so it counts
+    // only at the top or after a blank line.
+    let proven = lines.iter().enumerate().any(|(at, line)| {
+        (at == 0 || lines[at - 1].trim().is_empty())
+            && ["test", "check", "removal"].iter().any(|form| {
+                line.strip_prefix(&format!("Proof: {form}: "))
+                    .is_some_and(|evidence| !evidence.trim().is_empty())
+            })
+    });
+    if !proven {
+        wrong.push(
+            "no \"Proof: <test|check|removal>: <evidence>\" line after a blank line".to_owned(),
+        );
+    }
+    if body.contains("Generated with") {
+        wrong.push("a \"Generated with\" footer".to_owned());
+    }
+    let detail = if wrong.is_empty() {
+        "the four headings and a Proof line are there, with no \"Generated with\" footer".to_owned()
+    } else {
+        wrong.join(", ")
+    };
+    rows.push((level(wrong.is_empty()), "body", detail));
+
+    let mut dashes = Vec::new();
+    for (place, text) in [("title", &title), ("body", &body)] {
+        for dash in ['\u{2014}', '\u{2013}'] {
+            let count = text.matches(dash).count();
+            if count > 0 {
+                dashes.push(format!("{count} U+{:04X} in the {place}", dash as u32));
+            }
+        }
+    }
+    let detail = if dashes.is_empty() {
+        "no U+2014 or U+2013 in the title or body".to_owned()
+    } else {
+        dashes.join(", ")
+    };
+    rows.push((level(dashes.is_empty()), "dashes", detail));
+
+    rows
+}
+
+pub fn run(args: &[String]) {
+    let number = match args {
+        [pr] => pr.strip_prefix('#').unwrap_or(pr).parse::<u64>().ok(),
+        _ => None,
+    };
+    let Some(number) = number else {
+        eprintln!("usage: claude-hooks ready-check <pr>");
+        exit(2)
+    };
+    let read = gh_json(&["pr", "view", &number.to_string(), "--json", PR_FIELDS]).and_then(|pr| {
+        let (n, oid, query) = (
+            format!("n={number}"),
+            format!("oid={}", pr["headRefOid"].as_str().unwrap_or_default()),
+            format!("query={HEAD_STATE}"),
+        );
+        let mut reply = gh_json(&[
+            "api",
+            "graphql",
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &n,
+            "-f",
+            &oid,
+            "-f",
+            &query,
+        ])?;
+        let state = reply["data"]["repository"].take();
+        // A reply without the thread count would read as a PR with no open thread.
+        if state["pullRequest"]["reviewThreads"]["totalCount"].is_u64() {
+            Ok((pr, state))
+        } else {
+            Err(format!(
+                "gh api graphql listed no review threads for #{number}"
+            ))
+        }
+    });
+    let (pr, state) = read.unwrap_or_else(|error| {
+        eprintln!("ready-check: {error}");
+        exit(2)
+    });
+    // The branches the user let past the size cap, which pre-push reads from the same file.
+    let common = git(".", &["rev-parse", "--git-common-dir"]).unwrap_or_default();
+    let waiver = std::fs::read_to_string(format!("{common}/size-waiver")).unwrap_or_default();
+    let rows = evaluate(&pr, &state, &waiver.lines().collect::<Vec<_>>());
+    for (level, check, detail) in &rows {
+        // The PR's author writes the title and the branch name: a raw newline there could
+        // fake a second row, a verdict included, and other control bytes could drive the
+        // reader's terminal.
+        let row: String = format!("{level} {check}: {detail}")
+            .chars()
+            .map(|c| if c == '\n' { ' ' } else { c })
+            .filter(|c| c == &'\t' || !c.is_control())
+            .collect();
+        println!("{row}");
+    }
+    let failed = rows.iter().any(|(level, _, _)| *level == "FAIL");
+    println!("VERDICT: {}", level(!failed));
+    exit(i32::from(failed))
+}

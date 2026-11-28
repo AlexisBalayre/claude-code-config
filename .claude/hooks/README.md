@@ -39,3 +39,15 @@ The Rust `push-gate` asks in three cases `push-gate.sh` lets through:
 - `<branch>` is not the local branch `refs/heads/<branch>`: a symbolic ref, a tag or `heads/<name>`, which git pushes to another ref.
 - A `gh api` call writes a ref or a file (`git/refs`, `contents`, `update-branch`, a branch `rename`, or a GraphQL ref mutation). A read of the same paths passes.
 - Origin's push URL is not one `PUSH_GATE_REMOTES` lists. The gate looks a branch up on origin from outside the sandbox, at a URL the agent can set, so it reaches only the URLs that variable names in the `env` of `settings.json`. Entries are separated by spaces; each is a whole URL, a prefix ending in `/` (`https://github.com/`), or an scp-form prefix ending in `:` (`git@github.com:`; a `:` prefix that holds `://` matches nothing), followed only by letters, digits, `.`, `_`, `/` and `-`, spelt as `git remote get-url --push origin` prints it. Without the variable, every push of a branch the plans do not list asks.
+
+`claude-hooks ready-check <pr>` is a command, not a hook: it tells whether a PR is ready for the
+user's merge, and never merges. It reads the PR with two `gh` calls and prints one
+`PASS|FAIL|WARN|INFO <check>: <detail>` line per check, then `VERDICT: PASS|FAIL`; it exits 1 on a
+failing verdict and 2 when it cannot read the PR. A PR passes when:
+
+- it is not a draft;
+- every check run is green. A cancelled run that a rerun of the same job replaced is left out, and so is a failed `PR size` on a branch the `size-waiver` file lists (with a `WARN` line);
+- the `claude-review` status of the head commit is a success that counts no important finding, and the newest posted review is on that commit;
+- every review thread is resolved;
+- the merge state is `CLEAN`, or `UNSTABLE` while the check runs are green and no commit status is red;
+- the body holds the four headings and the `Proof:` line of the `pr-description` template, with no `Generated with` footer, and neither the title nor the body holds an em or en dash.

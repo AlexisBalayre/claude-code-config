@@ -1,0 +1,230 @@
+mod common;
+
+use common::ReadyCheck;
+use serde_json::{json, Value};
+
+fn check_run(workflow: &str, name: &str, status: &str, conclusion: &str) -> Value {
+    json!({"__typename": "CheckRun", "workflowName": workflow, "name": name, "status": status, "conclusion": conclusion})
+}
+
+fn failed_size() -> Value {
+    check_run("PR Size", "PR size", "COMPLETED", "FAILURE")
+}
+
+#[test]
+fn fails_a_failed_check_run() {
+    let fixture = ReadyCheck::new("rc-failed").with_checks(json!([
+        check_run("CI", "lint", "COMPLETED", "SUCCESS"),
+        check_run("CI", "test", "COMPLETED", "FAILURE"),
+    ]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 2 check runs are red or pending: test=FAILURE"]
+    );
+}
+
+#[test]
+fn fails_a_pending_check_run() {
+    let fixture = ReadyCheck::new("rc-pending").with_checks(json!([check_run(
+        "CI",
+        "test",
+        "IN_PROGRESS",
+        ""
+    )]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: test=PENDING"]
+    );
+}
+
+#[test]
+fn counts_skipped_and_neutral_runs_as_green() {
+    let fixture = ReadyCheck::new("rc-green").with_checks(json!([
+        check_run("CI", "lint", "COMPLETED", "SKIPPED"),
+        check_run("CI", "test", "COMPLETED", "NEUTRAL"),
+    ]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 2 check runs are green"]
+    );
+}
+
+#[test]
+fn forgives_a_cancelled_run_that_a_rerun_replaced() {
+    let fixture = ReadyCheck::new("rc-rerun").with_checks(json!([
+        check_run("W", "size", "COMPLETED", "CANCELLED"),
+        check_run("W", "size", "COMPLETED", "SUCCESS"),
+    ]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 1 check runs are green"]
+    );
+}
+
+#[test]
+fn fails_a_cancelled_run_with_no_rerun() {
+    let fixture = ReadyCheck::new("rc-cancelled").with_checks(json!([check_run(
+        "W",
+        "size",
+        "COMPLETED",
+        "CANCELLED"
+    )]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: size=CANCELLED"]
+    );
+}
+
+#[test]
+fn fails_a_cancelled_run_whose_only_other_run_was_skipped() {
+    let fixture = ReadyCheck::new("rc-cancel-skip").with_checks(json!([
+        check_run("W", "review", "COMPLETED", "CANCELLED"),
+        check_run("W", "review", "COMPLETED", "SKIPPED"),
+    ]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 2 check runs are red or pending: review=CANCELLED"]
+    );
+}
+
+#[test]
+fn fails_a_failed_run_a_later_skipped_run_follows() {
+    let fixture = ReadyCheck::new("rc-fail-skip").with_checks(json!([
+        check_run("W", "review", "COMPLETED", "FAILURE"),
+        check_run("W", "review", "COMPLETED", "SKIPPED"),
+    ]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 2 check runs are red or pending: review=FAILURE"]
+    );
+}
+
+#[test]
+fn fails_a_cancelled_run_when_only_another_workflow_reran_the_name() {
+    let fixture = ReadyCheck::new("rc-other-workflow").with_checks(json!([
+        check_run("V", "size", "COMPLETED", "CANCELLED"),
+        check_run("W", "size", "COMPLETED", "SUCCESS"),
+    ]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 2 check runs are red or pending: size=CANCELLED"]
+    );
+}
+
+#[test]
+fn fails_a_failed_pr_size_on_a_branch_not_waived() {
+    let fixture = ReadyCheck::new("rc-size").with_checks(json!([failed_size()]));
+    fixture.waive("feature/issue-12\n");
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: PR size=FAILURE"]
+    );
+}
+
+#[test]
+fn warns_on_a_failed_pr_size_of_a_waived_branch() {
+    let fixture = ReadyCheck::new("rc-waived").with_checks(json!([failed_size()]));
+    fixture.waive("feature/other\nfeature/issue-1\n");
+    assert_eq!(
+        fixture.rows("checks"),
+        [
+            "WARN checks: the size-waiver file lists this branch, so its failed PR size is left out",
+            "PASS checks: all 0 check runs are green"
+        ]
+    );
+}
+
+#[test]
+fn counts_a_pr_size_that_passed_on_a_waived_branch_like_any_run() {
+    let fixture = ReadyCheck::new("rc-waived-green").with_checks(json!([check_run(
+        "PR Size",
+        "PR size",
+        "COMPLETED",
+        "SUCCESS"
+    )]));
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 1 check runs are green"]
+    );
+}
+
+#[test]
+fn passes_an_unstable_pr_whose_only_red_check_is_the_waived_size() {
+    let mut fixture = ReadyCheck::new("rc-unstable").with_checks(json!([failed_size()]));
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(fixture.rows("merge-state"), ["PASS merge-state: UNSTABLE"]);
+}
+
+#[test]
+fn passes_an_unstable_pr_whose_only_red_run_a_rerun_replaced() {
+    let mut fixture = ReadyCheck::new("rc-unstable-rerun").with_checks(json!([
+        check_run("W", "labels", "COMPLETED", "CANCELLED"),
+        check_run("W", "labels", "COMPLETED", "SUCCESS"),
+    ]));
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    assert_eq!(fixture.rows("merge-state"), ["PASS merge-state: UNSTABLE"]);
+}
+
+#[test]
+fn passes_the_verdict_on_a_warning() {
+    let mut fixture = ReadyCheck::new("rc-warn-verdict").with_checks(json!([failed_size()]));
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    fixture.waive("feature/issue-1\n");
+    let out = fixture.check();
+    assert_eq!(
+        (out.code, out.stdout.lines().last()),
+        (0, Some("VERDICT: PASS"))
+    );
+}
+
+#[test]
+fn fails_an_unstable_pr_on_a_branch_not_waived() {
+    let mut fixture = ReadyCheck::new("rc-unstable-plain").with_checks(json!([failed_size()]));
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    assert_eq!(fixture.rows("merge-state"), ["FAIL merge-state: UNSTABLE"]);
+}
+
+#[test]
+fn fails_an_unstable_pr_with_a_second_red_check() {
+    let mut fixture = ReadyCheck::new("rc-unstable-two").with_checks(json!([
+        failed_size(),
+        check_run("CI", "test", "COMPLETED", "FAILURE"),
+    ]));
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(fixture.rows("merge-state"), ["FAIL merge-state: UNSTABLE"]);
+}
+
+#[test]
+fn fails_an_unstable_pr_with_a_status_that_is_not_success() {
+    let mut fixture = ReadyCheck::new("rc-unstable-status").with_checks(json!([
+        failed_size(),
+        {"__typename": "StatusContext", "context": "ci/x", "state": "PENDING"},
+    ]));
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(fixture.rows("merge-state"), ["FAIL merge-state: UNSTABLE"]);
+}
+
+#[test]
+fn fails_a_blocked_merge_state() {
+    let mut fixture = ReadyCheck::new("rc-blocked");
+    fixture.pr["mergeStateStatus"] = json!("BLOCKED");
+    assert_eq!(fixture.rows("merge-state"), ["FAIL merge-state: BLOCKED"]);
+}
+
+#[test]
+fn fails_a_draft_that_is_otherwise_ready_on_the_draft_check_alone() {
+    let mut fixture = ReadyCheck::new("rc-draft-state");
+    fixture.pr["isDraft"] = json!(true);
+    fixture.pr["mergeStateStatus"] = json!("DRAFT");
+    let out = fixture.check();
+    let failed: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("FAIL"))
+        .collect();
+    assert_eq!(failed, ["FAIL draft: still a draft"]);
+}
