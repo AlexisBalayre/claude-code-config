@@ -353,6 +353,7 @@ fn a_file_named_after_an_equals_sign_is_bound() {
     for command in [
         "BASH_ENV=out/x.sh bash build.sh",
         "node --require=./out/x.sh t.js",
+        "cargo build --config=build.rustc-wrapper=out/x.sh",
     ] {
         write(&repo.join("out/x.sh"), "echo one\n");
         let before = lead.bash(&repo, command).id().to_owned();
@@ -394,6 +395,60 @@ fn a_file_named_where_the_hook_and_the_shell_split_differently_is_bound() {
             "echo `out/x.sh`",
         ],
     );
+}
+
+#[test]
+fn a_partly_quoted_path_is_bound_where_the_split_differs() {
+    let lead = Lead::new("wp-id-files-split-part");
+    let repo = checkout(&lead);
+    assert_bound(
+        &lead,
+        &repo,
+        "out/x.sh",
+        &[
+            "bash $'out/'x.sh",
+            "bash $\"out/\"x.sh",
+            "true # it's the build\nbash \"out\"/x.sh\n# that's all",
+            "true # it's the build\nbash out/\"x\".sh\n# that's all",
+            "true # it's the build\nbash 'out'/x.sh\n# that's all",
+        ],
+    );
+}
+
+#[test]
+fn a_path_with_an_equals_sign_is_bound_where_the_split_differs() {
+    let lead = Lead::new("wp-id-files-split-equals");
+    let repo = checkout(&lead);
+    assert_bound(
+        &lead,
+        &repo,
+        "out/a=b.sh",
+        &[
+            "true # it's the build\nbash out/a=b.sh\n# that's all",
+            "true # it's the build\nnode --require=out/a=b.sh t.js\n# that's all",
+        ],
+    );
+}
+
+#[test]
+fn the_request_records_once_each_file_the_hook_found_named() {
+    let lead = Lead::new("wp-watched");
+    let repo = checkout(&lead);
+    write(&repo.join("out/x.sh"), "echo one\n");
+    let verdict = lead.bash(&repo, "bash out/x.sh && bash build.sh");
+    assert_eq!(
+        lead.request(verdict.id())["watched"],
+        json!(["build.sh", "out/x.sh"])
+    );
+}
+
+#[test]
+fn a_script_the_shell_would_resolve_is_missing_from_the_recorded_files() {
+    let lead = Lead::new("wp-watched-none");
+    let repo = checkout(&lead);
+    write(&repo.join("out/x.sh"), "echo one\n");
+    let verdict = lead.bash(&repo, "cd out && bash x.sh");
+    assert_eq!(lead.request(verdict.id())["watched"], json!([]));
 }
 
 #[test]
