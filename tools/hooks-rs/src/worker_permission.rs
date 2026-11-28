@@ -427,12 +427,14 @@ pub fn run() {
     // the retry a new request. The files are read by their stat, as git's own index does, since
     // `git status` would run the clean filters the repository's config names, and the worker
     // writes that config while this hook runs outside its sandbox. The worker also writes the
-    // ignore rules, so a file a word of the command names, as written or after an `=`, is
-    // bound whatever the listing holds, and a symlink with the file it leads to. A path the
-    // shell would build (a variable, `~`, a glob, a `cd` first) is not bound. The hook's words
-    // are not the shell's around a comment, a heredoc or `$'...'`, so each run of the text
-    // between quotes, and between blanks and shell punctuation, is tried as a path too.
+    // ignore rules, so a file the command's text names is bound whatever the listing holds,
+    // and a symlink with the file it leads to. The hook's words are not the shell's around a
+    // comment, a heredoc or `$'...'`, so the text is also read between its quotes and with
+    // its quotes dropped, and each candidate again after an `=`. The match is by text and
+    // misses a path the shell would build, so the request records what it found as `watched`:
+    // the lead sees there which script the grant does not bind.
     let mut files = Sha256::new();
+    let mut watched = Vec::new();
     if tool == "Bash" {
         // With an untracked cache, a listing of untracked files runs the core.fsmonitor command.
         let Some(listed) = git(
@@ -454,22 +456,28 @@ pub fn run() {
             deny("a Bash call the hook cannot split into words (an open quote or a trailing backslash; a lone apostrophe in a comment or a heredoc counts as one) cannot be bound to the files it names. Rephrase it, or put the text in a file.");
         };
         let joined = command.replace("\\\n", "");
-        let named = words
+        let bare = joined
+            .replace("$'", "")
+            .replace("$\"", "")
+            .replace(['\'', '"'], "");
+        watched = words
             .iter()
-            .flat_map(|word| {
-                [
-                    Some(word.as_str()),
-                    word.split_once('=').map(|(_, path)| path),
-                ]
-            })
-            .flatten()
+            .map(String::as_str)
             .chain(joined.split(['\'', '"']))
-            .chain(joined.split(|c: char| c.is_whitespace() || "();<>|&`=".contains(c)))
-            .filter(|word| Path::new(cwd).join(word).is_file());
+            .chain(bare.split(|c: char| c.is_whitespace() || "();<>|&`".contains(c)))
+            .flat_map(|word| {
+                let values = word.match_indices('=').map(move |(at, _)| &word[at + 1..]);
+                std::iter::once(word).chain(values)
+            })
+            .filter(|word| Path::new(cwd).join(word).is_file())
+            .map(str::to_owned)
+            .collect();
+        watched.sort_unstable();
+        watched.dedup();
         for file in listed
             .split('\0')
             .filter(|file| !file.is_empty())
-            .chain(named)
+            .chain(watched.iter().map(String::as_str))
         {
             let path = Path::new(cwd).join(file);
             // A directory's stat moves with every entry made in it, so a link is followed only
@@ -511,6 +519,9 @@ pub fn run() {
     if !head.is_empty() {
         request["head"] = head.into();
     }
+    if tool == "Bash" {
+        request["watched"] = watched.into();
+    }
     // The inbox line is the hook's own account of the call, never the worker's.
     let call: String = format!("{} {shown}", ascii(tool))
         .chars()
@@ -534,5 +545,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("could not record the request");
     }
-    deny(&format!("this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one a word of the command names, is a new request."));
+    deny(&format!("this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }
