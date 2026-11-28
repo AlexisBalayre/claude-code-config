@@ -1,0 +1,276 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-28T23:02:39.681Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46198816135",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46198816135",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ea1fb602ac4190a49918706d0dd16766e1f9145e",
+  "source": "pr",
+  "pr_number": 89,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "551-559",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Every alternative except the first requires the literal `g\\$?h` followed directly by a whitespace character, so a `gh` spelt any other way escapes all five gh alternatives at once. These calls reach the grant route: `$(which gh) pr merge 5`, `` `which gh` pr merge 5 ``, `gh${IFS}pr${IFS}merge 5`, `$'\\x67h' pr merge 5`, `echo pr merge 5 | xargs gh`, `x=gh; $x pr merge 5`.",
+      "body": "**A merge or token read reaches the grant route whenever `gh` is not followed by a blank.**\n\nEvery gh-anchored alternative in `names_merge` (pr merge, api merge, api body from a file, `auth token`, expanded verb) needs the program word to be spelt literally `gh` or `g$h`, followed by `\\s`:\n\n```rust\nlet before = r\"(^|[^\\w.-]|\\$\\w*)g\\$?h\\s\";\n...\nr\"|g\\$?h\\s.*pr\\s(.*\\W)?merge(\\W|$)\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea1fb602ac4190a49918706d0dd16766e1f9145e/tools/hooks-rs/src/worker_permission.rs#L551-L559\n\nTraced after quotes and backslashes are dropped. None of these matches, and `runs_push`/`runs_secret` don't catch them either, so each is recorded as a grantable request:\n- `$(which gh) pr merge 5`: the text reads `gh)`.\n- `` `which gh` pr merge 5 ``: the text reads ``gh` ``.\n- `gh${IFS}pr${IFS}merge 5`: the text reads `gh$`, and `$IFS` splits to `gh pr merge 5`. The same works for `auth${IFS}token` and `api`.\n- `$'\\x67h' pr merge 5`: this becomes `$x67h`, with no `gh` left.\n- `echo pr merge 5 | xargs gh`: `gh` comes last.\n- `x=gh; $x pr merge 5`: the text reads `gh;`.\n- `python3 -c \"subprocess.run(['gh','pr','merge','5'])\"`: after the quotes go, this reads `[gh,pr,merge,5]`.\n\nThe repo's own `tools/hooks-rs/tests/push_gate_gh.rs:36` already lists `echo pr merge 5 | xargs gh` as a merge. The doc comment says \"a miss would make a merge grantable\".\n\n**Fix direction.** Under the PR's own cost model (a false refusal costs one command), match the verbs without the gh anchor where the text alone shows the intent: `pr\\W(.*\\W)?merge(\\W|$)`, `pulls/[^/\\s]+/merge`, and the GraphQL mutation names anywhere. At a minimum, loosen `\\s` after `gh` to `(\\W|$)`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "558",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The token alternative matches only the `token` subcommand. `gh auth status --show-token` and `gh auth status -t` also print the token, and both reach the grant route. The repo's own push-gate tests already list both as token reads.",
+      "body": "**Other ways to print the gh token are not refused.**\n\nThe doc comment refuses `gh auth token` because \"the token merges through any client\". The pattern needs a blank right before `token`:\n\n```rust\nformat_args!(r\"|{before}+auth\\s+([^;&|]*\\s)?token([^\\w-]|$)\"),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea1fb602ac4190a49918706d0dd16766e1f9145e/tools/hooks-rs/src/worker_permission.rs#L558\n\nIn `gh auth status --show-token`, `token` follows `-`. `-t` doesn't contain `token` at all. Both are recorded as grantable requests, yet `tools/hooks-rs/tests/push_gate_gh.rs:137-138` already treats both as token reads. Once the token is out, a `curl -X PUT .../pulls/5/merge` has no `gh` in it, so `names_merge` can't see it either. `gh auth git-credential get` prints the same token (medium confidence, from gh's documentation).\n\nThe suggestion also refuses `gh auth status -t` and `--show-token`.",
+      "suggestion": "        format_args!(r\"|{before}+auth\\s+([^;&|]*\\s)?(token([^\\w-]|$)|--show-token|-[a-z]*t[a-z]*(\\s|$))\"),"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "557-559",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The expanded-verb alternative looks for an expansion only right after `gh ` or `gh pr `, so a flag in between hides it: `gh pr -R o/r mer${x}ge 5` and `gh -R o/r pr mer${x}ge 5` reach the grant route. Glob characters (`*`, `?`, `[`) are not counted as expansions at all, so `gh pr mer?e 5` also passes once the worker has created a file named `merge`.",
+      "body": "**An expansion hides the verb once an option comes first, and globs are not counted.**\n\n```rust\nformat_args!(r\"|{before}.*api\\s.*(--input|=@|pulls/[^/\\s]+/[^/\\s,]*[$`{{]|query=[$`])\"),\nformat_args!(r\"|{before}+(pr\\s+)?([^-\\s]\\S*)?[$`{{]\"),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea1fb602ac4190a49918706d0dd16766e1f9145e/tools/hooks-rs/src/worker_permission.rs#L557-L559\n\nThe doc comment promises that \"a `$`, backtick or brace where … a pr verb … stands\" counts as a merge. The optional word before the expansion can't start with `-`, so an option in between defeats the check:\n- `gh pr -R o/r mer${x}ge 5` and `gh -R o/r pr mer${x}ge 5` match neither this alternative nor L555, which needs a literal `merge`. This PR's tests and `push_gate_gh.rs:24,26,44` treat the `-R` placement as a working merge spelling.\n- `?`, `*` and `[` are not in `[$`{]`, so `gh pr mer?e 5` or `gh pr m*e 5` slips through once a file named `merge` exists in the cwd. The same applies to the api path after `pulls/<n>/`.\n- `Q='{mergePullRequest…}'; gh api graphql -f query=mutation$Q` also passes, because `$` isn't the first character after `query=`.\n\n**Fix direction.** After `gh` and `pr`/`api`, refuse any `$`, backtick, `{`, `?`, `*` or `[` anywhere in the rest of that gh command, not just in the first word.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "556-557",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The REST merge match is a literal `/merge`, and nothing else in `names_merge` catches a percent-encoded segment. If GitHub decodes the path, `gh api -X PUT repos/o/r/pulls/5/%6Derge` reaches the grant route.",
+      "body": "**A percent-encoded merge path is not refused.**\n\nL556 matches the REST merge route only as the literal text `/merge`. L557's expansion class after `pulls/<n>/` covers only `$`, backtick and brace:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea1fb602ac4190a49918706d0dd16766e1f9145e/tools/hooks-rs/src/worker_permission.rs#L556-L557\n\nAs a result, `gh api -X PUT repos/o/r/pulls/5/%6Derge` is recorded as a grantable request. The repo's own push gate already counts this exact string as a merge: `tools/hooks-rs/tests/push_gate_gh.rs:62`. Whether GitHub decodes the segment could not be checked statically, hence medium confidence.\n\n**Fix direction.** Add `%` to L557's class: `pulls/[^/\\s]+/[^/\\s,]*[$`{%]`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "610-623",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The settings refusal only matches the literal text `.claude/settings<…>.json`. A Bash write aimed at the settings through their directory, a `cd`, a `./` or `//` segment, or a glob does not match, so the call takes the grant route. The README promises the opposite: \"any write to `.claude/settings*.json`, by Bash or a file tool\".",
+      "body": "**The settings refusal matches the text of a path, not the file it reaches.**\n\n```rust\nlet settings = pattern(r\"(?i)\\.claude/settings[^/]*\\.json\");\n...\n    || settings.is_match(&flat.replace(['\\\\', '\"', '\\''], \"\")) && !reads_only\n...\n    || [&input[\"file_path\"], &input[\"notebook_path\"]]\n        .iter()\n        .any(|path| path.as_str().is_some_and(|path| settings.is_match(path))));\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea1fb602ac4190a49918706d0dd16766e1f9145e/tools/hooks-rs/src/worker_permission.rs#L610-L623\n\n`reads_only` only matters once this regex has matched. A call the regex misses becomes an ordinary grantable request. These Bash writes all reach the grant route:\n- `cp /tmp/settings.json .claude/` and `mv staged/settings.local.json .claude/`, where the target is the directory\n- `git checkout origin/main -- .claude` and `git restore .claude/`\n- `cd .claude && cp a settings.json`\n- `cp a .claude/./settings.json` and `cp a .claude//settings.json`\n- `cp a .claude/s*.json` (`.claude/settings*.json` itself does match)\n- a directory symlink the worker created, e.g. `ln -s .claude cfg; cp a cfg/settings.json`\n\nFile tools do the same check on the raw path, so an `Edit` or `Write` with `file_path` set to `/repo/.claude/./settings.json` is not refused. Medium confidence on that one: it assumes Claude Code doesn't normalize the path first.\n\nThe PR's README row (`.claude/hooks/README.md` L42) says the hook refuses \"any write to `.claude/settings*.json`, by Bash or a file tool\".\n\n**Fix direction.**\n- File tools: canonicalize the path (or its parent plus the file name) before matching. The hook runs outside the sandbox, so it can resolve the path.\n- Bash: also treat a word that is `.claude` or `.claude/`, or a `cd` into it, as naming the settings. The `reads_only` exemption keeps `ls .claude/` passing.\n- Alternatively, narrow the README claim to what the text match covers.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "380-413",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `RUN_NEXT` wrappers `xargs`, `stdbuf`, `exec`, `nohup`, `time`, `command`, `setsid`, `elif`, `else`, `do`, `while`, `until`, several value options (sudo `-g`/`-C`/`-h`, xargs `-I`/`-n`, env `-C`, timeout `-k`) and the duration suffixes are exercised by no refusal test, so deleting any of them leaves the suite green while `xargs op read x` or `time op run` would take the grant route.",
+      "body": "**Test adequacy: most `RUN_NEXT` rows have no refusal test.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea1fb602ac4190a49918706d0dd16766e1f9145e/tools/hooks-rs/src/worker_permission.rs#L380-L413\n\n`runs_secret` (L620) is the only reader of `RUN_NEXT`. The refusal tests in `tools/hooks-rs/tests/worker_permission_own.rs` (L198-221) exercise only these entries:\n- wrappers: `env`, `nice`, `timeout`, `sudo`, `coproc`, `{`, `!`, `then`\n- value options: sudo `-u`/`--user`, env `-u`, nice `-n`, timeout `--signal`\n\nThe `xargs` cases at L301/L304/L305 are grant-route tests and stay green without the row. The `xargs -I{} cp` case at L381 goes through the settings path. So deleting any of these leaves the suite green while that wrapper's secrets call becomes grantable:\n- the rows `xargs`, `stdbuf`, `exec`, `nohup`, `time`, `command`, `setsid`, `if`, `elif`, `else`, `do`, `while`, `until`\n- the value options sudo `-g`/`-C`/`-h`, xargs `-I`/`-n`, env `-C`, timeout `-k`\n- the `strip_suffix(['s','m','h','d'])` durations\n\nSuggested test, in the style of the file:\n\n```rust\n#[test]\nfn a_secrets_tool_behind_any_runner_word_has_no_grant_route() {\n    let lead = Lead::new(\"wpo-secrets-runners\");\n    lead.assert_no_grant_route(\n        lead.tmp.path(),\n        &[\n            \"xargs op read x\",\n            \"xargs -I X op read X\",\n            \"xargs -n 1 op read x\",\n            \"stdbuf -o0 op run -- x\",\n            \"exec -a n op run -- x\",\n            \"nohup op run -- x\",\n            \"time op run -- x\",\n            \"command op run -- x\",\n            \"setsid op run -- x\",\n            \"sudo -g grp op read x\",\n            \"env -C /w op run -- x\",\n            \"timeout -k 5 10 op run -- x\",\n            \"timeout 5s op run -- x\",\n            \"if op run -- x; then :; fi\",\n            \"if true; then :; elif true; then op run -- x; fi\",\n            \"if true; then :; else op run -- x; fi\",\n            \"while true; do op run -- x; done\",\n            \"until false; do op run -- x; done\",\n        ],\n        NO_ROUTE,\n    );\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "416-499",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: several `invokes_secret` branches have no test: the `zsh`/`ts-node`/`bun` interpreters, a dotted python version, node's `--eval`/`--print` long forms, the `.`/`_`/`-` script-name separators, the pnpm `None` arm's value options (`--filter`, `-C`, `--dir`, `--prefix`, `--workspace`), so each is a mutant the suite passes.",
+      "body": "**Test adequacy: `invokes_secret` and `inline_code` branches with no test.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea1fb602ac4190a49918706d0dd16766e1f9145e/tools/hooks-rs/src/worker_permission.rs#L416-L499\n\nTraced against every test in `tools/hooks-rs/tests/`. Deleting any of these leaves the suite green:\n- `zsh`, `ts-node` and `bun`, in the interpreter match and in `inline_code`\n- `|| c == b'.'` in the python version check. The only dotted version (`worker_permission_push.rs:170`) uses `-c`, so it doesn't depend on that branch.\n- node's `-eval` and `-print` long forms. Only `-e` and `-pe` are tested.\n- the `.`, `_` and `-` script-name separators. Only `secrets:` and a bare `secrets` are tested.\n- the pnpm `None` arm's value options: `--filter`, `-F`, `-C`, `--dir`, `--prefix`, `--workspace`. The one test through it (L285) gives the same result without `--filter`.\n\nSuggested test:\n\n```rust\n#[test]\nfn a_secrets_script_behind_the_less_common_runners_has_no_grant_route() {\n    let lead = Lead::new(\"wpo-secrets-runners-2\");\n    lead.assert_no_grant_route(\n        lead.tmp.path(),\n        &[\n            \"zsh scripts/secrets.sh\",\n            \"bun scripts/secrets.ts\",\n            \"ts-node scripts/secrets.ts\",\n            \"python3.11 scripts/rotate_secrets.py\",\n            \"pnpm --filter x tsx scripts/secrets.mjs\",\n            \"pnpm -C pkg tsx scripts/secrets.mjs\",\n            \"pnpm --dir pkg tsx scripts/secrets.mjs\",\n            \"pnpm secrets.dev\",\n            \"pnpm secrets_dev\",\n            \"pnpm secrets-dev\",\n        ],\n        NO_ROUTE,\n    );\n}\n```\n\nAlso add `\"node --eval \\\"process.env.JWT_SECRET\\\"\"` and `\"pnpm secretsfoo\"` to `a_call_that_only_names_a_secret_takes_the_grant_route`. They pin the long-form and script-prefix boundaries.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "555",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "L555's pattern runs on the whole tool input, including the Bash `description` field, and `.*` crosses JSON fields. So a merge-state read whose description uses \"merge\" as a word is refused with no grant route. Example: `gh pr view 5 --json mergeStateStatus` with the description \"Check PR merge state\". The doc comment says such reads pass, and the tests only use the description `\"d\"`. The refusal tells the worker to use `--body-file`, which does not help here, so the worker cannot tell what to change.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "400",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`RUN_NEXT` treats `command` as a word that runs the next word, but `command -v` and `command -V` only look a name up. So `command -v op >/dev/null 2>&1 && echo ok` and `command -v vault` are refused with no grant route even though nothing runs. `runs_secret` skips `-v` as an option and then reaches `invokes_secret(\"op\", …)`, which returns true. The cost is one command for the user. A fix: in `runs_secret`, stop with `false` when the word after `command` is `-v` or `-V`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "378-384",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`arg.starts_with(\"--o\")` in `read_only` also matches `--oneline`, `--ours` and `--objects`, so a plain `git log --oneline -- .claude/settings.json` is refused outright with no grant route; no test pins whether that is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "335-376",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`read_only` says a listed git read \"can change no file\", but `git diff`, `git log -p`, `git show`, `git blame` and `git ls-files --others` can run `diff.external`, textconv, clean filters or `core.fsmonitor` from git config the worker writes (the hook's own comment at L682-686 says so), so a granted unsandboxed `git diff .claude/settings.json` could rewrite the settings; any granted git call already carries this risk, so the exemption adds little.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "604-620",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The secrets-tool refusal only looks at `commands`, which is empty whenever split_commands returns None (any redirect to a file, a subshell, or `$(`). So `op read op://v/i > /tmp/t`, `aws ssm get-parameter --name x > out.json` and `T=$(vault kv get -field=t secret/x) npm test` are recorded and can be granted. Test L294 (`op run -- pnpm dev > out.log`) pins this as the grant route, so it looks intended, but the README row says a secrets tool is refused \"with no request and no grant\". Either state that limit in the README or fall back to a loose split at punctuation runs when parsed is None.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "505-529",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`runs_secret` compares the program name case-sensitively (`OP read x`, `Vault kv get x` run the real tool on macOS's case-insensitive file system), misses wrappers absent from `RUN_NEXT` (`doas`, `watch`, `flock`, `strace`, `find -exec`), sudo value options it does not list (`-T`, `-R`), and `$'op'`; each takes the grant route.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "617",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`users_own` only checks `Bash | Edit | Write | NotebookEdit`, so a `MultiEdit` (which carries `file_path`) or an MCP tool (a filesystem write to `.claude/settings.json`, a GitHub MCP `merge_pull_request`) skips every outright refusal and takes the grant route; no MCP server is configured today and no test pins `MultiEdit` either way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "42",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README row says the hook refuses \"any write to .claude/settings*.json, by Bash or a file tool, or a call that names frozen-allow or size-waiver\". The code differs in three ways. (a) A Bash call that names the path and is not on the short read list is refused even when it is a read, such as `sed -n p .claude/settings.json`, `git status -s .claude/settings.json` or `git -C /w show HEAD:.claude/settings.json`. (b) A write that never puts `.claude/settings` in the text is missed and goes to the grant route, for example `cd .claude && cp a settings.json`, or Bash run with cwd `.claude`; this matches only on the literal text. (c) The frozen-allow and size-waiver match, like the merge match, applies only to Bash, Edit, Write and NotebookEdit; WebFetch and MCP tools take the grant route (test L523), which contradicts \"a call that names\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "625",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The deny message offers a way out (\"write that text to a temp file from Bash and pass it with --body-file\") that is itself scanned. names_merge reads the whole input of the Bash heredoc or the Write call that makes the temp file. So a body naming `frozen-allow`, `size-waiver`, `gh pr merge` or `gh auth token` is refused again with the same message, with no route left. PR #89's own body is one such text. The message could say the way out only works when the text itself names none of these.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the `read_only` members `true`, `echo` and `egrep` and the git subcommands `diff`, `blame`, `grep`, `cat-file`, `ls-tree`, `ls-files` and `rev-parse` are never exercised as passing reads of the settings, so removing any is a false-refusal mutant the suite passes; add them to `a_known_read_of_the_settings_takes_the_grant_route`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the `parsed.is_some()` and `$`/backtick guards on `reads_only` (worker_permission.rs L614) are never exercised by a settings-naming call that fails to parse or holds an expansion (e.g. `cat .claude/settings.json $x`), so dropping either guard leaves the suite green.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "555-556",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The first two merge patterns, unlike the later ones, do not use the `before` anchor. So any `gh` followed by whitespace counts, including the end of `through`, `though`, `although`, `high` or `enough`. Because names_merge reads the whole input JSON as one line (real newlines are `\\n` escapes, replaced by spaces), ordinary prose with gh, then PR, then merge is refused outright with no grant route. That covers commit messages, Bash descriptions and Write/Edit content.",
+      "refutation": "The overmatch is real but declared: the PR body says \"a call that only mentions a merge is refused too\" and that a false refusal costs one command, and the doc comment at L532-533 says \"a mention in any field counts\". Leaving alternatives 2-3 unanchored is deliberate. L544 sets the anchored patterns apart, and the unanchored ones catch joined lines such as `true #x\\<newline>gh api … /merge` (test L57). The grant-route tests `echo through ${x}` and the like only exercise the anchored alternatives 4-6."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "review-simplicity returned two nits it marked unverified: RUN_NEXT entries as speculative, and possible duplicate merge tests. It had not read the test cases or the §Altitude text, so both were dropped as mechanism-unproven. The RUN_NEXT cut also contradicts the comment's stated cost model."
+    },
+    {
+      "component": "quality",
+      "description": "review-quality returned no findings after reading only the source diff, the README row and part of the test file. It did not read the ci-and-agent-config skill checklist, and it judged the README row accurate, which correctness and validation contradicted (settings literal-match finding)."
+    }
+  ],
+  "comments_posted_actual": 7,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.227616500000001,
+  "duration_ms": 559925,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 29005,
+    "cache_read": 398733,
+    "cache_creation": 86753,
+    "total": 514505
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 118,
+      "output": 151388,
+      "cache_read": 1787716,
+      "cache_creation": 410429,
+      "cost_usd": 5.698179200000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 23719,
+      "cache_read": 234568,
+      "cache_creation": 107489,
+      "cost_usd": 0.5294372999999999
+    }
+  ],
+  "permission_denials": []
+}
