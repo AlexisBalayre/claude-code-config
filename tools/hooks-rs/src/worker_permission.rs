@@ -679,8 +679,9 @@ pub fn run() {
     // the retry a new request. The files are read by their stat, as git's own index does, since
     // `git status` would run the clean filters the repository's config names, and the worker
     // writes that config while this hook runs outside its sandbox. The worker also writes the
-    // ignore rules, so a file the command names is bound whatever the listing holds, and a
-    // symlink with the file it leads to. What the command reads beyond those is not bound.
+    // ignore rules, so a file a word of the command names, as written or after an `=`, is
+    // bound whatever the listing holds, and a symlink with the file it leads to. A path the
+    // shell would build (a variable, `~`, a glob, a `cd` first) is not bound.
     let mut files = Sha256::new();
     if tool == "Bash" {
         // With an untracked cache, a listing of untracked files runs the core.fsmonitor command.
@@ -699,10 +700,18 @@ pub fn run() {
         ) else {
             deny("a Bash call can be granted only from inside a checkout, where the grant is bound to its files. Run it from your worktree.");
         };
-        let named = shell_words(command).unwrap_or_default();
-        let named = named
+        let Some(words) = shell_words(command) else {
+            deny("a Bash call the hook cannot split into words (an open quote, a trailing backslash, an apostrophe in a comment or a heredoc) cannot be bound to the files it names. Rephrase it, or put the text in a file.");
+        };
+        let named = words
             .iter()
-            .map(String::as_str)
+            .flat_map(|word| {
+                [
+                    Some(word.as_str()),
+                    word.split_once('=').map(|(_, path)| path),
+                ]
+            })
+            .flatten()
             .filter(|word| Path::new(cwd).join(word).is_file());
         for file in listed
             .split('\0')
@@ -772,5 +781,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("could not record the request");
     }
-    deny(&format!("this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one a word of the command names, is a new request."));
 }
