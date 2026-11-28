@@ -50,6 +50,30 @@ fn reads_github_in_two_calls() {
 }
 
 #[test]
+fn asks_for_the_claude_review_status_of_the_head() {
+    let fixture = ReadyCheck::new("rc-query-status");
+    fixture.check();
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
+    assert!(
+        calls.contains("object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}}}"),
+        "{calls}"
+    );
+}
+
+#[test]
+fn asks_for_a_hundred_threads_and_their_total() {
+    let fixture = ReadyCheck::new("rc-query-threads");
+    fixture.check();
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
+    assert!(
+        calls.contains(
+            "pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}"
+        ),
+        "{calls}"
+    );
+}
+
+#[test]
 fn takes_the_pr_number_with_a_hash() {
     let out = ReadyCheck::new("rc-hash").check_args(&["#1"]);
     assert_eq!(out.code, 0, "{}", out.text());
@@ -375,15 +399,28 @@ fn fails_a_proof_line_that_starts_mid_line() {
 
 #[test]
 fn fails_a_body_with_a_generated_with_footer() {
-    let mut fixture = ReadyCheck::new("rc-footer");
-    let body = format!(
-        "{}\nGenerated with a tool\n",
-        fixture.pr["body"].as_str().expect("a body")
+    let rows = body_row_with_proof("rc-footer", "\nProof: test: x\n\nGenerated with a tool\n");
+    assert_eq!(rows, ["FAIL body: a \"Generated with\" footer"]);
+}
+
+#[test]
+fn fails_a_footer_that_opens_with_an_emoji_and_ends_on_a_session_link() {
+    let rows = body_row_with_proof(
+        "rc-footer-emoji",
+        "\nProof: test: x\n\n\u{1F916} Generated with [a tool](https://example.com)\n\nhttps://example.com/session\n",
     );
-    fixture.pr["body"] = json!(body);
+    assert_eq!(rows, ["FAIL body: a \"Generated with\" footer"]);
+}
+
+#[test]
+fn passes_a_body_that_names_the_footer_inside_a_sentence() {
+    let rows = body_row_with_proof(
+        "rc-footer-prose",
+        "\nProof: test: x\n\n- The check reads a `Generated with` footer, not a table generated with a tool.\n",
+    );
     assert_eq!(
-        fixture.rows("body"),
-        ["FAIL body: a \"Generated with\" footer"]
+        rows,
+        ["PASS body: the four headings and a Proof line are there, with no \"Generated with\" footer"]
     );
 }
 

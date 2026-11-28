@@ -7,6 +7,13 @@ fn check_run(workflow: &str, name: &str, status: &str, conclusion: &str) -> Valu
     json!({"__typename": "CheckRun", "workflowName": workflow, "name": name, "status": status, "conclusion": conclusion})
 }
 
+/// A completed run of the check `W` / `job` that started at `minute` past ten.
+fn run_at(minute: u8, conclusion: &str) -> Value {
+    let mut run = check_run("W", "job", "COMPLETED", conclusion);
+    run["startedAt"] = json!(format!("2026-10-29T10:{minute:02}:00Z"));
+    run
+}
+
 fn failed_size() -> Value {
     check_run("PR Size", "PR size", "COMPLETED", "FAILURE")
 }
@@ -83,7 +90,7 @@ fn fails_a_cancelled_run_whose_only_other_run_was_skipped() {
     ]));
     assert_eq!(
         fixture.rows("checks"),
-        ["FAIL checks: 1 of 2 check runs are red or pending: review=CANCELLED"]
+        ["FAIL checks: 1 of 1 check runs are red or pending: review=CANCELLED"]
     );
 }
 
@@ -95,7 +102,59 @@ fn fails_a_failed_run_a_later_skipped_run_follows() {
     ]));
     assert_eq!(
         fixture.rows("checks"),
-        ["FAIL checks: 1 of 2 check runs are red or pending: review=FAILURE"]
+        ["FAIL checks: 1 of 1 check runs are red or pending: review=FAILURE"]
+    );
+}
+
+#[test]
+fn passes_a_failed_run_a_newer_run_of_the_check_passed() {
+    let fixture = ReadyCheck::new("rc-fail-pass")
+        .with_checks(json!([run_at(0, "FAILURE"), run_at(5, "SUCCESS")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 1 check runs are green"]
+    );
+}
+
+#[test]
+fn fails_a_passed_run_a_newer_cancelled_run_replaced() {
+    let fixture = ReadyCheck::new("rc-pass-cancel")
+        .with_checks(json!([run_at(0, "SUCCESS"), run_at(5, "CANCELLED")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: job=CANCELLED"]
+    );
+}
+
+#[test]
+fn picks_the_newest_run_by_its_start_wherever_the_list_puts_it() {
+    let fixture = ReadyCheck::new("rc-newest-first")
+        .with_checks(json!([run_at(5, "SUCCESS"), run_at(0, "FAILURE")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 1 check runs are green"]
+    );
+}
+
+#[test]
+fn counts_a_check_as_pending_while_an_older_run_of_it_passed() {
+    let fixture = ReadyCheck::new("rc-pass-pending").with_checks(json!([
+        run_at(0, "SUCCESS"),
+        check_run("W", "job", "QUEUED", ""),
+    ]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: job=PENDING"]
+    );
+}
+
+#[test]
+fn counts_a_check_whose_runs_were_all_skipped_as_green() {
+    let fixture = ReadyCheck::new("rc-all-skipped")
+        .with_checks(json!([run_at(0, "SKIPPED"), run_at(5, "SKIPPED")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 1 check runs are green"]
     );
 }
 
@@ -131,6 +190,51 @@ fn warns_on_a_failed_pr_size_of_a_waived_branch() {
             "WARN checks: the size-waiver file lists this branch, so its failed PR size is left out",
             "PASS checks: all 0 check runs are green"
         ]
+    );
+}
+
+#[test]
+fn fails_a_failed_job_named_pr_size_of_another_workflow_on_a_waived_branch() {
+    let fixture = ReadyCheck::new("rc-waived-workflow").with_checks(json!([check_run(
+        "Other",
+        "PR size",
+        "COMPLETED",
+        "FAILURE"
+    )]));
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: PR size=FAILURE"]
+    );
+}
+
+#[test]
+fn fails_another_failed_job_of_the_pr_size_workflow_on_a_waived_branch() {
+    let fixture = ReadyCheck::new("rc-waived-job").with_checks(json!([check_run(
+        "PR Size",
+        "lint",
+        "COMPLETED",
+        "FAILURE"
+    )]));
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: lint=FAILURE"]
+    );
+}
+
+#[test]
+fn keeps_a_pr_size_still_running_on_a_waived_branch_pending() {
+    // A run that has not started carries no real start, so the failed run sorts as the newest.
+    let mut queued = check_run("PR Size", "PR size", "QUEUED", "");
+    queued["startedAt"] = json!("0001-01-01T00:00:00Z");
+    let mut failed = failed_size();
+    failed["startedAt"] = json!("2026-10-29T10:00:00Z");
+    let fixture = ReadyCheck::new("rc-waived-running").with_checks(json!([failed, queued]));
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: PR size=PENDING"]
     );
 }
 

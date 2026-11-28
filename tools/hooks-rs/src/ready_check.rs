@@ -84,32 +84,30 @@ fn evaluate(
     let (mut judged, mut size_waived) = (0, false);
     let (mut pending, mut failed) = (Vec::new(), Vec::new());
     for ((workflow, name), group) in &runs {
-        // Under cancel-in-progress a new run cancels the one before it. The cancelled one is
-        // dropped only when the same check has a run that ended some other way than
-        // cancelled or skipped: a skipped run must not excuse it, nor hide a failure.
-        let replaced = group
+        // GitHub gates on the newest run of a check, so a run a later one replaced is not
+        // judged, whether it was cancelled or failed. A skipped run did no work: it never
+        // stands in for the run before it, so it excuses no cancelled run and hides no failure.
+        let conclusion = group
             .iter()
-            .any(|run| run["conclusion"] != "CANCELLED" && run["conclusion"] != "SKIPPED");
-        for run in group {
-            let conclusion = text(&run["conclusion"]);
-            if conclusion == "CANCELLED" && replaced {
-                continue;
-            }
-            // The workflow and job of pr-size.yml, which knows nothing of the local waiver
-            // file and so goes red on a waived branch too.
-            if on_waived_branch
-                && (workflow.as_str(), name.as_str()) == ("PR Size", "PR size")
-                && conclusion == "FAILURE"
-            {
-                size_waived = true;
-                continue;
-            }
-            judged += 1;
-            if run["status"] != "COMPLETED" {
-                pending.push(format!("{name}=PENDING"));
-            } else if !["SUCCESS", "SKIPPED", "NEUTRAL"].contains(&conclusion.as_str()) {
-                failed.push(format!("{name}={conclusion}"));
-            }
+            .filter(|run| run["conclusion"] != "SKIPPED")
+            .max_by_key(|run| text(&run["startedAt"]))
+            .map_or("SKIPPED".to_owned(), |run| text(&run["conclusion"]));
+        let running = group.iter().any(|run| run["status"] != "COMPLETED");
+        // The workflow and job of pr-size.yml, which knows nothing of the local waiver
+        // file and so goes red on a waived branch too.
+        if !running
+            && on_waived_branch
+            && (workflow.as_str(), name.as_str()) == ("PR Size", "PR size")
+            && conclusion == "FAILURE"
+        {
+            size_waived = true;
+            continue;
+        }
+        judged += 1;
+        if running {
+            pending.push(format!("{name}=PENDING"));
+        } else if !["SUCCESS", "SKIPPED", "NEUTRAL"].contains(&conclusion.as_str()) {
+            failed.push(format!("{name}={conclusion}"));
         }
     }
     if size_waived {
@@ -201,8 +199,8 @@ fn evaluate(
 
     let merge = text(&pr["mergeStateStatus"]);
     // GitHub reports UNSTABLE, not CLEAN, for a PR it can merge while a run it lists is not a
-    // success, the waived size and a cancelled run a rerun replaced included: it passes when
-    // the checks row excused every such run. A draft reports DRAFT, which the draft check
+    // success, the waived size and a run a newer one replaced included: it passes when the
+    // checks row excused every such run. A draft reports DRAFT, which the draft check
     // already fails: passing it here lets a draft that is otherwise ready fail on that check
     // alone.
     let mergeable =
@@ -229,7 +227,12 @@ fn evaluate(
             "no \"Proof: <test|check|removal>: <evidence>\" line after a blank line".to_owned(),
         );
     }
-    if body.contains("Generated with") {
+    // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
+    // and the footer's last line is often a session link, so the last line is no test.
+    if body.lines().any(|line| {
+        line.trim_start_matches(|c: char| c.is_whitespace() || !c.is_ascii())
+            .starts_with("Generated with")
+    }) {
         wrong.push("a \"Generated with\" footer".to_owned());
     }
     let detail = if wrong.is_empty() {
