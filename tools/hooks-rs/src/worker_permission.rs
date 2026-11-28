@@ -180,8 +180,8 @@ fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
 }
 
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
-/// read, and each run of `();<>|&` a word of its own. None for an open quote or a trailing
-/// backslash.
+/// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
+/// shell drops it. None for an open quote or a trailing backslash.
 fn shell_words(command: &str) -> Option<Vec<String>> {
     const PUNCTUATION: &str = "();<>|&";
     let mut words = Vec::new();
@@ -190,7 +190,10 @@ fn shell_words(command: &str) -> Option<Vec<String>> {
     while let Some(c) = chars.next() {
         match c {
             ' ' | '\t' | '\r' | '\n' => words.extend(word.take()),
-            '\\' => word.get_or_insert_default().push(chars.next()?),
+            '\\' => match chars.next()? {
+                '\n' => {}
+                c => word.get_or_insert_default().push(c),
+            },
             '\'' => {
                 let text = word.get_or_insert_default();
                 loop {
@@ -206,6 +209,7 @@ fn shell_words(command: &str) -> Option<Vec<String>> {
                     match chars.next()? {
                         '"' => break,
                         '\\' => match chars.next()? {
+                            '\n' => {}
                             c @ ('"' | '\\') => text.push(c),
                             c => text.extend(['\\', c]),
                         },
@@ -425,7 +429,9 @@ pub fn run() {
     // writes that config while this hook runs outside its sandbox. The worker also writes the
     // ignore rules, so a file a word of the command names, as written or after an `=`, is
     // bound whatever the listing holds, and a symlink with the file it leads to. A path the
-    // shell would build (a variable, `~`, a glob, a `cd` first) is not bound.
+    // shell would build (a variable, `~`, a glob, a `cd` first) is not bound. The hook's words
+    // are not the shell's around a comment, a heredoc or `$'...'`, so each run of the text
+    // between quotes, and between blanks and shell punctuation, is tried as a path too.
     let mut files = Sha256::new();
     if tool == "Bash" {
         // With an untracked cache, a listing of untracked files runs the core.fsmonitor command.
@@ -445,8 +451,9 @@ pub fn run() {
             deny("a Bash call can be granted only from inside a checkout, where the grant is bound to its files. Run it from your worktree.");
         };
         let Some(words) = shell_words(command) else {
-            deny("a Bash call the hook cannot split into words (an open quote, a trailing backslash, an apostrophe in a comment or a heredoc) cannot be bound to the files it names. Rephrase it, or put the text in a file.");
+            deny("a Bash call the hook cannot split into words (an open quote or a trailing backslash; a lone apostrophe in a comment or a heredoc counts as one) cannot be bound to the files it names. Rephrase it, or put the text in a file.");
         };
+        let joined = command.replace("\\\n", "");
         let named = words
             .iter()
             .flat_map(|word| {
@@ -456,6 +463,8 @@ pub fn run() {
                 ]
             })
             .flatten()
+            .chain(joined.split(['\'', '"']))
+            .chain(joined.split(|c: char| c.is_whitespace() || "();<>|&`=".contains(c)))
             .filter(|word| Path::new(cwd).join(word).is_file());
         for file in listed
             .split('\0')
