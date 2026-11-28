@@ -288,7 +288,7 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
             "node --test scripts/secrets.test.mjs",
             "grep -rn ssm scripts/",
             "gh pr create --body 'run pnpm secrets:dev:set'",
-            "git commit -F - <<'EOF'\nop run is the user's\nEOF",
+            "git commit -F - <<'EOF'\nop run stays with the user\nEOF",
             "bash -c 'op run -- x'",
             "echo \"$(op run -- x)\"",
             "op run -- pnpm dev > out.log",
