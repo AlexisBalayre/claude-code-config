@@ -1,0 +1,140 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-28T23:28:17.454Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46201307862",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46201307862",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fc27ccfc38804062df2d527ac88b817c14c0a9bb",
+  "source": "pr",
+  "pr_number": 90,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "15b758a12c5d9c344d2fe14066de85d8f72bfdca",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "86-114",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "232-234",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "13-16",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "100-106",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "86-111",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`evaluate` now judges each `(workflowName, name)` group only on its newest non-skipped run by `startedAt`. That assumes every earlier run in the group was replaced by a later one. Runs with the same workflow and job name that run side by side, without replacing each other, break that assumption. A failed one is dropped whenever the other started later or in the same second. `green` then holds, and `UNSTABLE` passes, which is how GitHub reports exactly that failing check, so the verdict is PASS.",
+      "body": "**A failed run that ran beside another run of the same check is now dropped, and `UNSTABLE` lets it through.**\n\n```rust\nlet conclusion = group\n    .iter()\n    .filter(|run| run[\"conclusion\"] != \"SKIPPED\")\n    .max_by_key(|run| text(&run[\"startedAt\"]))\n    .map_or(\"SKIPPED\".to_owned(), |run| text(&run[\"conclusion\"]));\n```\n\nThe code keeps one run per `(workflowName, name)`: the newest one by `startedAt` that wasn't skipped. That is right when the older runs were replaced, by cancel-in-progress or a rerun. It is wrong when two runs of the same check run side by side.\n\nThe common case is a workflow with `on: [push, pull_request]`:\n\n- Both check suites attach to the PR head SHA, under the same `workflowName` and job `name`.\n- They test different trees: the branch, and the merge ref.\n- The rollup has no event field that tells them apart.\n\nSay the `pull_request` run fails and the `push` run passes. The run with the larger `startedAt` decides the result. On a tie, `max_by_key` keeps whichever run comes last in the rollup. Two workflow files that share a `name:` and a job name take the same path.\n\nWhere it reaches:\n\n- **Checks row** (L113-127): `failed` stays empty, so `green` is true and the row reads `all N check runs are green`.\n- **Merge-state row** (L206-207): GitHub reports `UNSTABLE` for that red check, and `merge == \"UNSTABLE\" && green && red_statuses == 0` passes it. The command prints `VERDICT: PASS` while the PR page shows a red check.\n\nThis delta caused the regression. The earlier loop judged every run except a `CANCELLED` one that another run had replaced, so a parallel `FAILURE` always counted.\n\nThis repo's own workflows can't trigger it today. The `push` triggers in `pr-state-labels.yml` and `release.yml` only fire on `main`, and the matrix jobs in `hooks-rs.yml` have distinct names. Repos that adopt this config often run the same job on both events.\n\nA possible fix: drop an older non-cancelled run only when a newer run started after it finished (`newer.startedAt >= older.completedAt`). A rerun or a queued follow-up meets that test; a parallel run doesn't. Keep dropping a `CANCELLED` run whenever a newer non-skipped run exists. (Medium confidence: this rests on how `statusCheckRollup` and the merge state treat such runs, which a static review cannot query.)\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/fc27ccfc38804062df2d527ac88b817c14c0a9bb/tools/hooks-rs/src/ready_check.rs#L86-L111",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "119-122",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`judged` now goes up once per `(workflow, name)` check, not once per run, yet the row still says `all {judged} check runs are green` / `{n} of {judged} check runs are red or pending`; with three runs of one check it prints \"1 check runs\". \"checks\" would match the new count.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "230-235",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The footer comment says the footer opens a line \"after an emoji at most\", but `trim_start_matches(|c: char| c.is_whitespace() || !c.is_ascii())` strips any run of whitespace or non-ASCII characters (accented letters, CJK, typographic quotes), not only an emoji; the comment should say whitespace or non-ASCII symbols.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "59",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The checks bullet says \"the newest run of every check is green\", but the code also reports a check as pending while any run of it is still going, even when the newest completed run is green (`running = group.iter().any(...)`); add a clause such as \"and no run of it is still going\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "400-425",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No footer test covers leading whitespace or an ASCII prefix. Changing the trim to `!c.is_ascii()` alone (so an indented `  Generated with` footer slips through), or widening it to `!c.is_alphanumeric()` (so `- Generated with ...` fails the body), passes the suite. An indented-footer test and a bullet test would pin both directions.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6431497000000004,
+  "duration_ms": 268960,
+  "num_turns": 13,
+  "tokens": {
+    "input": 18,
+    "output": 13249,
+    "cache_read": 474583,
+    "cache_creation": 57657,
+    "total": 545507
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 29960,
+      "cache_read": 679411,
+      "cache_creation": 112396,
+      "cost_usd": 1.4702091999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 5368,
+      "cache_read": 46215,
+      "cache_creation": 45846,
+      "cost_usd": 0.1729405
+    }
+  ],
+  "permission_denials": []
+}
