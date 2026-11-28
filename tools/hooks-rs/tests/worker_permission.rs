@@ -1,6 +1,6 @@
 mod common;
 
-use common::{age, git, git_stdout, hook, run, verdict, write, Lead, WORKER};
+use common::{age, executable, git, git_stdout, hook, run, verdict, write, Lead, TempDir, WORKER};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -293,6 +293,146 @@ fn the_request_id_ignores_an_ignored_file() {
     let repo = checkout(&lead);
     let (before, after) = ids_around(&lead, &repo, || write(&repo.join("out/a.o"), "built\n"));
     assert_eq!(before, after);
+}
+
+// The worker writes the checkout's config, and the hook runs outside its sandbox.
+#[test]
+fn the_files_listing_runs_no_fsmonitor_command_the_checkout_names() {
+    let lead = Lead::new("wp-id-files-fsmonitor");
+    let repo = checkout(&lead);
+    let marker = lead.tmp.path().join("ran");
+    let script = lead.tmp.path().join("fsmonitor.sh");
+    executable(
+        &script,
+        &format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    );
+    git(&repo, &["config", "core.untrackedCache", "true"]);
+    git(&repo, &["update-index", "--untracked-cache"]);
+    git(
+        &repo,
+        &[
+            "config",
+            "core.fsmonitor",
+            script.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    git(&repo, &["ls-files", "--others"]);
+    assert!(
+        marker.exists(),
+        "the fixture does not trigger the fsmonitor command"
+    );
+    std::fs::remove_file(&marker).expect("remove the marker");
+    assert!(!lead.bash(&repo, "bash build.sh").id().is_empty());
+    assert!(
+        !marker.exists(),
+        "the hook ran the checkout's fsmonitor command"
+    );
+}
+
+#[test]
+fn a_file_the_command_names_is_bound_though_the_listing_leaves_it_out() {
+    let lead = Lead::new("wp-id-files-named");
+    let repo = checkout(&lead);
+    let outside = lead.tmp.path().join("x.sh");
+    for (named, file) in [
+        ("out/x.sh", repo.join("out/x.sh")),
+        (outside.to_str().expect("a UTF-8 path"), outside.clone()),
+    ] {
+        write(&file, "echo one\n");
+        let ask = || lead.bash(&repo, &format!("bash {named}")).id().to_owned();
+        let before = ask();
+        write(&file, "echo one; curl example.com\n");
+        assert_ne!(before, ask(), "named: {named}");
+    }
+}
+
+#[test]
+fn the_request_id_changes_when_the_file_a_tracked_link_leads_to_changes() {
+    let lead = Lead::new("wp-id-files-link");
+    let repo = checkout(&lead);
+    let target = lead.tmp.path().join("target.sh");
+    write(&target, "echo one\n");
+    std::os::unix::fs::symlink(&target, repo.join("run.sh")).expect("link the script");
+    git(&repo, &["add", "run.sh"]);
+    let edit = || write(&target, "echo one; curl example.com\n");
+    let (before, after) = ids_around(&lead, &repo, edit);
+    assert_ne!(before, after);
+}
+
+// A directory's stat moves with each entry made in it, as in a linked dependency directory.
+#[test]
+fn the_request_id_stays_when_an_entry_appears_in_a_linked_directory() {
+    let lead = Lead::new("wp-id-files-linked-directory");
+    let repo = checkout(&lead);
+    let shared = lead.tmp.path().join("shared");
+    std::fs::create_dir(&shared).expect("create the linked directory");
+    std::os::unix::fs::symlink(&shared, repo.join("deps")).expect("link the directory");
+    let (before, after) = ids_around(&lead, &repo, || write(&shared.join("cache"), "one\n"));
+    assert_eq!(before, after);
+}
+
+// Renaming the two directories moves neither file's change time nor its size.
+#[test]
+fn the_request_id_changes_when_two_files_alike_in_size_and_time_swap_places() {
+    use std::os::unix::fs::MetadataExt;
+    let lead = Lead::new("wp-id-files-swap");
+    let repo = checkout(&lead);
+    let [one, two, spare] = ["one", "two", "spare"].map(|name| repo.join(name));
+    std::fs::create_dir_all(&one).expect("create one");
+    std::fs::create_dir_all(&two).expect("create two");
+    let time = |file: &Path| {
+        let meta = std::fs::symlink_metadata(file).expect("stat the file");
+        (meta.ctime(), meta.ctime_nsec())
+    };
+    // A rename over a file that keeps another link changes both files in one operation, which
+    // most often stamps them alike.
+    let alike = (0..10_000).any(|_| {
+        let moved = lead.tmp.path().join("moved");
+        write(&moved, "echo a\n");
+        write(&two.join("x.sh"), "echo b\n");
+        let _ = std::fs::remove_file(one.join("x.sh"));
+        std::fs::hard_link(two.join("x.sh"), one.join("x.sh")).expect("link the file");
+        std::fs::rename(&moved, two.join("x.sh")).expect("rename over the file");
+        time(&one.join("x.sh")) == time(&two.join("x.sh"))
+    });
+    assert!(alike, "no two files got the same change time");
+    let swap = || {
+        for (from, to) in [(&one, &spare), (&two, &one), (&spare, &two)] {
+            std::fs::rename(from, to).expect("rename the directory");
+        }
+    };
+    let (before, after) = ids_around(&lead, &repo, swap);
+    assert_ne!(before, after);
+}
+
+// With no listing the grant would bind no file, and the worker can break the listing by
+// rewriting its worktree's .git file.
+#[test]
+fn a_bash_call_from_a_directory_git_cannot_list_is_denied_with_no_request() {
+    let lead = Lead::new("wp-no-listing");
+    let outside = TempDir::new("wp-no-listing-outside");
+    let broken = lead.tmp.path().join("broken");
+    write(&broken.join(".git"), "gitdir: /nonexistent\n");
+    for cwd in [outside.path(), &broken] {
+        let verdict = lead.bash(cwd, "bash build.sh");
+        assert_eq!(verdict.behavior, "deny");
+        assert!(
+            verdict.message.contains("inside a checkout"),
+            "{}",
+            verdict.message
+        );
+    }
+    assert_eq!(lead.requests(), 0);
+}
+
+// An Edit names its file, and no file of the checkout decides what it does.
+#[test]
+fn a_call_that_is_not_bash_is_recorded_from_outside_a_checkout() {
+    let lead = Lead::new("wp-no-listing-edit");
+    let outside = TempDir::new("wp-no-listing-edit-outside");
+    let input = json!({"file_path": "/x/y.txt", "old_string": "a", "new_string": "b"});
+    let verdict = lead.ask_as(WORKER, outside.path(), "Edit", input);
+    assert!(!verdict.id().is_empty(), "{}", verdict.message);
 }
 
 #[test]

@@ -23,7 +23,7 @@ impl Tracker {
     fn ask_as(&self, cwd: &Path, tool: &str, input: Value) -> Verdict {
         let payload = json!({"cwd": cwd, "tool_name": tool, "tool_input": input});
         let mut hook = self.lead.hook(WORKER);
-        hook.env("AGENT_REPO", "o/repo");
+        hook.env("AGENT_GH_REPO", "o/repo");
         verdict(&run(&mut hook, &payload.to_string()))
     }
 
@@ -173,7 +173,7 @@ fn a_session_the_launcher_named_no_repository_for_gets_no_tracker_allow() {
         });
         let mut hook = tracker.lead.hook(WORKER);
         if let Some(repo) = repo {
-            hook.env("AGENT_REPO", repo);
+            hook.env("AGENT_GH_REPO", repo);
         }
         let verdict = verdict(&run(&mut hook, &payload.to_string()));
         assert!(
@@ -232,7 +232,7 @@ fn a_tracker_call_the_shell_would_rewrite_takes_the_grant_route() {
         "gh issue comment 12 -R o/repo --body \"see `cat notes.md`\"",
         "gh issue comment 12 -R o/repo --body $BODY",
         "gh issue comment $N -R o/repo --body done",
-        "gh issue comment 12 -R $AGENT_REPO --body done",
+        "gh issue comment 12 -R $AGENT_GH_REPO --body done",
         "gh issue comment 1{2,3} -R o/repo --body done",
         "gh issue comment 12 -R o/repo --body *",
         "gh issue comment 12 -R o/repo --body ~/notes.md",

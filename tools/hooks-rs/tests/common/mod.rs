@@ -210,10 +210,13 @@ pub struct Lead {
 }
 
 impl Lead {
+    // The hook grants a Bash call only from inside a checkout and binds it to the checkout's
+    // files, so the scratch directory is one that leaves out the state the hook itself writes.
     pub fn new(test: &str) -> Lead {
-        Lead {
-            tmp: TempDir::new(test),
-        }
+        let tmp = TempDir::new(test);
+        git(tmp.path(), &["init", "-q"]);
+        write(&tmp.path().join(".git/info/exclude"), "state/\n");
+        Lead { tmp }
     }
 
     pub fn state(&self) -> PathBuf {

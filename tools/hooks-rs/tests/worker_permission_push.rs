@@ -3,6 +3,7 @@ mod common;
 use common::{git, git_stdout, run, verdict, write, Lead, Verdict, WORKER};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const URL: &str = "git@github.com:o/repo.git";
 const OTHER_URL: &str = "git@github.com:o/other.git";
@@ -34,12 +35,19 @@ impl Plan {
         Plan { lead, repo, plans }
     }
 
-    /// Ask the hook about a Bash call made from `cwd`, with the plans file named.
+    /// Build the hook of a session launched for the repository of URL, with the plans file
+    /// named.
+    fn hook(&self) -> Command {
+        let mut hook = self.lead.hook(WORKER);
+        hook.env("AGENT_APPROVED_PLANS", &self.plans)
+            .env("AGENT_GH_REPO", "o/repo");
+        hook
+    }
+
+    /// Ask the hook about a Bash call made from `cwd`.
     fn ask_from(&self, cwd: &Path, command: &str) -> Verdict {
         let payload = json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}});
-        let mut hook = self.lead.hook(WORKER);
-        hook.env("AGENT_APPROVED_PLANS", &self.plans);
-        verdict(&run(&mut hook, &payload.to_string()))
+        verdict(&run(&mut self.hook(), &payload.to_string()))
     }
 
     fn ask(&self, command: &str) -> Verdict {
@@ -299,7 +307,7 @@ fn with_no_plans_file_named_the_state_directorys_one_approves_nothing() {
 fn a_plans_file_named_by_a_relative_path_approves_nothing() {
     let plan = Plan::new("wpp-relative-plans");
     let payload = json!({"cwd": &plan.repo, "tool_name": "Bash", "tool_input": {"command": PUSH}});
-    let mut hook = plan.lead.hook(WORKER);
+    let mut hook = plan.hook();
     hook.env("AGENT_APPROVED_PLANS", "plans")
         .current_dir(plan.lead.tmp.path());
     let verdict = verdict(&run(&mut hook, &payload.to_string()));
@@ -307,7 +315,7 @@ fn a_plans_file_named_by_a_relative_path_approves_nothing() {
 }
 
 #[test]
-fn a_branch_listed_for_two_repositories_is_approved_for_each() {
+fn a_branch_another_repository_lists_too_keeps_its_approved_push() {
     let plan = Plan::new("wpp-two-repositories");
     write(
         &plan.plans,
@@ -316,6 +324,66 @@ fn a_branch_listed_for_two_repositories_is_approved_for_each() {
         ),
     );
     assert_eq!(plan.ask(PUSH).behavior, "allow");
+}
+
+/// Aim origin at `url` and list the worker's branch for it in the plans.
+fn aim(plan: &Plan, url: &str) {
+    git(&plan.repo, &["remote", "set-url", "origin", url]);
+    write(
+        &plan.plans,
+        &format!("feature/issue-12 {url} issue-12 13:40\n"),
+    );
+}
+
+// The worker may run `git remote set-url`, and the plans of another repository can list a
+// branch of the same name.
+#[test]
+fn a_push_to_another_repository_the_plans_list_takes_the_grant_route() {
+    let plan = Plan::new("wpp-other-repository");
+    aim(&plan, OTHER_URL);
+    plan.assert_grant_route("a listed branch of another repository");
+}
+
+#[test]
+fn a_url_that_only_ends_like_the_sessions_repository_takes_the_grant_route() {
+    let plan = Plan::new("wpp-url-suffix");
+    for url in [
+        "git@github.com:xo/repo.git",
+        "git@github.com:x/o/repo.git",
+        "https://github.com/xo/repo",
+        "https://github.com/x/o/repo.git",
+        "https://o/repo",
+        "/srv/o/repo.git",
+        "/srv/x:o/repo",
+        "o/repo",
+    ] {
+        aim(&plan, url);
+        plan.assert_grant_route(url);
+    }
+}
+
+#[test]
+fn each_url_form_of_the_sessions_repository_keeps_the_approved_push() {
+    let plan = Plan::new("wpp-url-forms");
+    for url in [
+        "git@github.com:o/repo",
+        "https://github.com/o/repo",
+        "https://github.com/o/repo.git",
+        "ssh://git@github.com/o/repo.git",
+    ] {
+        aim(&plan, url);
+        assert_eq!(plan.ask(PUSH).behavior, "allow", "url: {url}");
+    }
+}
+
+#[test]
+fn a_session_the_launcher_named_no_repository_for_gets_no_push_allow() {
+    let plan = Plan::new("wpp-no-repository");
+    let payload = json!({"cwd": &plan.repo, "tool_name": "Bash", "tool_input": {"command": PUSH}});
+    let mut hook = plan.hook();
+    hook.env_remove("AGENT_GH_REPO");
+    let verdict = verdict(&run(&mut hook, &payload.to_string()));
+    assert!(!verdict.id().is_empty(), "{}", verdict.message);
 }
 
 #[test]
@@ -327,9 +395,7 @@ fn an_approved_push_that_leaves_the_sandbox_takes_the_grant_route() {
             "tool_name": "Bash",
             "tool_input": {"command": PUSH, "dangerouslyDisableSandbox": flag},
         });
-        let mut hook = plan.lead.hook(WORKER);
-        hook.env("AGENT_APPROVED_PLANS", &plan.plans);
-        let verdict = verdict(&run(&mut hook, &payload.to_string()));
+        let verdict = verdict(&run(&mut plan.hook(), &payload.to_string()));
         assert!(
             !verdict.id().is_empty(),
             "flag: {flag}: {}",
@@ -464,9 +530,8 @@ fn the_branch_prefix_comes_from_the_project_config() {
         "tool_name": "Bash",
         "tool_input": {"command": "git push origin work/issue-12"},
     });
-    let mut hook = plan.lead.hook(WORKER);
-    hook.env("AGENT_APPROVED_PLANS", &plan.plans)
-        .env("CLAUDE_PROJECT_DIR", &plan.repo);
+    let mut hook = plan.hook();
+    hook.env("CLAUDE_PROJECT_DIR", &plan.repo);
     assert_eq!(
         verdict(&run(&mut hook, &payload.to_string())).behavior,
         "allow"
