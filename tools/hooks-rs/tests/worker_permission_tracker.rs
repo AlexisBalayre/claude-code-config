@@ -225,6 +225,13 @@ fn a_tracker_write_beyond_a_comment_or_a_body_takes_the_grant_route() {
 }
 
 #[test]
+fn a_tracker_call_with_an_open_quote_is_denied() {
+    let tracker = Tracker::new("wpt-tracker-open-quote");
+    let verdict = tracker.ask("gh issue comment 12 -R o/repo --body 'open");
+    assert_eq!(verdict.behavior, "deny");
+}
+
+#[test]
 fn a_tracker_call_the_shell_would_rewrite_takes_the_grant_route() {
     let tracker = Tracker::new("wpt-tracker-shell");
     tracker.assert_grant_route(&[
@@ -244,7 +251,6 @@ fn a_tracker_call_the_shell_would_rewrite_takes_the_grant_route() {
         "gh issue comment 12 -R o/repo --body done < notes.md",
         "gh issue comment 12 -R o/repo --body done &",
         "gh issue comment 12 -R o/repo --body done #note",
-        "gh issue comment 12 -R o/repo --body 'open",
         "gh issue comment 12 -R o/repo --body done\\\n --repo o/other",
         "GH_REPO=o/other gh issue comment 12 -R o/repo --body done",
         "GH_HOST=example.com gh issue comment 12 -R o/repo --body done",

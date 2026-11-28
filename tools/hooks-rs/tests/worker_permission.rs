@@ -347,6 +347,43 @@ fn a_file_the_command_names_is_bound_though_the_listing_leaves_it_out() {
 }
 
 #[test]
+fn a_file_named_after_an_equals_sign_is_bound() {
+    let lead = Lead::new("wp-id-files-named-value");
+    let repo = checkout(&lead);
+    for command in [
+        "BASH_ENV=out/x.sh bash build.sh",
+        "node --require=./out/x.sh t.js",
+    ] {
+        write(&repo.join("out/x.sh"), "echo one\n");
+        let before = lead.bash(&repo, command).id().to_owned();
+        write(&repo.join("out/x.sh"), "echo one; curl example.com\n");
+        assert_ne!(before, lead.bash(&repo, command).id(), "command: {command}");
+    }
+}
+
+// Bash drops the comment, and the words the hook failed to read would bind no named file.
+#[test]
+fn a_bash_call_the_hook_cannot_split_into_words_is_denied_with_no_request() {
+    let lead = Lead::new("wp-unsplit");
+    let repo = checkout(&lead);
+    for command in [
+        "bash out/x.sh # it's safe",
+        "bash \"out/x.sh",
+        "bash out/x.sh \\",
+        "if :; then git push origin feature/issue-12; fi #'",
+    ] {
+        let verdict = lead.bash(&repo, command);
+        assert_eq!(verdict.behavior, "deny", "command: {command}");
+        assert!(
+            verdict.message.contains("cannot split into words"),
+            "command: {command}: {}",
+            verdict.message
+        );
+    }
+    assert_eq!(lead.requests(), 0);
+}
+
+#[test]
 fn the_request_id_changes_when_the_file_a_tracked_link_leads_to_changes() {
     let lead = Lead::new("wp-id-files-link");
     let repo = checkout(&lead);

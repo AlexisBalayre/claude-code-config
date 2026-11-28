@@ -186,7 +186,6 @@ fn a_call_whose_words_show_no_push_takes_the_grant_route_bound_to_head() {
         "HOME=/tmp/h git p",
         "git -c include.path=/tmp/c p",
         "GIT_CONFIG_GLOBAL=/tmp/c git p",
-        "if :; then git push origin feature/issue-12; fi #'",
     ] {
         let verdict = lead.bash(&repo, command);
         assert!(
