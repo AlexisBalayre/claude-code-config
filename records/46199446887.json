@@ -1,0 +1,237 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-28T23:07:24.166Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46199446887",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46199446887",
+  "actor": "AlexisBalayre",
+  "commit_sha": "15b758a12c5d9c344d2fe14066de85d8f72bfdca",
+  "source": "pr",
+  "pr_number": 90,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "86-114",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The checks row counts every run of a check on the head, not the newest one. An old failure that a later run of the same job replaced keeps the verdict FAIL even when GitHub reports CLEAN. Going the other way, an older success excuses a newer cancelled run.",
+      "body": "**The checks row judges every run of a check, not the newest one.**\n\n`evaluate` groups the rollup runs by `(workflowName, name)` and then judges each run in the group. The only ordering logic is \"drop a `CANCELLED` run if any run in the group ended some other way\", and that test (`replaced`, an unordered `any`) never looks at which run is newest. GitHub shows and gates on the newest run of each check. `.github/workflows/pr-size.yml` L9-10 relies on that: \"a job skipped on a title edit would become the check shown\".\n\nThe PR itself assumes the rollup lists several runs of one check on one head: the comment at L87-89, `forgives_a_cancelled_run_that_a_rerun_replaced` and the `Proof:` test all feed duplicates. Under that premise, three cases go wrong:\n\n- **`[FAILURE, SUCCESS]` keeps FAIL.** PR Size runs on `edited`, so a retarget recounts the lines. When the retarget makes a failed run pass, the old `FAILURE` still lands in `failed`. The row then prints `PR size=FAILURE` while GitHub shows the check green. The same holds for a Claude Code Review run that failed on `opened` and later succeeded on `ready_for_review`.\n- **Merge state fails too (L208-209).** `green` is false in that case, so an `UNSTABLE` PR also fails the merge-state row. One stale run fails two rows.\n- **The reverse lets a cancelled run through (L90-96).** When an older run succeeded and the newest was cancelled by hand, the cancelled run is dropped. The row reports green for a check that GitHub shows as cancelled.\n\nJudging only the newest run of each `(workflow, name)` fixes all three. It also covers the cancel-in-progress case without special handling, because the run that cancels its predecessor is always the newer one. (Medium confidence: this rests on how `statusCheckRollup` lists superseded runs, which a static review cannot query.)\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/15b758a12c5d9c344d2fe14066de85d8f72bfdca/tools/hooks-rs/src/ready_check.rs#L86-L114",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "232-234",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The \"Generated with\" check searches the whole body, not the footer, so a ready PR whose prose merely mentions the phrase gets a false `FAIL body` and `VERDICT: FAIL`.",
+      "body": "**The footer check matches the phrase anywhere in the body.**\n\n```rust\nif body.contains(\"Generated with\") {\n    wrong.push(\"a \\\"Generated with\\\" footer\".to_owned());\n}\n```\n\nWhat the rule forbids is narrower:\n\n- The README entry this PR adds says the body passes \"with no `Generated with` footer\".\n- The row text also calls it a footer.\n- The `pr-description` skill's rule (`.claude/skills/pr-description/SKILL.md` L148) is about attribution.\n\nIn this repo, a body that mentions the phrase in prose is a realistic input. Examples are a PR that edits that README line, the skill's attribution rule or this check (including the PR that fixes this finding), or a line like \"table generated with ...\" with a capital G. Each such PR gets `FAIL body: a \"Generated with\" footer` and exit 1, even when it is ready to merge. The detail line then claims a footer exists when it does not. The test `fails_a_body_with_a_generated_with_footer` (tests/ready_check.rs L377-386) locks in the broad match, because its line `Generated with a tool` is not an attribution footer.\n\nThe fix is to check only the last non-empty line.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/15b758a12c5d9c344d2fe14066de85d8f72bfdca/tools/hooks-rs/src/ready_check.rs#L232-L234",
+      "suggestion": "    if body\n        .lines()\n        .rev()\n        .find(|line| !line.trim().is_empty())\n        .is_some_and(|line| line.contains(\"Generated with\"))\n    {\n        wrong.push(\"a \\\"Generated with\\\" footer\".to_owned());\n    }"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "13-16",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the query text is never asserted, and the fake `gh` returns a canned reply whatever it is sent.",
+      "body": "**No test covers the GraphQL query text.**\n\nThe fake `gh` in `tests/common/mod.rs` (L368-378) picks `graphql-<n>.json` from the `n=` argument and `cat`s it. It never looks at the query. The only test that inspects the call args, `reads_github_in_two_calls` (`tests/ready_check.rs` L33-50), uses `starts_with` on the prefix up to `-f query=`.\n\nTwo mutants survive the whole suite:\n\n- Changing `context(name:\"claude-review\")` to another name passes every test. In production GitHub then returns a null status, and every PR gets `FAIL claude-review: no status on the head`.\n- Changing `reviewThreads(first:100)` to a smaller page also passes every test. That would set off the \"only N of M threads were read\" failure on real PRs.\n\nThe PR body says \"53 of 53 mutants caught\", but neither of these is caught.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/15b758a12c5d9c344d2fe14066de85d8f72bfdca/tools/hooks-rs/src/ready_check.rs#L13-L16\n\nAdd to `reads_github_in_two_calls`:\n\n```rust\nassert!(calls[1].contains(\"context(name:\\\"claude-review\\\")\"), \"{}\", calls[1]);\nassert!(calls[1].contains(\"reviewThreads(first:100)\"), \"{}\", calls[1]);\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "100-106",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test shows the waiver is tied to the `PR Size` workflow name.",
+      "body": "**No test ties the size waiver to the `PR Size` workflow.**\n\nEvery test that reaches the waiver branch uses `failed_size()`, which is `check_run(\"PR Size\", \"PR size\", ...)`. The tests that use other workflow names (`(\"V\",\"size\")`, `(\"W\",\"size\")`) all run on branches that are not waived.\n\nSo a mutant that drops `workflow.as_str()` from the comparison at L101, and so matches on the job name `PR size` alone, passes the whole suite. Dropping the name half survives too. In production, a failed `PR size` job from a different workflow on a waived branch would then be excused with only a `WARN`. The checks row would pass, and an `UNSTABLE` merge state would be accepted.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/15b758a12c5d9c344d2fe14066de85d8f72bfdca/tools/hooks-rs/src/ready_check.rs#L100-L106\n\nSuggested test for `ready_check_ci.rs`:\n\n```rust\n#[test]\nfn fails_a_failed_run_named_pr_size_of_another_workflow_on_a_waived_branch() {\n    let fixture = ReadyCheck::new(\"rc-waived-other\").with_checks(json!([\n        check_run(\"Other\", \"PR size\", \"COMPLETED\", \"FAILURE\")\n    ]));\n    fixture.waive(\"feature/issue-1\\n\");\n    assert_eq!(\n        fixture.rows(\"checks\"),\n        [\"FAIL checks: 1 of 1 check runs are red or pending: PR size=FAILURE\"]\n    );\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "312-316",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The sanitizer turns `\\n` into a space and drops only general category Cc (`char::is_control`), so U+2028/U+2029 and format characters such as the bidi overrides U+202A-202E and U+2066-2069 survive in the title and branch name. A reader that treats U+2028/U+2029 as line breaks (Python's `splitlines`, and possibly an agent reading the text) would see a fake `PASS ...` or `VERDICT: PASS` row. The real FAIL rows, the last `VERDICT` line and exit code 1 are unaffected. U+0085, `\\r` and ESC are Cc, so they are already dropped. Bidi overrides cannot reach other rows, because each `\\n` ends the bidi paragraph.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "83",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The waiver is checked with `waived.contains(&branch)`, where `headRefName` is a bare branch name. A fork PR whose branch has the same name as a locally waived branch therefore gets its failed `PR Size`/`PR size` run excused. The output shows a `WARN` line but still allows a PASS. The impact stops at the size cap, and the attacker has to guess a local branch name.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "208-210",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "GitHub reports `mergeStateStatus` as `UNKNOWN` on the first read after the head or base moves, for example when another PR merges into main. The tool then prints `FAIL merge-state: UNKNOWN` and `VERDICT: FAIL` for a PR that is ready. The verdict errs safe, but the line doesn't tell the user to run the check again. `pr-state-labels.yml` (L106-119) handles the same transient state by polling with backoff. A hint like \"not yet computed by GitHub; run again\" in the detail would avoid a confusing false FAIL.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "270-289",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The two reads can resolve the repository in different ways. `gh pr view` resolves it through gh's smart base-repo logic (it honours `gh repo set-default`). The GraphQL call fills `-F owner={owner} -F name={repo}` from gh's placeholder resolution, which may follow remote priority (`upstream` before `origin`); I'm going from memory of gh's internals. In a clone that adopts this template and keeps an `upstream` remote, the threads and the `claude-review` status could then come from the wrong repository. That would most likely produce a misleading `FAIL` such as \"no status on the head\", not a false pass. Taking owner and name from the `url` field of the first read (add it to `PR_FIELDS`) would pin both reads to one repository.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "162",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test sends a review with a null `commit`, so the `\"?\"` fallback for a missing review commit oid is untested: removing the `is_empty()` branch passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "173-177",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `N important finding(s)` parse has untested edges: the boundary `SUCCESS` with `0 important finding(s)` (should pass) and a non-numeric count such as `x important finding(s)` (should hit the `status counts no importants` branch).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "212-226",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test runs the body check on CRLF text, which GitHub UI bodies commonly use. `lines()` and `trim_end` handle it today, but nothing pins that.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "304-307",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Waiver lines are matched exactly with no trim, so a trailing space or CRLF in `size-waiver` means no match; no test fixes the intended behaviour or its agreement with `pre-push`'s reading.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "63",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README's merge-state bullet says the state must be `CLEAN`, or `UNSTABLE` while runs are green and no status is red, but `ready_check.rs:208-209` also passes `DRAFT` (the draft row fails it, so the verdict is unaffected; the bullet is incomplete).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "53",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README's \"Two subcommands have no shell twin and nothing calls them yet\" paragraph (listing `worker-permission` and `grant`) is now stale: `ready-check` also has no shell twin and no caller, but its entry sits apart below the push-gate list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "271-289",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The 5-line `(n, oid, query)` tuple exists only to feed one `gh_json` call. Build the three `&format!(...)` arguments inline in the args array instead. The temporaries live until the end of the `let mut reply = ...?;` statement, and `gh_json` returns an owned `Value`, so the borrows are fine and the argv is byte-identical. The order `reads_github_in_two_calls` asserts is unchanged. Delta `-5 +0` (three argument lines change content).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "142-154",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The review rounds are collected into a `Vec`, sorted and `.last().cloned()` only to get the newest; one `.max_by(|a, b| a.0.cmp(&b.0))` on the iterator gives the same result with the same tie-break (last of equal maxima) and drops the Vec, sort and clone. Delta `-3 +1`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.2285861,
+  "duration_ms": 375138,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 19073,
+    "cache_read": 265846,
+    "cache_creation": 54480,
+    "total": 339411
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 150,
+      "output": 95431,
+      "cache_read": 1725442,
+      "cache_creation": 304737,
+      "cost_usd": 3.9414333999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 8252,
+      "cache_read": 147092,
+      "cache_creation": 75947,
+      "cost_usd": 0.28715270000000004
+    }
+  ],
+  "permission_denials": []
+}
