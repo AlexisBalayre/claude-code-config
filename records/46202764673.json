@@ -1,0 +1,146 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-28T23:52:09.828Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46202764673",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46202764673",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b5357b14aa41aeb205ab37ad282859b1c1d3ef79",
+  "source": "pr",
+  "pr_number": 89,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ea1fb602ac4190a49918706d0dd16766e1f9145e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "551-559",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "558",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "557-559",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "556-557",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "610-623",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "380-413",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "416-499",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "612-614, 626",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The widened settings pattern still misses two cases. One is a `.` segment that ends the word. The other is a `..` followed directly by a shell separator. These are the `.`/`..` paths that the comment and the README promise to cover, so Bash writes that name `.claude` this way reach the grant route: `cp /tmp/settings.json .claude/.`, `cd .claude/. && cp /tmp/e.json settings.json`, `ln -s .claude/. cfg`, and `cd .claude/hooks/..;cp /tmp/e.json settings.json` (or `..&&`, `..|`, or a newline).",
+      "body": "**Two `.`/`..` spellings of the `.claude` directory still reach the grant route.**\n\n```rust\n// The settings by any path that can reach them: the directory itself, a `.`, `..` or empty\n// segment on the way, or a glob in the file's name.\nlet settings = pattern(\n    r\"(?i)\\.claude(/+(\\./+)*)?($|[^\\w./-]|settings[^/]*\\.json|[^/\\s]*[*?\\[{$])|\\.claude\\S*/\\.\\.(/|\\s|$)\",\n);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b5357b14aa41aeb205ab37ad282859b1c1d3ef79/tools/hooks-rs/src/worker_permission.rs#L610-L626\n\nThe head README row promises to refuse \"a Bash call that names … the `.claude` directory itself, by a `.` or `..` segment\". Traced against the pattern, two spellings miss it:\n\n- **`.claude/.` at the end of a word.** `(\\./+)*` needs a `/` after the `.`, so the group stops before the `.`. `[^\\w./-]` excludes `.`. The glob branch finds no glob character, and the `..` branch has no `/..` to match. If the group takes nothing, the next character is `/`, which is excluded too. Examples: `cp /tmp/settings.json .claude/.`, `cd .claude/. && cp /tmp/e.json settings.json`, `ln -s .claude/. cfg`.\n- **`..` followed by a separator.** `\\.claude\\S*/\\.\\.` matches `.claude/hooks/..`, but `(/|\\s|$)` rejects the next character when it is `;`, `&` or `|`. `flat` turns a newline into `;` (L603), and L626 drops only `\\`, `\"` and `'`. Examples: `cd .claude/hooks/..;cp /tmp/e.json settings.json`, the same with `&&` or `|`, and the same with a newline.\n\n`cp`, `cd` and `ln` are not `read_only`, none of these spells `gh`, and `runs_secret` is false. Nothing after L642 checks the settings again, so each call is recorded and can be granted. This contradicts the Goal, which says \"a settings write is refused outright, with no request a grant could answer\". Compare `cd .claude && …`, which is refused.\n\n**Fix direction.** Let the directory's own path end in an optional `.`, and accept any non-name character after `..`. Add the examples above to `a_shell_write_by_a_path_that_can_reach_the_settings_has_no_grant_route`. One side effect: `.claude/.settings.json` would now match too, which the declared cost model accepts.",
+      "suggestion": "    let settings = pattern(\n        r\"(?i)\\.claude(/+(\\./+)*\\.?)?($|[^\\w./-]|settings[^/]*\\.json|[^/\\s]*[*?\\[{$])|\\.claude\\S*/\\.\\.([^\\w.-]|$)\",\n    );"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "631-641",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The file-tool link check resolves nothing when part of the path is missing. A Write to a dangling link `x.json -> .claude/settings.local.json` (the local settings file is often absent) takes the grant route, and so does `cfg/nope/../settings.json` through a `cfg -> .claude` link. In both, both `canonicalize` calls fail and the raw path holds no `.claude`. Each needs a link created first. A fix: when `symlink_metadata` shows a link, also match `parent.join(read_link(path))`, or treat a path that cannot be resolved and holds a link or a `..` as a match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "643",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new deny message tells the worker to write a text that mentions a merge to a file with the Write tool. But `names_merge(&shown)` also scans the Write tool's content (L621-622). So text that spells `gh pr merge` or `gh api …/merge` is refused again on the Write, and the advice holds only for mentions like a \"Merge danger\" heading. Narrow \"a merge in its text\" to say so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "689-697",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "A lone `git push origin <prefix>/issue-<N>` is auto-allowed with no grant. If the worker has committed a `.github/workflows/*.yml` with `on: push` to that branch, the push runs that workflow with the repository's `GITHUB_TOKEN` and secrets. The approved plan covers the push, not the workflow's contents. Whether it bites depends on the repo's Actions token and environment settings.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.8107851999999993,
+  "duration_ms": 603051,
+  "num_turns": 15,
+  "tokens": {
+    "input": 18,
+    "output": 19777,
+    "cache_read": 504417,
+    "cache_creation": 79097,
+    "total": 603309
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 72,
+      "output": 90769,
+      "cache_read": 1244735,
+      "cache_creation": 230210,
+      "cost_usd": 3.4529559999999995
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 15368,
+      "cache_read": 275402,
+      "cache_creation": 70626,
+      "cost_usd": 0.35782919999999996
+    }
+  ],
+  "permission_denials": []
+}
