@@ -235,6 +235,30 @@ fn defers_for_a_planned_url_without_the_remotes_variable() {
     expect_decision(&mut gate, "none", &fixture.at("w"), PUSH_NEW, "");
 }
 
+// A launched session can aim origin at any repository the plans or PUSH_GATE_REMOTES list.
+#[test]
+fn asks_for_a_listed_push_to_a_repository_the_session_was_not_launched_for() {
+    let fixture = Fixture::new("plans-other-repository");
+    let mut gate = fixture.gate_with_plan();
+    gate.env("AGENT_GH_REPO", "o/repo");
+    let reason = "not the repository AGENT_GH_REPO names";
+    expect_decision(&mut gate, "ask", &fixture.at("w"), PUSH_NEW, reason);
+    expect_decision(&mut gate, "ask", &fixture.at("w"), PUSH_X, reason);
+}
+
+#[test]
+fn defers_for_a_planned_push_to_the_repository_the_session_was_launched_for() {
+    let fixture = Fixture::new("plans-own-repository");
+    let url = "git@example.invalid:o/repo.git";
+    fixture.git("w", &["remote", "set-url", "origin", url]);
+    let plans = fixture.path("plans-own");
+    write(&plans, &format!("feature/new {url}\n"));
+    let mut gate = fixture.gate();
+    gate.env("AGENT_APPROVED_PLANS", plans)
+        .env("AGENT_GH_REPO", "o/repo");
+    expect_decision(&mut gate, "none", &fixture.at("w"), PUSH_NEW, "");
+}
+
 #[test]
 fn asks_when_config_sends_an_approved_branch_to_another_ref() {
     let fixture = Fixture::new("remap");
@@ -243,6 +267,9 @@ fn asks_when_config_sends_an_approved_branch_to_another_ref() {
         ("remote.origin.mirror", "true"),
         ("push.default", "upstream"),
         ("push.default", "tracking"),
+        ("push.followTags", "true"),
+        ("push.recurseSubmodules", "on-demand"),
+        ("submodule.recurse", "true"),
     ] {
         fixture.git("w", &["config", key, value]);
         let out = run(
