@@ -47,6 +47,14 @@ fn issue_of(name: &str) -> Option<&str> {
     .then_some(issue)
 }
 
+fn pattern(text: &str) -> Regex {
+    Regex::new(text).unwrap_or_else(|_| deny("a pattern did not build"))
+}
+
+fn basename(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
 /// The git directory every worktree of the repository holding `dir` shares.
 fn common_dir(dir: &str) -> Option<String> {
     git(
@@ -302,7 +310,7 @@ fn runs_push(command: &[&str]) -> bool {
             return true;
         }
         at == 0 && word.starts_with('$') && later.iter().any(|w| matches!(*w, "push" | "send-pack"))
-            || word.rsplit('/').next() == Some("git")
+            || basename(word) == "git"
                 && git_subcommand(later).is_some_and(|sub| {
                     sub.starts_with('$')
                         || matches!(sub, "push" | "send-pack" | "alias")
@@ -312,6 +320,237 @@ fn runs_push(command: &[&str]) -> bool {
                         ) && later.iter().any(|w| grep(w, r"\bpush\b"))
                 })
     })
+}
+
+/// Whether the command is a known read, which can change no file: a listed program, or a
+/// listed git subcommand with no pager and no option that writes its output to a file.
+fn read_only(command: &[&str]) -> bool {
+    if [
+        "true", "cat", "grep", "egrep", "jq", "head", "tail", "wc", "ls", "diff", "echo",
+    ]
+    .contains(&command[0])
+    {
+        return true;
+    }
+    if command[0] != "git" {
+        return false;
+    }
+    let mut rest = &command[1..];
+    while let ["-c", "core.pager=cat", after @ ..] | ["--no-pager" | "-P", after @ ..] = rest {
+        rest = after;
+    }
+    let [sub, args @ ..] = rest else {
+        return false;
+    };
+    [
+        "show",
+        "diff",
+        "log",
+        "blame",
+        "grep",
+        "cat-file",
+        "ls-tree",
+        "ls-files",
+        "rev-parse",
+    ]
+    .contains(sub)
+        // git takes any prefix of a long option, so `--o` stands for --output and
+        // --open-files-in-pager alike.
+        && !args.iter().any(|arg| {
+            arg.starts_with("--o")
+                || arg
+                    .strip_prefix('-')
+                    .and_then(|flags| flags.split('-').next())
+                    .is_some_and(|flags| flags.contains('O'))
+        })
+}
+
+// Words that run the word after them, each with its options that take a value, and the shell's
+// reserved words, which the split keeps as words.
+const RUN_NEXT: &[(&str, &[&str])] = &[
+    (
+        "sudo",
+        &[
+            "-u", "-g", "-C", "-h", "-p", "-D", "-r", "-t", "-U", "--user", "--group", "--chdir",
+        ],
+    ),
+    ("env", &["-u", "-C", "--unset", "--chdir"]),
+    ("nice", &["-n", "--adjustment"]),
+    ("timeout", &["-s", "-k", "--signal", "--kill-after"]),
+    (
+        "xargs",
+        &["-I", "-n", "-P", "-d", "-L", "-E", "-s", "-a", "--arg-file"],
+    ),
+    (
+        "stdbuf",
+        &["-i", "-o", "-e", "--input", "--output", "--error"],
+    ),
+    ("exec", &["-a"]),
+    ("nohup", &[]),
+    ("time", &[]),
+    ("command", &[]),
+    ("setsid", &[]),
+    ("coproc", &[]),
+    ("{", &[]),
+    ("!", &[]),
+    ("if", &[]),
+    ("then", &[]),
+    ("elif", &[]),
+    ("else", &[]),
+    ("do", &[]),
+    ("while", &[]),
+    ("until", &[]),
+];
+
+fn secret_file(word: &str) -> bool {
+    let name = basename(word).to_ascii_lowercase();
+    name.contains("secret") && !name.contains(".test.")
+}
+
+/// Whether the argument hands this interpreter its code inline, in a cluster too (`bash -lc`,
+/// `python3 -Ic`, `node -pe`); a shell's `-e` is errexit.
+fn inline_code(interpreter: &str, arg: &str) -> bool {
+    let Some(flags) = arg.strip_prefix('-') else {
+        return false;
+    };
+    let cluster = flags.bytes().all(|c| c.is_ascii_alphabetic());
+    match interpreter {
+        "bash" | "sh" | "zsh" => cluster && flags.contains('c'),
+        "source" | "." => false,
+        "node" | "tsx" | "ts-node" | "bun" | "deno" => {
+            cluster && flags.contains(['e', 'p'])
+                || ["-eval", "-print"].iter().any(|long| {
+                    flags
+                        .strip_prefix(long)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+                })
+        }
+        _ => cluster && flags.ends_with('c'),
+    }
+}
+
+/// Whether the first argument that is no option runs a secrets tool as a command of its own.
+fn runs_operand(args: &[&str], value_options: &[&str]) -> bool {
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        if value_options.contains(arg) {
+            at += 2;
+        } else if arg.starts_with('-') {
+            at += 1;
+        } else {
+            return runs_secret(&args[at..]);
+        }
+    }
+    false
+}
+
+// A miss costs the user one grant and a false refusal one command. The options a runner or an
+// interpreter takes a value for are too many to list, so any runner argument before `exec` and
+// any interpreter argument before its inline code count.
+fn invokes_secret(program: &str, args: &[&str]) -> bool {
+    let interpreter = matches!(
+        program,
+        "node" | "tsx" | "ts-node" | "bun" | "deno" | "bash" | "sh" | "zsh" | "source" | "."
+    ) || program
+        .strip_prefix("python")
+        .is_some_and(|version| version.bytes().all(|c| c.is_ascii_digit() || c == b'.'));
+    match program {
+        "op" | "vault" => true,
+        "aws" => args
+            .iter()
+            .any(|arg| matches!(*arg, "ssm" | "secretsmanager")),
+        "gcloud" => args.contains(&"secrets"),
+        "npx" | "bunx" => runs_operand(args, &["-p", "--package"]),
+        "pnpm" | "npm" | "yarn" => {
+            let exec = args
+                .iter()
+                .position(|arg| matches!(*arg, "exec" | "dlx"))
+                .unwrap_or(args.len());
+            let script = |arg: &&str| {
+                arg.strip_prefix("secrets")
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '.', '_', '-']))
+            };
+            args[..exec].iter().any(script)
+                || match args.get(exec + 1..) {
+                    Some(executed) => runs_operand(executed, &["-p", "--package"]),
+                    // A bin run by name (`pnpm tsx x.mjs`).
+                    None => runs_operand(
+                        args,
+                        &["--filter", "-F", "-C", "--dir", "--prefix", "--workspace"],
+                    ),
+                }
+        }
+        _ if secret_file(program) => true,
+        _ if interpreter => args
+            .iter()
+            .take_while(|arg| !inline_code(program, arg))
+            .any(|arg| !arg.starts_with('-') && secret_file(arg)),
+        _ => false,
+    }
+}
+
+/// Whether the command's own word runs a secrets tool, past the words that only run the next
+/// one. A secret named in an argument, a heredoc or a string a shell runs is no match: file
+/// names and commit subjects name the word all the time.
+fn runs_secret(command: &[&str]) -> bool {
+    let mut value_options: &[&str] = &[];
+    let mut at = 0;
+    while let Some(word) = command.get(at) {
+        let name = basename(word);
+        let assignment = word
+            .split_once('=')
+            .is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(is_word));
+        // A number is timeout's duration.
+        let number = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
+        let duration = number.starts_with(|c: char| c.is_ascii_digit())
+            && number.bytes().all(|c| c.is_ascii_digit() || c == b'.');
+        if let Some((_, options)) = RUN_NEXT.iter().find(|(prefix, _)| *prefix == name) {
+            value_options = options;
+            at += 1;
+        } else if value_options.contains(word) {
+            at += 2;
+        } else if word.starts_with('-') || assignment || duration {
+            at += 1;
+        } else {
+            return invokes_secret(name, &command[at + 1..]);
+        }
+    }
+    false
+}
+
+/// Whether a shell or file tool's input names a merge, the frozen-path allow list or the size
+/// waiver. It reads the input's JSON, so a mention in any field counts: a false refusal costs
+/// the user one command, and a miss would make a merge grantable. Quotes and backslashes go
+/// first (`mer\ge`, `"me"rge`). A merge can hide from the words, so these count as one too:
+/// `gh auth token` (the token merges through any client), a `gh api` body read from a file, and
+/// a `$`, backtick or brace where gh's command, a pr verb, the segment after `pulls/<n>/` or the
+/// start of a query stands. A read naming mergeStateStatus or mergeable passes.
+fn names_merge(input: &str) -> bool {
+    // An escaped backslash goes before the escapes it could pass for, so `me\rge` is not read
+    // as a carriage return, and a backslash-newline is nothing, as in the shell. A real
+    // newline, tab or carriage return is a blank, so a `merge` that ends a line keeps its
+    // word boundary.
+    let mut joined = input.replace(r"\\\n", "").replace(r"\\", "");
+    // The patterns anchored before `gh` also run on a copy where a backslash-newline and a
+    // spelt-out `\n` leave a blank, since joining can put a letter before `gh`.
+    let mut spaced = input.to_owned();
+    for escape in ["n", "t", "r"] {
+        joined = joined.replace(&format!(r"\{escape}"), " ");
+        spaced = spaced.replace(&format!(r"\\{escape}"), " ");
+    }
+    let before = r"(^|[^\w.-]|\$\w*)g\$?h\s";
+    let merges = pattern(&format!(
+        "{}{}{}{}{}{}",
+        r"(?i)frozen-allow|size-waiver",
+        r"|g\$?h\s.*pr\s(.*\W)?merge(\W|$)",
+        r"|g\$?h\s.*api\s.*(/merge|mergePullRequest|mergeBranch|AutoMerge|enqueuePullRequest)",
+        format_args!(r"|{before}.*api\s.*(--input|=@|pulls/[^/\s]+/[^/\s,]*[$`{{]|query=[$`])"),
+        format_args!(r"|{before}+auth\s+([^;&|]*\s)?token([^\w-]|$)"),
+        format_args!(r"|{before}+(pr\s+)?([^-\s]\S*)?[$`{{]"),
+    ));
+    [joined, spaced]
+        .iter()
+        .any(|text| merges.is_match(&text.replace(['\\', '"', '\''], "")))
 }
 
 pub fn run() {
@@ -354,15 +593,32 @@ pub fn run() {
         .flatten()
         .map(|command| command.iter().map(String::as_str).collect())
         .collect();
+    let settings = pattern(r"(?i)\.claude/settings[^/]*\.json");
+    // A shell call that names the settings passes only when every command in it is a known
+    // read, so a write form the list does not know is refused; a file tool aimed at them is
+    // refused whatever it does.
+    let reads_only = parsed.is_some()
+        && !flat.contains(['$', '`'])
+        && commands.iter().all(|command| read_only(command));
+    let users_own = matches!(tool, "Bash" | "Edit" | "Write" | "NotebookEdit")
+        && (names_merge(&shown)
+            || settings.is_match(&flat.replace(['\\', '"', '\''], "")) && !reads_only
+            || commands.iter().any(|command| runs_secret(command))
+            || [&input["file_path"], &input["notebook_path"]]
+                .iter()
+                .any(|path| path.as_str().is_some_and(|path| settings.is_match(path))));
+    if users_own {
+        deny("refused with no grant route: merges, secrets tools and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions a merge in its text (a PR body with a Merge danger heading, a comment), write that text to a temp file from Bash and pass it with --body-file, never inline.");
+    }
+
     // HEAD names what a push sends only when the push is the whole call, run in the session's
     // directory for the checked-out branch. A push in any other shape is refused with no grant
     // route. A push the words do not show (a string a shell runs, an expansion) takes the grant
     // route like any Bash call, with HEAD hashed in.
     let ref_name = "([A-Za-z0-9._/@][A-Za-z0-9._/@-]*)";
-    let lone_push = Regex::new(&format!(
+    let lone_push = pattern(&format!(
         "^git push(?: -u| --set-upstream)? {ref_name} {ref_name}(?: 2>&1| 2>/dev/null)?$"
-    ))
-    .unwrap_or_else(|_| deny("the push pattern did not build"));
+    ));
     // Only the blanks the shell drops: a trailing no-break space belongs to the last word.
     let lone_push = lone_push.captures(command.trim_matches([' ', '\t', '\n']));
     if lone_push.is_none() && commands.iter().any(|command| runs_push(command)) {
