@@ -1,5 +1,5 @@
 use crate::common::{agent_work, git, grep, payload, project_dir, Config};
-use crate::push_gate::{is_word, planned, push_url, remapped};
+use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -607,7 +607,11 @@ pub fn run() {
         .flatten()
         .map(|command| command.iter().map(String::as_str).collect())
         .collect();
-    let settings = pattern(r"(?i)\.claude/settings[^/]*\.json");
+    // The settings by any path that can reach them: the directory itself, a `.`, `..` or empty
+    // segment on the way, or a glob in the file's name.
+    let settings = pattern(
+        r"(?i)\.claude(/+(\./+)*)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude\S*/\.\.(/|\s|$)",
+    );
     // A shell call that names the settings passes only when every command in it is a known
     // read, so a write form the list does not know is refused; a file tool aimed at them is
     // refused whatever it does.
@@ -616,13 +620,27 @@ pub fn run() {
         && commands.iter().all(|command| read_only(command));
     let users_own = matches!(tool, "Bash" | "Edit" | "Write" | "NotebookEdit")
         && (names_merge(&shown)
+            // The words alone miss a `gh` the shell rewrites (`$(which gh)`, `gh${IFS}pr`,
+            // `xargs gh`), so a shape the push gate does not list never reaches the lead.
+            || !gh_listed(command)
             || settings.is_match(&flat.replace(['\\', '"', '\''], "")) && !reads_only
             || commands.iter().any(|command| runs_secret(command))
             || [&input["file_path"], &input["notebook_path"]]
                 .iter()
-                .any(|path| path.as_str().is_some_and(|path| settings.is_match(path))));
+                .filter_map(|path| path.as_str())
+                .any(|path| {
+                    // A link, as the file or on the way to it, must not hide the settings.
+                    let path = Path::new(cwd).join(path);
+                    let linked = path.parent().zip(path.file_name()).and_then(|(dir, name)| {
+                        Some(dir.canonicalize().ok()?.join(name))
+                    });
+                    [path.canonicalize().ok(), linked, Some(path)]
+                        .iter()
+                        .flatten()
+                        .any(|path| settings.is_match(&path.to_string_lossy()))
+                }));
     if users_own {
-        deny("refused with no grant route: merges, secrets tools and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions a merge in its text (a PR body with a Merge danger heading, a comment), write that text to a temp file from Bash and pass it with --body-file, never inline.");
+        deny("refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full path, never the directory.");
     }
 
     // HEAD names what a push sends only when the push is the whole call, run in the session's
