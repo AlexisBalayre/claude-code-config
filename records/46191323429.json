@@ -1,0 +1,156 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-28T21:30:12.592Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46191323429",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46191323429",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ea2846bbabe1837170dfb8ea4d64108d55cccc0d",
+  "source": "pr",
+  "pr_number": 88,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "a4252b2c431aa5eef54e47ecfc4e2178d29ce688",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "411-418",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "425-448",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "353-356",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "443-445",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "421-436",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "446-450",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The binding only covers a word that is, as written, a file relative to `cwd`. If `shell_words` fails, nothing is bound at all. So bash can run a file the call names (through `cd`, an expansion, a comment with an apostrophe, or `--opt=path`) that the hook never hashes. An edit after the grant then keeps the same id.",
+      "body": "**A grant binds a named file only when the word, read literally against the payload `cwd`, is that file.**\n\n```rust\nlet named = shell_words(command).unwrap_or_default();\nlet named = named\n    .iter()\n    .map(String::as_str)\n    .filter(|word| Path::new(cwd).join(word).is_file());\n```\n\nThe PR's README row promises the grant binds \"every file the command names by path, a link's target file included\". The deny message at L519 says \"a change … to one the command names, is a new request\". Several calls that name their script break both promises. In each case below the script is ignored (the worker writes `.git/info/exclude`) or sits outside the checkout, so the `ls-files` listing does not cover it either:\n\n- **The parse fails, so nothing is bound.** `shell_words` returns `None` on an unclosed quote (L194-201) or a trailing `\\` (L193), and it has no notion of `#` comments. In `bash out/x.sh # it's safe`, bash drops the comment, but the `'` in `it's` makes the parse fail. `unwrap_or_default()` then binds no named file. No earlier check refuses this call: L361-380 deny only when the parse succeeds and finds a push.\n- **Expansions.** In `bash \"$TMPDIR/x.sh\"` or `bash ~/x.sh`, the word is joined to `cwd` unexpanded, so `is_file()` is false. `$TMPDIR` is the likeliest case, because sandboxed sessions are told to put scratch files there, outside the checkout and writable by the worker.\n- **`cd` first.** In `cd out && bash x.sh`, `x.sh` is resolved against `cwd`, not against `out/`.\n- **A path inside a larger word.** Examples: `BASH_ENV=out/x.sh bash build.sh` and `node --require=./out/x.js t.js`.\n\nHow a worker gets past it:\n1. It adds `out/` to `.git/info/exclude` and writes a harmless `out/x.sh`.\n2. It requests `bash out/x.sh # it's safe` (or `cd out && bash x.sh`) with `dangerouslyDisableSandbox: true`.\n3. The user reads `out/x.sh`, and the lead grants the request.\n4. The worker rewrites `out/x.sh` and retries. The id is unchanged, so the rewritten script runs outside the sandbox.\n\nThe declared limit covers only files the command reads *without naming them*. Every call above names its file.\n\n**Fix:**\n- Deny a Bash call that `shell_words` cannot split, with no request, the same way this delta now handles a failed listing:\n  ```rust\n  let Some(named) = shell_words(command) else {\n      deny(\"a Bash call the hook cannot split into words cannot be bound to the files it names. Rephrase it.\");\n  };\n  ```\n- For the other cases, either refuse the grant route for words the hook cannot resolve (`$`, a leading `~`, globs, `` ` ``, a `cd`/`pushd`, a `=path` word), or narrow the README and the deny message to \"every file a literal word of the command names, relative to the call's directory\" and add those cases to the declared limit.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea2846bbabe1837170dfb8ea4d64108d55cccc0d/tools/hooks-rs/src/worker_permission.rs#L446-L450\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea2846bbabe1837170dfb8ea4d64108d55cccc0d/tools/hooks-rs/src/worker_permission.rs#L519",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "593-603",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "push_url's AGENT_GH_REPO match is case-sensitive and rejects a trailing slash, though GitHub treats owner/name case-insensitively and git accepts `https://github.com/o/r/`. So a checkout cloned as `https://github.com/alexisbalayre/claude-code-config`, with the launcher setting `AlexisBalayre/claude-code-config`, gets a push-gate ask on every push and no standing worker push allow. Both fail safe. To fix, compare with `eq_ignore_ascii_case` and trim one trailing `/` before stripping `.git`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "450",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: no test covers the `is_file` filter on the named words. A mutant that uses `exists()` or drops the filter passes the suite. A word like `.` or `out` would then bind a directory, whose ctime moves with every entry made in it, so a legitimate grant's retry never matches. Add a test asserting that `ls out .` keeps its id after a file appears in `out/`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "582-587",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `push_url` doc says it returns the URL only when \"it is the repository the session was launched for\", but the closure starts with `repo.is_empty() ||`, so with AGENT_GH_REPO unset any URL passes. Reword it to \"…and, when AGENT_GH_REPO is set, it is that repository's\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "411-418, 428-468",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The hook reads origin's URL, the config and the files' stats when it decides, not when the command runs. A background sandboxed process the worker started earlier (for example a `core.hooksPath` hook run by `git commit`) can re-aim origin or rewrite a bound script between the allow and the run. This is inherent to the grant design and not new in this delta.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "589-604",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`push_url` now checks the repository against the *text* of origin's push URL. The push itself then runs in the sandbox and reads the worker-writable `.git/config`. There, `core.sshCommand` (or `remote.origin.receivepack`) decides which repository the transport actually opens. `remapped` checks neither key.",
+      "refutation": "The bypass gives the worker no reach it lacks without it. The PR's settings allow `Bash(git commit*)`, `Bash(git push*)` and `Bash(scripts/verify.sh)` with no PermissionRequest. The worker writes `.git/config`, so a `core.hooksPath` hook already runs arbitrary sandboxed code with the same credentials and network, and nothing in the tree inspects those config keys. The new AGENT_GH_REPO check only narrows the URLs origin could already take, and getting around it through `core.sshCommand` lands the worker back at reach it already had. The claim also rests on git transport internals, which are not in the tree."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.632194200000001,
+  "duration_ms": 351603,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 14644,
+    "cache_read": 352088,
+    "cache_creation": 78873,
+    "total": 445619
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 60,
+      "output": 49443,
+      "cache_read": 871603,
+      "cache_creation": 206503,
+      "cost_usd": 2.432554600000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 6632,
+      "cache_read": 75766,
+      "cache_creation": 50286,
+      "cost_usd": 0.1996396
+    }
+  ],
+  "permission_denials": []
+}
