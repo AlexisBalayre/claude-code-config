@@ -591,7 +591,7 @@ pub fn run() {
     );
     // The launcher names the repository in the session's environment, which no call of the
     // worker's can change.
-    let repo = std::env::var("AGENT_REPO").unwrap_or_default();
+    let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
         allow();
     }
@@ -665,6 +665,7 @@ pub fn run() {
             .filter(|prefix| !prefix.is_empty())
             .unwrap_or_else(|| "feature".into());
         if sandboxed
+            && !repo.is_empty()
             && remote == "origin"
             && *branch == format!("{prefix}/issue-{issue}")
             && !remapped(cwd)
@@ -677,11 +678,13 @@ pub fn run() {
     // A grant is also for the files the call can run: a script edited since the request makes
     // the retry a new request. The files are read by their stat, as git's own index does, since
     // `git status` would run the clean filters the repository's config names, and the worker
-    // writes that config while this hook runs outside its sandbox. Ignored files are left out.
+    // writes that config while this hook runs outside its sandbox. The worker also writes the
+    // ignore rules, so a file the command names is bound whatever the listing holds, and a
+    // symlink with the file it leads to. What the command reads beyond those is not bound.
     let mut files = Sha256::new();
     if tool == "Bash" {
         // With an untracked cache, a listing of untracked files runs the core.fsmonitor command.
-        let listed = git(
+        let Some(listed) = git(
             cwd,
             &[
                 "-c",
@@ -693,12 +696,29 @@ pub fn run() {
                 "--exclude-standard",
                 ":/",
             ],
-        )
-        .unwrap_or_default();
-        for file in listed.split('\0').filter(|file| !file.is_empty()) {
-            let stat = std::fs::symlink_metadata(Path::new(cwd).join(file))
-                .map(|meta| (meta.size(), meta.ctime(), meta.ctime_nsec()))
-                .ok();
+        ) else {
+            deny("a Bash call can be granted only from inside a checkout, where the grant is bound to its files. Run it from your worktree.");
+        };
+        let named = shell_words(command).unwrap_or_default();
+        let named = named
+            .iter()
+            .map(String::as_str)
+            .filter(|word| Path::new(cwd).join(word).is_file());
+        for file in listed
+            .split('\0')
+            .filter(|file| !file.is_empty())
+            .chain(named)
+        {
+            let path = Path::new(cwd).join(file);
+            // A directory's stat moves with every entry made in it, so a link is followed only
+            // to a file. The inode tells a file from one swapped in with the same size and time.
+            let stat = [
+                std::fs::symlink_metadata(&path).ok(),
+                std::fs::metadata(&path).ok().filter(|meta| meta.is_file()),
+            ]
+            .map(|meta| {
+                meta.map(|meta| (meta.ino(), meta.size(), meta.ctime(), meta.ctime_nsec()))
+            });
             files.update(format!("{file}\0{stat:?}\n"));
         }
     }
@@ -752,5 +772,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("could not record the request");
     }
-    deny(&format!("this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD or a changed working tree is a new request."));
+    deny(&format!("this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }

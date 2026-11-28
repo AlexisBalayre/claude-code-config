@@ -579,13 +579,28 @@ pub(crate) fn planned(branch: &str, url: &str) -> bool {
         })
 }
 
-/// Origin's push URL in `path`, when it has one alone and that one runs no helper. A push goes
-/// to every push URL of origin (pushurl, pushInsteadOf), which can differ from the fetch URL a
-/// plain `ls-remote origin` reads, and a <transport>::<address> URL runs git-remote-<transport>
-/// from PATH.
+/// Origin's push URL in `path`, when it has one alone, that one runs no helper and it is the
+/// repository the session was launched for. A push goes to every push URL of origin (pushurl,
+/// pushInsteadOf), which can differ from the fetch URL a plain `ls-remote origin` reads, and a
+/// <transport>::<address> URL runs git-remote-<transport> from PATH.
+// A launched session carries its repository as AGENT_GH_REPO=<owner>/<name>, in an environment
+// no call of its own can change, while it can aim origin at any URL the plans or
+// PUSH_GATE_REMOTES list for another repository. The slug has to be the URL's whole path.
 pub(crate) fn push_url(path: &str) -> Option<String> {
+    let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     git(path, &["remote", "get-url", "--push", "--all", "origin"])
         .filter(|url| !url.contains('\n') && !url.contains("::"))
+        .filter(|url| {
+            repo.is_empty()
+                || url
+                    .strip_suffix(".git")
+                    .unwrap_or(url)
+                    .strip_suffix(repo.as_str())
+                    .is_some_and(|host| match host.split_once("://") {
+                        Some((_, host)) => host.strip_suffix('/').is_some_and(|h| !h.contains('/')),
+                        None => host.ends_with(':') && !host.contains('/'),
+                    })
+        })
 }
 
 /// Whether the push URL lists the branch, within what is left of the budget.
@@ -719,7 +734,7 @@ pub fn run() {
             }) && on_remote(&url, branch, start)
     });
     if !listed {
-        ask(&format!("'{branch}' is not on origin's push URL (a first push, a push after merge, several push URLs, a push URL neither the plans nor PUSH_GATE_REMOTES list, or origin unreachable or slow), so it needs the user's go."));
+        ask(&format!("'{branch}' is not on origin's push URL (a first push, a push after merge, several push URLs, a push URL neither the plans nor PUSH_GATE_REMOTES list or that is not the repository AGENT_GH_REPO names, or origin unreachable or slow), so it needs the user's go."));
     }
 }
 
