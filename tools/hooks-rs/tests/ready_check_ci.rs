@@ -7,11 +7,17 @@ fn check_run(workflow: &str, name: &str, status: &str, conclusion: &str) -> Valu
     json!({"__typename": "CheckRun", "workflowName": workflow, "name": name, "status": status, "conclusion": conclusion})
 }
 
-/// A completed run of the check `W` / `job` that started at `minute` past ten.
-fn run_at(minute: u8, conclusion: &str) -> Value {
+/// A completed run of the check `W` / `job` that ran from `start` to `end`, minutes past ten.
+fn run_over(start: u8, end: u8, conclusion: &str) -> Value {
     let mut run = check_run("W", "job", "COMPLETED", conclusion);
-    run["startedAt"] = json!(format!("2026-10-29T10:{minute:02}:00Z"));
+    run["startedAt"] = json!(format!("2026-10-29T10:{start:02}:00Z"));
+    run["completedAt"] = json!(format!("2026-10-29T10:{end:02}:00Z"));
     run
+}
+
+/// A one-minute run of the check `W` / `job` that started at `minute` past ten.
+fn run_at(minute: u8, conclusion: &str) -> Value {
+    run_over(minute, minute + 1, conclusion)
 }
 
 fn failed_size() -> Value {
@@ -57,11 +63,9 @@ fn counts_skipped_and_neutral_runs_as_green() {
 }
 
 #[test]
-fn forgives_a_cancelled_run_that_a_rerun_replaced() {
-    let fixture = ReadyCheck::new("rc-rerun").with_checks(json!([
-        check_run("W", "size", "COMPLETED", "CANCELLED"),
-        check_run("W", "size", "COMPLETED", "SUCCESS"),
-    ]));
+fn forgives_a_cancelled_run_a_newer_run_started_before_it_ended() {
+    let fixture = ReadyCheck::new("rc-rerun")
+        .with_checks(json!([run_over(0, 6, "CANCELLED"), run_at(5, "SUCCESS")]));
     assert_eq!(
         fixture.rows("checks"),
         ["PASS checks: all 1 check runs are green"]
@@ -110,6 +114,36 @@ fn fails_a_failed_run_a_later_skipped_run_follows() {
 fn passes_a_failed_run_a_newer_run_of_the_check_passed() {
     let fixture = ReadyCheck::new("rc-fail-pass")
         .with_checks(json!([run_at(0, "FAILURE"), run_at(5, "SUCCESS")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 1 check runs are green"]
+    );
+}
+
+#[test]
+fn fails_a_failed_run_another_run_of_the_check_passed_beside() {
+    let fixture = ReadyCheck::new("rc-beside")
+        .with_checks(json!([run_over(0, 9, "FAILURE"), run_at(5, "SUCCESS")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: job=FAILURE"]
+    );
+}
+
+#[test]
+fn fails_a_failed_run_that_started_with_a_passed_run_of_the_check() {
+    let fixture = ReadyCheck::new("rc-together")
+        .with_checks(json!([run_over(5, 5, "FAILURE"), run_at(5, "SUCCESS")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: job=FAILURE"]
+    );
+}
+
+#[test]
+fn passes_a_failed_run_a_newer_run_started_the_moment_it_ended() {
+    let fixture = ReadyCheck::new("rc-back-to-back")
+        .with_checks(json!([run_over(0, 5, "FAILURE"), run_at(5, "SUCCESS")]));
     assert_eq!(
         fixture.rows("checks"),
         ["PASS checks: all 1 check runs are green"]
@@ -224,6 +258,21 @@ fn fails_another_failed_job_of_the_pr_size_workflow_on_a_waived_branch() {
 }
 
 #[test]
+fn fails_a_cancelled_pr_size_on_a_waived_branch() {
+    let fixture = ReadyCheck::new("rc-waived-cancel").with_checks(json!([check_run(
+        "PR Size",
+        "PR size",
+        "COMPLETED",
+        "CANCELLED"
+    )]));
+    fixture.waive("feature/issue-1\n");
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: PR size=CANCELLED"]
+    );
+}
+
+#[test]
 fn keeps_a_pr_size_still_running_on_a_waived_branch_pending() {
     // A run that has not started carries no real start, so the failed run sorts as the newest.
     let mut queued = check_run("PR Size", "PR size", "QUEUED", "");
@@ -263,10 +312,8 @@ fn passes_an_unstable_pr_whose_only_red_check_is_the_waived_size() {
 
 #[test]
 fn passes_an_unstable_pr_whose_only_red_run_a_rerun_replaced() {
-    let mut fixture = ReadyCheck::new("rc-unstable-rerun").with_checks(json!([
-        check_run("W", "labels", "COMPLETED", "CANCELLED"),
-        check_run("W", "labels", "COMPLETED", "SUCCESS"),
-    ]));
+    let mut fixture = ReadyCheck::new("rc-unstable-rerun")
+        .with_checks(json!([run_at(0, "CANCELLED"), run_at(5, "SUCCESS")]));
     fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
     assert_eq!(fixture.rows("merge-state"), ["PASS merge-state: UNSTABLE"]);
 }

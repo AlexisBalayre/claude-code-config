@@ -56,7 +56,7 @@ user's merge, and never merges. It reads the PR with two `gh` calls and prints o
 failing verdict and 2 when it cannot read the PR. A PR passes when:
 
 - it is not a draft;
-- the newest run of every check is green, a skipped run aside: it never stands in for the run before it. A failed `PR size` on a branch the `size-waiver` file lists is left out (with a `WARN` line);
+- every run of a check is green unless a later one replaced it: a cancelled run once a newer one started, any other run once a newer one started after it ended. Two runs side by side both count, and a skipped run replaces none. A failed `PR size` on a branch the `size-waiver` file lists is left out (with a `WARN` line);
 - the `claude-review` status of the head commit is a success that counts no important finding, and the newest posted review is on that commit;
 - every review thread is resolved;
 - the merge state is `CLEAN`, or `UNSTABLE` while the check runs are green and no commit status is red;

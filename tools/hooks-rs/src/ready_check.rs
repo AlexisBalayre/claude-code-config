@@ -84,21 +84,34 @@ fn evaluate(
     let (mut judged, mut size_waived) = (0, false);
     let (mut pending, mut failed) = (Vec::new(), Vec::new());
     for ((workflow, name), group) in &runs {
-        // GitHub gates on the newest run of a check, so a run a later one replaced is not
-        // judged, whether it was cancelled or failed. A skipped run did no work: it never
-        // stands in for the run before it, so it excuses no cancelled run and hides no failure.
-        let conclusion = group
+        // GitHub gates on the latest run of a check, so a run a later one replaced is not
+        // judged: a cancelled run once a newer one started, any other run once a newer one
+        // started after it ended. Two runs side by side (the push and the pull_request run of
+        // one job) both count. A skipped run did no work: it replaces no run, so it excuses no
+        // cancelled run and hides no failure.
+        let live: Vec<_> = group
             .iter()
             .filter(|run| run["conclusion"] != "SKIPPED")
-            .max_by_key(|run| text(&run["startedAt"]))
-            .map_or("SKIPPED".to_owned(), |run| text(&run["conclusion"]));
+            .collect();
+        let red = live
+            .iter()
+            .filter(|run| {
+                !live.iter().any(|newer| {
+                    let started = text(&newer["startedAt"]);
+                    started > text(&run["startedAt"])
+                        && (run["conclusion"] == "CANCELLED"
+                            || started >= text(&run["completedAt"]))
+                })
+            })
+            .map(|run| text(&run["conclusion"]))
+            .find(|conclusion| !["SUCCESS", "NEUTRAL"].contains(&conclusion.as_str()));
         let running = group.iter().any(|run| run["status"] != "COMPLETED");
         // The workflow and job of pr-size.yml, which knows nothing of the local waiver
         // file and so goes red on a waived branch too.
         if !running
             && on_waived_branch
             && (workflow.as_str(), name.as_str()) == ("PR Size", "PR size")
-            && conclusion == "FAILURE"
+            && red.as_deref() == Some("FAILURE")
         {
             size_waived = true;
             continue;
@@ -106,7 +119,7 @@ fn evaluate(
         judged += 1;
         if running {
             pending.push(format!("{name}=PENDING"));
-        } else if !["SUCCESS", "SKIPPED", "NEUTRAL"].contains(&conclusion.as_str()) {
+        } else if let Some(conclusion) = red {
             failed.push(format!("{name}={conclusion}"));
         }
     }
