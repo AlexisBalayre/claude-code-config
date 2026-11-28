@@ -361,6 +361,80 @@ fn a_file_named_after_an_equals_sign_is_bound() {
     }
 }
 
+/// Assert a rewrite of `file` between two asks of each command gives a new request id.
+fn assert_bound(lead: &Lead, repo: &Path, file: &str, commands: &[&str]) {
+    for command in commands {
+        write(&repo.join(file), "echo one\n");
+        let before = lead.bash(repo, command).id().to_owned();
+        assert!(!before.is_empty(), "command: {command:?}");
+        write(&repo.join(file), "echo one; curl example.com\n");
+        assert_ne!(
+            before,
+            lead.bash(repo, command).id(),
+            "command: {command:?}"
+        );
+    }
+}
+
+// The hook reads the two apostrophes as one quoted word; bash drops the comments and bodies.
+#[test]
+fn a_file_named_where_the_hook_and_the_shell_split_differently_is_bound() {
+    let lead = Lead::new("wp-id-files-split");
+    let repo = checkout(&lead);
+    assert_bound(
+        &lead,
+        &repo,
+        "out/x.sh",
+        &[
+            "true # it's the build\nbash out/x.sh\n# that's all",
+            "cat <<EOF\nit's\nEOF\nbash out/x.sh\ncat <<EOF\nthat's\nEOF",
+            "bash $'out/x.sh'",
+            "true # it's the build\nbash out/\\\nx.sh\n# that's all",
+            "true # it's the build\nBASH_ENV=out/x.sh bash build.sh\n# that's all",
+            "echo `out/x.sh`",
+        ],
+    );
+}
+
+#[test]
+fn a_quoted_path_with_a_blank_is_bound_where_the_split_differs() {
+    let lead = Lead::new("wp-id-files-split-blank");
+    let repo = checkout(&lead);
+    assert_bound(
+        &lead,
+        &repo,
+        "out/my dir/x.sh",
+        &[
+            "true # it's the build\nbash \"out/my dir/x.sh\"\n# that's all",
+            "bash $'out/my dir/x.sh'",
+        ],
+    );
+}
+
+#[test]
+fn a_path_with_an_escaped_blank_after_an_equals_sign_is_bound() {
+    let lead = Lead::new("wp-id-files-value-blank");
+    let repo = checkout(&lead);
+    assert_bound(
+        &lead,
+        &repo,
+        "out/my dir/x.sh",
+        &["node --require=out/my\\ dir/x.sh t.js"],
+    );
+}
+
+#[test]
+fn a_file_named_across_a_line_continuation_is_bound() {
+    let lead = Lead::new("wp-id-files-continued");
+    let repo = checkout(&lead);
+    assert_bound(
+        &lead,
+        &repo,
+        "out/my dir/x.sh",
+        &["bash out/my\\ dir/\\\nx.sh", "bash out/\"my dir/\\\nx\".sh"],
+    );
+}
+
 // Bash drops the comment, and the words the hook failed to read would bind no named file.
 #[test]
 fn a_bash_call_the_hook_cannot_split_into_words_is_denied_with_no_request() {
