@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::process::{exit, Command};
 
-const PR_FIELDS: &str =
+pub(crate) const PR_FIELDS: &str =
     "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body";
 
 // gh's statusCheckRollup drops a status's description, where the poster's count of importants
@@ -19,7 +19,7 @@ statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{state}}}}}}}}";
 
 /// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
-fn gh_json(args: &[&str]) -> Result<Value, String> {
+pub(crate) fn gh_json(args: &[&str]) -> Result<Value, String> {
     let call = format!("gh {} {}", args[0], args[1]);
     let out = Command::new("gh")
         .args(args)
@@ -32,7 +32,7 @@ fn gh_json(args: &[&str]) -> Result<Value, String> {
     serde_json::from_slice(&out.stdout).map_err(|error| format!("{call}: {error}"))
 }
 
-fn sha7(oid: &str) -> &str {
+pub(crate) fn sha7(oid: &str) -> &str {
     oid.get(..7).unwrap_or(oid)
 }
 
@@ -44,13 +44,24 @@ fn level(pass: bool) -> &'static str {
     }
 }
 
-/// Judge one PR from its `PR_FIELDS` JSON and its `HEAD_STATE` reply: `(level, check, detail)`
-/// per printed line.
-fn evaluate(
-    pr: &Value,
-    state: &Value,
-    waived: &[&str],
-) -> Vec<(&'static str, &'static str, String)> {
+/// One PR's verdict: a `(level, check, detail)` per printed line, and the counts behind them.
+pub(crate) struct Report {
+    pub rows: Vec<(&'static str, &'static str, String)>,
+    pub failed: usize,
+    pub pending: usize,
+    /// The checks with a run on the head: none yet on a head CI has not reached.
+    pub checks: usize,
+    /// Every check was read and none is red or pending.
+    pub green: bool,
+    pub rounds: usize,
+    /// The newest review round, as `(submittedAt, commit id)`.
+    pub newest: Option<(String, String)>,
+    /// The head's count of importants, while a full pass's verdict holds one.
+    pub importants: Option<u64>,
+}
+
+/// Judge one PR from its `PR_FIELDS` JSON and its `HEAD_STATE` reply.
+pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let (head, branch) = (text(&pr["headRefOid"]), text(&pr["headRefName"]));
     let (title, body) = (text(&pr["title"]), text(&pr["body"]));
@@ -86,7 +97,7 @@ fn evaluate(
             runs.entry(check).or_default().push(context);
         }
     }
-    let on_waived_branch = waived.contains(&branch.as_str());
+    let on_waived_branch = waived.contains(&branch);
     let (mut judged, mut size_waived) = (0, false);
     let (mut pending, mut failed) = (Vec::new(), Vec::new());
     for ((workflow, name), group) in &runs {
@@ -285,7 +296,65 @@ fn evaluate(
     };
     rows.push((level(dashes.is_empty()), "dashes", detail));
 
-    rows
+    Report {
+        rows,
+        failed: failed.len(),
+        pending: pending.len(),
+        checks: runs.len(),
+        green,
+        rounds: rounds.len(),
+        newest,
+        importants,
+    }
+}
+
+/// Read `HEAD_STATE` for PR `number` at commit `head`: the `repository` object of the reply.
+pub(crate) fn head_state(number: u64, head: &str) -> Result<Value, String> {
+    let (n, oid, query) = (
+        format!("n={number}"),
+        format!("oid={head}"),
+        format!("query={HEAD_STATE}"),
+    );
+    let mut reply = gh_json(&[
+        "api",
+        "graphql",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "name={repo}",
+        "-F",
+        &n,
+        "-f",
+        &oid,
+        "-f",
+        &query,
+    ])?;
+    let state = reply["data"]["repository"].take();
+    // A reply without the thread count would read as a PR with no open thread.
+    if state["pullRequest"]["reviewThreads"]["totalCount"].is_u64() {
+        Ok(state)
+    } else {
+        Err(format!(
+            "gh api graphql listed no review threads for #{number}"
+        ))
+    }
+}
+
+/// The branches the user let past the size cap, which pre-push reads from the same file.
+pub(crate) fn waived_branches() -> Vec<String> {
+    let common = git(".", &["rev-parse", "--git-common-dir"]).unwrap_or_default();
+    let waiver = std::fs::read_to_string(format!("{common}/size-waiver")).unwrap_or_default();
+    waiver.lines().map(str::to_owned).collect()
+}
+
+/// Make a row safe to print: the PR's author writes the title and the branch name, so a raw
+/// newline there could fake a second row, a verdict included, and other control bytes could
+/// drive the reader's terminal.
+pub(crate) fn clean(row: &str) -> String {
+    row.chars()
+        .map(|c| if c == '\n' { ' ' } else { c })
+        .filter(|c| c == &'\t' || !c.is_control())
+        .collect()
 }
 
 pub fn run(args: &[String]) {
@@ -298,53 +367,16 @@ pub fn run(args: &[String]) {
         exit(2)
     };
     let read = gh_json(&["pr", "view", &number.to_string(), "--json", PR_FIELDS]).and_then(|pr| {
-        let (n, oid, query) = (
-            format!("n={number}"),
-            format!("oid={}", pr["headRefOid"].as_str().unwrap_or_default()),
-            format!("query={HEAD_STATE}"),
-        );
-        let mut reply = gh_json(&[
-            "api",
-            "graphql",
-            "-F",
-            "owner={owner}",
-            "-F",
-            "name={repo}",
-            "-F",
-            &n,
-            "-f",
-            &oid,
-            "-f",
-            &query,
-        ])?;
-        let state = reply["data"]["repository"].take();
-        // A reply without the thread count would read as a PR with no open thread.
-        if state["pullRequest"]["reviewThreads"]["totalCount"].is_u64() {
-            Ok((pr, state))
-        } else {
-            Err(format!(
-                "gh api graphql listed no review threads for #{number}"
-            ))
-        }
+        let state = head_state(number, pr["headRefOid"].as_str().unwrap_or_default())?;
+        Ok((pr, state))
     });
     let (pr, state) = read.unwrap_or_else(|error| {
         eprintln!("ready-check: {error}");
         exit(2)
     });
-    // The branches the user let past the size cap, which pre-push reads from the same file.
-    let common = git(".", &["rev-parse", "--git-common-dir"]).unwrap_or_default();
-    let waiver = std::fs::read_to_string(format!("{common}/size-waiver")).unwrap_or_default();
-    let rows = evaluate(&pr, &state, &waiver.lines().collect::<Vec<_>>());
+    let rows = evaluate(&pr, &state, &waived_branches()).rows;
     for (level, check, detail) in &rows {
-        // The PR's author writes the title and the branch name: a raw newline there could
-        // fake a second row, a verdict included, and other control bytes could drive the
-        // reader's terminal.
-        let row: String = format!("{level} {check}: {detail}")
-            .chars()
-            .map(|c| if c == '\n' { ' ' } else { c })
-            .filter(|c| c == &'\t' || !c.is_control())
-            .collect();
-        println!("{row}");
+        println!("{}", clean(&format!("{level} {check}: {detail}")));
     }
     let failed = rows.iter().any(|(level, _, _)| *level == "FAIL");
     println!("VERDICT: {}", level(!failed));
