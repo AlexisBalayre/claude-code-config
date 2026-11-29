@@ -1,0 +1,1265 @@
+mod common;
+
+use common::{
+    executable, git, git_stdout, hook, path_with, run, wait_for_line, write, Output, TempDir,
+    TmuxServer,
+};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
+const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
+
+// Logs each call. list-windows prints $FAKE/windows, new-window runs its command, up to the
+// chained one after a lone ';', in its -c directory as the server would and prints the pane
+// id %7, set-option succeeds, and display-message shows a live pane. A failing new-window
+// prints a pane id too, so only its exit status tells the launch it failed.
+const TMUX: &str = r#"#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE/tmux.log"
+shift 2
+case $1 in
+  list-windows) [ -z "${TMUX_NO_SESSION:-}" ] || exit 1; cat "$FAKE/windows" 2>/dev/null; exit 0 ;;
+  new-window) [ -z "${NEW_WINDOW_FAIL:-}" ] || { echo %7; exit 1; }
+    while [ "$1" != -- ]; do [ "$1" = -c ] && { cd "$2" || exit 1; }; shift; done; shift
+    seen=; for a; do shift; [ "$a" = ";" ] && seen=1; [ -n "$seen" ] || set -- "$@" "$a"; done
+    "$@" > /dev/null; echo %7 ;;
+  set-option) case "$*" in *@worker_pane*) [ -z "${SET_FAIL:-}" ] ;; esac ;;
+  display-message) echo "${PANE_DEAD:-0}" ;;
+  *) exit 1 ;;
+esac
+"#;
+
+const CLAUDE: &str = r#"#!/bin/sh
+pwd -P > "$FAKE/cwd"
+printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" "$AGENT_WORKTREE" > "$FAKE/env"
+printf '%s\n' "$@" > "$FAKE/claude.args"
+"#;
+
+struct Fixture {
+    // Held for its Drop, which removes the fixture.
+    _tmp: TempDir,
+    /// The fixture's physical directory, which also takes the fakes' records.
+    root: PathBuf,
+    /// The main checkout.
+    repo: PathBuf,
+    work: PathBuf,
+}
+
+impl Fixture {
+    /// Build a main checkout with a bare origin, the worker templates, and a fake tmux and claude.
+    fn new(test: &str) -> Fixture {
+        let tmp = TempDir::new(test);
+        let root = tmp.path().canonicalize().expect("a physical temp path");
+        let (repo, work) = (root.join("repo"), root.join("work"));
+        let origin = root.join("origin.git").display().to_string();
+        git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git(&root, &["init", "-q", "-b", "main", "repo"]);
+        git(&repo, &["remote", "add", "origin", &origin]);
+        write(&repo.join("f"), "a\n");
+        git(&repo, &["add", "f"]);
+        git(&repo, &["commit", "-qm", "a"]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+        // Fetches keep reading the bare repository: only the push URL names a host.
+        let hosted = "git@host.example:acme/tool.git";
+        git(&repo, &["remote", "set-url", "--push", "origin", hosted]);
+        write(&repo.join(".claude/worker/worker-settings.json"), SETTINGS);
+        write(&repo.join(".claude/worker/worker-prompt.md"), PROMPT);
+        executable(&root.join("bin/tmux"), TMUX);
+        executable(&root.join("bin/claude"), CLAUDE);
+        Fixture {
+            _tmp: tmp,
+            root,
+            repo,
+            work,
+        }
+    }
+
+    /// Add the worktree `.worktrees/<dir>` on the branch `b-<dir>`.
+    fn worktree(&self, dir: &str) {
+        let (branch, path) = (format!("b-{dir}"), format!(".worktrees/{dir}"));
+        git(&self.repo, &["worktree", "add", "-q", "-b", &branch, &path]);
+    }
+
+    fn tree(&self, dir: &str) -> String {
+        format!("{}/.worktrees/{dir}", self.repo.display())
+    }
+
+    fn project_env(&self, text: &str) {
+        write(&self.repo.join(".claude/project.env"), text);
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = hook("worker-launch");
+        command
+            .args(args)
+            .current_dir(&self.repo)
+            .env("PATH", path_with(&[&self.root.join("bin")]))
+            .env("HOME", self.root.join("home"))
+            .env("AGENT_WORK", &self.work)
+            .env("FAKE", &self.root);
+        command
+    }
+
+    fn launch(&self, args: &[&str]) -> Output {
+        run(&mut self.command(args), "")
+    }
+
+    /// Launch a worker that must start, and return the settings file claude was handed.
+    fn settings(&self, args: &[&str]) -> Value {
+        let out = self.launch(args);
+        assert_eq!(out.code, 0, "{}", out.text());
+        let file = self.work.join(format!("launch/{}.settings.json", args[0]));
+        serde_json::from_str(&self.record(&file)).expect("the settings file is JSON")
+    }
+
+    fn record(&self, file: &Path) -> String {
+        std::fs::read_to_string(file).unwrap_or_default()
+    }
+
+    /// The directory the fake claude started in, empty when it never ran.
+    fn started_in(&self) -> String {
+        self.record(&self.root.join("cwd")).trim_end().to_owned()
+    }
+
+    fn tmux_log(&self) -> Vec<String> {
+        let log = self.record(&self.root.join("tmux.log"));
+        log.lines().map(str::to_owned).collect()
+    }
+
+    fn claude_args(&self) -> Vec<String> {
+        let args = self.record(&self.root.join("claude.args"));
+        args.lines().map(str::to_owned).collect()
+    }
+
+    fn socket(&self) -> String {
+        self.work.join("tmux.sock").display().to_string()
+    }
+
+    /// The guarded paths a launch into `.worktrees/<dir>` denies: three under `.git`, the
+    /// lead's state, the worktree's own settings and the binary.
+    fn guarded(&self, dir: &str) -> Vec<String> {
+        let (repo, work) = (self.repo.display(), self.work.display());
+        let settings = ["settings.json", "settings.local.json"]
+            .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
+        let git = ["hooks", "config", "info"].map(|entry| format!("{repo}/.git/{entry}"));
+        let state = [
+            "requests",
+            "grants",
+            "grants.log",
+            "approved-plans",
+            "lead-inbox.txt",
+            "launch-queue.txt",
+            "tmux.sock",
+            "launch",
+        ]
+        .map(|entry| format!("{work}/{entry}"));
+        git.into_iter()
+            .chain(state)
+            .chain(settings)
+            .chain([exe()])
+            .collect()
+    }
+}
+
+/// The path of the binary under test, as the launcher writes it into the profile.
+fn exe() -> String {
+    Path::new(env!("CARGO_BIN_EXE_claude-hooks"))
+        .canonicalize()
+        .expect("the built binary")
+        .display()
+        .to_string()
+}
+
+fn strings(list: &Value) -> Vec<String> {
+    let list = list.as_array().expect("a JSON array");
+    let mut strings: Vec<String> = list
+        .iter()
+        .map(|item| item.as_str().expect("a string").to_owned())
+        .collect();
+    strings.sort();
+    strings
+}
+
+fn sorted(mut list: Vec<String>) -> Vec<String> {
+    list.sort();
+    list
+}
+
+fn refused(fixture: &Fixture, out: &Output) {
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert_eq!(fixture.started_in(), "", "claude started");
+}
+
+#[test]
+fn a_relaunch_starts_in_the_issues_existing_worktree() {
+    let fixture = Fixture::new("relaunch");
+    fixture.worktree("issue-1-own");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.started_in(), fixture.tree("issue-1-own"));
+}
+
+#[test]
+fn deny_write_is_each_sibling_worktree_and_the_guarded_paths() {
+    let fixture = Fixture::new("deny-write");
+    for dir in ["issue-1-own", "other-2", "x9-issue-4-foo"] {
+        fixture.worktree(dir);
+    }
+    let settings = fixture.settings(&["w5-1"]);
+    let mut want = fixture.guarded("issue-1-own");
+    want.extend([fixture.tree("other-2"), fixture.tree("x9-issue-4-foo")]);
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyWrite"]),
+        sorted(want)
+    );
+}
+
+#[test]
+fn each_write_deny_has_an_edit_deny_and_the_own_worktree_has_none() {
+    let fixture = Fixture::new("edit-deny");
+    for dir in ["issue-1-own", "other-2"] {
+        fixture.worktree(dir);
+    }
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["permissions"]["deny"]);
+    let sibling = format!("Edit(/{}/**)", fixture.tree("other-2"));
+    assert!(deny.contains(&sibling), "{deny:?}");
+    for path in fixture.guarded("issue-1-own") {
+        for rule in [format!("Edit(/{path})"), format!("Edit(/{path}/**)")] {
+            assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+        }
+    }
+    let own = format!("Edit(/{}/**)", fixture.tree("issue-1-own"));
+    assert!(!deny.contains(&own), "{deny:?}");
+}
+
+#[test]
+fn allow_write_adds_the_handoffs_directory_and_the_shared_git() {
+    let fixture = Fixture::new("allow-write");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let want = vec![
+        "/private/tmp".to_owned(),
+        "/tmp".to_owned(),
+        format!("{}/.git", fixture.repo.display()),
+        format!("{}/handoffs", fixture.work.display()),
+    ];
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["allowWrite"]),
+        sorted(want)
+    );
+}
+
+#[test]
+fn no_deny_names_the_handoffs_directory() {
+    let fixture = Fixture::new("handoffs");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let handoffs = format!("{}/handoffs", fixture.work.display());
+    let mut denies = strings(&settings["permissions"]["deny"]);
+    denies.extend(strings(&settings["sandbox"]["filesystem"]["denyWrite"]));
+    assert!(
+        !denies.iter().any(|rule| rule.contains(&handoffs)),
+        "{denies:?}"
+    );
+}
+
+#[test]
+fn allow_write_adds_the_projects_own_paths() {
+    let fixture = Fixture::new("allow-write-project");
+    fixture.worktree("issue-1");
+    fixture.project_env("WORKER_ALLOWED_WRITES=\"~/.cargo /var/cache/build\"\n");
+    let settings = fixture.settings(&["w5-1"]);
+    let allowed = strings(&settings["sandbox"]["filesystem"]["allowWrite"]);
+    for path in ["~/.cargo", "/var/cache/build"] {
+        assert!(allowed.contains(&path.to_owned()), "{allowed:?}");
+    }
+}
+
+#[test]
+fn no_command_leaves_the_sandbox() {
+    let fixture = Fixture::new("excluded");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(settings["sandbox"]["excludedCommands"], Value::Null);
+}
+
+#[test]
+fn the_one_allow_rule_is_the_file_tools_in_the_handoffs_directory() {
+    let fixture = Fixture::new("allow-rule");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["permissions"]["allow"],
+        json!([format!("Edit(/{}/handoffs/**)", fixture.work.display())])
+    );
+}
+
+#[test]
+fn the_leads_verbs_are_denied_to_the_workers_bash() {
+    let fixture = Fixture::new("bash-deny");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["permissions"]["deny"]);
+    for verb in ["worker-launch", "worker-tmux", "grant"] {
+        for program in [exe(), "claude-hooks".to_owned()] {
+            let rule = format!("Bash({program} {verb} *)");
+            assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+        }
+    }
+}
+
+#[test]
+fn a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it() {
+    let fixture = Fixture::new("exe-space");
+    fixture.worktree("issue-1");
+    let copy = fixture.root.join("it's my bin/claude-hooks");
+    std::fs::create_dir_all(fixture.root.join("it's my bin")).expect("create the directory");
+    std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &copy).expect("copy the binary");
+    let command = fixture.command(&["w5-1"]);
+    let out = run(
+        Command::new(&copy)
+            .arg("worker-launch")
+            .args(command.get_args().skip(1))
+            .current_dir(&fixture.repo)
+            .envs(
+                command
+                    .get_envs()
+                    .filter_map(|(key, value)| Some((key, value?))),
+            ),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let quoted = format!("'{}'", copy.display().to_string().replace('\'', r"'\''"));
+    assert_eq!(
+        (
+            settings["hooks"]["PermissionRequest"][0]["hooks"][0]["command"].as_str(),
+            strings(&settings["permissions"]["deny"]).contains(&format!("Bash({quoted} grant *)")),
+            strings(&settings["sandbox"]["filesystem"]["denyWrite"])
+                .contains(&copy.display().to_string()),
+        ),
+        (
+            Some(format!("{quoted} worker-permission").as_str()),
+            true,
+            true
+        )
+    );
+}
+
+#[test]
+fn a_would_be_prompt_is_denied_and_goes_to_the_permission_hook_alone() {
+    let fixture = Fixture::new("hook");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(settings["permissions"]["denyInsteadOfPrompting"], true);
+    let command = format!("{} worker-permission", exe());
+    assert_eq!(
+        settings["hooks"]["PermissionRequest"],
+        json!([{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 30}]}])
+    );
+}
+
+#[test]
+fn every_file_tool_goes_through_the_fence_by_the_binarys_own_path() {
+    let fixture = Fixture::new("fence");
+    fixture.worktree("issue-1");
+    let command = format!("{} worker-fence", exe());
+    assert_eq!(
+        fixture.settings(&["w5-1"])["hooks"]["PreToolUse"],
+        json!([{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 30, "onFailure": "block"}]}])
+    );
+}
+
+#[test]
+fn the_sandbox_is_on_with_no_unsandboxed_command_and_a_strict_allowlist() {
+    let fixture = Fixture::new("sandbox-on");
+    fixture.worktree("issue-1");
+    let sandbox = &fixture.settings(&["w5-1"])["sandbox"];
+    assert_eq!(
+        [
+            &sandbox["enabled"],
+            &sandbox["failIfUnavailable"],
+            &sandbox["allowUnsandboxedCommands"],
+            &sandbox["network"]["strictAllowlist"],
+        ],
+        [&json!(true), &json!(true), &json!(false), &json!(true)]
+    );
+}
+
+#[test]
+fn the_sandbox_opens_no_unix_socket() {
+    let fixture = Fixture::new("sockets");
+    fixture.worktree("issue-1");
+    let network = &fixture.settings(&["w5-1"])["sandbox"]["network"];
+    // The lead's tmux server listens on one, in the state directory.
+    assert_eq!(
+        [
+            &network["allowAllUnixSockets"],
+            &network["allowUnixSockets"]
+        ],
+        [&Value::Null, &Value::Null]
+    );
+}
+
+#[test]
+fn the_network_allowlist_is_githubs_hosts_plus_the_projects_own() {
+    let fixture = Fixture::new("domains");
+    fixture.worktree("issue-1");
+    fixture.project_env("WORKER_ALLOWED_DOMAINS=\"registry.example *.cdn.example\"\n");
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["network"]["allowedDomains"],
+        json!([
+            "github.com",
+            "api.github.com",
+            "ssh.github.com",
+            "*.githubusercontent.com",
+            "registry.example",
+            "*.cdn.example"
+        ])
+    );
+}
+
+#[test]
+fn the_question_tool_is_off() {
+    let fixture = Fixture::new("questions");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["permissions"]["deny"]);
+    assert!(deny.contains(&"AskUserQuestion".to_owned()), "{deny:?}");
+}
+
+#[test]
+fn the_session_check_lists_the_exact_workers_session_on_the_state_socket() {
+    let fixture = Fixture::new("list-windows");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    assert_eq!(
+        fixture.tmux_log().first(),
+        Some(&format!(
+            "-S {} list-windows -t =workers -F #W",
+            fixture.socket()
+        ))
+    );
+}
+
+#[test]
+fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktree() {
+    let fixture = Fixture::new("new-window");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    let launch = format!("{}/launch/w5-1", fixture.work.display());
+    let want = format!(
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        fixture.socket(),
+        tree = fixture.tree("issue-1"),
+        work = fixture.work.display(),
+    );
+    assert_eq!(fixture.tmux_log().get(1), Some(&want));
+}
+
+#[test]
+fn a_started_claudes_window_stops_keeping_its_pane_once_claude_is_up() {
+    let fixture = Fixture::new("remain-off");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    assert_eq!(
+        fixture.tmux_log().last(),
+        Some(&format!(
+            "-S {} set-option -wu -t %7 remain-on-exit",
+            fixture.socket()
+        ))
+    );
+}
+
+#[test]
+fn an_extra_argument_ending_in_a_semicolon_reaches_tmux_escaped() {
+    let fixture = Fixture::new("semicolon");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1", "fix it;", ";", "a;b"]);
+    let log = fixture.tmux_log();
+    let opened = log.get(1).map(String::as_str).unwrap_or("");
+    assert!(
+        opened.contains(r" fix it\; \; a;b ; set-option"),
+        "{opened}"
+    );
+}
+
+#[test]
+fn an_extra_argument_ending_in_an_escaped_semicolon_is_refused() {
+    let fixture = Fixture::new("escaped-semicolon");
+    fixture.worktree("issue-1");
+    let out = fixture.launch(&["w5-1", r"fix it\;"]);
+    refused(&fixture, &out);
+}
+
+#[test]
+fn claudes_pane_is_recorded_in_the_windows_option() {
+    let fixture = Fixture::new("record-pane");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    assert_eq!(
+        fixture.tmux_log().get(2),
+        Some(&format!(
+            "-S {} set-option -w -t %7 @worker_pane %7",
+            fixture.socket()
+        ))
+    );
+}
+
+#[test]
+fn a_claude_that_has_exited_by_the_check_fails_the_launch() {
+    let fixture = Fixture::new("pane-dead");
+    fixture.worktree("issue-1");
+    let out = run(fixture.command(&["w5-1"]).env("PANE_DEAD", "1"), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(!out.stdout.contains("started"), "{}", out.text());
+}
+
+#[test]
+fn claude_runs_with_its_name_state_repository_plans_file_and_worktree_in_its_environment() {
+    let fixture = Fixture::new("worker-env");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    let work = fixture.work.display();
+    assert_eq!(
+        fixture.record(&fixture.root.join("env")),
+        format!(
+            "w5-1\n{work}\nacme/tool\n{work}/approved-plans\n{}\n",
+            fixture.tree("issue-1")
+        )
+    );
+}
+
+#[test]
+fn the_repository_is_read_off_origins_push_url_in_either_form() {
+    let fixture = Fixture::new("repo-forms");
+    fixture.worktree("issue-1");
+    for (url, repo) in [
+        ("git@host.example:o-1/n.2.git", "o-1/n.2"),
+        ("https://host.example/o/n", "o/n"),
+        ("ssh://git@host.example:22/o/n.git", "o/n"),
+    ] {
+        let push = ["remote", "set-url", "--push", "origin", url];
+        git(&fixture.repo, &push);
+        fixture.launch(&["w5-1"]);
+        let env = fixture.record(&fixture.root.join("env"));
+        assert_eq!(env.lines().nth(2), Some(repo), "url {url}");
+    }
+}
+
+#[test]
+fn an_origin_that_names_no_repository_refuses_before_any_tmux_call() {
+    let fixture = Fixture::new("repo-none");
+    for url in [
+        "/srv/git/o/n.git",
+        "git@host.example:n.git",
+        "https://host.example/n",
+        "https://host.example/o/-n",
+        "https://host.example/-o/n",
+        "https://host.example/group/o/n.git",
+        "git@host.example:o/n/",
+    ] {
+        let push = ["remote", "set-url", "--push", "origin", url];
+        git(&fixture.repo, &push);
+        refused(&fixture, &fixture.launch(&["w5-1"]));
+        assert!(fixture.tmux_log().is_empty(), "url {url} reached tmux");
+    }
+}
+
+#[test]
+fn a_worker_loads_no_mcp_server() {
+    let fixture = Fixture::new("mcp");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let args = fixture.claude_args();
+    let config = args.iter().position(|arg| arg == "--mcp-config");
+    let servers: Value = serde_json::from_str(&args[config.expect("an --mcp-config") + 1])
+        .expect("an inline MCP config");
+    assert_eq!(
+        (
+            args.contains(&"--strict-mcp-config".to_owned()),
+            servers,
+            &settings["disableClaudeAiConnectors"]
+        ),
+        (true, json!({"mcpServers": {}}), &json!(true))
+    );
+}
+
+#[test]
+fn the_prompt_is_filled_with_the_state_directory_the_worker_and_its_worktree() {
+    let fixture = Fixture::new("prompt");
+    fixture.worktree("issue-1-own");
+    fixture.launch(&["w5-1"]);
+    let prompt = fixture.record(&fixture.work.join("launch/w5-1.prompt.md"));
+    for filled in [
+        format!("{}/handoffs/<YYYY-MM-DD>-w5-1.md", fixture.work.display()),
+        "Your issue is #1 (`gh issue view 1 -R acme/tool`)".to_owned(),
+        "`.worktrees/issue-1-own`".to_owned(),
+    ] {
+        assert!(prompt.contains(&filled), "no {filled:?} in {prompt}");
+    }
+}
+
+#[test]
+fn the_prompt_keeps_no_unfilled_placeholder() {
+    let fixture = Fixture::new("placeholders");
+    fixture.launch(&["w5-1"]);
+    let prompt = fixture.record(&fixture.work.join("launch/w5-1.prompt.md"));
+    let placeholder = regex_lite::Regex::new("@[A-Z_]+@").expect("a valid pattern");
+    assert!(
+        !prompt.is_empty() && !placeholder.is_match(&prompt),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn the_prompt_has_the_worker_stamp_status_lines_in_utc() {
+    // The lead's board compares STATUS times in UTC.
+    assert!(PROMPT.contains("`date -u +'%Y-%m-%d %H:%M'`"), "{PROMPT}");
+}
+
+#[test]
+fn the_prompt_names_no_handoff_path_built_by_a_command_substitution() {
+    // Claude Code cannot resolve a redirect target built with $(...), so even in the sandbox it
+    // asks, and the worker's append would wait on a grant.
+    assert!(!PROMPT.contains("handoffs/$("), "{PROMPT}");
+}
+
+#[test]
+fn the_prompts_issue_comment_is_one_the_permission_hook_allows() {
+    let fixture = Fixture::new("prompt-comment");
+    fixture.launch(&["w5-1"]);
+    let prompt = fixture.record(&fixture.work.join("launch/w5-1.prompt.md"));
+    let command = "gh issue comment 1 -R acme/tool --body '<text>'";
+    assert!(prompt.contains(&format!("`{command}`")), "{prompt}");
+    let payload =
+        json!({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": fixture.repo});
+    let out = run(
+        hook("worker-permission")
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GH_REPO", "acme/tool")
+            .env("AGENT_WORK", &fixture.work),
+        &payload.to_string(),
+    );
+    assert!(
+        out.stdout.contains(r#""behavior":"allow""#),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn the_prompts_pr_body_file_is_one_the_allow_rule_covers() {
+    let fixture = Fixture::new("prompt-body");
+    let settings = fixture.settings(&["w5-1"]);
+    let prompt = fixture.record(&fixture.work.join("launch/w5-1.prompt.md"));
+    let handoffs = format!("{}/handoffs", fixture.work.display());
+    assert!(
+        prompt.contains(&format!("`{handoffs}/w5-1-pr.md`")),
+        "{prompt}"
+    );
+    assert_eq!(
+        settings["permissions"]["allow"][0],
+        json!(format!("Edit(/{handoffs}/**)"))
+    );
+}
+
+#[test]
+fn a_first_prompt_reaches_claude_as_its_last_argument() {
+    let fixture = Fixture::new("first-prompt");
+    fixture.worktree("issue-1");
+    let prompt = "You are w5-1. Read src/lib.rs first.";
+    fixture.launch(&["w5-1", "--effort", "high", prompt]);
+    assert_eq!(fixture.claude_args().last(), Some(&prompt.to_owned()));
+}
+
+#[test]
+fn no_workers_session_refuses_with_the_users_attach_line() {
+    let fixture = Fixture::new("no-session");
+    fixture.worktree("issue-1");
+    let out = run(fixture.command(&["w5-1"]).env("TMUX_NO_SESSION", "1"), "");
+    refused(&fixture, &out);
+    let attach = format!("tmux -S {} new-session -A -s workers", fixture.socket());
+    assert!(out.stderr.contains(&attach), "{}", out.stderr);
+}
+
+#[test]
+fn no_workers_session_refuses_before_a_worktree_is_created() {
+    let fixture = Fixture::new("no-session-first");
+    let out = run(fixture.command(&["w5-1"]).env("TMUX_NO_SESSION", "1"), "");
+    refused(&fixture, &out);
+    assert!(!fixture.repo.join(".worktrees/issue-1").exists());
+}
+
+#[test]
+fn an_open_window_of_that_name_refuses() {
+    let fixture = Fixture::new("window-open");
+    fixture.worktree("issue-1");
+    write(&fixture.root.join("windows"), "w5-10\nw5-1\n");
+    refused(&fixture, &fixture.launch(&["w5-1"]));
+}
+
+#[test]
+fn a_window_whose_name_only_holds_the_workers_does_not_refuse() {
+    let fixture = Fixture::new("window-other");
+    fixture.worktree("issue-1");
+    write(&fixture.root.join("windows"), "w5-10\nxw5-1\n");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_failed_new_window_sets_no_windows_option() {
+    let fixture = Fixture::new("new-window-fail");
+    fixture.worktree("issue-1");
+    let out = run(fixture.command(&["w5-1"]).env("NEW_WINDOW_FAIL", "1"), "");
+    refused(&fixture, &out);
+    let log = fixture.tmux_log();
+    assert!(
+        !log.iter().any(|call| call.contains("@worker_pane")),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn a_pane_that_cannot_be_recorded_fails_the_launch() {
+    let fixture = Fixture::new("set-fail");
+    fixture.worktree("issue-1");
+    let out = run(fixture.command(&["w5-1"]).env("SET_FAIL", "1"), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+}
+
+#[test]
+fn a_name_that_is_not_handle_dash_issue_number_is_refused_before_any_tmux_call() {
+    let fixture = Fixture::new("names");
+    for name in [
+        "lead", "--design", "-x-1", "w5", "w5-", "w5-xyz", "a.b-1", "a:b-1", "a b-1", "W5-1",
+        "5w-1", "w5-01", "w5-1-foo", "w5-1\n",
+    ] {
+        let out = fixture.launch(&[name]);
+        assert_eq!(out.code, 2, "name {name:?}: {}", out.text());
+        assert!(fixture.tmux_log().is_empty(), "name {name:?} reached tmux");
+    }
+}
+
+#[test]
+fn an_extra_argument_that_names_resumes_or_moves_the_session_is_refused() {
+    let fixture = Fixture::new("reserved");
+    for extra in [
+        &["--name", "lead"][..],
+        &["--name=lead"],
+        &["-n", "lead"],
+        &["--resume", "lead"],
+        &["-r"],
+        &["--continue"],
+        &["-c"],
+        &["-pc"],
+        &["--fork-session"],
+        &["--session-id=550e8400-e29b-41d4-a716-446655440000"],
+        &["--from-pr", "3"],
+        &["--teleport"],
+        &["--remote-control", "lead"],
+        &["--remote-control-session-name-prefix", "lead"],
+        &["--rc"],
+        &["--cloud", "task"],
+        &["--remote", "task"],
+        &["--worktree", "x"],
+        &["--tmux"],
+        &["-w"],
+        &["--effort", "high", "/resume lead"],
+        &["/rename a/b"],
+    ] {
+        let out = fixture.launch(&[&["w5-9"], extra].concat());
+        assert_eq!(out.code, 2, "extra {extra:?}: {}", out.text());
+        assert!(
+            fixture.tmux_log().is_empty(),
+            "extra {extra:?} reached tmux"
+        );
+    }
+}
+
+#[test]
+fn a_path_or_a_prompt_holding_a_slash_is_no_command() {
+    let fixture = Fixture::new("slashes");
+    fixture.worktree("issue-1");
+    let out = fixture.launch(&["w5-1", "--debug-file", "/tmp/a/b.log", "Fix a/b, not /x."]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_first_launch_creates_the_issues_worktree_on_its_branch_at_origins_trunk() {
+    let fixture = Fixture::new("create");
+    let out = fixture.launch(&["w5-3"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        (
+            fixture.started_in(),
+            git_stdout(&fixture.repo, &["rev-parse", "feature/issue-3"])
+        ),
+        (
+            fixture.tree("issue-3"),
+            git_stdout(&fixture.repo, &["rev-parse", "refs/remotes/origin/main"])
+        )
+    );
+}
+
+#[test]
+fn a_first_launch_runs_no_install() {
+    let fixture = Fixture::new("no-install");
+    fixture.project_env("INSTALL_CMD=\"touch installed\"\n");
+    let out = fixture.launch(&["w5-3"]);
+    assert_eq!(
+        (
+            out.code,
+            fixture.repo.join(".worktrees/issue-3/installed").exists()
+        ),
+        (0, false),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_launch_creates_the_handoffs_directory_the_worker_writes() {
+    let fixture = Fixture::new("handoffs-dir");
+    let out = fixture.launch(&["w5-3"]);
+    assert_eq!(
+        (out.code, fixture.work.join("handoffs").is_dir()),
+        (0, true),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_relaunch_starts_in_the_worktree_the_first_launch_created() {
+    let fixture = Fixture::new("relaunch-created");
+    fixture.launch(&["w5-3"]);
+    std::fs::remove_file(fixture.root.join("cwd")).expect("the first launch started claude");
+    let out = fixture.launch(&["w5-3"]);
+    assert_eq!(
+        (out.code, fixture.started_in()),
+        (0, fixture.tree("issue-3")),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn sandboxed_bash_and_edits_in_the_worktree_run_without_a_prompt() {
+    let fixture = Fixture::new("no-prompt-modes");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    // Without both, every Bash call and every edit would become a grant request.
+    assert_eq!(
+        [
+            &settings["sandbox"]["autoAllowBashIfSandboxed"],
+            &settings["permissions"]["defaultMode"]
+        ],
+        [&json!(true), &json!("acceptEdits")]
+    );
+}
+
+#[test]
+fn the_new_branch_takes_the_projects_prefix() {
+    let fixture = Fixture::new("prefix");
+    fixture.project_env("WORKTREE_BRANCH_PREFIX=wip\n");
+    fixture.launch(&["w5-3"]);
+    assert_eq!(
+        git_stdout(
+            Path::new(&fixture.tree("issue-3")),
+            &["branch", "--show-current"]
+        ),
+        "wip/issue-3"
+    );
+}
+
+#[test]
+fn another_handle_on_the_same_issue_starts_in_that_issues_worktree() {
+    let fixture = Fixture::new("other-handle");
+    fixture.worktree("issue-1-own");
+    fixture.launch(&["x9-1"]);
+    assert_eq!(fixture.started_in(), fixture.tree("issue-1-own"));
+}
+
+#[test]
+fn a_worktree_that_merely_holds_the_key_is_never_borrowed() {
+    let fixture = Fixture::new("borrow");
+    fixture.worktree("x9-issue-4-foo");
+    let settings = fixture.settings(&["w5-4"]);
+    let deny = strings(&settings["permissions"]["deny"]);
+    let sibling = format!("Edit(/{}/**)", fixture.tree("x9-issue-4-foo"));
+    assert_eq!(
+        (fixture.started_in(), deny.contains(&sibling)),
+        (fixture.tree("issue-4"), true)
+    );
+}
+
+#[test]
+fn the_key_matches_whole_dash_separated_parts_only() {
+    let fixture = Fixture::new("parts");
+    for dir in ["issue-60-x", "xissue-6-y"] {
+        fixture.worktree(dir);
+    }
+    fixture.launch(&["w5-6"]);
+    assert_eq!(fixture.started_in(), fixture.tree("issue-6"));
+}
+
+#[test]
+fn the_first_suffixed_worktree_is_the_workers_own_and_the_others_stay_siblings() {
+    let fixture = Fixture::new("suffixed");
+    for dir in ["b1-issue-11-foo", "issue-11-baz", "issue-11-bar"] {
+        fixture.worktree(dir);
+    }
+    let settings = fixture.settings(&["w5-11"]);
+    let denied = |dir: &str| {
+        let rule = format!("Edit(/{}/**)", fixture.tree(dir));
+        strings(&settings["permissions"]["deny"]).contains(&rule)
+    };
+    assert_eq!(
+        (
+            fixture.started_in(),
+            denied("issue-11-bar"),
+            denied("issue-11-baz"),
+            denied("b1-issue-11-foo")
+        ),
+        (fixture.tree("issue-11-bar"), false, true, true)
+    );
+}
+
+#[test]
+fn a_worktree_nested_under_a_suffixed_directory_is_not_the_workers_own() {
+    let fixture = Fixture::new("nested");
+    let nested = ".worktrees/issue-12-x/.worktrees/issue-13";
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "b-13", nested],
+    );
+    fixture.launch(&["w5-12"]);
+    assert_eq!(fixture.started_in(), fixture.tree("issue-12"));
+}
+
+#[test]
+fn a_branch_without_a_worktree_refuses_and_creates_none() {
+    let fixture = Fixture::new("orphan-branch");
+    for (issue, branch) in [("5", "feature/issue-5"), ("8", "feature/issue-8-foo")] {
+        git(&fixture.repo, &["branch", branch]);
+        let out = fixture.launch(&[&format!("w5-{issue}")]);
+        refused(&fixture, &out);
+        assert!(out.stderr.contains("with no worktree"), "{}", out.stderr);
+        assert!(!Path::new(&fixture.tree(&format!("issue-{issue}"))).exists());
+    }
+}
+
+#[test]
+fn a_branch_without_a_worktree_is_looked_for_under_the_projects_prefix() {
+    let fixture = Fixture::new("orphan-prefix");
+    fixture.project_env("WORKTREE_BRANCH_PREFIX=\"work\"\n");
+    git(&fixture.repo, &["branch", "work/issue-5"]);
+    let out = fixture.launch(&["w5-5"]);
+    refused(&fixture, &out);
+    assert!(
+        out.stderr
+            .contains("a work/issue-5 branch exists with no worktree"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_worktree_git_cannot_create_refuses() {
+    let fixture = Fixture::new("create-fail");
+    write(&fixture.repo.join(".worktrees/issue-3/f"), "taken\n");
+    let out = fixture.launch(&["w5-3"]);
+    refused(&fixture, &out);
+}
+
+#[test]
+fn a_launch_from_a_worktree_creates_the_new_one_under_the_main_checkout() {
+    let fixture = Fixture::new("create-from-worktree");
+    fixture.worktree("issue-1");
+    let out = run(
+        fixture
+            .command(&["w5-2"])
+            .current_dir(fixture.tree("issue-1")),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.started_in(), fixture.tree("issue-2"));
+}
+
+#[test]
+fn a_branch_of_a_longer_issue_number_does_not_refuse() {
+    let fixture = Fixture::new("longer-branch");
+    git(&fixture.repo, &["branch", "feature/issue-70"]);
+    fixture.launch(&["w5-7"]);
+    assert_eq!(fixture.started_in(), fixture.tree("issue-7"));
+}
+
+#[test]
+fn a_start_directory_reached_through_a_link_refuses() {
+    let fixture = Fixture::new("linked-start");
+    let elsewhere = fixture.root.join("elsewhere").display().to_string();
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "b-15", &elsewhere],
+    );
+    std::fs::create_dir_all(fixture.repo.join(".worktrees")).expect("create .worktrees");
+    std::os::unix::fs::symlink(&elsewhere, fixture.tree("issue-15")).expect("plant the link");
+    // git lists a worktree by this file, which a running worker can write.
+    write(
+        &fixture.repo.join(".git/worktrees/elsewhere/gitdir"),
+        &format!("{}/.git\n", fixture.tree("issue-15")),
+    );
+    let out = fixture.launch(&["w5-15"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("through a link"), "{}", out.stderr);
+}
+
+#[test]
+fn a_checkout_with_no_worktree_yet_denies_only_the_guarded_paths() {
+    let fixture = Fixture::new("no-worktrees");
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyWrite"]),
+        sorted(fixture.guarded("issue-1"))
+    );
+}
+
+#[test]
+fn a_missing_template_refuses_and_names_the_file() {
+    let fixture = Fixture::new("no-template");
+    fixture.worktree("issue-1");
+    std::fs::remove_file(fixture.repo.join(".claude/worker/worker-settings.json"))
+        .expect("remove the template");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(
+        out.stderr.contains(".claude/worker/worker-settings.json"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn the_templates_come_from_the_main_checkout_when_launched_from_a_worktree() {
+    let fixture = Fixture::new("from-worktree");
+    fixture.worktree("issue-1");
+    write(
+        &fixture
+            .repo
+            .join(".worktrees/issue-1/.claude/worker/worker-settings.json"),
+        "{}",
+    );
+    let out = run(
+        fixture
+            .command(&["w5-1"])
+            .current_dir(fixture.tree("issue-1")),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    assert_eq!(settings["sandbox"]["enabled"], true);
+}
+
+#[test]
+fn the_state_directory_defaults_to_one_under_home_named_after_the_checkout() {
+    let fixture = Fixture::new("default-state");
+    fixture.worktree("issue-1");
+    run(fixture.command(&["w5-1"]).env_remove("AGENT_WORK"), "");
+    assert_eq!(
+        fixture.tmux_log().first(),
+        Some(&format!(
+            "-S {}/home/.agent-work/repo/tmux.sock list-windows -t =workers -F #W",
+            fixture.root.display()
+        ))
+    );
+}
+
+#[test]
+fn a_real_tmux_opens_the_window_in_the_worktree_and_records_claudes_pane() {
+    let fixture = Fixture::new("real");
+    fixture.worktree("issue-1");
+    // The fake claude stays up, as the real one does: a window closes with its command.
+    // Its records go to a path written into it: a window takes the server's environment.
+    let records = fixture.root.display().to_string();
+    executable(
+        &fixture.root.join("stay/claude"),
+        &format!("{}exec sleep 60\n", CLAUDE.replace("$FAKE", &records)),
+    );
+    let path = path_with(&[&fixture.root.join("stay")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let args = wait_for_line(&fixture.root.join("claude.args"));
+    let env = fixture.record(&fixture.root.join("env"));
+    let window = "=workers:=w5-1";
+    assert_eq!(
+        (
+            fixture.started_in(),
+            env.lines().next(),
+            args.lines().next(),
+            server.tmux(&["show-options", "-wqv", "-t", window, "@worker_pane"])
+        ),
+        (
+            fixture.tree("issue-1"),
+            Some("w5-1"),
+            Some("--name"),
+            server.tmux(&["display-message", "-p", "-t", window, "#{pane_id}"])
+        )
+    );
+}
+
+#[test]
+fn a_claude_that_exits_at_once_fails_the_launch_with_what_it_printed() {
+    let fixture = Fixture::new("real-exit");
+    fixture.worktree("issue-1");
+    executable(
+        &fixture.root.join("quit/claude"),
+        "#!/bin/sh\necho 'error: unknown option'\nexit 1\n",
+    );
+    let path = path_with(&[&fixture.root.join("quit")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
+    assert_eq!(
+        (
+            out.code,
+            out.stderr.contains("error: unknown option"),
+            server.tmux(&["list-windows", "-t", "=workers", "-F", "#W"])
+        ),
+        (1, true, server.tmux(&["display-message", "-p", "#W"])),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_real_tmux_closes_the_window_of_a_claude_that_exits_after_the_launch() {
+    let fixture = Fixture::new("real-later");
+    fixture.worktree("issue-1");
+    executable(&fixture.root.join("later/claude"), "#!/bin/sh\nsleep 3\n");
+    let path = path_with(&[&fixture.root.join("later")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let windows = || server.tmux(&["list-windows", "-t", "=workers", "-F", "#W"]);
+    for _ in 0..100 {
+        if !windows().lines().any(|window| window == "w5-1") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(windows(), server.tmux(&["display-message", "-p", "#W"]));
+}
+
+#[test]
+fn a_real_tmux_passes_an_extra_argument_ending_in_a_semicolon_to_claude_as_it_is() {
+    let fixture = Fixture::new("real-semi");
+    fixture.worktree("issue-1");
+    let records = fixture.root.display().to_string();
+    executable(
+        &fixture.root.join("stay/claude"),
+        &format!("{}exec sleep 60\n", CLAUDE.replace("$FAKE", &records)),
+    );
+    let path = path_with(&[&fixture.root.join("stay")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(
+        fixture
+            .command(&["w5-1", "fix it;", "kill-server"])
+            .env("PATH", &path),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    let args = wait_for_line(&fixture.root.join("claude.args"));
+    let tail: Vec<&str> = args.lines().rev().take(2).collect();
+    assert_eq!(
+        (
+            tail,
+            server.tmux(&["display-message", "-p", "-t", "=workers:=w5-1", "#W"])
+        ),
+        (vec!["kill-server", "fix it;"], "w5-1".to_owned())
+    );
+}
+
+/// The value that follows each `flag` among the arguments the fake claude got.
+fn passed(fixture: &Fixture, flag: &str) -> Vec<String> {
+    let args = fixture.claude_args();
+    let named = |pair: &[String]| (pair[0] == flag).then(|| pair[1].clone());
+    args.windows(2).filter_map(named).collect()
+}
+
+#[test]
+fn a_worker_runs_sonnet_with_an_opus_advisor_unless_told_otherwise() {
+    let fixture = Fixture::new("model-default");
+    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
+    assert_eq!(passed(&fixture, "--model"), ["sonnet"]);
+    assert_eq!(passed(&fixture, "--advisor"), ["opus"]);
+}
+
+#[test]
+fn an_unrelated_extra_argument_keeps_the_default_model_and_advisor() {
+    let fixture = Fixture::new("model-unrelated");
+    assert_eq!(fixture.launch(&["w5-123", "--effort", "high"]).code, 0);
+    assert_eq!(passed(&fixture, "--model"), ["sonnet"]);
+    assert_eq!(passed(&fixture, "--advisor"), ["opus"]);
+}
+
+#[test]
+fn the_project_profile_names_the_default_worker_model_and_advisor() {
+    let fixture = Fixture::new("model-profile");
+    fixture.project_env("WORKER_MODEL=haiku\nWORKER_ADVISOR=sonnet\n");
+    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
+    assert_eq!(passed(&fixture, "--model"), ["haiku"]);
+    assert_eq!(passed(&fixture, "--advisor"), ["sonnet"]);
+}
+
+#[test]
+fn a_model_among_the_extra_arguments_replaces_the_default_and_gets_no_advisor() {
+    let fixture = Fixture::new("model-extra");
+    assert_eq!(fixture.launch(&["w5-123", "--model", "opus"]).code, 0);
+    assert_eq!(passed(&fixture, "--model"), ["opus"]);
+    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
+}
+
+#[test]
+fn an_advisor_among_the_extra_arguments_replaces_the_default() {
+    let fixture = Fixture::new("advisor-extra");
+    assert_eq!(fixture.launch(&["w5-123", "--advisor=sonnet"]).code, 0);
+    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
+    assert!(fixture
+        .claude_args()
+        .contains(&"--advisor=sonnet".to_owned()));
+}
+
+#[test]
+fn the_profile_can_turn_the_advisor_off() {
+    let fixture = Fixture::new("advisor-off");
+    fixture.project_env("WORKER_ADVISOR=off\n");
+    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
+    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
+}
+
+#[test]
+fn a_default_model_equal_to_the_advisor_gets_none() {
+    let fixture = Fixture::new("advisor-same");
+    fixture.project_env("WORKER_MODEL=opus\n");
+    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
+    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
+}

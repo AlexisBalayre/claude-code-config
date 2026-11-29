@@ -1,0 +1,42 @@
+{
+  "disableClaudeAiConnectors": true,
+  "enableArtifact": false,
+  "disableWorkflows": true,
+  "promptSuggestionEnabled": false,
+  "autoCompactWindow": 200000,
+  "skillOverrides": {
+    "artifact-capabilities": "off",
+    "artifact-diagramming": "off",
+    "claude-api": "off",
+    "claude-in-chrome": "off",
+    "dataviz": "off",
+    "fewer-permission-prompts": "off",
+    "loop": "off",
+    "update-config": "off"
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "filesystem": {
+      "allowWrite": ["/tmp", "/private/tmp"]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "ssh.github.com",
+        "*.githubusercontent.com"
+      ],
+      "strictAllowlist": true,
+      "allowLocalBinding": true
+    },
+    "enableWeakerNetworkIsolation": true
+  },
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "denyInsteadOfPrompting": true,
+    "deny": ["AskUserQuestion", "SendFeedback", "ScheduleWakeup", "ReportFindings"]
+  }
+}
