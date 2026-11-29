@@ -1,9 +1,12 @@
 use crate::common::agent_work;
 use crate::worker_permission::issue_of;
 use regex_lite::Regex;
+use std::fs::File;
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::process::{exit, Command, Stdio};
+use std::time::Duration;
 
 const USAGE: &str = "usage: claude-hooks worker-tmux send <name> <text> | read <name> | stop <name>; <name> is <handle>-<N>, never lead";
 
@@ -59,18 +62,79 @@ impl Tmux {
         pane
     }
 
-    fn capture(&self, pane: &str, options: &[&str]) -> String {
-        let captured = self
-            .command()
-            .args(["capture-pane", "-p"])
-            .args(options)
-            .args(["-t", pane])
-            .stderr(Stdio::inherit())
-            .output();
-        match captured {
+    /// Return what a tmux call that must succeed printed.
+    fn output(&self, args: &[&str]) -> String {
+        match self.command().args(args).stderr(Stdio::inherit()).output() {
             Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
             _ => exit(1),
         }
+    }
+
+    /// Return the text in claude's live prompt box without its whitespace, or None while a
+    /// sender keeps out: the pane is in a tmux mode, shows a dialog, or draws no normal-mode
+    /// box.
+    fn prompt_box(&self, pane: &str) -> Option<String> {
+        // In a tmux mode (copy mode, a scroll back) a paste still reaches claude and the Enter
+        // does not. One call, so the mode is the one this screen was drawn in. -e keeps the
+        // colours: the hint Claude Code draws dim in an empty box is no text.
+        let shown = self.output(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_in_mode}",
+            ";",
+            "capture-pane",
+            "-p",
+            "-e",
+            "-t",
+            pane,
+        ]);
+        let (mode, screen) = shown.split_once('\n')?;
+        let mut pieces = screen.split("\x1b[");
+        let mut plain = pieces.next().unwrap_or_default().to_owned();
+        let (mut lit, mut dim) = (plain.clone(), false);
+        for piece in pieces {
+            let (codes, text) = piece.split_once('m').unwrap_or((piece, ""));
+            let mut codes = codes.split(';');
+            while let Some(code) = codes.next() {
+                match code {
+                    "" | "0" | "22" => dim = false,
+                    "2" => dim = true,
+                    // An extended colour's own numbers, 5;N or 2;R;G;B, are no attribute.
+                    "38" | "48" | "58" => {
+                        let own = if codes.next() == Some("2") { 2 } else { 0 };
+                        codes.nth(own);
+                    }
+                    _ => {}
+                }
+            }
+            plain.push_str(text);
+            lit.extend(text.chars().filter(|c| !dim || *c == '\n'));
+        }
+
+        // On a dialog the paste reaches no text box and the Enter picks the highlighted
+        // option. Claude Code draws each option as `❯ 1. Yes`, and a dialog's footer holds
+        // `Esc to cancel`.
+        let rows = rows(&plain);
+        let option = Regex::new(r"❯ [0-9]+\. ").unwrap_or_else(|_| exit(2));
+        let dialog = rows[rows.len().saturating_sub(15)..]
+            .iter()
+            .any(|row| option.is_match(row) || row.contains("Esc to cancel"));
+        // The live box is what the last two `─` rules hold; earlier ones are scrollback. Any
+        // box but one whose first row starts with `❯` is the user's: bash mode would run the
+        // text as a ! line.
+        let lit: Vec<&str> = lit.lines().collect();
+        let rules: Vec<usize> = (0..lit.len())
+            .filter(|&row| lit[row].starts_with('─'))
+            .collect();
+        let [.., top, bottom] = rules[..] else {
+            return None;
+        };
+        let text: String = lit[top + 1..bottom].concat().split_whitespace().collect();
+        text.strip_prefix('❯')
+            .filter(|_| mode == "0" && !dialog)
+            .map(str::to_owned)
     }
 }
 
@@ -83,13 +147,12 @@ pub fn run(args: &[String]) {
     }
     // Exact matches: a bare name would also reach a window whose name only starts with it.
     let window = format!("=workers:={name}");
+    let work = agent_work(".").unwrap_or_else(|| {
+        eprintln!("worker-tmux: no state directory: set AGENT_WORK");
+        exit(2)
+    });
     let tmux = Tmux {
-        socket: agent_work(".")
-            .unwrap_or_else(|| {
-                eprintln!("worker-tmux: no state directory: set AGENT_WORK");
-                exit(2)
-            })
-            .join("tmux.sock"),
+        socket: work.join("tmux.sock"),
     };
     match (verb.as_str(), &args[2..]) {
         ("send", [text]) => {
@@ -112,27 +175,23 @@ pub fn run(args: &[String]) {
                 exit(2)
             }
 
+            // Two sends at once would both find the box empty, and their pastes would join
+            // into one message. The kernel drops the lock when this process ends, however it
+            // ends.
+            let state = File::open(&work).ok();
+            #[allow(unsafe_code)]
+            let locked = state
+                .as_ref()
+                .is_some_and(|dir| unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX) } == 0);
+            if !locked {
+                eprintln!("worker-tmux: cannot lock {}", work.display());
+                exit(1)
+            }
+
             let pane = tmux.claude_pane(name, &window);
-            let screen = tmux.capture(&pane, &[]);
-            let rows = rows(&screen);
-            // On a dialog the paste reaches no text box and the Enter picks the highlighted
-            // option. Claude Code draws each option as `❯ 1. Yes`, and a dialog's footer
-            // holds `Esc to cancel`.
-            let option = Regex::new(r"❯ [0-9]+\. ").unwrap_or_else(|_| exit(2));
-            let dialog = rows[rows.len().saturating_sub(15)..]
-                .iter()
-                .any(|row| option.is_match(row) || row.contains("Esc to cancel"));
-            // Any prompt box but one empty `❯ ` row between its two `─` rules is the user's
-            // too (the mark is followed by a space or, since Claude Code 2.1.332, a no-break
-            // space): bash mode would run the text as a ! line, and a draft would join it.
-            // The last two rules are the live box's; earlier ones are scrollback.
-            let rules: Vec<usize> = (0..rows.len())
-                .filter(|&row| rows[row].starts_with('─'))
-                .collect();
-            let empty_box = matches!(rules[..], [.., top, bottom] if bottom == top + 2
-                && rows[top + 1].strip_prefix('❯').is_some_and(|rest| rest.chars().all(|c| c == ' ' || c == '\u{a0}')));
-            if dialog || !empty_box {
-                eprintln!("worker-tmux: {name} shows a dialog, or a prompt box that is not empty in normal mode, which is the user's to answer; nothing sent");
+            // A draft in the box would join the text.
+            if tmux.prompt_box(&pane).as_deref() != Some("") {
+                eprintln!("worker-tmux: {name} shows a dialog, a tmux mode, or a prompt box that is not empty in normal mode, which is the user's to answer; nothing sent");
                 exit(1)
             }
 
@@ -151,19 +210,37 @@ pub fn run(args: &[String]) {
                     child.wait()
                 })
                 .is_ok_and(|status| status.success());
-            let sent = loaded
+            if !(loaded
                 && ran(tmux
                     .command()
-                    .args(["paste-buffer", "-p", "-d", "-b", name, "-t", &pane]))
-                && ran(tmux.command().args(["send-keys", "-t", &pane, "Enter"]));
-            if !sent {
+                    .args(["paste-buffer", "-p", "-d", "-b", name, "-t", &pane])))
+            {
+                exit(1)
+            }
+            // The Enter is the key that does harm: on a dialog that opened since the first
+            // look it picks the highlighted option, and after a key the user typed since, it
+            // submits their draft too. Claude Code draws a paste within a frame, a long one
+            // as a `[Pasted text #1 +4 lines]` mark; two seconds cover a busy machine.
+            let pasted: String = text.split_whitespace().collect();
+            let alone = (0..40).any(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                tmux.prompt_box(&pane).is_some_and(|shown| {
+                    shown == pasted || (shown.starts_with("[Pastedtext#") && shown.ends_with(']'))
+                })
+            });
+            if !alone {
+                eprintln!("worker-tmux: {name}'s prompt box does not show the pasted text alone (a dialog or a tmux mode opened, or the user typed); no Enter pressed, and the text may be left in the box");
+                exit(1)
+            }
+            if !ran(tmux.command().args(["send-keys", "-t", &pane, "Enter"])) {
                 exit(1)
             }
         }
         ("read", []) => {
             // -S -40 puts 40 lines of scrollback above the screen, so a short pane still
             // fills 40.
-            let screen = tmux.capture(&tmux.claude_pane(name, &window), &["-J", "-S", "-40"]);
+            let pane = tmux.claude_pane(name, &window);
+            let screen = tmux.output(&["capture-pane", "-p", "-J", "-S", "-40", "-t", &pane]);
             let rows = rows(&screen);
             for row in &rows[rows.len().saturating_sub(40)..] {
                 // The pane holds whatever the worker printed.

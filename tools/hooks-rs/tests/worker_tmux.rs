@@ -4,19 +4,29 @@ use common::{executable, hook, path_with, run, write, Output, TempDir};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7 and
-// capture-pane the screen the test wrote. The subcommand FAIL names exits 1.
+// Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7,
+// capture-pane the screen the test wrote, and display-message the pane's MODE above that
+// screen. paste-buffer redraws the screen as the file `after`, by default a box holding the
+// buffer; with DRAWN=next the look after the paste still shows the old screen. The subcommand
+// FAIL names exits 1, and the one HOLD names waits for the file `go`.
 const TMUX: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/tmux.log"
+[ "$3" != "${HOLD:-}" ] || while [ ! -e "$FAKE/go" ]; do sleep 0.05; done
 [ "$3" != "${FAIL:-}" ] || exit 1
 case $3 in
   load-buffer) cat > "$FAKE/buf" ;;
   show-options) [ -n "${NOPANE:-}" ] || echo %7 ;;
   capture-pane) cat "$FAKE/screen" ;;
+  display-message) echo "${MODE:-0}"; cat "$FAKE/screen"
+    [ ! -e "$FAKE/next" ] || mv "$FAKE/next" "$FAKE/screen" ;;
+  paste-buffer)
+    [ -e "$FAKE/after" ] || printf '── w5-1 ─\n❯ %s\n────\n' "$(cat "$FAKE/buf")" > "$FAKE/after"
+    cp "$FAKE/after" "$FAKE/${DRAWN:-screen}" ;;
 esac
 "#;
 
 const EMPTY_BOX: &str = "────── w5-1 ─\n❯ \n────────\n  ~/wt · feature/x";
+const LOOK: &str = "display-message -p -t %7 #{pane_in_mode} ; capture-pane -p -e -t %7";
 
 struct Fixture {
     tmp: TempDir,
@@ -47,6 +57,14 @@ impl Fixture {
         write(
             &self.tmp.path().join("screen"),
             &format!("{}\n", rows.join("\n")),
+        );
+    }
+
+    /// Set the screen the pane shows once the paste has landed: 100 lines, then `end`.
+    fn after(&self, end: &str) {
+        write(
+            &self.tmp.path().join("after"),
+            &format!("{}{end}\n", lines(1, 100)),
         );
     }
 
@@ -93,12 +111,206 @@ fn send_is_one_bracketed_paste_then_enter_on_the_recorded_pane() {
         fixture.log(),
         [
             "show-options -wqv -t =workers:=w5-1 @worker_pane",
-            "capture-pane -p -t %7",
+            LOOK,
             "load-buffer -b w5-1 -",
             "paste-buffer -p -d -b w5-1 -t %7",
+            LOOK,
             "send-keys -t %7 Enter",
         ]
     );
+}
+
+#[test]
+fn send_in_a_tmux_mode_sends_nothing() {
+    let fixture = Fixture::new("mode");
+    let out = run(
+        fixture.command(&["send", "w5-1", "hello"]).env("MODE", "1"),
+        "",
+    );
+    assert_eq!((out.code, &fixture.log()[1..]), (1, &[LOOK.to_owned()][..]));
+}
+
+#[test]
+fn send_waits_for_claude_code_to_draw_the_paste() {
+    let fixture = Fixture::new("drawn-late");
+    let out = run(
+        fixture
+            .command(&["send", "w5-1", "hello"])
+            .env("DRAWN", "next"),
+        "",
+    );
+    assert_eq!(
+        (out.code, &fixture.log()[4..]),
+        (
+            0,
+            &[LOOK, LOOK, "send-keys -t %7 Enter"].map(str::to_owned)[..]
+        )
+    );
+}
+
+#[test]
+fn a_paste_claude_code_folded_into_a_mark_is_submitted() {
+    let fixture = Fixture::new("folded");
+    fixture.after("── w5-1 ─\n❯\u{a0}[Pasted text #1 +4 lines]\n────");
+    let out = fixture.tmux(&["send", "w5-1", "l1\nl2\nl3\nl4\nl5"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_paste_drawn_on_several_indented_rows_is_submitted() {
+    let fixture = Fixture::new("wrapped");
+    fixture.after("── w5-1 ─\n❯ a-first-word-th\n  at-wraps and more\n────");
+    let out = fixture.tmux(&["send", "w5-1", "a-first-word-that-wraps and more"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_box_that_does_not_show_the_paste_alone_gets_no_enter() {
+    for (test, after) in [
+        (
+            "since-dialog",
+            "── w5-1 ─\n❯ hello\n────\n ❯ 1. Yes\n   2. No\n Esc to cancel",
+        ),
+        ("since-draft", "── w5-1 ─\n❯ abchello\n────"),
+        (
+            "since-draft-folded",
+            "── w5-1 ─\n❯ abc[Pasted text #1]\n────",
+        ),
+        ("since-other-text", "── w5-1 ─\n❯ hell\n────"),
+        ("since-key-after", "── w5-1 ─\n❯ hellox\n────"),
+        (
+            "since-key-after-folded",
+            "── w5-1 ─\n❯ [Pasted text #1 +4 lines]x\n────",
+        ),
+        ("since-other-brackets", "── w5-1 ─\n❯ [draft]\n────"),
+        ("since-nothing", EMPTY_BOX),
+    ] {
+        let fixture = Fixture::new(test);
+        fixture.after(after);
+        let out = fixture.tmux(&["send", "w5-1", "hello"]);
+        let log = fixture.log();
+        assert_eq!(
+            (out.code, log.last().map(String::as_str)),
+            (1, Some(LOOK)),
+            "after {after:?}"
+        );
+        assert!(out.stderr.contains("no Enter pressed"), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn a_mode_the_pane_entered_after_the_paste_gets_no_enter() {
+    let fixture = Fixture::new("since-mode");
+    // The second look runs in the mode: the fake counts the looks in its log.
+    executable(
+        &fixture.tmp.path().join("bin/tmux"),
+        &TMUX.replace(
+            r#"echo "${MODE:-0}""#,
+            r#"[ "$(grep -c display "$FAKE/tmux.log")" -lt 2 ]; echo $?"#,
+        ),
+    );
+    let out = fixture.tmux(&["send", "w5-1", "hello"]);
+    let log = fixture.log();
+    assert_eq!((out.code, log.last().map(String::as_str)), (1, Some(LOOK)));
+}
+
+#[test]
+fn a_second_send_waits_for_the_first_to_finish() {
+    let fixture = Fixture::new("lock");
+    let mut first = fixture.command(&["send", "w5-1", "one"]);
+    let mut first = first
+        .env("HOLD", "show-options")
+        .spawn()
+        .expect("the first send starts");
+    while fixture.log().is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut second = fixture
+        .command(&["send", "w5-1", "two"])
+        .spawn()
+        .expect("the second send starts");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let held = fixture.log();
+    write(&fixture.tmp.path().join("go"), "");
+    assert!(first.wait().is_ok() && second.wait().is_ok());
+    let log = fixture.log();
+    let done = log.iter().position(|call| call.starts_with("send-keys"));
+    let next = log
+        .iter()
+        .rposition(|call| call.starts_with("show-options"));
+    assert_eq!(
+        held.len(),
+        1,
+        "the second send ran under the first: {held:?}"
+    );
+    assert!(done.is_some() && done < next, "log {log:?}");
+}
+
+#[test]
+fn send_reaches_a_box_whose_only_text_is_a_dim_hint() {
+    for (test, dim) in [
+        ("hint", "\u{1b}[2m"),
+        ("hint-after-reset", "\u{1b}[0;2m"),
+        ("hint-coloured", "\u{1b}[38;5;244;2m"),
+        ("hint-true-colour", "\u{1b}[38;2;9;9;9;2m"),
+    ] {
+        let fixture = Fixture::new(test);
+        fixture.screen(
+            "",
+            &format!(
+                "\u{1b}[38;5;244m── w5-1 ─\n\u{1b}[39m❯ {dim}Try \"fix typecheck errors\"\u{1b}[0m\n\u{1b}[38;5;244m────"
+            ),
+        );
+        let out = fixture.tmux(&["send", "w5-1", "hello"]);
+        assert_eq!(out.code, 0, "dim {dim:?}: {}", out.text());
+    }
+}
+
+#[test]
+fn send_keeps_out_of_a_box_whose_text_is_not_dim() {
+    for (test, draft) in [
+        ("lit-colour-index-2", "\u{1b}[38;5;2mdraft"),
+        ("lit-true-colour-2", "\u{1b}[38;2;2;2;2mdraft"),
+        ("lit-background-2", "\u{1b}[48;2;2;2;2mdraft"),
+        ("lit-underline-colour-2", "\u{1b}[58;5;2mdraft"),
+        ("lit-after-22", "\u{1b}[2mhint\u{1b}[22mdraft"),
+        ("lit-after-0", "\u{1b}[2mhint\u{1b}[0mdraft"),
+        ("lit-after-empty", "\u{1b}[2mhint\u{1b}[mdraft"),
+        ("lit-after-colour-reset", "\u{1b}[2mhint\u{1b}[39;0mdraft"),
+        ("lit-bold", "\u{1b}[1mdraft"),
+        ("lit-code-12", "\u{1b}[12mdraft"),
+    ] {
+        let fixture = Fixture::new(test);
+        fixture.screen("", &format!("── w5-1 ─\n❯ {draft}\u{1b}[0m\n────"));
+        let out = fixture.tmux(&["send", "w5-1", "hello"]);
+        assert_eq!(
+            (out.code, fixture.log().len()),
+            (1, 2),
+            "draft {draft:?}: {}",
+            out.text()
+        );
+    }
+}
+
+#[test]
+fn a_dialog_drawn_dim_or_in_colour_is_still_a_dialog() {
+    for (test, dialog) in [
+        ("dialog-dim", "\u{1b}[2mEsc to cancel\u{1b}[0m"),
+        ("dialog-colour", " \u{1b}[36m❯\u{1b}[39m 1. Yes"),
+    ] {
+        let fixture = Fixture::new(test);
+        fixture.screen(dialog, EMPTY_BOX);
+        let out = fixture.tmux(&["send", "w5-1", "hello"]);
+        assert_eq!((out.code, fixture.log().len()), (1, 2), "dialog {dialog:?}");
+    }
+}
+
+#[test]
+fn send_reaches_an_empty_box_under_a_row_whose_dim_text_ran_to_the_line_end() {
+    let fixture = Fixture::new("dim-row-above");
+    fixture.screen("out\u{1b}[2mput", &format!("\u{1b}[0m{EMPTY_BOX}"));
+    let out = fixture.tmux(&["send", "w5-1", "hello"]);
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]
@@ -142,6 +354,33 @@ fn send_stops_at_the_first_tmux_step_that_fails() {
 }
 
 #[test]
+fn send_exits_1_when_the_look_fails() {
+    let fixture = Fixture::new("fail-look");
+    let out = run(
+        fixture
+            .command(&["send", "w5-1", "hello"])
+            .env("FAIL", "display-message"),
+        "",
+    );
+    assert_eq!((out.code, fixture.log().len()), (1, 2), "{}", out.text());
+}
+
+#[test]
+fn send_exits_1_when_the_state_directory_cannot_be_locked() {
+    let fixture = Fixture::new("no-dir");
+    let gone = fixture.tmp.path().join("gone");
+    let out = run(
+        fixture
+            .command(&["send", "w5-1", "hello"])
+            .env("AGENT_WORK", &gone),
+        "",
+    );
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("cannot lock"), "{}", out.stderr);
+    assert!(fixture.log().is_empty(), "{:?}", fixture.log());
+}
+
+#[test]
 fn stop_exits_1_when_tmux_kills_no_window() {
     let fixture = Fixture::new("stop-fail");
     let out = run(
@@ -182,6 +421,14 @@ fn read_prints_the_last_40_lines_without_the_blank_rows_below() {
     fixture.screen("", "");
     let out = fixture.tmux(&["read", "w5-1"]);
     assert_eq!(out.stdout, lines(61, 100));
+}
+
+#[test]
+fn read_on_a_pane_shorter_than_40_rows_prints_all_of_them() {
+    let fixture = Fixture::new("read-short");
+    write(&fixture.tmp.path().join("screen"), "a\nb\n  \n");
+    let out = fixture.tmux(&["read", "w5-1"]);
+    assert_eq!((out.code, out.stdout), (0, "a\nb\n".to_owned()));
 }
 
 #[test]
@@ -229,7 +476,7 @@ fn send_on_a_dialog_reads_the_screen_and_sends_nothing() {
         let out = fixture.tmux(&["send", "w5-1", "hello"]);
         assert_eq!(
             (out.code, &fixture.log()[1..]),
-            (1, &["capture-pane -p -t %7".to_owned()][..]),
+            (1, &[LOOK.to_owned()][..]),
             "dialog {dialog:?}"
         );
     }
@@ -272,7 +519,7 @@ fn send_into_a_prompt_box_that_is_not_empty_in_normal_mode_sends_nothing() {
         let out = fixture.tmux(&["send", "w5-1", "hello"]);
         assert_eq!(
             (out.code, &fixture.log()[1..]),
-            (1, &["capture-pane -p -t %7".to_owned()][..]),
+            (1, &[LOOK.to_owned()][..]),
             "box {prompt_box:?}"
         );
     }
@@ -513,8 +760,9 @@ impl Drop for Real {
     }
 }
 
-const BOX_THEN_CAT: &str =
-    r#"printf '%s\n' '── w5-1 ─' '❯ ' '────'; echo up > "$0/ready"; exec cat > "$0/got""#;
+// An empty box 15 rows high with the cursor after its mark, so the terminal's echo of a long
+// paste lands inside the box, where Claude Code draws it.
+const BOX_THEN_CAT: &str = r#"printf '── w5-1 ─\n❯ \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────\n\033[16A\033[2C'; echo up > "$0/ready"; exec cat > "$0/got""#;
 const HUNDRED_LINES: &str = r#"seq 100; echo up > "$0/ready"; exec cat"#;
 
 #[test]
@@ -528,6 +776,20 @@ fn a_real_pane_receives_a_long_brief_as_one_line() {
     let out = real.tmux(&["send", "w5-1", &brief]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(real.wait_for("got"), format!("{brief}\n"));
+}
+
+#[test]
+fn a_real_pane_in_copy_mode_receives_nothing() {
+    let Some(real) = Real::start("real-mode") else {
+        return;
+    };
+    let pane = real.open("w5-1", BOX_THEN_CAT);
+    real.wait_for("ready");
+    real.server(&["copy-mode", "-t", &pane]);
+    let out = real.tmux(&["send", "w5-1", "hi"]);
+    real.server(&["send-keys", "-t", &pane, "-X", "cancel"]);
+    real.server(&["send-keys", "-t", &pane, "Enter"]);
+    assert_eq!((out.code, real.wait_for("got")), (1, "\n".to_owned()));
 }
 
 #[test]
