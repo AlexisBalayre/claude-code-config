@@ -1,0 +1,256 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T09:24:02.356Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46246531537",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46246531537",
+  "actor": "AlexisBalayre",
+  "commit_sha": "18de2260bdde6352b77d95ad3dcd705e87020304",
+  "source": "pr",
+  "pr_number": 89,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "614-616, 630-631",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Every alternative of the `settings` pattern needs the literal text `.claude`, and only `\\`, `\"` and `'` are stripped first. A glob, brace, expansion or ANSI-C escape inside the directory name therefore takes the grant route instead of the outright refusal: `cp a .cla?de/settings.json`, `tee .c*/settings.json`, `cp a .clau${x}de/settings.json`, `cp a $'\\056claude/settings.json'`, `cp a $'.claude/\\x73ettings.json'`, `tee {.,}claude/settings.json`. The README's list of known misses does not name these. A fix: apply the dot-led-segment glob/`$` rule anywhere, not only after `.claude/`, and treat a `$'` holding a backslash as a mention.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "633-646",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The file-tool path check follows a link only when `canonicalize` can walk the whole path or the whole parent, else it matches the raw text. So a Write through a dangling link (`x.json -> .claude/settings.local.json`, usually absent) and a Write to `cfg/nope/../settings.json` with `cfg -> .claude` both take the grant route; the Bash sandbox write-deny does not cover file tools. A fix: when the parent resolves, also join `read_link(path)`, and treat a `..` component past a missing directory as a match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "615",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `..` alternative `\\.claude.*([^\\w.-]|\\s-\\w+)\\.\\.([^\\w.-]|$)` has no boundary after `.claude`, and the cwd is prepended to the matched text. A session in `/home/u/.claude-config/repo` therefore has every non-read call with a `..` segment refused outright (`cd .. && make`, `cp ../a .`), as does any call naming `.claude-plugin/` before a `..`. The other alternatives do draw this boundary. A fix: `\\.claude([^\\w.-].*)?([^\\w.-]|\\s-\\w+)\\.\\.([^\\w.-]|$)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "479-483",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `pnpm|npm|yarn` arm runs `secret_file` over every argument before `exec`/`dlx`, not only the script name, so `pnpm test secrets`, `pnpm vitest secrets.test.ts`, `npm install secrets-x` and `pnpm --filter secrets build` are refused with no grant route, while the sibling `npx vitest run secrets` takes the grant route. This contradicts the PR's \"matched on the word the command runs, never on an argument\". A fix: test only the script word (the first non-option argument, or the one after `run`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "415-417, 497",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`secret_file` exempts only names holding `.test.`, and the interpreter arm applies it to every non-option argument. Routine test and scanner calls are refused outright: `python3 -m pytest tests/test_secrets.py`, `node --test test/secrets.spec.mjs`, `bun test src/secrets.spec.ts`, `npx secretlint \"**/*\"`, `detect-secrets scan`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "556",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The case-insensitive `AutoMerge` alternative matches the read-only GraphQL field `autoMergeRequest`, and `/merge` has no right boundary, so `gh api graphql -f query='{…autoMergeRequest{enabledAt}…}'` and `gh api repos/o/r/branches/feature/merge-queue` are refused as merges with no grant route, though the push gate lists them and the doc comment says merge-state reads pass. A fix: match `enablePullRequestAutoMerge` and give `/merge` the push gate's suffix boundary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "554, 563",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `frozen-allow`/`size-waiver` arm strips only `\\`, `\"` and `'`, so an ANSI-C or brace spelling takes the grant route: `printf x > .git/size-wai$'v'er` reaches the regex as `size-wai$ver`, and `touch .git/size-{waiver,x}` never spells the word. The settings arm closed the same `$'…'` and brace gaps in this PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "623-649",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The deny message lists \"token reads\" as refused, but a read that does not spell `gh` as a command passes both `names_merge` and `gh_listed` and takes the grant route: `cat ~/.config/gh/hosts.yml`, `printenv GH_TOKEN`, and `curl -H \"Authorization: Bearer $GH_TOKEN\" -X PUT …/pulls/1/merge` (the merge-path pattern only fires after `gh … api`). Either refuse `GH_TOKEN`/`GITHUB_TOKEN`/`gh/hosts.yml` mentions or narrow the message to `gh auth` reads.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "380-411",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A secrets tool behind a runner `RUN_NEXT` does not list skips the outright refusal and takes the grant route: `find . -exec op read … \\;`, `watch op …`, `flock f op …`, `doas op …`, `env -S 'op read x'`, and `$(echo op) read …` (the `(` makes `split_commands` return None, so `runs_secret` sees no words).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "623",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The outright refusals run only for `Bash | Edit | Write | NotebookEdit`, so a `MultiEdit` at `.claude/settings.json`, or one whose edits name `gh pr merge` or `size-waiver`, takes the grant route, and so does an MCP tool such as a GitHub server's merge. The README row claims \"a file tool whose path reaches the settings\". Adding `\"MultiEdit\"` costs nothing.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "650",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The deny message tells the worker to write text that mentions gh or a merge to a file with the Write tool. But `names_merge` scans the Write tool's whole input, `content` included, and `a_file_tool_whose_input_names_a_merge_has_no_grant_route` pins that a Write whose content is `gh pr merge 5 --squash` is refused. The advice holds only for mentions like a \"Merge danger\" heading. Narrow the message to say so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "42",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README row ends the settings refusal with \"unless every command in it is a known read\". That implies `cat .claude/hooks/$f` or `grep \"$x\" .claude/settings.json` takes the grant route. But `reads_only` (worker_permission.rs:620-622) is false whenever the call holds any `$` or backtick, so both are refused outright. Say \"a known read with no `$` or backtick\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "42",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`worker-permission` is a `PermissionRequest` hook, so it only sees calls that would open a dialog. The shared `.claude/settings.json` allows `Bash(cp *)`, `Bash(mv *)`, `Bash(mkdir *)`, bare `Edit` and `Write`, so in a session that inherits them `cp a .claude/settings.json` or a Write to the settings never reaches the hook, and the row's \"Refuses … a Bash call that names .claude/settings*.json\" does not hold. Nothing wires the hook yet: the launcher's permission set must make these shapes prompt, or the row should say it covers only calls that reach a permission dialog.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "755-775",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test sends a file tool at an innocent `.claude` path (e.g. `Write` to `/r/.claude/skills/x/SKILL.md`), so a mutant where the file-path branch refuses any `.claude` path passes the suite. Add that case to `a_file_tool_that_only_mentions_the_settings_or_a_secret_takes_the_grant_route`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "674-682",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only a settings-read `description` is tested. The code reads the whole input JSON, so a Bash `description` holding `gh pr merge` or `size-waiver` is refused, and no test pins that. Add `{\"command\": \"ls\", \"description\": \"size-waiver check\"}` asserting deny with no route.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "651-671",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A known read with a redirect to a file (`grep x .claude/settings.json > out.txt`) makes `split_commands` return None and is refused with no route. Nothing pins that either way, so a change to redirect handling would go unnoticed. Add it to whichever list is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "390-431",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.test.` exemption in `secret_file` has a near-miss only on the interpreter-argument path (`bash scripts/push-ssm-secrets.test.sh`). The direct-run path, with `./scripts/secrets.test.sh` as the run word, has none. Add it to `a_call_that_only_names_a_secret_takes_the_grant_route`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Downgraded three correctness `important` findings to nits at consolidation: the settings-name spellings, the dangling-link Write and the missing `.claude` boundary in the `..` alternative. Each one only moves a call between the outright refusal and the grant route, which still needs a human grant. The PR states that a false refusal costs one command, and the README names the backstops. Prior rounds tagged the same three as minor, and the security instance tagged the link gap a nit. None went to validation."
+    },
+    {
+      "component": "perf",
+      "description": "Did not run perf: the review-perf manifest lists no hot paths, and this change is per-call text matching in a permission hook."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.946852000000001,
+  "duration_ms": 423470,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 19094,
+    "cache_read": 350109,
+    "cache_creation": 62649,
+    "total": 431868
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 164,
+      "output": 148190,
+      "cache_read": 2579984,
+      "cache_creation": 406994,
+      "cost_usd": 5.7033698
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 7399,
+      "cache_read": 209782,
+      "cache_creation": 59388,
+      "cost_usd": 0.2434822
+    }
+  ],
+  "permission_denials": []
+}
