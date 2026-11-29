@@ -608,10 +608,11 @@ pub fn run() {
         .map(|command| command.iter().map(String::as_str).collect())
         .collect();
     // The settings by any path that can reach them: the directory itself, a `.` or empty segment
-    // on the way, a glob in the file's name, an expansion that can spell `..` in a path under
-    // the directory, or a `..` segment anywhere after it, in a later word too (a `cd` first).
+    // on the way, a glob in the file's name, an expansion that can spell `..` (in a path under
+    // the directory, or at the head of any later segment), or a `..` segment anywhere after
+    // it: in a later word (a `cd` first), or glued to a short option (`cp -t..`).
     let settings = pattern(
-        r"(?is)\.claude(/+(\./+)*\.?)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude/\S*([{$`]|/\.[^/\s]*[*?\[])|\.claude.*[^\w.-]\.\.([^\w.-]|$)",
+        r"(?is)\.claude(/+(\./+)*\.?)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude/\S*[{$`]|\.claude/.*[^\w.-]\.[^/\s]*[{$`*?\[]|\.claude.*([^\w.-]|\s-\w+)\.\.([^\w.-]|$)",
     );
     // A shell call that names the settings passes only when every command in it is a known
     // read, so a write form the list does not know is refused; a file tool aimed at them is
@@ -644,7 +645,7 @@ pub fn run() {
                         .any(|path| settings.is_match(&path.to_string_lossy()))
                 }));
     if users_own {
-        deny("refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it and no .. after it, never the directory.");
+        deny("refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it, and no .. or dot-led expansion after it, never the directory.");
     }
 
     // HEAD names what a push sends only when the push is the whole call, run in the session's
