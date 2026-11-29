@@ -325,3 +325,121 @@ pub fn age(file: &Path, minutes: u64) {
         .and_then(|file| file.set_modified(then))
         .expect("age the file");
 }
+
+/// Build one posted review round, as `gh pr view --json reviews` lists it.
+pub fn review(submitted_at: &str, oid: &str) -> serde_json::Value {
+    serde_json::json!({
+        "author": {"login": "github-actions"},
+        "submittedAt": submitted_at,
+        "commit": {"oid": oid},
+        "body": "## Claude code review\n\nNo issues found.",
+    })
+}
+
+/// Build the GraphQL reply for a head: its claude-review status and one thread per `resolved`.
+pub fn head_state(state: &str, description: &str, resolved: &[bool]) -> serde_json::Value {
+    let threads: Vec<_> = resolved
+        .iter()
+        .map(|resolved| serde_json::json!({"isResolved": resolved}))
+        .collect();
+    serde_json::json!({"data": {"repository": {
+        "pullRequest": {"reviewThreads": {"totalCount": threads.len(), "nodes": threads}},
+        "object": {"status": {"context": {"state": state, "description": description}}},
+    }}})
+}
+
+pub const PR_HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
+
+/// One pull request, #1 on `feature/issue-1`, that passes every check until a test edits it.
+pub struct ReadyCheck {
+    pub tmp: TempDir,
+    pub pr: serde_json::Value,
+    pub state: serde_json::Value,
+}
+
+impl ReadyCheck {
+    /// Build the fixture with a `gh` stub that serves `gh/pr-view-<n>.json` and
+    /// `gh/graphql-<n>.json`, fails on a missing one, and logs each call to `gh/calls`.
+    pub fn new(test: &str) -> ReadyCheck {
+        let tmp = TempDir::new(test);
+        git(tmp.path(), &["init", "-q", "repo"]);
+        let fixtures = tmp.path().join("gh");
+        std::fs::create_dir_all(&fixtures).expect("create the gh fixture directory");
+        let script = format!(
+            r#"#!/bin/sh
+cd '{}' || exit 1
+printf '%s\n' "$*" >> calls
+case "$1 $2" in
+  "pr view") file=pr-view-$3.json ;;
+  "api graphql") for arg in "$@"; do case "$arg" in n=*) file=graphql-${{arg#n=}}.json ;; esac; done ;;
+esac
+[ -f "$file" ] || {{ echo "no fixture for gh $1 $2" >&2; exit 1; }}
+cat "$file"
+"#,
+            fixtures.display()
+        );
+        executable(&tmp.path().join("bin/gh"), &script);
+        ReadyCheck {
+            tmp,
+            pr: serde_json::json!({
+                "number": 1,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "feature/issue-1",
+                "headRefOid": PR_HEAD,
+                "mergeStateStatus": "CLEAN",
+                "reviews": [review("2026-10-29T10:00:00Z", PR_HEAD)],
+                "title": "feat: a change",
+                "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\nProof: test: it_works\n\n## Merge danger\n\nNone.\n",
+            }),
+            state: head_state("SUCCESS", "no blocking issues", &[]),
+        }
+    }
+
+    pub fn check_args(&self, args: &[&str]) -> Output {
+        write(
+            &self.tmp.path().join("gh/pr-view-1.json"),
+            &self.pr.to_string(),
+        );
+        write(
+            &self.tmp.path().join("gh/graphql-1.json"),
+            &self.state.to_string(),
+        );
+        let mut command = hook("ready-check");
+        command
+            .args(args)
+            .current_dir(self.tmp.path().join("repo"))
+            .env("PATH", path_with(&[&self.tmp.path().join("bin")]));
+        run(&mut command, "")
+    }
+
+    pub fn check(&self) -> Output {
+        self.check_args(&["1"])
+    }
+
+    /// Run the check and return the lines of one check, in order.
+    pub fn rows(&self, check: &str) -> Vec<String> {
+        let out = self.check();
+        out.stdout
+            .lines()
+            .filter(|line| line.split(' ').nth(1) == Some(&format!("{check}:")))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn with_checks(mut self, rollup: serde_json::Value) -> ReadyCheck {
+        let total = rollup.as_array().map_or(0, Vec::len);
+        self.state["data"]["repository"]["object"]["statusCheckRollup"] =
+            serde_json::json!({"contexts": {"totalCount": total, "nodes": rollup}});
+        self
+    }
+
+    pub fn with_status(mut self, state: &str, description: &str) -> ReadyCheck {
+        self.state = head_state(state, description, &[]);
+        self
+    }
+
+    pub fn waive(&self, branches: &str) {
+        write(&self.tmp.path().join("repo/.git/size-waiver"), branches);
+    }
+}
