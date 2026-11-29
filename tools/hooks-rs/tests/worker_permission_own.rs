@@ -526,6 +526,15 @@ fn a_shell_write_by_a_path_that_can_reach_the_settings_has_no_grant_route() {
             "cd .claude/hooks/..&&cp a settings.json",
             "cd .claude/hooks/..|cp a settings.json",
             "cd .claude/hooks/..\ncp a settings.json",
+            "cd .claude/hooks && cp /tmp/settings.json ..",
+            "cd .claude/hooks; cp a ../settings.json",
+            "cp /tmp/settings.json .claude/hooks/.$'.'",
+            "X=..; cp a .claude/hooks/$X",
+            "cp a .claude/hooks/.{,.}",
+            "cp a .claude/hooks/.`echo .`",
+            "cp a .claude/hooks/.?",
+            "cp a .claude/hooks/.*/settings.json",
+            "cp a .claude/hooks/.[.]",
             "cp a .claude/./settings.json",
             "cp a .claude//settings.json",
             "cp a .claude/.//settings.json",
@@ -558,9 +567,37 @@ fn a_shell_write_under_the_claude_directory_that_names_another_file_takes_the_gr
             "touch .claude.bak/x",
             "touch .claude/.keep",
             "touch .claude/hooks/..x",
+            "git add ../.claude/hooks/x.sh",
+            "git add .claude/skills/x.md && git log main..",
+            "cp .claude/skills/x.md $HOME/x.md",
             "ls .claude/",
         ],
     );
+}
+
+#[test]
+fn a_shell_write_from_inside_the_claude_directory_that_can_reach_the_settings_has_no_grant_route() {
+    let lead = Lead::new("wpo-settings-cwd");
+    let hooks = lead.tmp.path().join(".claude/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    lead.assert_no_grant_route(
+        &hooks,
+        &["cp /tmp/settings.json ..", "cp a ../settings.json"],
+        NO_ROUTE,
+    );
+    lead.assert_no_grant_route(
+        &lead.tmp.path().join(".claude"),
+        &["cp a settings.json"],
+        NO_ROUTE,
+    );
+}
+
+#[test]
+fn a_shell_write_from_under_the_claude_directory_with_no_parent_segment_takes_the_grant_route() {
+    let lead = Lead::new("wpo-claude-cwd-other");
+    let hooks = lead.tmp.path().join(".claude/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    lead.assert_grant_route(&hooks, &["chmod +x x.sh", "cp a $f"]);
 }
 
 #[test]
@@ -660,6 +697,8 @@ fn a_file_tool_aimed_at_the_settings_through_a_link_or_a_dot_has_no_grant_route(
         ".claude/./settings.json",
         "/r/.claude//settings.json",
         "/r/.claude/skills/../settings.json",
+        "/r/.claude/a b/../settings.json",
+        "/r/.claude/a\nb/../settings.json",
     ] {
         let input = json!({"file_path": path, "content": "{}"});
         let verdict = lead.ask_as(WORKER, root, "Write", input);
