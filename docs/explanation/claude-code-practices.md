@@ -37,7 +37,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Launch unattended or worker sessions slim. | `--strict-mcp-config` with only the servers the task needs, `--disallowedTools` for unused tools, and skills the session never uses switched off. | |
 | Put a worker's standing prompt in `--append-system-prompt-file`. | A system prompt survives compaction; a first chat message does not. | |
 | Read files with the Read tool, not `cat` or `sed`. | Shell reads fire no path rule, so the area's conventions never load. MCP results fire none either. | `CLAUDE.md` |
-| Warn on oversized tool results. | One large log stays in context for the rest of the session. The hook names a cheaper call. | `.claude/hooks/tool-result-size.sh` |
+| Warn on oversized tool results. | One large log stays in context for the rest of the session. The hook names a cheaper call. | `claude-hooks tool-result-size` |
 | Batch independent reads in one message. | Each turn re-reads the whole context: three parallel reads cost one re-read, three sequential reads cost three. | |
 | Start each session with its cwd inside its worktree. | A session whose cwd sits outside its worktree can load the same rule twice. | |
 
@@ -60,7 +60,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Practice | Why | Where |
 | --- | --- | --- |
 | Cap the context early. | Compacting sooner keeps every call cheap. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets the threshold for a session. | |
-| Re-inject live state after compaction. | The summary can be stale. A `SessionStart` hook on `compact` prints cwd, branch, worktrees and open PRs. Output from a `PreCompact` hook does not reach the summary. | `.claude/hooks/post-compact-state.sh` |
+| Re-inject live state after compaction. | The summary can be stale. A `SessionStart` hook on `compact` prints cwd, branch, worktrees and open PRs. Output from a `PreCompact` hook does not reach the summary. | `claude-hooks post-compact-state` |
 | A new task gets a new session. | A long session compacts repeatedly, and each compaction costs a round of re-orientation. `/compact` is the tool inside a task. | |
 | Keep state in handoff files with dated status lines. | Files survive what context does not. After a resume, read every sha and PR state again instead of trusting memory. | the companion plugin's `handoff` skill |
 | Memory ranks lowest and is re-verified. | Machine-local notes go stale. A rule every session needs belongs in the repo. | `AGENTS.md` §Precedence |
@@ -71,8 +71,8 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | --- | --- | --- |
 | Give every hook a test harness. | A hook that fails open is worse than none, because everyone trusts it. | `tests/hooks/*.test.sh`, `scripts/check-agent-config.sh` |
 | Know the hook semantics. | Exit 2 blocks. A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing. Consecutive `Stop` blocks are capped, and each costs a turn. `"onFailure": "block"` makes a crash or timeout block. | `.claude/README.md` |
-| Treat permission rules as text matches, not a boundary. | A deny rule matches the raw command text, and a quoted or reordered flag walks past it. Hooks parse the command and fail closed; the sandbox and token scopes are the real boundary. | `.claude/hooks/git-safety.sh` |
-| Ask on merges, token reads and first pushes. | An allow rule broad enough to be useful also allows the irreversible call. | `.claude/hooks/push-gate.sh`, `permissions.ask` |
+| Treat permission rules as text matches, not a boundary. | A deny rule matches the raw command text, and a quoted or reordered flag walks past it. Hooks parse the command and fail closed; the sandbox and token scopes are the real boundary. | `claude-hooks git-safety` |
+| Ask on merges, token reads and first pushes. | An allow rule broad enough to be useful also allows the irreversible call. | `claude-hooks push-gate`, `permissions.ask` |
 | Sandbox unattended sessions; refuse instead of prompting. | Nobody answers a prompt in an unattended session. | |
 | A block goes to the user. | Rewording a command past a refusal defeats the guard. | `AGENTS.md` §Precedence |
 | Guard the irreversible steps, measure the rest. | A deny list is never complete. Protect merge, delete, secrets and production; replay transcripts to see which blocks were noise. | |

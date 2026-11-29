@@ -41,13 +41,13 @@ scripts/worktree-remove.sh --merged     # the same for every worktree whose tip 
 
 | Mechanism | File | What it guarantees |
 | :-------- | :--- | :----------------- |
-| Branch protection | `.claude/hooks/git-safety.sh` | Blocks `git checkout -b` on the trunk, blocks pushes to the trunk, blocks `git reset --hard` and `rm -rf`. |
+| Branch protection | `claude-hooks git-safety` | Blocks `git checkout -b` on the trunk, blocks pushes to the trunk, blocks `git reset --hard` and `rm -rf`. |
 | Worktree creation | `scripts/worktree-create.sh` | `scripts/worktree-create.sh <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`. |
 | Worktree removal | `scripts/worktree-remove.sh` | `scripts/worktree-remove.sh <name>...` keeps a worktree with uncommitted or untracked files (ignored ones go with it), a detached HEAD, or a branch outside `<prefix>/` (`WORKTREE_BRANCH_PREFIX`). It deletes the branch once a PR merged into `GIT_TRUNK` shipped its tip, along with `origin`'s copy while that is still at the tip, or once `origin`'s copy holds every commit. `--merged` does the same for every worktree whose tip a merged PR shipped, and keeps the rest. |
-| Quality gate | `.claude/hooks/quality-checks.sh` | On every `Stop`, runs `FORMAT_FIX_CMD` and `LINT_CMD` (from `.claude/project.env`) on the dirty files of the session's checkout or worktree; blocks on a lint failure. An empty key skips that check. |
+| Quality gate | `claude-hooks quality-checks` | On every `Stop`, runs `FORMAT_FIX_CMD` and `LINT_CMD` (from `.claude/project.env`) on the dirty files of the session's checkout or worktree; blocks on a lint failure. An empty key skips that check. |
 | Push gate | `scripts/verify.sh`, `scripts/pre-push` | `verify.sh` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs`, on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches the crate. `scripts/setup.sh` installs the hooks and fetches the hooks binary, which `worktree-create.sh` copies into each new worktree. |
-| First push and merge | `.claude/hooks/push-gate.sh` | Asks the user before a push that can create a branch on `origin` and before a `gh` call that can merge. |
-| Context survival | `.claude/hooks/post-compact-state.sh` | Re-injects the session's directory, the project checkout's branch, worktrees and open PRs after compaction. |
+| First push and merge | `claude-hooks push-gate` | Asks the user before a push that can create a branch on `origin` and before a `gh` call that can merge. |
+| Context survival | `claude-hooks post-compact-state` | Re-injects the session's directory, the project checkout's branch, worktrees and open PRs after compaction. |
 | Visibility | `.claude/statusline.sh` | Shows the active worktree branch, context usage, and cost in the statusline. |
 | `CLAUDE.md` | repo root | States the rule in always-on context: PRs only, worktrees only, never the trunk. |
 
@@ -109,6 +109,6 @@ removals into one PR.*
 ## Adapting it
 
 The trunk and branch prefix are `GIT_TRUNK` (default `main`) and `WORKTREE_BRANCH_PREFIX`
-(default `feature`) in `.claude/project.env`. The worktree scripts and `.claude/hooks/git-safety.sh`
+(default `feature`) in `.claude/project.env`. The worktree scripts and `claude-hooks git-safety`
 both read them from there, so the helper and the guard stay in agreement automatically. The loop
 above assumes the defaults and an `origin` remote.
