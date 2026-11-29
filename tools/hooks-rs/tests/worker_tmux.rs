@@ -419,11 +419,12 @@ impl Real {
         };
         // macOS has no pipe2, so this spawn can inherit a pipe another test thread is opening.
         // The server would hold it for its whole life, and that thread's read would never end:
-        // the shell closes every such descriptor before tmux starts.
+        // the shell closes every such descriptor before tmux starts. The shell is bash because
+        // dash reads `exec 10>&-` as a command named 10.
         let close = r#"fd=3; while [ $fd -lt 256 ]; do eval "exec $fd>&-"; fd=$((fd + 1)); done; exec "$@""#;
         let started = run(
-            Command::new("sh")
-                .args(["-c", close, "sh"])
+            Command::new("bash")
+                .args(["-c", close, "bash"])
                 .arg(&real.tmux)
                 .arg("-S")
                 .arg(real.dir().join("tmux.sock"))
