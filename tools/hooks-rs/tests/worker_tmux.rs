@@ -183,6 +183,14 @@ fn a_box_that_does_not_show_the_paste_alone_gets_no_enter() {
             "── w5-1 ─\n❯ [Pasted text #1 +4 lines]x\n────",
         ),
         ("since-other-brackets", "── w5-1 ─\n❯ [draft]\n────"),
+        (
+            "since-second-mark",
+            "── w5-1 ─\n❯ [Pasted text #1 +4 lines][Pasted text #2 +9 lines]\n────",
+        ),
+        (
+            "since-mark-then-brackets",
+            "── w5-1 ─\n❯ [Pasted text #1 +4 lines]see [notes]\n────",
+        ),
         ("since-nothing", EMPTY_BOX),
     ] {
         let fixture = Fixture::new(test);
@@ -196,6 +204,44 @@ fn a_box_that_does_not_show_the_paste_alone_gets_no_enter() {
         );
         assert!(out.stderr.contains("no Enter pressed"), "{}", out.stderr);
     }
+}
+
+#[test]
+fn a_paste_that_never_shows_is_looked_for_40_times() {
+    let fixture = Fixture::new("looks");
+    fixture.after(EMPTY_BOX);
+    fixture.tmux(&["send", "w5-1", "hello"]);
+    let looks = fixture.log().iter().filter(|call| *call == LOOK).count();
+    assert_eq!(looks, 1 + 40);
+}
+
+#[test]
+fn a_paste_that_never_shows_is_given_two_seconds() {
+    let fixture = Fixture::new("deadline");
+    fixture.after(EMPTY_BOX);
+    let start = std::time::Instant::now();
+    fixture.tmux(&["send", "w5-1", "hello"]);
+    let waited = start.elapsed();
+    assert!(
+        waited >= std::time::Duration::from_millis(1900),
+        "{waited:?}"
+    );
+}
+
+#[test]
+fn a_pasted_text_that_reads_like_a_dialog_is_submitted() {
+    let fixture = Fixture::new("own-text");
+    fixture.after("── w5-1 ─\n❯ press Esc to cancel, or pick\n  ❯ 1. Yes\n────");
+    let out = fixture.tmux(&["send", "w5-1", "press Esc to cancel, or pick\n❯ 1. Yes"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn send_reaches_an_empty_box_under_a_past_message_that_starts_with_a_number() {
+    let fixture = Fixture::new("past-message");
+    fixture.screen("❯ 1. Fix the test\n  2. Push", EMPTY_BOX);
+    let out = fixture.tmux(&["send", "w5-1", "hello"]);
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]

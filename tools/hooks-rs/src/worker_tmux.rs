@@ -113,14 +113,6 @@ impl Tmux {
             lit.extend(text.chars().filter(|c| !dim || *c == '\n'));
         }
 
-        // On a dialog the paste reaches no text box and the Enter picks the highlighted
-        // option. Claude Code draws each option as `❯ 1. Yes`, and a dialog's footer holds
-        // `Esc to cancel`.
-        let rows = rows(&plain);
-        let option = Regex::new(r"❯ [0-9]+\. ").unwrap_or_else(|_| exit(2));
-        let dialog = rows[rows.len().saturating_sub(15)..]
-            .iter()
-            .any(|row| option.is_match(row) || row.contains("Esc to cancel"));
         // The live box is what the last two `─` rules hold; earlier ones are scrollback. Any
         // box but one whose first row starts with `❯` is the user's: bash mode would run the
         // text as a ! line.
@@ -131,6 +123,15 @@ impl Tmux {
         let [.., top, bottom] = rules[..] else {
             return None;
         };
+        // On a dialog the paste reaches no text box and the Enter picks the highlighted
+        // option. Claude Code indents an option, ` ❯ 1. Yes`, while a past message that
+        // starts with a number is `❯ 1. ` from the row's start; a dialog's footer holds
+        // `Esc to cancel`. The box's own rows are the sender's text once it is pasted.
+        let rows = rows(&plain);
+        let option = Regex::new(r"^\s+❯ [0-9]+\. ").unwrap_or_else(|_| exit(2));
+        let dialog = (rows.len().saturating_sub(15)..rows.len())
+            .filter(|row| !(top..=bottom).contains(row))
+            .any(|row| option.is_match(rows[row]) || rows[row].contains("Esc to cancel"));
         let text: String = lit[top + 1..bottom].concat().split_whitespace().collect();
         text.strip_prefix('❯')
             .filter(|_| mode == "0" && !dialog)
@@ -225,7 +226,10 @@ pub fn run(args: &[String]) {
             let alone = (0..40).any(|_| {
                 std::thread::sleep(Duration::from_millis(50));
                 tmux.prompt_box(&pane).is_some_and(|shown| {
-                    shown == pasted || (shown.starts_with("[Pastedtext#") && shown.ends_with(']'))
+                    // The mark is the whole box: a second mark, or text after it, is the user's.
+                    shown == pasted
+                        || (shown.starts_with("[Pastedtext#")
+                            && shown.find(']') == Some(shown.len() - 1))
                 })
             });
             if !alone {
