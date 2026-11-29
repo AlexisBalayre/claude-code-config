@@ -1,11 +1,12 @@
 use serde_json::Value;
 
 const PREFIX: &str = "\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks ";
-const HOOKS: [&str; 10] = [
+const HOOKS: [&str; 11] = [
     "comment-pruner",
     "convention-spot-check",
     "post-compact-state",
     "quality-checks",
+    "source-check",
     "frozen-paths",
     "git-safety",
     "protect-generated",

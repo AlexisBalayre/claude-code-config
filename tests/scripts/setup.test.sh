@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Hand-run cases for scripts/setup.sh: `bash tests/scripts/setup.test.sh`.
-# Each case runs the script in a throwaway repo with a fake curl, so nothing is downloaded.
+# Each case runs the script in a throwaway repo with a fake curl and a fake cargo, so nothing is
+# downloaded or built.
 
 set -uo pipefail
 
@@ -11,31 +12,47 @@ failures=0
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
-# The fake logs the URL, its last argument, then fails or writes the -o file as FAKE_CURL says.
+# A fake binary prints its tag $1 and exits $2 for `source-check`, so a case can tell which copy
+# setup.sh kept: 0 is built from the checkout, 1 from other sources, 2 predates the subcommand.
+fake_binary() {
+  printf '#!/bin/sh\necho %s\nexit %s\n' "$1" "$2" >"$3"
+  chmod +x "$3"
+}
+export -f fake_binary
+
+# The fake curl logs the URL, its last argument, then fails or writes a binary exiting $FAKE_CURL.
 mkdir -p "$T/bin"
 cat >"$T/bin/curl" <<'FAKE'
-#!/bin/sh
+#!/bin/bash
 for url; do :; done
 echo "$url" >>"$T/curl.log"
-[ "$FAKE_CURL" = ok ] || exit 22
+[ "$FAKE_CURL" = fail ] && exit 22
 while [ "$1" != -o ]; do shift; done
-printf 'fetched\n' >"$2"
+fake_binary fetched "$FAKE_CURL" "$2"
 FAKE
-chmod +x "$T/bin/curl"
+# The fake cargo fails, or leaves a current binary where a release build would.
+cat >"$T/bin/cargo" <<'FAKE'
+#!/bin/bash
+[ "$FAKE_CARGO" = ok ] || exit 101
+mkdir -p target/release
+fake_binary built 0 target/release/claude-hooks
+FAKE
+chmod +x "$T/bin/curl" "$T/bin/cargo"
 export PATH="$T/bin:$PATH" T
 
-# Run setup.sh in a fresh repo; $1 is ok or fail for the fake, and a second argument pre-seeds
-# the binary.
+# Run setup.sh in a fresh repo with a crate dir. $1 is fail or the fetched binary's exit code,
+# $2 is ok or fail for cargo, and a third argument seeds a binary exiting that code.
 run() {
   rm -rf "$T/repo" "$T/curl.log"
   git init -q "$T/repo"
-  mkdir -p "$T/repo/scripts" "$T/repo/.claude"
+  mkdir -p "$T/repo/scripts" "$T/repo/.claude" "$T/repo/tools/hooks-rs"
   cp "$SCRIPTS"/{setup.sh,pre-commit,pre-push,added-lines.sh} "$T/repo/scripts/"
   echo 'HOOKS_RELEASE_URL=https://releases.example/download' >"$T/repo/.claude/project.env"
-  if [ -n "${2:-}" ]; then
-    mkdir -p "$T/repo/.claude/bin" && echo seeded >"$T/repo/.claude/bin/claude-hooks"
+  if [ -n "${3:-}" ]; then
+    mkdir -p "$T/repo/.claude/bin"
+    fake_binary seeded "$3" "$T/repo/.claude/bin/claude-hooks"
   fi
-  (cd "$T/repo" && FAKE_CURL=$1 bash scripts/setup.sh) >"$T/out" 2>&1
+  (cd "$T/repo" && FAKE_CURL=$1 FAKE_CARGO=$2 bash scripts/setup.sh) >"$T/out" 2>&1
 }
 
 fail() {
@@ -44,24 +61,48 @@ fail() {
   failures=$((failures + 1))
 }
 
-run fail seeded
+kept() {
+  [ "$("$T/repo/.claude/bin/claude-hooks" 2>/dev/null)" = "$1" ]
+}
+
+run fail fail 0
 if [ "$?" -ne 0 ] || [ -e "$T/curl.log" ]; then
-  fail "a present binary was fetched again"
+  fail "a binary built from the checkout was fetched again"
 fi
 
 asset="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
-run ok
-if [ "$?" -ne 0 ] || [ ! -x "$T/repo/.claude/bin/claude-hooks" ]; then
-  fail "a successful fetch left no executable binary"
+run 0 fail
+if [ "$?" -ne 0 ] || ! kept fetched; then
+  fail "a successful fetch left no fetched binary"
 elif [ "$(cat "$T/curl.log")" != "https://releases.example/download/$asset" ]; then
   fail "fetched $(cat "$T/curl.log"), want the release URL with $asset"
 fi
 
-run fail
+run 0 fail 1
+if [ "$?" -ne 0 ] || ! kept fetched; then
+  fail "a binary built from other sources was not replaced by a matching release"
+fi
+
+run 0 fail 2
+if [ "$?" -ne 0 ] || ! kept fetched; then
+  fail "a binary without source-check was not replaced by a matching release"
+fi
+
+run 1 fail 1
+if [ "$?" -ne 0 ] || ! kept seeded || ! grep -q 'other sources' "$T/out"; then
+  fail "a stale binary with no match to fetch or build was not kept with a warning"
+fi
+
+run 1 ok 1
+if [ "$?" -ne 0 ] || ! kept built; then
+  fail "a stale binary with no matching release was not rebuilt with cargo"
+fi
+
+run fail fail
 if [ "$?" -eq 0 ] || ! grep -q 'cargo build' "$T/out"; then
-  fail "a failed fetch did not exit non-zero with the cargo build line"
+  fail "a failed fetch and build did not exit non-zero with the cargo build line"
 elif [ -e "$T/repo/.claude/bin/claude-hooks" ]; then
-  fail "a failed fetch left a binary behind"
+  fail "a failed fetch and build left a binary behind"
 fi
 
 if [ "$failures" -gt 0 ]; then

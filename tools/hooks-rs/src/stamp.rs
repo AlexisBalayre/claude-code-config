@@ -1,0 +1,39 @@
+// build.rs pulls this file in with include!, so it names everything by its full path.
+
+/// Hash the crate's compile inputs under `dir`: its manifests, build script and `src/**/*.rs`.
+pub fn stamp(dir: &std::path::Path) -> std::io::Result<String> {
+    use sha2::Digest;
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                rust_files(&path, out)?;
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut files: Vec<_> = [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "build.rs",
+    ]
+    .iter()
+    .map(|name| dir.join(name))
+    .collect();
+    rust_files(&dir.join("src"), &mut files)?;
+    files.sort();
+    let mut hash = sha2::Sha256::new();
+    for file in files {
+        let bytes = std::fs::read(&file)?;
+        let name = file.strip_prefix(dir).unwrap_or(&file);
+        // The length keeps one file's end from reading as the next file's start.
+        hash.update(name.to_string_lossy().as_bytes());
+        hash.update([0]);
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(&bytes);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}

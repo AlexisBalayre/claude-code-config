@@ -3,7 +3,7 @@
 Hooks are deterministic subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, wired
 in [`settings.json`](../settings.json) and run on lifecycle events: zero LLM cost, zero context, no
 hallucination. You never invoke them; they fire automatically. Exit code `2` blocks the operation,
-`0` allows it. `scripts/setup.sh` fetches the binary and `scripts/worktree-create.sh` copies it into
+`0` allows it. `scripts/setup.sh` fetches the binary built from the checkout's sources and `scripts/worktree-create.sh` copies it into
 each new worktree. Every `PreToolUse` hook is registered with `onFailure: block`, so a missing or
 crashed binary blocks the tool call instead of letting it through; the `Stop`, `PostToolUse` and
 `SessionStart` hooks fail open.
@@ -24,6 +24,7 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 | `protect-generated` | `PreToolUse(Edit\|Write)` | Blocks edits to paths matching `GENERATED_PATHS_REGEX` (regenerate from the source instead). |
 | `validate-file-naming` | `PreToolUse(Write)` | Blocks new files under `FILE_NAMING_SCOPE_REGEX` whose name doesn't match `FILE_NAMING_REGEX`, showing `FILE_NAMING_HINT`. Overwrites of existing files and paths outside `$CLAUDE_PROJECT_DIR` pass, so legacy names and sibling repos are not held to the pattern. |
 | `post-compact-state` | `SessionStart(compact)` | After compaction, re-injects live state read fresh: the session's directory, the project checkout's branch, the other worktrees (path and branch), the open PRs and whether the CI review covers their head. It never runs `git status`, which would run commands another session can plant in git config. |
+| `source-check` | `SessionStart(startup)` | Warns when the binary was built from other sources than the checkout's `tools/hooks-rs` (its build embeds a hash of the crate's manifests, build script and `src/**/*.rs`), so its guards may lag the checkout: run `bash scripts/setup.sh`, which fetches the matching release or builds it with cargo. Silent when the crate is absent. |
 
 **Configure / disable:** edit the entry under `hooks` in `settings.json`. The shell twins in
 this directory keep their hand-run cases in `tests/hooks/` (`bash tests/hooks/<name>.test.sh`)

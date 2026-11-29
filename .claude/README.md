@@ -176,6 +176,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 | `protect-generated` | PreToolUse(Edit\|Write) | Block edits to paths matching `GENERATED_PATHS_REGEX` |
 | `validate-file-naming` | PreToolUse(Write) | Enforce `FILE_NAMING_REGEX` on new files under this checkout |
 | `post-compact-state` | SessionStart(compact) | Re-inject the session's directory, the project checkout's branch, worktrees, open PRs and their CI-review state after compaction |
+| `source-check` | SessionStart(startup) | Warn when the binary was built from other sources than `tools/hooks-rs`; `scripts/setup.sh` replaces it |
 
 **Exit codes:**
 - `0` — success, continue

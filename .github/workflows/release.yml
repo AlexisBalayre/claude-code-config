@@ -78,13 +78,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dist"
           cp "target/$TARGET/release/claude-hooks" "$RUNNER_TEMP/dist/$ASSET"
 
-      # The copy that ships, run against this checkout: it starts, reads git and
-      # prints the size verdict.
+      # The copy that ships, run against this checkout: it starts, reads git, prints
+      # the size verdict and matches the stamp setup.sh compares.
       - name: Smoke
         env:
           ASSET: ${{ matrix.asset }}
         run: |
           "$RUNNER_TEMP/dist/$ASSET" added-lines HEAD HEAD | grep '^pass 0 '
+          "$RUNNER_TEMP/dist/$ASSET" source-check
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
