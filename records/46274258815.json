@@ -1,0 +1,87 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T14:44:28.015Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46274258815",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46274258815",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e263dfe9762d5922e72871fe518ee56d1a353629",
+  "source": "pr",
+  "pr_number": 94,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/how-to/test-the-hooks-crate.md",
+      "line": "24-26, 32",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The how-to says a crate-only copy breaks because of an `include_str!` that reads outside the crate. No `include_str!` in the crate reads outside it. The only outside-the-crate read is the runtime read `concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../.claude/settings.json\")` in `tools/hooks-rs/src/push_gate.rs:754`.",
+      "body": "**The how-to names the wrong reason the default (copied) run breaks.**\n\nLines 24-26 say a crate-only copy \"breaks any `include_str!` that reads outside it (such as `../../../.claude/...`)\". Line 32 says the whole-repo copy works because \"the `include_str!` paths still resolve\". The crate has no such `include_str!`. Its only `include_str!` is `tools/hooks-rs/tests/gate_lock.rs:402`, `include_str!(\"../src/gate_lock.rs\")`, which stays inside the crate.\n\nThe read that does leave the crate is a runtime read in the test `budget_ends_before_the_settings_timeout`:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e263dfe9762d5922e72871fe518ee56d1a353629/tools/hooks-rs/src/push_gate.rs#L754\n\n```rust\nlet settings = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../.claude/settings.json\");\n```\n\nIn a crate-only copy, `CARGO_MANIFEST_DIR` points at the copy, so `../../.claude/settings.json` is missing and the unmutated baseline fails. The advice to use `--in-place` or a whole-repo copy is right, but the stated reason is not. A reader who greps for `include_str!` to check the claim finds nothing outside the crate and may decide the workaround is not needed. The `../../../` depth does not match the real path either.\n\nSuggested fix: say \"breaks any test that reads a file outside the crate (such as `src/push_gate.rs` reading `CARGO_MANIFEST_DIR/../../.claude/settings.json`)\", and at line 32 say \"the paths outside the crate still resolve\".\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e263dfe9762d5922e72871fe518ee56d1a353629/docs/how-to/test-the-hooks-crate.md#L24-L32",
+      "suggestion": null
+    },
+    {
+      "file": "docs/README.md",
+      "line": "31",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new how-to link sits under the \"Reference and explanation\" heading, where it does not belong, and it uses a colon separator while its neighbours use an em dash. Give it its own How-to heading and match the separator.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5140305000000001,
+  "duration_ms": 91606,
+  "num_turns": 7,
+  "tokens": {
+    "input": 12,
+    "output": 4854,
+    "cache_read": 222976,
+    "cache_creation": 29292,
+    "total": 257134
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 12,
+      "output": 4854,
+      "cache_read": 222976,
+      "cache_creation": 29292,
+      "cost_usd": 0.3760592
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 5328,
+      "cache_read": 92888,
+      "cache_creation": 30145,
+      "cost_usd": 0.13797129999999996
+    }
+  ],
+  "permission_denials": []
+}
