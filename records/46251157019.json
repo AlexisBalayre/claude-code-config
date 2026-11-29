@@ -1,0 +1,317 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T10:18:52.249Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46251157019",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46251157019",
+  "actor": "AlexisBalayre",
+  "commit_sha": "66a225ad7a8197ae894c08f84c84718e0b9fd9b5",
+  "source": "pr",
+  "pr_number": 91,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "119-123, 136",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The dialog check scans the last 15 rows of the whole screen, including the live prompt box. After the paste, the box shows the lead's text. If that text contains `Esc to cancel`, every recheck reads it as a dialog. Enter is never pressed and the text stays in the worker's box.",
+      "body": "**The dialog scan reads the lead's own paste as a dialog.** `prompt_box` runs the dialog check over the last 15 rows of the plain screen. That window includes the live box between the last two `─` rules:\n\n```rust\nlet rows = rows(&plain);\nlet option = Regex::new(r\"❯ [0-9]+\\. \").unwrap_or_else(|_| exit(2));\nlet dialog = rows[rows.len().saturating_sub(15)..]\n    .iter()\n    .any(|row| option.is_match(row) || row.contains(\"Esc to cancel\"));\n```\n\nThe same function runs before and after the paste, so after the paste the box's contents count as a dialog. Take `send w5-1 \"If it asks, press Esc to cancel the rebase\"`:\n\n1. The text guards (L163-L176) let it through, and the first look (L193) sees an empty box.\n2. After the paste, Claude Code draws the short text inline in the box, inside the 15-row window. `dialog` is true, so `.filter(|_| mode == \"0\" && !dialog)` (L136) returns `None` on all 40 rechecks.\n3. `send` exits 1 with \"a dialog or a tmux mode opened, or the user typed\". None of that happened.\n4. The text stays in the worker's box, and every later `send` refuses at L193 on a non-empty box until someone clears it by hand.\n\nThe author's accepted merge danger covers a Claude Code release that redraws the box. This is different: the lead's own text trips the check on today's screen.\n\nA related case has no cheap fix: once that message is submitted and sits in the transcript above the box, it keeps sends refused until it scrolls out of the last 15 rows. A worker that greps or cats this file can cause the same.\n\n**Fix:** leave the live box rows out of the dialog scan. `plain` and `lit` keep every `\\n`, so their row indices line up. Compute `dialog` after the `rules` destructure (L131) so that `top` and `bottom` are known. A dialog drawn below the box, as in the `since-dialog` test, is still caught:\n\n```rust\nlet rows = rows(&plain);\nlet dialog = (rows.len().saturating_sub(15)..rows.len())\n    .filter(|row| !(top..=bottom).contains(row))\n    .any(|row| option.is_match(rows[row]) || rows[row].contains(\"Esc to cancel\"));\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/66a225ad7a8197ae894c08f84c84718e0b9fd9b5/tools/hooks-rs/src/worker_tmux.rs#L116-L137",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "228",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The fold-mark check also accepts a box holding two pastes (the user's and the lead's), or the user's fold mark followed by lead text that ends in ']'. The Enter then submits the user's input together with the lead's message.",
+      "body": "**The fold-mark branch of the recheck lets user input through.** Commit 6c6d324 presses Enter only when the box holds the pasted text alone, because \"after a key the user typed since, it submits their draft too\". The exact-text branch keeps that promise. The fold-mark branch does not:\n\n```rust\nshown == pasted || (shown.starts_with(\"[Pastedtext#\") && shown.ends_with(']'))\n```\n\n`prompt_box` strips all whitespace, so all of these boxes pass:\n\n- **Two folded pastes.** The user pastes something long during the send. The box shows `[Pasted text #1 +4 lines][Pasted text #2 +9 lines]`, which strips to `[Pastedtext#1+4lines][Pastedtext#2+9lines]`.\n- **The user's mark, then a short lead text ending in `]`.** For example `see [notes]` gives `[Pastedtext#1+4lines]see[notes]`.\n- **The reverse.** The lead's long paste folds, then during the 2 s recheck window the user pastes or types something that ends in `]`.\n\nThe state-dir `flock` only serialises senders, not the user. The trigger needs user input inside a window of about 2 s, so it is narrow, but it is reachable. In each case `send` exits 0 and the user's input goes to the worker as part of the lead's message. None of the existing tests (`since-draft-folded`, `since-key-after-folded`, `since-other-brackets`) has a second mark.\n\n**Fix:** accept the mark only when it is the whole box, so the first `]` must be the last character. The suggestion keeps every fold form the tests accept. It still refuses `since-key-after-folded`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/66a225ad7a8197ae894c08f84c84718e0b9fd9b5/tools/hooks-rs/src/worker_tmux.rs#L224-L230",
+      "suggestion": "                    shown == pasted || (shown.starts_with(\"[Pastedtext#\") && shown.find(']') == Some(shown.len() - 1))"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "225-230",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `let alone = (0..40).any(|_| { sleep(50ms); ... })` has no test pinning the 40-iteration, 2-second bound. The mutant is `(0..2)`, which waits only about 100 ms and then refuses the Enter. The suite passes it.",
+      "body": "**No test pins the recheck's two-second bound.** The comment says \"two seconds cover a busy machine\", and commit 6c6d324 promises \"two seconds at most\". The suite still passes if `(0..40)` becomes `(0..2)`:\n\n- `send_waits_for_claude_code_to_draw_the_paste` uses `DRAWN=next`, so the paste shows on the second post-paste look. Any bound of 2 or more passes.\n- The `since-*` refusal tests and `a_mode_the_pane_entered_after_the_paste_gets_no_enter` assert only the exit code and the last log entry. They never count looks or measure time.\n- The real-tmux tests draw within one frame.\n\nWith that mutant, a busy machine would refuse most sends and leave the pasted text in the box, which is the failure the recheck was added to avoid.\n\n**Missing tests**, in the style of `a_mode_the_pane_entered_after_the_paste_gets_no_enter`. These are untested sketches:\n\n```rust\n#[test]\nfn a_paste_drawn_a_third_of_a_second_late_is_still_submitted() {\n    let fixture = Fixture::new(\"drawn-very-late\");\n    // The screen shows the paste only from the 8th look on.\n    executable(\n        &fixture.tmp.path().join(\"bin/tmux\"),\n        &TMUX\n            .replace(\n                r#\"cp \"$FAKE/after\" \"$FAKE/${DRAWN:-screen}\"\"#,\n                r#\"cp \"$FAKE/after\" \"$FAKE/held\"\"#,\n            )\n            .replace(\n                r#\"echo \"${MODE:-0}\"; cat \"$FAKE/screen\"\"#,\n                r#\"[ \"$(grep -c display \"$FAKE/tmux.log\")\" -lt 8 ] || [ ! -e \"$FAKE/held\" ] || cp \"$FAKE/held\" \"$FAKE/screen\"\n    echo \"${MODE:-0}\"; cat \"$FAKE/screen\"\"#,\n            ),\n    );\n    let out = fixture.tmux(&[\"send\", \"w5-1\", \"hello\"]);\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert!(fixture.log().last().is_some_and(|c| c.starts_with(\"send-keys\")));\n}\n\n#[test]\nfn a_box_that_never_shows_the_paste_is_awaited_for_about_two_seconds() {\n    let fixture = Fixture::new(\"deadline\");\n    fixture.after(EMPTY_BOX);\n    let start = std::time::Instant::now();\n    let out = fixture.tmux(&[\"send\", \"w5-1\", \"hello\"]);\n    assert_eq!(out.code, 1);\n    assert!(start.elapsed() >= std::time::Duration::from_millis(1500), \"{:?}\", start.elapsed());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/66a225ad7a8197ae894c08f84c84718e0b9fd9b5/tools/hooks-rs/src/worker_tmux.rs#L225-L230",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "191-237",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A dialog that mounts (or is mounted but not yet drawn) between the last recheck capture and `send-keys Enter` still gets the Enter and picks its highlighted option. Likewise a one-character text such as `1` passes the guards and could answer a dialog that appears between the first look and the paste. The window is tens of milliseconds and the lead can't time it; refusing a lone digit or `y`/`n` is a cheap narrowing.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "181-185",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`flock(LOCK_EX)` on the state directory blocks with no time limit, and any process that can open the directory, a worker's sandboxed Bash included unless the launcher denies it, can hold that lock. A worker that holds it makes every lead `send`, to every worker, hang until the lead's Bash call times out instead of exiting 1. `LOCK_NB` with a short retry turns that into a refusal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "246-248",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`read` drops only Unicode Cc characters, so Cf characters that a worker prints (bidi overrides U+202A-U+202E and U+2066-U+2069, zero-width U+200B) reach the lead unchanged and can make the output read differently from its bytes. `grant show` (worker_permission.rs:59-60) escapes exactly these characters. Drop or escape Cf here too if `read` should give the same protection.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "849-864",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stop_kills_the_real_window_and_leaves_the_others` passes with or without the `=` exact-match target, because tmux tries an exact name before a prefix. With both `w5-1` and `w5-10` open, a bare target still finds `w5-1`. To prove `=` on a real server, open only `w5-10`, run `stop w5-1`, and assert exit 1 with `w5-10` still listed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "66-71, 227",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A tmux failure during the post-paste recheck (where `output()` exits 1 silently, with the text already in the box) has no test: `fail-look` only fails the first look. A fake that exits 1 once the `display-message` count reaches 2, asserting exit 1 and no `send-keys` in the log, would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "465-483",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No dialog case draws an option as `❯` followed by a no-break space, the form the tests say Claude Code 2.1.332 uses for the box's own mark. Add `(\"dialog-nbsp\", \" ❯\\u{a0}1. Yes\\n   2. No\")` to the dialog table in `send_on_a_dialog_reads_the_screen_and_sends_nothing`. If it fails, widen the regex to `❯[ \\u{a0}][0-9]+\\. `.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "44",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README still says `read` prints \"the pane's last 40 rows that are not blank\". `rows()` drops only the trailing blank rows, so blank rows between messages are still printed and count toward the 40. Suggested wording: \"the last 40 rows above the trailing blank ones\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "121, 225-226, 240-245",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`docs/conventions/core.md` §Structure says \"timeouts ... come from configuration, not literals\". The recheck's 40 polls of 50 ms make up an inline two-second timeout, next to the inline 15-row dialog window and the 40-row read. At least name them as constants.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "249-267, 308-314, 485-491, 528-537, 541-547",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Five tests (dim hint, dim row above, dialog scrolled past 15 rows, live box below a stale one, no-break space) share one shape: draw a screen, send `hello`, assert exit 0. Fold them into the `(test, screen)` table of `send_reaches_a_box_whose_only_text_is_a_dim_hint` (about -22 +6).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "295-306, 465-483",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_dialog_drawn_dim_or_in_colour_is_still_a_dialog` and `send_on_a_dialog_reads_the_screen_and_sends_nothing` test the same path with the same `fixture.screen(dialog, EMPTY_BOX)` setup. Move the dim and colour cases into the L467 table (about -12 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "356-366",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`send_exits_1_when_the_look_fails` repeats `send_stops_at_the_first_tmux_step_that_fails` for one more step. Add `display-message` to that test's step array instead (-11 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "123-131",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`send_in_a_tmux_mode_sends_nothing` (fake tmux) is covered by `a_real_pane_in_copy_mode_receives_nothing`, which CI always runs. The later-mode case keeps its own fake test (-9).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "46-63",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`claude_pane` repeats `Tmux::output`'s run-and-check `match`. `self.output(&[\"show-options\", \"-wqv\", \"-t\", window, \"@worker_pane\"]).trim().to_owned()` plus the existing empty check does the same (about -9 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "795-803",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_real_pane_reads_back_its_last_40_lines` is a subset of `read_on_a_split_real_window_prints_claudes_pane_not_the_active_one`: same setup, same `lines(61, 100)` assertion (-9).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "455-463",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stop_kills_the_window_by_its_exact_name` asserts the argument string, while `stop_kills_the_real_window_and_leaves_the_others` checks the behaviour on a real server. If the real test is tightened to open only `w5-10` (see the qa nit), the fake one can go (-9).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "316-322",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`the_pasted_buffer_is_the_whole_text` is covered by `send_takes_a_newline_and_a_tab`, `send_takes_text_after_leading_spaces_tabs_and_newlines` (both assert `pasted() == text`) and the real-pane long-brief test (-7).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "559-565",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The six non-ASCII first characters in the start-guard test all hit the same `(' '..='~').contains` branch. One `\\u{a0}/handoff` and one `\\u{a0}hello` cover it (-5).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "3, 120-123",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The local `Regex::new(...).unwrap_or_else(|_| exit(2))` repeats `common::grep` (common.rs:24-27). `grep(&rows[..].join(\"\\n\"), r\"❯ [0-9]+\\. |Esc to cancel\")` does the same and drops the `regex_lite` import (about -5 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "205-210",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`child.stdin.take().map_or(Ok(()), ...)` handles a `None` that can't happen after `Stdio::piped()`. Either switch to `set-buffer -b name -- text` (about -12 +1, but first check tmux's per-command size cap for long briefs) or write through `child.stdin.as_mut()`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "22-31",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`rows()` pops trailing blank rows by hand. `screen.trim_end().lines().collect()` at both callers does the same, apart from trimming trailing spaces on the last kept row, which neither caller depends on (about -10 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "33-42, 154-156",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`struct Tmux { socket }` has one field and one construction site. Free functions taking `&Path` would drop the struct and constructor (about -6). This is the weakest cut, since the methods also group the tmux calls.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.9513338,
+  "duration_ms": 325071,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 22096,
+    "cache_read": 364764,
+    "cache_creation": 65241,
+    "total": 452117
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 104,
+      "output": 95329,
+      "cache_read": 978268,
+      "cache_creation": 269750,
+      "cost_usd": 3.6471226
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 10661,
+      "cache_read": 126702,
+      "cache_creation": 73950,
+      "cost_usd": 0.3042112
+    }
+  ],
+  "permission_denials": []
+}
