@@ -1,0 +1,146 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T13:00:56.124Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46264838763",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46264838763",
+  "actor": "AlexisBalayre",
+  "commit_sha": "093348991cbef1acdb99b3a16f152de75e43c911",
+  "source": "pr",
+  "pr_number": 92,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "bdb897c07de4fd6b29e3e162694af89fe6ca9a75",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/project.env",
+      "line": "60-61",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "368-390",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "26-28",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "350-359",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`set-option -gw remain-on-exit on` stays on server-wide after the start check passes. From then on, every worker window whose claude exits leaves a dead pane behind, and so does every window of the user's own. Before this change the window closed. Now a relaunch is refused as 'already open', `worker-tmux send` hits a dead pane, and the user's shell window in `workers` no longer closes when the shell exits.",
+      "body": "**Concern.** The launch needs `remain-on-exit` only for the two seconds before its `#{pane_dead}` check. But it sets the option as a global window option (`-gw`) and never turns it off again:\n\n```rust\nlet kept = tmux()\n    .args([\"set-option\", \"-gw\", \"remain-on-exit\", \"on\"])\n```\n\nEvery window on the `tmux.sock` server inherits it for the rest of the server's life. Before this commit, a worker window whose claude exited (finished, `/exit`, a crash) closed by itself. The root cause is this one global option, and it reaches every reader of window lifetime:\n\n1. **A relaunch is refused, with a misleading reason.** The window-name check lists a window whose only pane is dead. So relaunching an exited worker exits 2 with `a w5-1 window is already open` until the lead runs `worker-tmux stop`. The `kill-window` the delta adds handles this only for a claude that exits at once (`// Its name would refuse the relaunch.`), not for one that exits later.\n   https://github.com/AlexisBalayre/claude-code-config/blob/093348991cbef1acdb99b3a16f152de75e43c911/tools/hooks-rs/src/worker_launch.rs#L157-L171\n2. **`worker-tmux` no longer holds its invariant.** `claude_pane` says `// tmux never reuses a pane id, so once claude's pane is gone every call on it fails.` The dead pane is no longer gone: `show-options`, `display-message` and `capture-pane` all succeed on it, and nothing checks `pane_dead`. So `send` exits 1 with the dialog / prompt-box message, which points the lead at the wrong cause, and `read` prints a dead screen instead of failing.\n   https://github.com/AlexisBalayre/claude-code-config/blob/093348991cbef1acdb99b3a16f152de75e43c911/tools/hooks-rs/src/worker_tmux.rs#L44-L63\n3. **The user's own windows change too.** The new comment calls this a `workers-only server`. But the user starts the session with `tmux -S … new-session -A -s workers`, and its first window is the user's own shell. After the first launch, that shell's window, and any other window the user opens there, stays open as a dead pane when its command exits.\n\nThe README row says the launch sets `remain-on-exit` on the server. It does not say that exited workers' windows now stay open and block a relaunch.\n\n**Fix direction.** Once the alive check passes, give the worker's window a local `set-option -w -t <pane> remain-on-exit off`. That restores close-on-exit for points 1 and 2. Point 3 also needs the global option avoided, for example by keeping the dead pane through the window's own command (`new-window … -- sh -c 'claude …; …'`) or by setting the option on the new window only, as soon as it opens.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/093348991cbef1acdb99b3a16f152de75e43c911/tools/hooks-rs/src/worker_launch.rs#L350-L359",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "60-63",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The WORKER_ALLOWED_WRITES comment says a cargo worker gets its own CARGO_HOME \"through an \\\"env\\\" entry in .claude/worker/worker-settings.json\", but that file at HEAD has no `env` key, so it reads as a fact about the shipped template. Say \"an env entry you add to\" instead. The clause \"and its builds the crates it unpacks\" is also garbled; it should read \"and builds the crates it unpacks\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "62",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The CARGO_HOME advice sends every worker to one fixed, predictable path under /tmp through the shared worker-settings.json, so the directory is not \"its own\". On a multi-user host another account could create it first with a config.toml or bin/cargo-*, which a worktree hook running cargo outside the sandbox would then execute. Point it at a directory only this user owns (mode 0700) instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "407",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `out.status.success() &&` half of the `alive` check has no test: the fake tmux's `display-message` always exits 0, so a mutant that treats a failed `display-message` as a live pane survives. A `PANE_CHECK_FAIL` branch in the fake and a test that expects exit 1 would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "403",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`std::thread::sleep(Duration::from_secs(2))` is an inline timeout literal, against core.md's \"No hardcoded values: ... timeouts ... come from configuration, not literals\". A named const, as `worker_permission.rs` does with `WINDOW`, would state the contract that the README's \"two seconds\" refers to.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "423",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `let _ = tmux().args([\"kill-window\", \"-t\", &pane]).status();` is pinned only by the real-tmux test, which returns silently when tmux is absent. The fake-tmux test `a_claude_that_has_exited_by_the_check_fails_the_launch` asserts only the exit code and that stdout lacks \"started\". The mutant that deletes the kill-window line passes the whole suite on a host without tmux. The fake's `*) exit 1` branch also hides the call, because the launcher ignores that status.",
+      "refutation": "CI always has tmux: `.github/workflows/hooks-rs.yml` installs it on both runners, and `TmuxServer::start` (`tests/common/mod.rs:338-350`) panics instead of skipping when `CI` is set. The real-tmux test `a_claude_that_exits_at_once_fails_the_launch_with_what_it_printed` checks that `list-windows` equals the initial window alone, so deleting `kill-window` fails it in CI. The fake test not asserting the call is optional hardening, not a gap the suite lets through."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9532481000000006,
+  "duration_ms": 200795,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 12072,
+    "cache_read": 349324,
+    "cache_creation": 58398,
+    "total": 419808
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 42,
+      "output": 30363,
+      "cache_read": 566177,
+      "cache_creation": 146476,
+      "cost_usd": 1.6282374000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 9193,
+      "cache_read": 157677,
+      "cache_creation": 86906,
+      "cost_usd": 0.3250107
+    }
+  ],
+  "permission_denials": []
+}
