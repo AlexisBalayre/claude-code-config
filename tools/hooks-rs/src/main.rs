@@ -21,6 +21,7 @@ mod tool_result_size;
 mod validate_file_naming;
 mod verify;
 mod worker_permission;
+mod worker_tmux;
 mod worktree_create;
 mod worktree_remove;
 
@@ -51,6 +52,7 @@ fn main() {
         "tool-result-size" => tool_result_size::run(),
         "validate-file-naming" => validate_file_naming::run(),
         "worker-permission" => worker_permission::run(),
+        "worker-tmux" => worker_tmux::run(rest),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {
             eprintln!("claude-hooks: unknown command '{name}'");
