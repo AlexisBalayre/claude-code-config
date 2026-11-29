@@ -38,7 +38,7 @@ fn reads_github_in_two_calls() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(
         calls[0],
-        "pr view 1 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,statusCheckRollup,reviews,title,body"
+        "pr view 1 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body"
     );
     assert!(
         calls[1].starts_with(&format!(
@@ -55,7 +55,20 @@ fn asks_for_the_claude_review_status_of_the_head() {
     fixture.check();
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
-        calls.contains("object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}}}"),
+        calls.contains("object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}"),
+        "{calls}"
+    );
+}
+
+#[test]
+fn asks_for_a_hundred_checks_of_the_head_their_total_and_the_event_of_each_run() {
+    let fixture = ReadyCheck::new("rc-query-checks");
+    fixture.check();
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
+    assert!(
+        calls.contains(
+            "statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{state}}}}"
+        ),
         "{calls}"
     );
 }

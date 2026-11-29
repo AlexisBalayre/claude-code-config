@@ -4,16 +4,19 @@ use std::collections::BTreeMap;
 use std::process::{exit, Command};
 
 const PR_FIELDS: &str =
-    "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,statusCheckRollup,reviews,title,body";
+    "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body";
 
-// gh's statusCheckRollup drops a status's description, and the poster's count of importants
-// lives there, so the status is read again here, by the head's id rather than by the PR's
-// current head: a push between the two reads must not pair one head's checks with another's
-// verdict.
+// gh's statusCheckRollup drops a status's description, where the poster's count of importants
+// lives, and the event a run came from, so the checks are read here, by the head's id rather
+// than by the PR's current head: a push between the two reads must not pair one head's checks
+// with another's verdict.
 const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObjectID!){\
 repository(owner:$owner,name:$name){\
 pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}\
-object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}}}}}";
+object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}\
+statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
+... on CheckRun{name status conclusion startedAt completedAt \
+checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{state}}}}}}}}";
 
 /// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
 fn gh_json(args: &[&str]) -> Result<Value, String> {
@@ -72,11 +75,14 @@ fn evaluate(
 
     let mut runs: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
     let mut red_statuses = 0;
-    for context in pr["statusCheckRollup"].as_array().into_iter().flatten() {
+    let contexts = &state["object"]["statusCheckRollup"]["contexts"];
+    let listed = contexts["nodes"].as_array().map_or(&[][..], Vec::as_slice);
+    for context in listed {
         if context["__typename"] == "StatusContext" {
             red_statuses += usize::from(context["state"] != "SUCCESS");
         } else {
-            let check = (text(&context["workflowName"]), text(&context["name"]));
+            let workflow = &context["checkSuite"]["workflowRun"]["workflow"]["name"];
+            let check = (text(workflow), text(&context["name"]));
             runs.entry(check).or_default().push(context);
         }
     }
@@ -84,11 +90,12 @@ fn evaluate(
     let (mut judged, mut size_waived) = (0, false);
     let (mut pending, mut failed) = (Vec::new(), Vec::new());
     for ((workflow, name), group) in &runs {
-        // GitHub gates on the latest run of a check, so a run a later one replaced is not
-        // judged: a cancelled run once a newer one started, any other run once a newer one
-        // started after it ended. Two runs side by side (the push and the pull_request run of
-        // one job) both count. A skipped run did no work: it replaces no run, so it excuses no
-        // cancelled run and hides no failure.
+        // GitHub gates on the latest run of a check per event, so a run a later one replaced
+        // is not judged: a cancelled run once a newer one started, any other run once a newer
+        // one of its own event started after it ended. A concurrency group cancels across
+        // events, hence no event test for a cancelled run. Runs of two events (the push and the
+        // pull_request run of one job) both count, like two runs side by side. A skipped run
+        // did no work: it replaces no run, so it excuses no cancelled run and hides no failure.
         let live: Vec<_> = group
             .iter()
             .filter(|run| run["conclusion"] != "SKIPPED")
@@ -100,7 +107,9 @@ fn evaluate(
                     let started = text(&newer["startedAt"]);
                     started > text(&run["startedAt"])
                         && (run["conclusion"] == "CANCELLED"
-                            || started >= text(&run["completedAt"]))
+                            || newer["checkSuite"]["workflowRun"]["event"]
+                                == run["checkSuite"]["workflowRun"]["event"]
+                                && started >= text(&run["completedAt"]))
                 })
             })
             .map(|run| text(&run["conclusion"]))
@@ -127,8 +136,13 @@ fn evaluate(
         let detail = "the size-waiver file lists this branch, so its failed PR size is left out";
         rows.push(("WARN", "checks", detail.to_owned()));
     }
-    let green = failed.is_empty() && pending.is_empty();
-    let detail = if green {
+    // A head with more checks than one page holds would be judged on the first page alone.
+    let total = contexts["totalCount"].as_u64().unwrap_or(0);
+    let all_listed = listed.len() as u64 >= total;
+    let green = all_listed && failed.is_empty() && pending.is_empty();
+    let detail = if !all_listed {
+        format!("only {} of {total} checks were read", listed.len())
+    } else if green {
         format!("all {judged} check runs are green")
     } else {
         format!(

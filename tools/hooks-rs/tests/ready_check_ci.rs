@@ -4,7 +4,13 @@ use common::ReadyCheck;
 use serde_json::{json, Value};
 
 fn check_run(workflow: &str, name: &str, status: &str, conclusion: &str) -> Value {
-    json!({"__typename": "CheckRun", "workflowName": workflow, "name": name, "status": status, "conclusion": conclusion})
+    json!({
+        "__typename": "CheckRun",
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": workflow}}},
+    })
 }
 
 /// A completed run of the check `W` / `job` that ran from `start` to `end`, minutes past ten.
@@ -18,6 +24,13 @@ fn run_over(start: u8, end: u8, conclusion: &str) -> Value {
 /// A one-minute run of the check `W` / `job` that started at `minute` past ten.
 fn run_at(minute: u8, conclusion: &str) -> Value {
     run_over(minute, minute + 1, conclusion)
+}
+
+/// A one-minute run of `W` / `job` that a review of the PR started at `minute` past ten.
+fn review_run_at(minute: u8, conclusion: &str) -> Value {
+    let mut run = run_at(minute, conclusion);
+    run["checkSuite"]["workflowRun"]["event"] = json!("pull_request_review");
+    run
 }
 
 fn failed_size() -> Value {
@@ -87,26 +100,65 @@ fn fails_a_cancelled_run_with_no_rerun() {
 }
 
 #[test]
-fn fails_a_cancelled_run_whose_only_other_run_was_skipped() {
-    let fixture = ReadyCheck::new("rc-cancel-skip").with_checks(json!([
-        check_run("W", "review", "COMPLETED", "CANCELLED"),
-        check_run("W", "review", "COMPLETED", "SKIPPED"),
-    ]));
+fn fails_a_cancelled_run_a_newer_skipped_run_follows() {
+    let fixture = ReadyCheck::new("rc-cancel-skip")
+        .with_checks(json!([run_at(0, "CANCELLED"), run_at(5, "SKIPPED")]));
     assert_eq!(
         fixture.rows("checks"),
-        ["FAIL checks: 1 of 1 check runs are red or pending: review=CANCELLED"]
+        ["FAIL checks: 1 of 1 check runs are red or pending: job=CANCELLED"]
     );
 }
 
 #[test]
-fn fails_a_failed_run_a_later_skipped_run_follows() {
-    let fixture = ReadyCheck::new("rc-fail-skip").with_checks(json!([
-        check_run("W", "review", "COMPLETED", "FAILURE"),
-        check_run("W", "review", "COMPLETED", "SKIPPED"),
+fn fails_a_failed_run_a_newer_skipped_run_follows() {
+    let fixture = ReadyCheck::new("rc-fail-skip")
+        .with_checks(json!([run_at(0, "FAILURE"), run_at(5, "SKIPPED")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: job=FAILURE"]
+    );
+}
+
+#[test]
+fn fails_a_failed_run_a_newer_run_from_another_event_passed() {
+    let fixture = ReadyCheck::new("rc-fail-event")
+        .with_checks(json!([run_at(0, "FAILURE"), review_run_at(5, "SUCCESS")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: 1 of 1 check runs are red or pending: job=FAILURE"]
+    );
+}
+
+#[test]
+fn forgives_a_cancelled_run_a_newer_run_from_another_event_replaced() {
+    let fixture = ReadyCheck::new("rc-cancel-event")
+        .with_checks(json!([run_at(0, "CANCELLED"), review_run_at(5, "SUCCESS")]));
+    assert_eq!(
+        fixture.rows("checks"),
+        ["PASS checks: all 1 check runs are green"]
+    );
+}
+
+#[test]
+fn leaves_a_commit_status_out_of_the_check_runs() {
+    let fixture = ReadyCheck::new("rc-status-not-run").with_checks(json!([
+        run_at(0, "SUCCESS"),
+        {"__typename": "StatusContext", "state": "SUCCESS"},
     ]));
     assert_eq!(
         fixture.rows("checks"),
-        ["FAIL checks: 1 of 1 check runs are red or pending: review=FAILURE"]
+        ["PASS checks: all 1 check runs are green"]
+    );
+}
+
+#[test]
+fn fails_a_head_with_more_checks_than_were_read() {
+    let mut fixture = ReadyCheck::new("rc-truncated").with_checks(json!([run_at(0, "SUCCESS")]));
+    fixture.state["data"]["repository"]["object"]["statusCheckRollup"]["contexts"]["totalCount"] =
+        json!(130);
+    assert_eq!(
+        fixture.rows("checks"),
+        ["FAIL checks: only 1 of 130 checks were read"]
     );
 }
 
@@ -352,7 +404,7 @@ fn fails_an_unstable_pr_with_a_second_red_check() {
 fn fails_an_unstable_pr_with_a_status_that_is_not_success() {
     let mut fixture = ReadyCheck::new("rc-unstable-status").with_checks(json!([
         failed_size(),
-        {"__typename": "StatusContext", "context": "ci/x", "state": "PENDING"},
+        {"__typename": "StatusContext", "state": "PENDING"},
     ]));
     fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
     fixture.waive("feature/issue-1\n");

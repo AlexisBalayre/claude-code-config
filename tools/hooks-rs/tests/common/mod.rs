@@ -388,7 +388,6 @@ cat "$file"
                 "headRefName": "feature/issue-1",
                 "headRefOid": PR_HEAD,
                 "mergeStateStatus": "CLEAN",
-                "statusCheckRollup": [],
                 "reviews": [review("2026-10-29T10:00:00Z", PR_HEAD)],
                 "title": "feat: a change",
                 "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\nProof: test: it_works\n\n## Merge danger\n\nNone.\n",
@@ -429,7 +428,9 @@ cat "$file"
     }
 
     pub fn with_checks(mut self, rollup: serde_json::Value) -> ReadyCheck {
-        self.pr["statusCheckRollup"] = rollup;
+        let total = rollup.as_array().map_or(0, Vec::len);
+        self.state["data"]["repository"]["object"]["statusCheckRollup"] =
+            serde_json::json!({"contexts": {"totalCount": total, "nodes": rollup}});
         self
     }
 
