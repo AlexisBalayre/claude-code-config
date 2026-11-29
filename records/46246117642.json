@@ -1,0 +1,264 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T09:17:08.053Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46246117642",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46246117642",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cf3aae6070c7bf4386597b900e70f113e43f5093",
+  "source": "pr",
+  "pr_number": 91,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "116-158",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The screen is checked once and then three more tmux processes run before the Enter. A dialog that opens, or a key the user types, in that gap gets the paste and the Enter.",
+      "body": "**Concern.** `send` decides from a single `capture-pane` (line 116). After that, three separate tmux processes run: `load-buffer`, `paste-buffer` and `send-keys Enter`. Nothing checks the screen again before the Enter. Claude Code keeps an empty `❯ ` box on screen during a running turn, so an empty box does not mean the worker is idle, and the lead will usually message a worker mid-turn. The gap can be hit in two ways:\n\n- **A dialog opens** (an AskUserQuestion, a plan approval, a usage-limit choice, any prompt `worker-permission` does not decide). The paste reaches no text box, and the Enter picks the highlighted `❯ 1. …` option. That is the outcome lines 118-124 exist to prevent.\n- **The user starts typing** in the worker's window. The lead's paste joins the user's half-typed draft, and the Enter submits both. That is the outcome lines 125-133 exist to prevent.\n\n```rust\nlet screen = tmux.capture(&pane, &[]);\n...\nif dialog || !empty_box { ... exit(1) }\n// load-buffer, paste-buffer, then:\n&& ran(tmux.command().args([\"send-keys\", \"-t\", &pane, \"Enter\"]));\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf3aae6070c7bf4386597b900e70f113e43f5093/tools/hooks-rs/src/worker_tmux.rs#L116-L158\n\n**Fix direction.** tmux cannot make this atomic, but the Enter is the step that does the damage, so the gap can shrink to one process spawn. After the paste, capture again. Send the Enter only if there is still no dialog and the live box now holds the pasted text (or Claude Code's `[Pasted text` marker). Otherwise exit 1 and leave the text in the box. (The security reviewer raised the same race independently.)",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "115-158",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "send never checks whether the pane is in copy mode. The screen check passes on the pane's own grid and paste-buffer still reaches claude, but send-keys Enter goes to copy mode and is used up there. send then exits 0 while the text sits unsent as a draft in the worker's box.",
+      "body": "**Concern.** `send` never checks whether claude's pane is in a tmux mode. Copy mode is easy to get into: a user watching the worker presses prefix-`[`, or scrolls with the mouse wheel when `mouse` is on. In copy mode the three steps behave differently:\n\n1. `capture-pane -p -t %N` (line 116), with no `-M`, reads the pane's own grid. The empty box is still there, so the check passes.\n2. `paste-buffer -p` (line 157) writes to the pane's pty and goes around the mode, so the text lands in claude's prompt box.\n3. `send-keys -t %N Enter` (line 158), with no `-X`, goes through the copy-mode key table. The Enter is consumed there and never reaches claude.\n\nThe result:\n- `send` exits 0 (`ran()` checks only tmux's status), but the message was never submitted.\n- The lead's text is left as a draft, so every later `send` refuses with \"a prompt box that is not empty\".\n- The user returns to a draft that is not theirs. Their own typing joins it, which is the outcome this command exists to prevent.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf3aae6070c7bf4386597b900e70f113e43f5093/tools/hooks-rs/src/worker_tmux.rs#L115-L158\n\n**Fix.** Refuse while `#{pane_in_mode}` is 1, next to the dialog check. A user who has scrolled back is looking at the window, so this fits the 'the user's to answer' rule. This rests on tmux behavior that cannot be checked in-tree, hence medium confidence.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "141-158",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Two sends to the same worker share the buffer named after the worker and nothing serialises them. One run can paste and submit the other's text, report success while its own text is lost, and leave the other reporting failure for text that was delivered.",
+      "body": "**Concern.** Every `send` to worker `<name>` uses the same tmux buffer, `-b <name>`, and nothing serialises the check-paste-Enter sequence. A lead that sends twice to one worker as parallel Bash calls can interleave like this:\n\n1. A and B both pass the screen check.\n2. A runs `load-buffer -b name` with text A.\n3. B runs `load-buffer -b name`, which overwrites the buffer with text B.\n4. A runs `paste-buffer -d -b name`, which pastes **B's** text and deletes the buffer.\n5. B's `paste-buffer` fails because the buffer is gone, so B exits 1 even though its text was delivered. A retry would send it twice.\n6. A's `send-keys Enter` submits B's text, and A exits 0 even though its own text was never sent.\n\nWith distinct buffer names, both sends can still pass the check before either pastes. The two pastes then join into one submission, followed by a stray Enter.\n\n```rust\n.args([\"load-buffer\", \"-b\", name, \"-\"])\n...\n.args([\"paste-buffer\", \"-p\", \"-d\", \"-b\", name, \"-t\", &pane]))\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf3aae6070c7bf4386597b900e70f113e43f5093/tools/hooks-rs/src/worker_tmux.rs#L141-L158\n\n**Fix direction.** Hold an exclusive per-worker lock (for example `<state dir>/tmux-<name>.lock`) from before the capture until after the Enter. A unique buffer name alone (`<name>-<pid>`) fixes the swapped text and the wrong exit codes, but not the joined submission.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "168",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`Test adequacy:` the line `for row in &rows[rows.len().saturating_sub(40)..]` has no test with fewer than 40 non-blank rows.",
+      "body": "**Test adequacy.** No test runs `read` on a pane with fewer than 40 rows. The fake `capture-pane` always serves `Fixture::screen`, which is 100 numbered rows plus the box, and every real-server read prints `seq 100`. So the mutant `rows.len() - 40` passes the suite, yet it would panic (exit 101) on a fresh worker pane with only a few rows.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf3aae6070c7bf4386597b900e70f113e43f5093/tools/hooks-rs/src/worker_tmux.rs#L166-L169\n\nA test in the fake-tmux style that closes the gap:\n\n```rust\n#[test]\nfn read_on_a_pane_shorter_than_40_rows_prints_all_of_them() {\n    let fixture = Fixture::new(\"read-short\");\n    write(&fixture.tmp.path().join(\"screen\"), \"a\\nb\\n  \\n\");\n    let out = fixture.tmux(&[\"read\", \"w5-1\"]);\n    assert_eq!((out.code, out.stdout), (0, \"a\\nb\\n\".to_owned()));\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "44",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README says `read` prints \"the pane's last 40 rows that are not blank\", but `rows()` drops only the blank rows below the last output. Blank rows between messages are still printed and count toward the 40, and with `-J` each one is a joined line. Suggested wording: \"the pane's last 40 lines, wrapped lines joined, without the blank rows below them\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "87",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`agent_work(\".\")` resolves the state directory from the current directory, while the sibling commands `grant` (grant.rs:28) and `worker-permission` (worker_permission.rs:395) use `agent_work(project_dir())`. With AGENT_WORK unset, a lead whose cwd is outside the repo gets a different (or no) state directory from worker-tmux. Use `project_dir()` to match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "121",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Regex::new(...).unwrap_or_else(|_| exit(2))` on a constant pattern is unreachable defensiveness, and if it ever fired it would be a silent exit 2 that reads like a usage refusal. `common::grep(row, r\"❯ [0-9]+\\. \")` already does this match, so the local regex and the `regex_lite` import can go (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "121",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The dialog regex matches only a plain space after `❯`. If dialog options pick up the same no-break space the prompt mark gained in 2.1.332, detection falls back to the `Esc to cancel` footer alone. Widening it to `❯[ \\u{a0}][0-9]+\\. ` keeps both forms.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "100-104, 154-157",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `/!#&` check covers only the text's first character. A later line such as `\\n/handoff` is safe only because the pane has bracketed paste on. When it is off, `paste-buffer -p` sends the raw buffer with each LF turned into CR, so line 1 is submitted and a later `/` line runs as a slash command. Consider refusing when the pane has not enabled bracketed paste, or at least noting the dependency.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "122",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins the 15-row dialog window: any window from about 6 to 24 rows passes the suite. Two tests would fix it, one with an option row exactly 15 rows from the end (expect exit 1) and one with it 16 rows from the end (expect exit 0).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "141-161",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `load-buffer -b name -` chain (piped stdin, spawn, write_all, wait) could be a single `ran(tmux.command().args([\"set-buffer\", \"-b\", name, \"--\", text]))`, which also drops the `std::io::Write` import and `Stdio::piped` (about -12 lines; the fake tmux's arm changes to match).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "19-28",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`rows()`, a loop that pops trailing blank rows, could be `screen.trim_end().lines().collect::<Vec<_>>()` (about -8 lines). The only difference is trailing spaces on the last non-blank row, and neither caller depends on them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "30-39",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`struct Tmux { socket }` has one field and one construction site. A free `fn tmux(socket: &Path) -> Command`, with `claude_pane` and `capture` as free functions, would drop the struct and impl wrapper (about -4 lines; marginal).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "533-541",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_real_pane_reads_back_its_last_40_lines` asserts the same `lines(61, 100)` from the same `HUNDRED_LINES` setup as `read_on_a_split_real_window_prints_claudes_pane_not_the_active_one`, which subsumes it. Deleting it saves 9 lines and one real tmux server start.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "208-216",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stop_kills_the_window_by_its_exact_name` (fake tmux) is subsumed by `stop_kills_the_real_window_and_leaves_the_others`, which always runs in CI and proves `=w5-1` does not hit `w5-10` (-9 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "104-110",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_pasted_buffer_is_the_whole_text` repeats the 999-character brief that `a_real_pane_receives_a_long_brief_as_one_line` asserts against a real pane. One of the two can go (-7 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "305-320, 331-339",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Six guard-start cases (`\\u{a0}`, `\\u{200b}`, `\\u{feff}`, `\\u{85}`, `\\u{2003}` …) hit the one \"first char is not printable ASCII\" branch, and `\\u{7f}`, `\\u{80}`, `\\u{85}`, `\\u{9b}`, `\\u{9f}` hit the one `is_control()` branch. Keeping two or three of each is enough (about -8 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "129-137",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The check treats any text after `❯` as a draft. `capture-pane` without `-e` drops text attributes, so grey placeholder or suggested-prompt text in an empty box would look like a draft, and `send` would refuse with \"not empty\".",
+      "refutation": "The test file (tests/worker_tmux.rs ~292-300) records a live Claude Code 2.1.332 launch whose empty box captured as `❯\\u{a0}` with nothing after it, so no placeholder text was observed. If a later release does draw such text, `send` refuses and exits 1, which fails safe and is the author's declared, accepted merge danger (\"a release that redraws the prompt box makes `send` refuse until the pattern follows\")."
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "70-73",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`Test adequacy:` the `_ => exit(1)` arm of `capture` has no test.",
+      "refutation": "`once_claudes_real_pane_is_gone_send_and_read_fail_and_the_other_pane_gets_nothing` (tests/worker_tmux.rs:556-585) kills claude's pane while the window survives, so `claude_pane` still returns the dead id, `capture-pane` fails, and the test asserts `read.code == 1`. A mutant returning an empty string would exit 0 and fail that assertion."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.3186744999999997,
+  "duration_ms": 325190,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 19629,
+    "cache_read": 284255,
+    "cache_creation": 61695,
+    "total": 365591
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 80,
+      "output": 74070,
+      "cache_read": 809980,
+      "cache_creation": 217407,
+      "cost_usd": 2.915836
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 14297,
+      "cache_read": 149325,
+      "cache_creation": 97952,
+      "cost_usd": 0.4028385
+    }
+  ],
+  "permission_denials": []
+}
