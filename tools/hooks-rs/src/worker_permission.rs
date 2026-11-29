@@ -610,7 +610,7 @@ pub fn run() {
     // The settings by any path that can reach them: the directory itself, a `.`, `..` or empty
     // segment on the way, or a glob in the file's name.
     let settings = pattern(
-        r"(?i)\.claude(/+(\./+)*)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude\S*/\.\.(/|\s|$)",
+        r"(?i)\.claude(/+(\./+)*\.?)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude\S*/\.\.([^\w.-]|$)",
     );
     // A shell call that names the settings passes only when every command in it is a known
     // read, so a write form the list does not know is refused; a file tool aimed at them is
