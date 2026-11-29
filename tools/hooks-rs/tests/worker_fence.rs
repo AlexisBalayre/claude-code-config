@@ -142,7 +142,8 @@ fn a_link_in_the_handoffs_directory_out_of_it_is_denied() {
 }
 
 fn write_through_linked_roots(fence: &Fence, tree: &Path, work: &Path, target: &Path) -> String {
-    let payload = json!({"cwd": &fence.tree, "tool_name": "Write", "tool_input": {"file_path": target}});
+    let payload =
+        json!({"cwd": &fence.tree, "tool_name": "Write", "tool_input": {"file_path": target}});
     let mut cmd = hook("worker-fence");
     cmd.env("AGENT_WORKTREE", tree).env("AGENT_WORK", work);
     run(&mut cmd, &payload.to_string()).stdout
@@ -163,7 +164,10 @@ fn a_state_directory_named_through_a_link_still_gets_no_decision() {
     let alias = fence.main.join("work-alias");
     symlink(&fence.work, &alias).expect("link");
     let target = fence.work.join("handoffs/x.md");
-    assert_eq!(write_through_linked_roots(&fence, &fence.tree, &alias, &target), "");
+    assert_eq!(
+        write_through_linked_roots(&fence, &fence.tree, &alias, &target),
+        ""
+    );
 }
 
 #[test]
