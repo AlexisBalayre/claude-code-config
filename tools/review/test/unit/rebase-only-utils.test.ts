@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRebaseOnly } from "@src/rebase-only.utils";
+import { isRebaseOnly, successVerdict } from "@src/rebase-only.utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const LINES = "abcdefghijklmnop".split("").join("\n") + "\n";
@@ -84,5 +84,34 @@ describe("a push on a PR", () => {
   it("is not rebase only when the patch is empty", () => {
     const head = git("rev-parse", "origin/main");
     expect(check(head, head)).toBe(false);
+  });
+});
+
+describe("successVerdict", () => {
+  const status = (...statuses: unknown[]) => ({ state: "success", statuses });
+
+  it("reads the description of a success claude-review status", () => {
+    const payload = status(
+      { context: "ci", state: "failure", description: "red" },
+      { context: "claude-review", state: "success", description: "2 important finding(s)" },
+    );
+    expect(successVerdict(payload)).toBe("2 important finding(s)");
+  });
+
+  it("yields nothing when the claude-review status is not success", () => {
+    expect(successVerdict(status({ context: "claude-review", state: "pending", description: "x" }))).toBeNull();
+  });
+
+  it("yields nothing when the head has no claude-review status", () => {
+    expect(successVerdict(status({ context: "ci", state: "success", description: "x" }))).toBeNull();
+  });
+
+  it("yields nothing when the status has no description", () => {
+    expect(successVerdict(status({ context: "claude-review", state: "success", description: null }))).toBeNull();
+  });
+
+  it("yields nothing for a payload that is not a combined status", () => {
+    expect(successVerdict([])).toBeNull();
+    expect(successVerdict(null)).toBeNull();
   });
 });

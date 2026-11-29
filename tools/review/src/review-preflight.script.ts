@@ -9,7 +9,7 @@ import {
   porcelainPaths,
   workflowPath,
 } from "./preflight.utils";
-import { isRebaseOnly } from "./rebase-only.utils";
+import { isRebaseOnly, successVerdict } from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -104,7 +104,8 @@ function priorRecords(prNumber: string): PriorRecord[] {
 /**
  * A push that only rebases the PR keeps the previous head's verdict: when the
  * old head's `success` status stands for the same patch, copy it to the new head
- * and skip the paid round. Every other case, including any failure along the
+ * and skip the paid round. The description is copied verbatim: the state labels
+ * and ready-check parse its importants count, and the run link marks the copy. Every other case, including any failure along the
  * way, returns false and reviews as usual.
  */
 function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): boolean {
@@ -112,14 +113,8 @@ function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): 
   const repository = process.env.GITHUB_REPOSITORY ?? "";
   if (!/^[0-9a-f]{40}$/.test(before) || before === headSha || process.env.REVIEW_AFTER_SHA !== headSha) return false;
   try {
-    const old = gh(
-      "api",
-      `repos/${repository}/commits/${before}/statuses?per_page=100`,
-      "--jq",
-      '[.[] | select(.context == "claude-review")][0] | "\(.state)\t\(.description)"',
-    );
-    const [state, ...description] = old.split("\t");
-    if (state !== "success") return false;
+    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
+    if (verdict === null) return false;
     if (!gitOk(...GH_CREDENTIAL, "fetch", "origin", before)) return false;
     if (!isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase })) return false;
     gh(
@@ -132,7 +127,7 @@ function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): 
       "-f",
       "context=claude-review",
       "-f",
-      `description=${`Rebase only, verdict of ${before.slice(0, 7)}: ${description.join("\t")}`.slice(0, 140)}`,
+      `description=${verdict}`,
       "-f",
       `target_url=https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`,
     );

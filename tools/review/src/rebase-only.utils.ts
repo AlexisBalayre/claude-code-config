@@ -33,3 +33,15 @@ export function isRebaseOnly(args: {
     return false;
   }
 }
+
+/**
+ * The verdict a head's `claude-review` status carries, from the combined status
+ * of `GET commits/<sha>/status`, or null unless that status is `success` with a
+ * description: anything else is no verdict to copy.
+ */
+export function successVerdict(combinedStatus: unknown): string | null {
+  const statuses = (combinedStatus as { statuses?: unknown } | null)?.statuses;
+  if (!Array.isArray(statuses)) return null;
+  const review = statuses.find((status) => status?.context === "claude-review");
+  return review?.state === "success" && typeof review.description === "string" ? review.description : null;
+}
