@@ -39,7 +39,11 @@ jobs:
 
       - name: Next version
         id: next
-        run: echo "next=$(bash scripts/next-version.sh)" >>"$GITHUB_OUTPUT"
+        # An assignment, not an echo argument: it takes the script's exit status, so -e fails
+        # the job on a script error instead of publishing nothing on a green run.
+        run: |
+          next=$(bash scripts/next-version.sh)
+          echo "next=$next" >>"$GITHUB_OUTPUT"
 
   build:
     name: Build (${{ matrix.asset }})
@@ -97,6 +101,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/dist
@@ -109,6 +118,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEXT: ${{ needs.version.outputs.next }}
         run: |
+          # A re-run of failed jobs reuses the first attempt's version: if a later release has
+          # shipped this commit since, publishing it would make an older binary the latest.
+          next=$(bash scripts/next-version.sh)
+          if [ "$next" != "$NEXT" ]; then
+            echo "Version moved since the build ($NEXT -> ${next:-none}): a later release shipped this commit."
+            exit 0
+          fi
           # The pushed commit, not the branch: a later merge may already be the tip.
           gh release create "$NEXT" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --generate-notes "$RUNNER_TEMP"/dist/claude-hooks-*
