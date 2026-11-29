@@ -15,6 +15,7 @@ mod pre_push;
 mod protect_generated;
 mod push_gate;
 mod quality_checks;
+mod ready_check;
 mod session;
 mod tool_result_size;
 mod validate_file_naming;
@@ -36,6 +37,7 @@ fn main() {
         "verify" => verify::run(rest),
         "pre-commit" => pre_commit::run(rest),
         "pre-push" => pre_push::run(rest),
+        "ready-check" => ready_check::run(rest),
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),
