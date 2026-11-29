@@ -116,16 +116,16 @@ jobs:
       - name: Tag and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          NEXT: ${{ needs.version.outputs.next }}
         run: |
-          # A re-run of failed jobs reuses the first attempt's version: if a later release has
-          # shipped this commit since, publishing it would make an older binary the latest.
+          # A re-run of failed jobs reuses the first attempt's version, which a later release, or an
+          # older run re-run since, may have moved: recount from the tags as they are now. The
+          # binaries carry no version, so the recount is safe to publish.
           next=$(bash scripts/next-version.sh)
-          if [ "$next" != "$NEXT" ]; then
-            echo "Version moved since the build ($NEXT -> ${next:-none}): a later release shipped this commit."
+          if [ -z "$next" ]; then
+            echo "Nothing left to release for this commit: the tags moved since the build."
             exit 0
           fi
           # The pushed commit, not the branch: a later merge may already be the tip.
-          gh release create "$NEXT" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "$next" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --generate-notes "$RUNNER_TEMP"/dist/claude-hooks-*
-          echo "### Released \`$NEXT\`" >>"$GITHUB_STEP_SUMMARY"
+          echo "### Released \`$next\`" >>"$GITHUB_STEP_SUMMARY"
