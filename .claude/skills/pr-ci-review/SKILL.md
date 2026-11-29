@@ -29,7 +29,7 @@ The governing rule is **spend only where it buys recall**: lean on deterministic
 | `Mode: full`, or no Mode line | a full review |
 | `Depth:` (`quick`, `standard` or `deep`) and `Areas:` (`gated`, or the areas a person named) | parsed from a trusted `@claude review` comment by the preflight; they shape §4's roster and nothing else |
 
-`Changed lines: <n> across <m> reviewable files` counts the change without lockfiles, minified bundles, source maps and the project's generated files; the size gates in §4 (instance scaling and the depth lens) read `<n>` and `<m>`, never a count of the whole diff. `Skipped files:` names the first 20 of those left out and counts the rest; they are generated, so tell every reviewer in its brief to raise no finding on them, though it may open one for context. With no `Changed lines:` line, size the whole diff as before.
+`Changed lines: <n> across <m> reviewable files` counts the change without lockfiles, minified bundles, source maps and the project's generated files; the size gates in §4 (instance scaling and the depth lens) read `<n>` and `<m>`, never a count of the whole diff. `Skipped files:` names the first 20 of those left out and counts the rest; they leave the count only and stay in review, since a lockfile entry can point a dependency at another source and a bundle can carry code the reviewed files import. With no `Changed lines:` line, size the whole diff as before.
 
 Define **the change** once and reuse it everywhere below: the diff of PR #`<n>`; under **mode = incremental**, the delta `git diff <from_sha>..HEAD` instead, and every later stage (steering, area gating, instance scaling, briefs, validation) keys off that delta unchanged.
 
