@@ -124,3 +124,70 @@ export function decideMode(args: {
   if (!isAncestor || hasMerges) return { kind: "full" };
   return { kind: "incremental", fromSha: prior.commit_sha, priorPath: prior.path };
 }
+
+// Never skipped, whatever a pattern says: the reviewers need these to judge the
+// change, and a mis-set generated regex must not hide them.
+const ALWAYS_REVIEWED =
+  /^(\.github|\.claude|scripts)\/|(^|\/)(tests?|__tests__|__mocks__|__snapshots__|fixtures?)\/|\.(test|spec)\.[a-z]+$|_test\.[a-z]+$|(^|\/)test_[^\/]*$/;
+const BUILT_IN_SKIPPED = /\.lock$|-lock\.(json|yaml)$|(^|\/)go\.sum$|\.min\.(js|css)$|\.map$/;
+
+/**
+ * `GENERATED_PATHS_REGEX` as `project.env` sets it, read as text because the
+ * file is shell. Empty when unset or empty.
+ */
+export function generatedPathsRegex(projectEnv: string): string {
+  const match = /^GENERATED_PATHS_REGEX=(?:'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S*))\s*$/m.exec(projectEnv);
+  if (!match) return "";
+  return match[1] ?? match[2]?.replace(/\\(["\\$`])/g, "$1") ?? match[3] ?? "";
+}
+
+/**
+ * Splits `git diff --numstat -z` into the lines a person wrote and
+ * the paths nobody did: lockfiles, minified bundles, source maps and the
+ * project's generated files. An unusable regex drops only its own pattern; a
+ * path with a control character is reviewed, never named, so it cannot forge a
+ * line of the invocation.
+ */
+export function reviewableChanges(
+  numstatZ: string,
+  generatedRegex: string,
+): { lines: number; files: number; skipped: string[] } {
+  let generated: RegExp | null = null;
+  try {
+    generated = generatedRegex ? new RegExp(generatedRegex) : null;
+  } catch {
+    // fail toward reviewing: the built-in patterns still apply
+  }
+  let lines = 0;
+  let files = 0;
+  const skipped: string[] = [];
+  const tokens = numstatZ.split("\0");
+  for (let i = 0; i < tokens.length; i += 1) {
+    const match = /^(\S+)\t(\S+)\t([\s\S]*)$/.exec(tokens[i]);
+    if (!match) continue;
+    // A rename leaves the path empty and puts the old and new paths in the next two tokens.
+    let path = match[3];
+    if (path === "") {
+      path = tokens[i + 2] ?? "";
+      i += 2;
+    }
+    const named = !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(path);
+    if (named && !ALWAYS_REVIEWED.test(path) && (BUILT_IN_SKIPPED.test(path) || generated?.test(path))) {
+      skipped.push(path);
+      continue;
+    }
+    files += 1;
+    lines += (Number(match[1]) || 0) + (Number(match[2]) || 0);
+  }
+  return { lines, files, skipped };
+}
+
+// The line goes into every reviewer's brief, so a regenerated tree of thousands
+// of files would cost its paths once per reviewer.
+const SKIPPED_NAMED = 20;
+
+/** The invocation's `Skipped files:` line: the first paths by name, then a count. */
+export function skippedLine(skipped: string[]): string {
+  const rest = skipped.length - SKIPPED_NAMED;
+  return `Skipped files: ${skipped.slice(0, SKIPPED_NAMED).join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`;
+}

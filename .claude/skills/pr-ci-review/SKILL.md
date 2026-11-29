@@ -21,13 +21,15 @@ The governing rule is **spend only where it buys recall**: lean on deterministic
 ## 1. Read the invocation -> PR + mode
 
 - **The PR** is named in prose (`Pull request: #N`), and the invocation's `--json-schema` makes the run a record. A run with no schema is not CI's: say so, spawn nothing and stop.
-- **mode**: the invocation carries `Mode:`, `Merge base:`, `Depth:` and `Areas:` lines, resolved by the deterministic preflight step before you started; consume them, never re-derive them.
+- **mode**: the invocation carries `Mode:`, `Merge base:`, `Depth:` and `Areas:` lines, and usually `Changed lines:` and `Skipped files:` lines, resolved by the deterministic preflight step before you started; consume them, never re-derive them.
 
 | Line | Means |
 | --- | --- |
 | `Mode: incremental from <sha> (prior record: records/<id>.json on origin/ci/review-metrics)` | **mode = incremental**, with that SHA as the delta base and that record as the prior review |
 | `Mode: full`, or no Mode line | a full review |
 | `Depth:` (`quick`, `standard` or `deep`) and `Areas:` (`gated`, or the areas a person named) | parsed from a trusted `@claude review` comment by the preflight; they shape §4's roster and nothing else |
+
+`Changed lines: <n> across <m> reviewable files` counts the change without lockfiles, minified bundles, source maps and the project's generated files; the size gates in §4 (instance scaling and the depth lens) read `<n>` and `<m>`, never a count of the whole diff. `Skipped files:` names the first 20 of those left out and counts the rest; they leave the count only and stay in review, since a lockfile entry can point a dependency at another source and a bundle can carry code the reviewed files import. With no `Changed lines:` line, size the whole diff as before.
 
 Define **the change** once and reuse it everywhere below: the diff of PR #`<n>`; under **mode = incremental**, the delta `git diff <from_sha>..HEAD` instead, and every later stage (steering, area gating, instance scaling, briefs, validation) keys off that delta unchanged.
 

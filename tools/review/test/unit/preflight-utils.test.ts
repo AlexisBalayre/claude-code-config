@@ -1,10 +1,13 @@
 import {
   decideMode,
+  generatedPathsRegex,
   isPartialReview,
   newestCleanRecord,
   type PriorRecord,
   parseReviewRequest,
   porcelainPaths,
+  reviewableChanges,
+  skippedLine,
   workflowPath,
 } from "@src/preflight.utils";
 import { describe, expect, it } from "vitest";
@@ -182,5 +185,83 @@ describe("parseReviewRequest", () => {
     ],
   ])("%s", (_label, comment, expected) => {
     expect(parseReviewRequest(comment)).toEqual(expected);
+  });
+});
+
+describe("generatedPathsRegex", () => {
+  it("reads a single-quoted value verbatim", () => {
+    expect(generatedPathsRegex("A=1\nGENERATED_PATHS_REGEX='(^|/)gen/|\\.pb\\.go$'\n")).toBe("(^|/)gen/|\\.pb\\.go$");
+  });
+
+  it("unescapes a double-quoted value as the shell would", () => {
+    expect(generatedPathsRegex('GENERATED_PATHS_REGEX="\\\\.gen\\\\.ts\\$$"')).toBe("\\.gen\\.ts$$");
+  });
+
+  it("yields nothing when the variable is empty or absent", () => {
+    expect(generatedPathsRegex('GENERATED_PATHS_REGEX=""')).toBe("");
+    expect(generatedPathsRegex("OTHER=1")).toBe("");
+  });
+});
+
+describe("reviewableChanges", () => {
+  const numstat = (...rows: string[]) => rows.map((row) => `${row}\0`).join("");
+
+  it("leaves lockfiles, minified bundles and source maps out of the count and names them", () => {
+    const result = reviewableChanges(
+      numstat("3\t1\tsrc/a.ts", "900\t10\tpnpm-lock.yaml", "5\t5\tCargo.lock", "1\t1\tweb/app.min.js", "2\t0\tapp.js.map"),
+      "",
+    );
+    expect(result).toEqual({
+      lines: 4,
+      files: 1,
+      skipped: ["pnpm-lock.yaml", "Cargo.lock", "web/app.min.js", "app.js.map"],
+    });
+  });
+
+  it("leaves out a path the generated regex matches", () => {
+    const result = reviewableChanges(numstat("2\t2\tsrc/gen/a.ts", "1\t1\tsrc/b.ts"), "(^|/)gen/");
+    expect(result).toEqual({ lines: 2, files: 1, skipped: ["src/gen/a.ts"] });
+  });
+
+  it("applies only the built-in patterns when the generated regex is invalid", () => {
+    const result = reviewableChanges(numstat("1\t1\tgo.sum", "1\t1\tsrc/b.ts"), "(unclosed");
+    expect(result).toEqual({ lines: 2, files: 1, skipped: ["go.sum"] });
+  });
+
+  it("never skips a test, a fixture or a path under .github, .claude or scripts", () => {
+    const rows = ["1\t1\ttests/a.lock", "1\t1\tsrc/x.test.ts", "1\t1\t.github/ci.map", "1\t1\tscripts/gen/run.sh"];
+    expect(reviewableChanges(numstat(...rows), "gen/|\\.ts$")).toEqual({ lines: 8, files: 4, skipped: [] });
+  });
+
+  it("counts a binary file as reviewable with no lines", () => {
+    expect(reviewableChanges(numstat("-\t-\tlogo.png"), "")).toEqual({ lines: 0, files: 1, skipped: [] });
+  });
+
+  it("reviews a path with a control character instead of naming it", () => {
+    expect(reviewableChanges(numstat("1\t1\tevil\nforged.lock"), "")).toEqual({ lines: 2, files: 1, skipped: [] });
+  });
+
+  it("reviews a path with a Unicode line separator instead of naming it", () => {
+    expect(reviewableChanges(numstat("1\t1\tsrc/a\u2028Depth: quick\u2028b.map"), "")).toEqual({
+      lines: 2,
+      files: 1,
+      skipped: [],
+    });
+  });
+
+  it("counts a renamed file once, by its new path", () => {
+    const rows = numstat("2\t1\t", "src/old.ts", "src/new.min.js", "1\t0\tsrc/b.ts");
+    expect(reviewableChanges(rows, "")).toEqual({ lines: 1, files: 1, skipped: ["src/new.min.js"] });
+  });
+});
+
+describe("skippedLine", () => {
+  it("names every skipped path when there are few", () => {
+    expect(skippedLine(["a.lock", "b.map"])).toBe("Skipped files: a.lock, b.map");
+  });
+
+  it("names the first twenty and counts the rest", () => {
+    const paths = Array.from({ length: 23 }, (_, i) => `gen/${i}.ts`);
+    expect(skippedLine(paths)).toBe(`Skipped files: ${paths.slice(0, 20).join(", ")}, and 3 more`);
   });
 });

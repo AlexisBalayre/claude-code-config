@@ -2,11 +2,14 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import {
   decideMode,
+  generatedPathsRegex,
   isPartialReview,
   newestCleanRecord,
   type PriorRecord,
   parseReviewRequest,
   porcelainPaths,
+  reviewableChanges,
+  skippedLine,
   workflowPath,
 } from "./preflight.utils";
 import { isRebaseOnly, successVerdict } from "./rebase-only.utils";
@@ -241,6 +244,22 @@ async function main(): Promise<void> {
     process.stdout.write(`::notice::head ${headSha} already reviewed (${decision.priorPath}); nothing new to review\n`);
     out("skip", "true");
     return;
+  }
+  // The regex comes from the base branch's profile: the PR's own copy could set
+  // it to match everything and hide the whole change from the reviewers.
+  try {
+    const profile = gitOk("cat-file", "-e", `origin/${baseRef}:.claude/project.env`)
+      ? git("show", `origin/${baseRef}:.claude/project.env`)
+      : "";
+    const delta = reviewableChanges(
+      git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",
+        decision.kind === "incremental" ? decision.fromSha : mergeBase, "HEAD"),
+      generatedPathsRegex(profile),
+    );
+    out("changed_line", `Changed lines: ${delta.lines} across ${delta.files} reviewable files`);
+    if (delta.skipped.length > 0) out("skipped_line", skippedLine(delta.skipped));
+  } catch {
+    warn("could not size the reviewable change; the review falls back to the whole diff");
   }
   out(
     "mode_line",
