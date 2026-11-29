@@ -9,6 +9,7 @@ import {
   porcelainPaths,
   workflowPath,
 } from "./preflight.utils";
+import { isRebaseOnly } from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -100,6 +101,47 @@ function priorRecords(prNumber: string): PriorRecord[] {
   return records;
 }
 
+/**
+ * A push that only rebases the PR keeps the previous head's verdict: when the
+ * old head's `success` status stands for the same patch, copy it to the new head
+ * and skip the paid round. Every other case, including any failure along the
+ * way, returns false and reviews as usual.
+ */
+function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): boolean {
+  const before = process.env.REVIEW_BEFORE_SHA ?? "";
+  const repository = process.env.GITHUB_REPOSITORY ?? "";
+  if (!/^[0-9a-f]{40}$/.test(before) || before === headSha || process.env.REVIEW_AFTER_SHA !== headSha) return false;
+  try {
+    const old = gh(
+      "api",
+      `repos/${repository}/commits/${before}/statuses?per_page=100`,
+      "--jq",
+      '[.[] | select(.context == "claude-review")][0] | "\(.state)\t\(.description)"',
+    );
+    const [state, ...description] = old.split("\t");
+    if (state !== "success") return false;
+    if (!gitOk(...GH_CREDENTIAL, "fetch", "origin", before)) return false;
+    if (!isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase })) return false;
+    gh(
+      "api",
+      "--method",
+      "POST",
+      `repos/${repository}/statuses/${headSha}`,
+      "-f",
+      "state=success",
+      "-f",
+      "context=claude-review",
+      "-f",
+      `description=${`Rebase only, verdict of ${before.slice(0, 7)}: ${description.join("\t")}`.slice(0, 140)}`,
+      "-f",
+      `target_url=https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function main(): Promise<void> {
   const prNumber = process.env.REVIEW_PR_NUMBER ?? "";
   if (!/^\d+$/.test(prNumber)) fail("REVIEW_PR_NUMBER missing or not a number");
@@ -158,7 +200,14 @@ async function main(): Promise<void> {
 
   const baseRef = (JSON.parse(gh("pr", "view", prNumber, "--json", "baseRefName")) as { baseRefName: string })
     .baseRefName;
-  out("merge_base", git("merge-base", `origin/${baseRef}`, "HEAD"));
+  const mergeBase = git("merge-base", `origin/${baseRef}`, "HEAD");
+  out("merge_base", mergeBase);
+
+  if (trigger === "synchronize" && carryOverVerdict(headSha, baseRef, mergeBase)) {
+    process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
+    out("skip", "true");
+    return;
+  }
 
   // The checkout's refs date from the start of the run; refresh so a record the
   // previous run persisted minutes ago is visible. Absence tolerated: no ref
