@@ -1,0 +1,136 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T17:36:25.019Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46290207706",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46290207706",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b3fd926f72762459f700e05fbba4606c20850b6b",
+  "source": "pr",
+  "pr_number": 99,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "da26f49e272afbf59eb2fc11ce7571d8f0ba65d2",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "326-364, 101-105, 263, 283",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "185-192",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "349-351",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "64",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The test name `reads_github_once_for_the_list_and_once_per_pr` is now false. The delta added a `pr view <n> --json reviews` call per PR, and the test's own expected list (lines ~84-88) shows `graphql(1)` plus `pr view 1 --json reviews`, so each PR costs two reads. The test name asserts \"once per PR\", which contradicts the list it asserts. Rename it, for example `reads_github_once_for_the_list_and_twice_per_pr`. core.md §Comments covers prose made stale by the change, and this name is prose.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "76-77",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The delta adds an exit-2 condition (`board: run it from the main checkout, not inside .worktrees/`, board.rs lines 339-344). The README sentence lists the conditions as \"a usage error, a run outside the repository, a failed fetch, a PR list it cannot read, or no state directory\", and the new one is not in it. In `git show HEAD:.claude/hooks/README.md` the sentence is unchanged. Add \"a run from inside `.worktrees/`\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "170-178",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A failing `gh pr view` has no test. The `and_then` skips `head_state` on a view error, so the row shows `CI unknown` and `ready unknown`. A mutant that ignores the view error and keeps the list's reviews passes the whole suite; `shows_ready_unknown_for_a_pr_whose_head_state_cannot_be_read` only removes `graphql-2.json`. Closing test in tests/board.rs: serve `ready_pr(1, head)` with `clean_state()`, remove `gh/pr-view-1.json`, and assert the `#1 ` row contains `| CI unknown |` and `| ready unknown |`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "336-344",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worktree refusal uses `any` over every cwd component, so it also refuses a main checkout whose own path has a `.worktrees` component above it, and `refuses_to_run_inside_a_worktree` only runs from the worktree root, not from a subdirectory such as `.worktrees/w/src`. A test from a subdirectory would pin that case; whether an ancestor `.worktrees` should be refused is a design call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "253, 272",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The board's new cwd check keeps its git calls in the main checkout, but the main checkout's `.git` is itself worker-writable apart from `hooks`, `config` and `info` (`let mut writable = vec![format!(\"{work}/handoffs\"), git_dir.clone()];`, guarded = `[\"hooks\", \"config\", \"info\"]`). git reads `$GIT_DIR/commondir` for any gitdir, so a worker can write `.git/commondir` pointing at a repository it builds under `.git/`, and every git call the lead then makes from the main checkout (board's `rev-parse`, `fetch`, `merge-tree`, `worktree list`, and ordinary lead git use) reads that planted config outside the sandbox. The root cause predates this PR (worker_launch, #92); a fix there would guard `{git_dir}/commondir` or allow only the worker's own `.git/worktrees/<own>` plus the object and ref paths it needs. Rests on git internals, hence medium confidence.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.5661156,
+  "duration_ms": 164679,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 8560,
+    "cache_read": 231691,
+    "cache_creation": 58925,
+    "total": 299186
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 42,
+      "output": 24941,
+      "cache_read": 614554,
+      "cache_creation": 119939,
+      "cost_usd": 1.3983687999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 3921,
+      "cache_read": 87238,
+      "cache_creation": 47914,
+      "cost_usd": 0.1677468
+    }
+  ],
+  "permission_denials": []
+}
