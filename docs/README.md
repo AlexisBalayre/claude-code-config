@@ -5,6 +5,7 @@ Documentation for this project, organised with [Diátaxis](https://diataxis.fr/)
 | Folder              | Answers                | Read when…                                  |
 | :------------------ | :--------------------- | :------------------------------------------ |
 | `conventions/`      | *How must I code this?* | You're editing files in an area (auto-loaded by `.claude/rules/`). |
+| `how-to/`           | *How do I do X?*        | You need the steps for a task.              |
 | `reference/`        | *What is the shape?*    | You need the structure of a component or data flow. |
 | `explanation/`      | *Why is it like this?*  | You're questioning a design decision.       |
 | `adr/`              | *What did we decide?*   | You need the record of a past decision.     |
@@ -27,6 +28,7 @@ Per-area rules. Read the one for the area you are changing.
 
 ## Reference and explanation
 
+- [how-to/test-the-hooks-crate.md](how-to/test-the-hooks-crate.md): run the crate's tests (nextest or cargo test) and mutation-test a file
 - [reference/architecture.md](reference/architecture.md) — components, layout, request/data flow, external dependencies, deployment
 - [explanation/security-model.md](explanation/security-model.md) — trust boundaries, authn/authz, secrets, input validation (the `security-reviewer` spec)
 - [explanation/claude-code-practices.md](explanation/claude-code-practices.md): the Claude Code practices this setup is built on, each with its why and where it is applied
