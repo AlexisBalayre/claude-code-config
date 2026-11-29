@@ -1,0 +1,87 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T19:34:28.216Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46301502471",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46301502471",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4d92dcc03568e21337a85d753424ed609aace2f8",
+  "source": "pr",
+  "pr_number": 103,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/writing-for-agents/SKILL.md",
+      "line": "87",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The house rule still says tracker metadata (`TRACKER_TEAM_ID`, `TRACKER_PROJECT_ID`, `TRACKER_ASSIGNEE_ID`, ...) comes from `.env` keys \"(see `.env.example`)\", but this PR removed those keys from `.env.example`, so the pointer now leads to a file with none of them; reword the example to `TRACKER_ISSUE_PREFIX` or drop the key list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".env.example",
+      "line": "6",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"NEVER commit real account IDs or paths\" no longer matches the file, which now holds no ID or path keys (only `TRACKER_ISSUE_PREFIX`); \"real values\" would fit the remaining content.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5793119999999999,
+  "duration_ms": 56193,
+  "num_turns": 6,
+  "tokens": {
+    "input": 10,
+    "output": 3701,
+    "cache_read": 160611,
+    "cache_creation": 48595,
+    "total": 212917
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 3701,
+      "cache_read": 160611,
+      "cache_creation": 48595,
+      "cost_usd": 0.49494220000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 1875,
+      "cache_read": 36528,
+      "cache_creation": 24782,
+      "cost_usd": 0.08436980000000001
+    }
+  ],
+  "permission_denials": []
+}
