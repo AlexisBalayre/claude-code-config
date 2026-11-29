@@ -20,6 +20,7 @@ mod session;
 mod tool_result_size;
 mod validate_file_naming;
 mod verify;
+mod worker_launch;
 mod worker_permission;
 mod worker_tmux;
 mod worktree_create;
@@ -52,6 +53,7 @@ fn main() {
         "tool-result-size" => tool_result_size::run(),
         "validate-file-naming" => validate_file_naming::run(),
         "worker-permission" => worker_permission::run(),
+        "worker-launch" => worker_launch::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {

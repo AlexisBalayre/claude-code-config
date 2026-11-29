@@ -326,6 +326,88 @@ pub fn age(file: &Path, minutes: u64) {
         .expect("age the file");
 }
 
+/// Own a real tmux server on a socket, with a detached `workers` session, and kill it on drop.
+pub struct TmuxServer {
+    tmux: PathBuf,
+    socket: PathBuf,
+}
+
+impl TmuxServer {
+    /// Start the server on `socket` with `path` as its PATH, which its windows inherit, or
+    /// return None where tmux is not installed.
+    pub fn start(socket: &Path, path: &std::ffi::OsStr) -> Option<TmuxServer> {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let Some(tmux) = std::env::split_paths(&inherited)
+            .map(|dir| dir.join("tmux"))
+            .find(|tmux| tmux.is_file())
+        else {
+            // A skip no log shows would leave these cases unrun on every CI runner.
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "tmux is not installed on this CI runner"
+            );
+            return None;
+        };
+        let server = TmuxServer {
+            tmux,
+            socket: socket.to_path_buf(),
+        };
+        // macOS has no pipe2, so this spawn can inherit a pipe another test thread is opening.
+        // The server would hold it for its whole life, and that thread's read would never end:
+        // the shell closes every such descriptor before tmux starts. The shell is bash because
+        // dash reads `exec 10>&-` as a command named 10.
+        let close = r#"fd=3; while [ $fd -lt 256 ]; do eval "exec $fd>&-"; fd=$((fd + 1)); done; exec "$@""#;
+        let started = run(
+            Command::new("bash")
+                .args(["-c", close, "bash"])
+                .arg(&server.tmux)
+                .arg("-S")
+                .arg(socket)
+                .args(["-f", "/dev/null", "new-session", "-d", "-s", "workers"])
+                .args(["-x", "200", "-y", "50"])
+                .env("PATH", path),
+            "",
+        );
+        assert_eq!(started.code, 0, "tmux new-session: {}", started.stderr);
+        Some(server)
+    }
+
+    /// Run a tmux command on the server that must succeed, and return its stdout without the
+    /// trailing newline.
+    pub fn tmux(&self, args: &[&str]) -> String {
+        let out = run(
+            Command::new(&self.tmux)
+                .arg("-S")
+                .arg(&self.socket)
+                .args(args),
+            "",
+        );
+        assert_eq!(out.code, 0, "tmux {args:?} failed: {}", out.stderr);
+        out.stdout.trim_end_matches('\n').to_owned()
+    }
+}
+
+impl Drop for TmuxServer {
+    fn drop(&mut self) {
+        let _ = Command::new(&self.tmux)
+            .arg("-S")
+            .arg(&self.socket)
+            .arg("kill-server")
+            .output();
+    }
+}
+
+/// Wait up to five seconds for the file to hold a line, then return its text.
+pub fn wait_for_line(path: &Path) -> String {
+    for _ in 0..50 {
+        if std::fs::read_to_string(path).is_ok_and(|text| text.contains('\n')) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
 /// Build one posted review round, as `gh pr view --json reviews` lists it.
 pub fn review(submitted_at: &str, oid: &str) -> serde_json::Value {
     serde_json::json!({

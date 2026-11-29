@@ -1,7 +1,7 @@
 mod common;
 
-use common::{executable, hook, path_with, run, write, Output, TempDir};
-use std::path::{Path, PathBuf};
+use common::{executable, hook, path_with, run, wait_for_line, write, Output, TempDir, TmuxServer};
+use std::path::Path;
 use std::process::Command;
 
 // Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7,
@@ -684,74 +684,32 @@ fn a_bad_name_verb_or_argument_count_exits_2_without_calling_tmux() {
     }
 }
 
-/// Own a real tmux server in a scratch state directory, with a detached `workers` session
-/// where windows open as the launcher opens them, and kill it on drop.
+/// Own a real tmux server in a scratch state directory, where windows open as the launcher
+/// opens them.
 struct Real {
-    tmux: PathBuf,
+    // First, so the server is killed while its socket still exists.
+    server: TmuxServer,
     tmp: TempDir,
 }
 
 impl Real {
     /// Start the server, or return None where tmux is not installed.
     fn start(test: &str) -> Option<Real> {
+        let tmp = TempDir::new(test);
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let Some(tmux) = std::env::split_paths(&path)
-            .map(|dir| dir.join("tmux"))
-            .find(|tmux| tmux.is_file())
-        else {
-            // A skip no log shows would leave these cases unrun on every CI runner.
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "tmux is not installed on this CI runner"
-            );
-            return None;
-        };
-        let real = Real {
-            tmux,
-            tmp: TempDir::new(test),
-        };
-        // macOS has no pipe2, so this spawn can inherit a pipe another test thread is opening.
-        // The server would hold it for its whole life, and that thread's read would never end:
-        // the shell closes every such descriptor before tmux starts. The shell is bash because
-        // dash reads `exec 10>&-` as a command named 10.
-        let close = r#"fd=3; while [ $fd -lt 256 ]; do eval "exec $fd>&-"; fd=$((fd + 1)); done; exec "$@""#;
-        let started = run(
-            Command::new("bash")
-                .args(["-c", close, "bash"])
-                .arg(&real.tmux)
-                .arg("-S")
-                .arg(real.dir().join("tmux.sock"))
-                .args(["-f", "/dev/null", "new-session", "-d", "-s", "workers"])
-                .args(["-x", "200", "-y", "50"]),
-            "",
-        );
-        assert_eq!(started.code, 0, "tmux new-session: {}", started.stderr);
-        Some(real)
+        let server = TmuxServer::start(&tmp.path().join("tmux.sock"), &path)?;
+        Some(Real { server, tmp })
     }
 
     fn dir(&self) -> &Path {
         self.tmp.path()
     }
 
-    /// Run a tmux command on the server that must succeed, and return its stdout without the
-    /// trailing newline.
-    fn server(&self, args: &[&str]) -> String {
-        let out = run(
-            Command::new(&self.tmux)
-                .arg("-S")
-                .arg(self.dir().join("tmux.sock"))
-                .args(args),
-            "",
-        );
-        assert_eq!(out.code, 0, "tmux {args:?} failed: {}", out.stderr);
-        out.stdout.trim_end_matches('\n').to_owned()
-    }
-
     /// Open a window running `script`, with the scratch directory as its `$0`, and record its
     /// pane the way the launcher does.
     fn open(&self, name: &str, script: &str) -> String {
         let dir = self.dir().display().to_string();
-        let pane = self.server(&[
+        let pane = self.server.tmux(&[
             "new-window",
             "-d",
             "-P",
@@ -767,7 +725,8 @@ impl Real {
             script,
             &dir,
         ]);
-        self.server(&["set-option", "-w", "-t", &pane, "@worker_pane", &pane]);
+        self.server
+            .tmux(&["set-option", "-w", "-t", &pane, "@worker_pane", &pane]);
         pane
     }
 
@@ -781,28 +740,8 @@ impl Real {
         )
     }
 
-    /// Wait up to five seconds for `file` in the scratch directory to hold a line, then return
-    /// its text.
     fn wait_for(&self, file: &str) -> String {
-        let path = self.dir().join(file);
-        for _ in 0..50 {
-            if std::fs::read_to_string(&path).is_ok_and(|text| text.contains('\n')) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        std::fs::read_to_string(&path).unwrap_or_default()
-    }
-}
-
-// Before the scratch directory goes, so the socket still exists.
-impl Drop for Real {
-    fn drop(&mut self) {
-        let _ = Command::new(&self.tmux)
-            .arg("-S")
-            .arg(self.dir().join("tmux.sock"))
-            .arg("kill-server")
-            .output();
+        wait_for_line(&self.dir().join(file))
     }
 }
 
@@ -831,10 +770,11 @@ fn a_real_pane_in_copy_mode_receives_nothing() {
     };
     let pane = real.open("w5-1", BOX_THEN_CAT);
     real.wait_for("ready");
-    real.server(&["copy-mode", "-t", &pane]);
+    real.server.tmux(&["copy-mode", "-t", &pane]);
     let out = real.tmux(&["send", "w5-1", "hi"]);
-    real.server(&["send-keys", "-t", &pane, "-X", "cancel"]);
-    real.server(&["send-keys", "-t", &pane, "Enter"]);
+    real.server
+        .tmux(&["send-keys", "-t", &pane, "-X", "cancel"]);
+    real.server.tmux(&["send-keys", "-t", &pane, "Enter"]);
     assert_eq!((out.code, real.wait_for("got")), (1, "\n".to_owned()));
 }
 
@@ -856,7 +796,8 @@ fn read_on_a_split_real_window_prints_claudes_pane_not_the_active_one() {
     real.open("w5-2", HUNDRED_LINES);
     real.wait_for("ready");
     // The user splits the window side by side: the new pane, their shell, is the active one.
-    real.server(&["split-window", "-h", "-t", "=workers:=w5-2", "--", "cat"]);
+    real.server
+        .tmux(&["split-window", "-h", "-t", "=workers:=w5-2", "--", "cat"]);
     assert_eq!(real.tmux(&["read", "w5-2"]).stdout, lines(61, 100));
 }
 
@@ -870,7 +811,7 @@ fn once_claudes_real_pane_is_gone_send_and_read_fail_and_the_other_pane_gets_not
     // The other pane draws an empty box, so only the recorded pane keeps send out of it.
     let shell = BOX_THEN_CAT.replace("ready", "shell-ready");
     let dir = real.dir().display().to_string();
-    real.server(&[
+    real.server.tmux(&[
         "split-window",
         "-h",
         "-t",
@@ -882,7 +823,7 @@ fn once_claudes_real_pane_is_gone_send_and_read_fail_and_the_other_pane_gets_not
         &dir,
     ]);
     real.wait_for("shell-ready");
-    real.server(&["kill-pane", "-t", &pane]);
+    real.server.tmux(&["kill-pane", "-t", &pane]);
     let (sent, read) = (
         real.tmux(&["send", "w5-2", "hi"]),
         real.tmux(&["read", "w5-2"]),
@@ -901,7 +842,9 @@ fn stop_kills_the_real_window_and_leaves_the_others() {
     real.open("w5-10", "exec cat");
     let out = real.tmux(&["stop", "w5-1"]);
     assert_eq!(out.code, 0, "{}", out.text());
-    let windows = real.server(&["list-windows", "-t", "=workers", "-F", "#W"]);
+    let windows = real
+        .server
+        .tmux(&["list-windows", "-t", "=workers", "-F", "#W"]);
     let windows: Vec<&str> = windows.lines().collect();
     assert_eq!(
         (windows.contains(&"w5-1"), windows.contains(&"w5-10")),

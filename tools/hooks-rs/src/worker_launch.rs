@@ -1,0 +1,391 @@
+use crate::added_lines::git_loud;
+use crate::common::{agent_work, git, Config};
+use crate::worker_permission::issue_of;
+use crate::worktree_create::{create, valid_name};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::{exit, Command, Stdio};
+
+const USAGE: &str = "usage: claude-hooks worker-launch <handle>-<N> [claude args...]";
+
+const SESSION: &str = "workers";
+
+// Options that would name the session, resume or join another one (whose name could be the
+// lead's), or start it outside the worktree its sandbox profile is built for.
+const RESERVED: [&str; 13] = [
+    "--name",
+    "--resume",
+    "--continue",
+    "--fork-session",
+    "--session-id",
+    "--from-pr",
+    "--teleport",
+    "--remote-control",
+    "--rc",
+    "--cloud",
+    "--remote",
+    "--worktree",
+    "--tmux",
+];
+
+// The state directory's entries a worker never writes. `handoffs/` is the one left out.
+const LEAD_ONLY: [&str; 8] = [
+    "requests",
+    "grants",
+    "grants.log",
+    "approved-plans",
+    "lead-inbox.txt",
+    "launch-queue.txt",
+    "tmux.sock",
+    "launch",
+];
+
+fn refuse(message: &str) -> ! {
+    eprintln!("worker-launch: {message}");
+    exit(2)
+}
+
+fn reserved(arg: &str) -> bool {
+    if arg.starts_with("--") {
+        let flag = arg.split('=').next().unwrap_or(arg);
+        return RESERVED.contains(&flag) || flag.starts_with("--remote-control");
+    }
+    if arg.starts_with('-') {
+        // -n, -r, -c and -w, alone or in a group of short flags.
+        return arg.bytes().any(|letter| b"ncrw".contains(&letter));
+    }
+    // A /command first prompt (/resume, /rename) does what the options above do. A path holds
+    // a second slash in its first word.
+    let first = arg.split_whitespace().next().unwrap_or("");
+    first
+        .strip_prefix('/')
+        .is_some_and(|rest| !rest.contains('/'))
+}
+
+fn extend(settings: &mut Value, path: &[&str], items: Vec<String>) {
+    let mut at = settings;
+    for key in path {
+        at = &mut at[*key];
+    }
+    let items = items.into_iter().map(Value::String);
+    match at {
+        Value::Array(list) => list.extend(items),
+        _ => *at = Value::Array(items.collect()),
+    }
+}
+
+fn write_or_refuse(path: &Path, text: &str) {
+    if let Err(error) = std::fs::write(path, text) {
+        refuse(&format!("{}: {error}", path.display()))
+    }
+}
+
+pub fn run(args: &[String]) {
+    let Some((name, extra)) = args.split_first() else {
+        eprintln!("{USAGE}");
+        exit(2)
+    };
+    let Some(issue) = issue_of(name) else {
+        refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}'); 'lead' is the lead session's own name"))
+    };
+    if let Some(arg) = extra.iter().find(|arg| reserved(arg)) {
+        refuse(&format!("no option that names, resumes or moves the session, and no /command prompt, among the extra arguments (got '{arg}')"))
+    }
+
+    // The main checkout holds `.worktrees/` and the worker templates. Physical, as git records
+    // each worktree's path.
+    let common = git_loud(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .unwrap_or_else(|_| exit(2));
+    let main = Path::new(&common)
+        .parent()
+        .and_then(|main| main.canonicalize().ok())
+        .unwrap_or_else(|| exit(2));
+    if std::env::set_current_dir(&main).is_err() {
+        exit(2)
+    }
+    let root = main.display().to_string();
+    let config = Config::load(&main);
+    let or_default = |key: &str, default: &str| {
+        Some(config.get(key))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| default.into())
+    };
+    // The worker's permission hook passes a tracker call and a push for this repository only,
+    // and a push only to a URL whose whole path is the repository.
+    let url = git(&main, &["remote", "get-url", "--push", "origin"]).unwrap_or_default();
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/'),
+        None => url.split_once(':'),
+    };
+    let slug = path.and_then(|(_, path)| path.strip_suffix(".git").unwrap_or(path).split_once('/'));
+    let repo = match slug {
+        Some((owner, name)) if valid_name(owner) && valid_name(name) => format!("{owner}/{name}"),
+        _ => refuse(
+            "origin's push URL is no <host>:<owner>/<name> or <scheme>://<host>/<owner>/<name>",
+        ),
+    };
+    let work = agent_work(".").unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
+    for dir in ["handoffs", "launch"] {
+        if let Err(error) = std::fs::create_dir_all(work.join(dir)) {
+            refuse(&format!("{}: {error}", work.join(dir).display()))
+        }
+    }
+    let socket = work.join("tmux.sock");
+    // Physical, like the worktree paths git records, so each rule below names a real location.
+    let work = work
+        .canonicalize()
+        .unwrap_or_else(|_| exit(2))
+        .display()
+        .to_string();
+    let tmux = || {
+        let mut command = Command::new("tmux");
+        command.arg("-S").arg(&socket).stderr(Stdio::inherit());
+        command
+    };
+
+    // Before the worktree: a refused launch then leaves none behind.
+    let windows = tmux()
+        .args(["list-windows", "-t", &format!("={SESSION}"), "-F", "#W"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .unwrap_or_else(|| {
+            refuse(&format!(
+                "no tmux session {SESSION} (tmux's own error is above); the user starts it: tmux -S {} new-session -A -s {SESSION}",
+                socket.display()
+            ))
+        });
+    // worker-tmux targets the window by its exact name, which two windows would make ambiguous.
+    if String::from_utf8_lossy(&windows.stdout)
+        .lines()
+        .any(|window| window == name)
+    {
+        refuse(&format!("a {name} window is already open"))
+    }
+
+    let read = |file: &str| {
+        let path = main.join(".claude/worker").join(file);
+        std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            refuse(&format!(
+                "{}: {error}; the worker templates are read from the main checkout",
+                path.display()
+            ))
+        })
+    };
+    let prompt = read("worker-prompt.md");
+    let mut settings: Value = serde_json::from_str(&read("worker-settings.json"))
+        .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
+
+    let trees = format!("{root}/.worktrees/");
+    let listing = git(&main, &["worktree", "list", "--porcelain"]).unwrap_or_else(|| exit(2));
+    let mut siblings: Vec<String> = listing
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .filter(|path| path.starts_with(&trees))
+        .map(str::to_owned)
+        .collect();
+    siblings.sort();
+    let key = format!("issue-{issue}");
+    // Only <key> or <key>-* directly under .worktrees/ is the worker's own: a worktree that
+    // merely holds the key belongs to another issue.
+    let own = siblings.iter().position(|path| {
+        let dir = &path[trees.len()..];
+        !dir.contains('/') && (dir == key || dir.starts_with(&format!("{key}-")))
+    });
+    let prefix = or_default("WORKTREE_BRANCH_PREFIX", "feature");
+    let heads = format!("refs/heads/{prefix}/{key}");
+    let globbed = format!("{heads}-*");
+    let branch_exists = git(
+        &main,
+        &["for-each-ref", "--count=1", "--format=x", &heads, &globbed],
+    )
+    .is_some_and(|found| !found.is_empty());
+
+    let start = if let Some(own) = own {
+        siblings.remove(own)
+    } else {
+        if branch_exists {
+            refuse(&format!("a {prefix}/{key} branch exists with no worktree; remove the branch or add its worktree by hand"))
+        }
+        if create(&config, &key).is_err() {
+            refuse(&format!(
+                "creating .worktrees/{key} failed (git's error is above)"
+            ))
+        }
+        format!("{trees}{key}")
+    };
+    // git lists a worktree by its admin dir's gitdir file, which a running worker can write: a
+    // link there would start this worker in a directory of the user's.
+    if !Path::new(&start)
+        .canonicalize()
+        .is_ok_and(|real| real == Path::new(&start))
+    {
+        refuse(&format!("{start} is missing or reached through a link"))
+    }
+
+    let exe_path = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .unwrap_or_else(|_| exit(2))
+        .display()
+        .to_string();
+    // This binary's own path, never a bare name: on PATH that could be a build inside a
+    // worktree, which a worker can rewrite. It lands in a hook's shell command and in Bash
+    // rules, which match the command as the worker types it.
+    let safe = |letter: u8| letter.is_ascii_alphanumeric() || b"._/-".contains(&letter);
+    let exe = if exe_path.bytes().all(safe) {
+        exe_path.clone()
+    } else {
+        format!("'{}'", exe_path.replace('\'', r"'\''"))
+    };
+    let git_dir = format!("{root}/.git");
+    // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
+    // denied the file alone could swap in an info directory of its own. The settings of the
+    // worker's own worktree hold its hooks, which run outside the sandbox.
+    let guarded: Vec<String> = ["hooks", "config", "info"]
+        .iter()
+        .map(|entry| format!("{git_dir}/{entry}"))
+        .chain(LEAD_ONLY.iter().map(|entry| format!("{work}/{entry}")))
+        .chain(
+            ["settings.json", "settings.local.json"].map(|file| format!("{start}/.claude/{file}")),
+        )
+        .chain([exe_path.clone()])
+        .collect();
+
+    // The handoffs directory is outside the worktree, where acceptEdits stops: the worker's
+    // file tools write its status lines and its PR body there with no prompt.
+    extend(
+        &mut settings,
+        &["permissions", "allow"],
+        vec![format!("Edit(/{work}/handoffs/**)")],
+    );
+    // verify runs inside the sandbox, so the project lists what its toolchain writes outside
+    // the worktree (a package cache, a build lock).
+    let mut writable = vec![format!("{work}/handoffs"), git_dir.clone()];
+    writable.extend(
+        config
+            .get("WORKER_ALLOWED_WRITES")
+            .split_whitespace()
+            .map(str::to_owned),
+    );
+    extend(
+        &mut settings,
+        &["sandbox", "filesystem", "allowWrite"],
+        writable,
+    );
+    extend(
+        &mut settings,
+        &["sandbox", "filesystem", "denyWrite"],
+        siblings.iter().chain(&guarded).cloned().collect(),
+    );
+    extend(
+        &mut settings,
+        &["sandbox", "network", "allowedDomains"],
+        config
+            .get("WORKER_ALLOWED_DOMAINS")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect(),
+    );
+    // The Edit and Write tools ignore the sandbox, so each write deny has an Edit rule too.
+    let mut deny: Vec<String> = siblings
+        .iter()
+        .map(|path| format!("Edit(/{path}/**)"))
+        .collect();
+    for path in &guarded {
+        deny.extend([format!("Edit(/{path})"), format!("Edit(/{path}/**)")]);
+    }
+    // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
+    // which every worker reads too. A worker running grant would grant its own request.
+    for verb in ["worker-launch", "worker-tmux", "grant"] {
+        deny.extend([
+            format!("Bash({exe} {verb} *)"),
+            format!("Bash(claude-hooks {verb} *)"),
+        ]);
+    }
+    extend(&mut settings, &["permissions", "deny"], deny);
+    // With no prompt to show, a call that would open one reaches this hook, and the lead
+    // answers it. 30 s, not the 600 s default: a hung hook must not hold a worker's call.
+    settings["hooks"]["PermissionRequest"] = json!([{
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": format!("{exe} worker-permission"), "timeout": 30}],
+    }]);
+
+    // In the state directory, not TMPDIR: a worker that could rewrite its own settings file
+    // could loosen its profile.
+    let launch = Path::new(&work).join("launch");
+    let settings_file = launch.join(format!("{name}.settings.json"));
+    let prompt_file = launch.join(format!("{name}.prompt.md"));
+    write_or_refuse(&settings_file, &format!("{settings:#}\n"));
+    write_or_refuse(
+        &prompt_file,
+        &prompt
+            .replace("@AGENT_WORK@", &work)
+            .replace("@WORKER@", name)
+            .replace("@ISSUE@", issue)
+            .replace("@WORKTREE@", start.strip_prefix(&trees).unwrap_or(&key))
+            .replace("@REPO@", &repo),
+    );
+
+    // The cheap tier with a stronger advisor for the hard calls, unless the lead names a model:
+    // most tickets need no more. An advisor must be at least as capable as the model it
+    // advises, so a model the lead picked gets none here.
+    let passed = |flag: &str| {
+        let joined = format!("{flag}=");
+        extra
+            .iter()
+            .any(|arg| arg == flag || arg.starts_with(&joined))
+    };
+    let mut model = Vec::new();
+    if !passed("--model") {
+        let (worker, advisor) = (
+            or_default("WORKER_MODEL", "sonnet"),
+            or_default("WORKER_ADVISOR", "opus"),
+        );
+        if !passed("--advisor") && advisor != "off" && advisor != worker {
+            model.extend(["--advisor".to_owned(), advisor]);
+        }
+        model.extend(["--model".to_owned(), worker]);
+    }
+    let opened = tmux()
+        .args(["new-window", "-d", "-P", "-F", "#{pane_id}"])
+        .args(["-t", &format!("={SESSION}:"), "-n", name, "-c", &start])
+        // The state directory too: the worker's permission hook must record its requests where
+        // this launcher and the lead's grant look, whatever the tmux server's environment holds.
+        // The plans file by its absolute path: the push gate reads no relative one.
+        .args(["--", "env", &format!("AGENT_WORKER={name}")])
+        .arg(format!("AGENT_WORK={work}"))
+        .arg(format!("AGENT_GH_REPO={repo}"))
+        .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
+        .args(["claude", "--name", name, "--append-system-prompt-file"])
+        .arg(&prompt_file)
+        .args([
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+        ])
+        .arg("--settings")
+        .arg(&settings_file)
+        .args(model)
+        .args(extra)
+        .output();
+    let pane = match opened {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_owned(),
+        _ => String::new(),
+    };
+    // An empty target would make the set-option below reach tmux's current window, which can
+    // be another worker's.
+    if pane.is_empty() {
+        refuse(&format!("tmux opened no window for {name}"))
+    }
+    // worker-tmux types into and reads this pane, never the window's active one: once the user
+    // splits the window, the active pane can be their shell, and the window outlives claude.
+    let recorded = tmux()
+        .args(["set-option", "-w", "-t", &pane, "@worker_pane", &pane])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !recorded {
+        eprintln!("worker-launch: {name} runs in pane {pane}, but the window does not record it, so worker-tmux cannot reach it");
+        exit(1)
+    }
+    println!("{name}: started in {start}, pane {pane}");
+}
