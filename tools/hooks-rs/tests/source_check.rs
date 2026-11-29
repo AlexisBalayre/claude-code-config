@@ -64,3 +64,13 @@ fn a_new_source_file_fails() {
     std::fs::write(to.join("src/extra.rs"), "").unwrap();
     assert_eq!(check(project.path()).code, 1);
 }
+
+// An editor lock file such as Emacs's `.#main.rs` is a dangling symlink that cargo never reads.
+#[test]
+fn a_dangling_rs_symlink_passes_silently() {
+    let project = TempDir::new("source-check-dangling");
+    let to = copy_crate(project.path());
+    std::os::unix::fs::symlink("user@host.1", to.join("src/.#main.rs")).unwrap();
+    let out = check(project.path());
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+}

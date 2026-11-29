@@ -8,7 +8,7 @@ pub fn stamp(dir: &std::path::Path) -> std::io::Result<String> {
             let path = entry?.path();
             if path.is_dir() {
                 rust_files(&path, out)?;
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
+            } else if path.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
                 out.push(path);
             }
         }

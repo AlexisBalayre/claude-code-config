@@ -29,13 +29,18 @@ echo "$url" >>"$T/curl.log"
 while [ "$1" != -o ]; do shift; done
 printf '#!/bin/sh\necho fetched\nexit %s\n' "$FAKE_CURL" >"$2"
 FAKE
-# The fake cargo fails, or leaves a current binary where a release build would.
+# The fake cargo fails, or leaves a current binary where cargo would: a build in the target dir,
+# an install in the root's bin.
 cat >"$T/bin/cargo" <<'FAKE'
 #!/bin/sh
 [ "$FAKE_CARGO" = ok ] || exit 101
-mkdir -p target/release
-printf '#!/bin/sh\necho built\n' >target/release/claude-hooks
-chmod +x target/release/claude-hooks
+case $1 in
+  build) out=${CARGO_TARGET_DIR:-target}/release ;;
+  install) while [ "$1" != --root ]; do shift; done; out=$2/bin ;;
+esac
+mkdir -p "$out"
+printf '#!/bin/sh\necho built\n' >"$out/claude-hooks"
+chmod +x "$out/claude-hooks"
 FAKE
 chmod +x "$T/bin/curl" "$T/bin/cargo"
 export PATH="$T/bin:$PATH" T
@@ -98,9 +103,24 @@ if [ "$?" -ne 0 ] || ! kept built; then
   fail "a stale binary with no matching release was not rebuilt with cargo"
 fi
 
+CARGO_TARGET_DIR="$T/shared-target" run 1 ok 1
+if [ "$?" -ne 0 ] || ! kept built; then
+  fail "a cargo build into a shared target dir was not installed"
+fi
+
+run 1 fail
+if [ "$?" -ne 0 ] || ! kept fetched || ! grep -q 'other sources' "$T/out"; then
+  fail "a stale release with no binary and no cargo was not kept with a warning"
+fi
+
+run 2 fail 1
+if [ "$?" -ne 0 ] || ! kept seeded; then
+  fail "a release without source-check replaced a stale binary that has it"
+fi
+
 run fail fail
-if [ "$?" -eq 0 ] || ! grep -q 'cargo build' "$T/out"; then
-  fail "a failed fetch and build did not exit non-zero with the cargo build line"
+if [ "$?" -eq 0 ] || ! grep -q 'cargo install' "$T/out"; then
+  fail "a failed fetch and build did not exit non-zero with the cargo install line"
 elif [ -e "$T/repo/.claude/bin/claude-hooks" ]; then
   fail "a failed fetch and build left a binary behind"
 fi

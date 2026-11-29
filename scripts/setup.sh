@@ -40,9 +40,10 @@ if [ "$have" -ne 0 ]; then
   rm -f "$BIN.part"
 fi
 # A crate change that cuts no release (a refactor, a test) leaves no asset to match the checkout.
-if [ "$have" -ne 0 ] && [ -d tools/hooks-rs ] && (cd tools/hooks-rs && cargo build --release --locked); then
-  cp tools/hooks-rs/target/release/claude-hooks "$BIN.part"
-  mv "$BIN.part" "$BIN"
+# An install lands in --root's bin whatever target dir or triple the user's cargo config sets, and
+# runs inside the crate so rustup reads its rust-toolchain.toml.
+INSTALL="cargo install --locked --force --no-track --path . --root"
+if [ "$have" -ne 0 ] && [ -d tools/hooks-rs ] && (cd tools/hooks-rs && $INSTALL "$OLDPWD/.claude"); then
   have=0
   echo "Built $BIN from tools/hooks-rs"
 fi
@@ -50,7 +51,7 @@ case $have in
   0) ;;
   3)
     echo "Error: no $ASSET release to fetch; build it instead:" >&2
-    echo "  (cd tools/hooks-rs && cargo build --release --locked) && cp tools/hooks-rs/target/release/claude-hooks $BIN" >&2
+    echo "  (cd tools/hooks-rs && $INSTALL ../../.claude)" >&2
     exit 1
     ;;
   *) echo "Warning: $BIN was built from other sources than tools/hooks-rs, so its guards may lag this checkout; install cargo and re-run this script." >&2 ;;
