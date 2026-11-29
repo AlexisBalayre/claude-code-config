@@ -171,10 +171,10 @@ fn a_box_that_does_not_show_the_paste_alone_gets_no_enter() {
             "since-dialog",
             "── w5-1 ─\n❯ hello\n────\n ❯ 1. Yes\n   2. No\n Esc to cancel",
         ),
-        ("since-draft", "── w5-1 ─\n❯ abchello\n────"),
+        ("since-draft", "── w5-1 ─\n❯ drafthello\n────"),
         (
             "since-draft-folded",
-            "── w5-1 ─\n❯ abc[Pasted text #1]\n────",
+            "── w5-1 ─\n❯ draft[Pasted text #1]\n────",
         ),
         ("since-other-text", "── w5-1 ─\n❯ hell\n────"),
         ("since-key-after", "── w5-1 ─\n❯ hellox\n────"),
