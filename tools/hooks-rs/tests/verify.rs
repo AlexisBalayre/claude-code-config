@@ -273,7 +273,10 @@ fn diffs_from_the_remote_trunk_and_lints_only_changed_sources() {
 #[test]
 fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_the_crate() {
     let repo = Repo::new("crate");
-    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    repo.commit(&[
+        ("tools/hooks-rs/Cargo.toml", "[package]\n"),
+        ("tools/hooks-rs/src/a.rs", "fn a() {}\n"),
+    ]);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(
@@ -291,7 +294,10 @@ fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_
 #[test]
 fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
     let repo = Repo::new("crate-untouched");
-    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    repo.commit(&[
+        ("tools/hooks-rs/Cargo.toml", "[package]\n"),
+        ("tools/hooks-rs/src/a.rs", "fn a() {}\n"),
+    ]);
     git(
         &repo.dir(),
         &["update-ref", "refs/remotes/origin/main", "HEAD"],
@@ -305,13 +311,17 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
 #[test]
 fn runs_no_crate_gate_when_the_range_deletes_the_crate() {
     let repo = Repo::new("crate-deleted");
-    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    repo.commit(&[
+        ("tools/hooks-rs/Cargo.toml", "[package]\n"),
+        ("tools/hooks-rs/src/a.rs", "fn a() {}\n"),
+    ]);
     git(
         &repo.dir(),
         &["update-ref", "refs/remotes/origin/main", "HEAD"],
     );
     fs::remove_dir_all(repo.dir().join("tools/hooks-rs")).expect("drop the crate");
-    repo.commit(&[]);
+    // An earlier build's output outlives the deletion, since git ignores it.
+    repo.commit(&[(".gitignore", "target/\n"), ("tools/hooks-rs/target/x", "")]);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(repo.calls(), ["typecheck", "test"]);
@@ -320,7 +330,10 @@ fn runs_no_crate_gate_when_the_range_deletes_the_crate() {
 #[test]
 fn names_a_red_crate_gate_and_stamps_nothing() {
     let repo = Repo::new("crate-red");
-    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    repo.commit(&[
+        ("tools/hooks-rs/Cargo.toml", "[package]\n"),
+        ("tools/hooks-rs/src/a.rs", "fn a() {}\n"),
+    ]);
     let out = repo.verify(&[("STUB_FAIL", "cargo clippy")]);
     assert_eq!(out.code, 1);
     assert_eq!(

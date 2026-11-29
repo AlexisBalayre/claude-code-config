@@ -220,7 +220,7 @@ echo "${GATE_LOCK_HELD:+locked }$(basename "$PWD"): cargo $*" >>"$STUB_CALLS"
 [ "cargo $1" != "${STUB_FAIL:-}" ]
 EOF
 chmod +x "$T/bin/cargo"
-add 1 tools/hooks-rs/src/a.rs && git commit -qm crate
+add 1 tools/hooks-rs/src/a.rs && add 1 tools/hooks-rs/Cargo.toml && git commit -qm crate
 : >"$STUB_CALLS"
 export STUB_FAIL='cargo clippy'
 expect 1 'verify with a red crate gate' verify
@@ -241,7 +241,9 @@ add 2 docs/a.md && git commit -qm docs
 expect 0 'verify on a range that leaves the crate alone' verify
 expect 1 'runs no crate gate' grep -q 'cargo' "$STUB_CALLS"
 git update-ref refs/remotes/origin/main HEAD
-git rm -rq tools/hooks-rs && git commit -qm 'drop the crate'
+git rm -rq tools/hooks-rs && echo target/ >.gitignore && git add .gitignore
+# An earlier build's output outlives the deletion, since git ignores it.
+mkdir -p tools/hooks-rs/target && : >tools/hooks-rs/target/x && git commit -qm 'drop the crate'
 : >"$STUB_CALLS"
 expect 0 'verify on a range that deletes the crate' verify
 expect 1 'runs no gate of the deleted crate' grep -q 'cargo' "$STUB_CALLS"
