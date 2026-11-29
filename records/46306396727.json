@@ -1,0 +1,188 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T20:33:38.184Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46306396727",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46306396727",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9b9ea1a7d6f218cfa57390a3d76d8f50662dd708",
+  "source": "pr",
+  "pr_number": 104,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "dcc311919c3d4307eb44aa478adba896cdcb2167",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "169",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "94-187",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "31-63",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/stamp.rs",
+      "line": "11",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`rust_files` adds every path whose extension is `rs` and that is not a directory, so dangling symlinks get in too. An Emacs lock file is one: while a buffer of `src/main.rs` has unsaved edits, Emacs creates `src/.#main.rs` as a symlink to a target that does not exist. `std::fs::read` then fails and `stamp()` returns Err. That breaks `build.rs` (the build fails), `source-check` (it warns even though the binary is current) and `setup.sh`. cargo itself never reads that file, so before this delta the same tree built fine.",
+      "body": "**A dangling `*.rs` symlink under `src/` makes the stamp fail, and every caller of the stamp breaks with it.**\n\n`rust_files` collects every path that has the extension `rs` and is not a directory (L6-16). `Path::is_dir()` follows symlinks and returns false for a broken one, so a dangling symlink ends up in `files`. `std::fs::read(&file)?` at L30 then returns `NotFound`.\n\nThis happens in normal use. While a buffer has unsaved edits, Emacs keeps a lock file `src/.#main.rs`, a symlink to `user@host.pid`, which does not exist. `Path::extension()` of `.#main.rs` is `Some(\"rs\")`, because the name has a dot after the leading one. cargo never reads this file, so before this delta the crate built with it present. `.gitignore` does not help, because `read_dir` walks the working tree.\n\nThis one cause breaks three callers:\n- `build.rs` L14: `stamp(...).expect(\"hash the crate sources\")` panics. `cargo build`, `cargo test`, clippy and `scripts/verify.sh` all fail, and the error does not name the file.\n- `source_check.rs` L9: `is_ok_and` turns the Err into a mismatch, so a current binary warns \"built from other sources\" at session start.\n- `scripts/setup.sh` `current()` reports the binary stale and re-fetches it. The cargo fallback then hits the same `build.rs` panic, so the user gets a wrong warning.\n\nOnly regular files can be compile inputs, so hash only paths that resolve to a file. `is_file()` follows symlinks, so a symlink to a real file still counts.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9b9ea1a7d6f218cfa57390a3d76d8f50662dd708/tools/hooks-rs/src/stamp.rs#L6-L16",
+      "suggestion": "            } else if path.is_file() && path.extension().is_some_and(|ext| ext == \"rs\") {"
+    },
+    {
+      "file": "scripts/setup.sh",
+      "line": "43-44, 53",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The fallback copies from `tools/hooks-rs/target/release/`. With `CARGO_TARGET_DIR` set, or `build.target-dir` / `build.target` in a user-level `~/.cargo/config.toml`, the build succeeds but the binary lands elsewhere. `cp` then fails and `set -e` stops the script.",
+      "body": "**The new cargo fallback assumes cargo's default output directory.**\n\n```sh\nif [ \"$have\" -ne 0 ] && [ -d tools/hooks-rs ] && (cd tools/hooks-rs && cargo build --release --locked); then\n  cp tools/hooks-rs/target/release/claude-hooks \"$BIN.part\"\n```\n\nNothing in the repo pins where cargo writes its output. There is no `.cargo/config.toml`, and `tools/hooks-rs/rust-toolchain.toml` only sets the channel and components. So the user's cargo setup decides the location:\n- `CARGO_TARGET_DIR` (often set to share one target dir across projects), or `build.target-dir` in `~/.cargo/config.toml`, sends the binary to another directory.\n- `build.target` puts it under `target/<triple>/release/`.\n\nIn each case the build succeeds. The `cp` sits in the `then` body, outside the `if` condition, so `set -e` applies to it. It fails with `cp: cannot stat …` and the script exits:\n- With `have=1` or `2`, the stale binary stays and the closing \"other sources\" warning never prints. The user sat through a full LTO build and gets only a `cp` error.\n- With `have=3` (no release asset, the README's \"other platform\" path), the script exits before the error and hint at L52-54. That hint (L53, pre-existing) gives the same `target/release` path, so following it fails the same way.\n\nPassing `--target-dir target` to `cargo build` in both places overrides `CARGO_TARGET_DIR` and `build.target-dir`. `build.target` still adds a `<triple>/` level, though. A full fix reads the artifact path from cargo, for example the `executable` field of `cargo build --message-format=json-render-diagnostics`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9b9ea1a7d6f218cfa57390a3d76d8f50662dd708/scripts/setup.sh#L43-L48",
+      "suggestion": null
+    },
+    {
+      "file": "tests/scripts/setup.test.sh",
+      "line": "64-106",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no case runs a stale fetch against a missing binary, which is the `have=3` branch of `got -lt have`.",
+      "body": "**The `got -lt have` guard in `scripts/setup.sh` L34 has no test in either direction.** This delta is a fix, and the guard is its core: setup.sh never swaps a binary for a worse one, and it keeps the best one it has. The suite still passes when the guard is mutated:\n\n- `[ \"$got\" -eq 0 ]`: cases 2-4 fetch `got=0`, and cases 5-6 fetch `got=1` against `have=1`, so every case behaves as it does today.\n- `[ \"$got\" -ne \"$have\" ]`: no case fetches `got > have`, so this passes too.\n\nTwo cases are missing:\n1. **A stale fetch with no binary present** (`have=3`, `got=1`). Under `-eq 0` the stale fetch is thrown away and the script exits 1 with \"no release\". Today it keeps the fetched binary and warns.\n2. **A fetch worse than the present binary** (`have=1`, and a fetched asset that predates `source-check`, so `got=2`). Under `-ne` that worse binary overwrites the better one.\n\nAdd both after the `run 1 ok 1` case. Each was traced against the current script and against the mutants: together with the existing cases they catch `-eq 0`, `-ne`, `-le` and `-ge`.\n\n```bash\nrun 1 fail\nif [ \"$?\" -ne 0 ] || ! kept fetched || ! grep -q 'other sources' \"$T/out\"; then\n  fail \"a stale release with no binary and no cargo was not kept with a warning\"\nfi\n\nrun 2 fail 1\nif [ \"$?\" -ne 0 ] || ! kept seeded; then\n  fail \"a release without source-check replaced a stale binary that has it\"\nfi\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9b9ea1a7d6f218cfa57390a3d76d8f50662dd708/scripts/setup.sh#L34-L38\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9b9ea1a7d6f218cfa57390a3d76d8f50662dd708/tests/scripts/setup.test.sh#L64-L106",
+      "suggestion": null
+    },
+    {
+      "file": "scripts/setup.sh",
+      "line": "34",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When both the installed binary and the fetched `latest` asset report \"other sources\" (exit 1), `got -lt have` keeps the installed one and deletes the download, even though `latest` is at least as new; preferring the download on a 1/1 tie (`[ \"$got\" -lt \"$have\" ] || [ \"$got\" -eq 1 ]`) installs any guard fixes released since.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/setup.sh",
+      "line": "8-13",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new SessionStart `source-check` warning tells a worktree session to run `bash scripts/setup.sh`, which also copies that branch's `pre-commit`, `pre-push` and `added-lines.sh` into the shared `--git-common-dir` hooks, so every checkout then runs the branch's versions; skip the hook install when `--git-dir` differs from `--git-common-dir`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "88",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The stamp hashes raw bytes and the repo has no `.gitattributes`, so a clone with `core.autocrlf=true` never matches a release. setup.sh then rebuilds on every run, or without cargo warns at every session start. The smoke cannot catch this because it checks the tree the asset was built from. A line such as `tools/hooks-rs/** text eol=lf` would make the stamp independent of the checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "153-154",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README says setup.sh \"builds the binary with cargo, or prints the `cargo build` line when cargo is missing\", but that holds only when no binary is present; a present but stale binary with no cargo (or a failed build) is kept with an \"install cargo and re-run\" warning and no `cargo build` line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "50",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `HOOKS_RELEASE_URL` comment still says setup.sh fetches \"when .claude/bin has none\", but it now also fetches when the present binary was built from other sources. With the key unset, `${HOOKS_RELEASE_URL:?…}` then stops setup.sh before the cargo fallback runs.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/settings.rs",
+      "line": "87-96",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The settings tests pin that `source-check` is wired on `SessionStart`, but none fails if that entry gains `onFailure: block`, which would stop every session on an old binary instead of warning; an `assert_ne!(on_failure, Some(\"block\"))` over SessionStart hooks pins it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "6",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The intro now says `scripts/setup.sh` \"fetches the binary built from the checkout's sources\" but omits that it builds it with cargo when no release matches, which the `source-check` row in the same file states.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.336897100000001,
+  "duration_ms": 440968,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 18924,
+    "cache_read": 463732,
+    "cache_creation": 74014,
+    "total": 556686
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 98,
+      "output": 68430,
+      "cache_read": 1704653,
+      "cache_creation": 224136,
+      "cost_usd": 3.0526446000000007
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 9194,
+      "cache_read": 162965,
+      "cache_creation": 70384,
+      "cost_usd": 0.2842525
+    }
+  ],
+  "permission_denials": []
+}
