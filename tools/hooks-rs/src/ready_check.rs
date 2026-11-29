@@ -49,6 +49,8 @@ pub(crate) struct Report {
     pub rows: Vec<(&'static str, &'static str, String)>,
     pub failed: usize,
     pub pending: usize,
+    /// The checks with a run on the head: none yet on a head CI has not reached.
+    pub checks: usize,
     /// Every check was read and none is red or pending.
     pub green: bool,
     pub rounds: usize,
@@ -298,6 +300,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         rows,
         failed: failed.len(),
         pending: pending.len(),
+        checks: runs.len(),
         green,
         rounds: rounds.len(),
         newest,

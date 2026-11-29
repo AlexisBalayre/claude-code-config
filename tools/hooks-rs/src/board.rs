@@ -166,7 +166,16 @@ impl Board {
     fn pr_row(&self, pr: &Value) -> (String, Vec<Notice>) {
         let number = pr["number"].as_u64().unwrap_or_default();
         let head = pr["headRefOid"].as_str().unwrap_or_default();
-        let state = head_state(number, head);
+        // gh pr list keeps a PR's oldest 100 reviews and pr view pages them all, so the rounds
+        // come from pr view: the board then counts them as ready-check does.
+        let mut pr = pr.clone();
+        let state = gh_json(&["pr", "view", &number.to_string(), "--json", "reviews"]).and_then(
+            |mut view| {
+                pr["reviews"] = view["reviews"].take();
+                head_state(number, head)
+            },
+        );
+        let pr = &pr;
         let report = evaluate(pr, state.as_ref().unwrap_or(&Value::Null), &self.waived);
         let failing: Vec<&str> = report
             .rows
@@ -184,6 +193,7 @@ impl Board {
         };
         let ci = match (report.failed, report.pending) {
             _ if state.is_err() => "CI unknown".to_owned(),
+            _ if report.checks == 0 => "CI none yet".to_owned(),
             _ if report.green => "CI green".to_owned(),
             (0, 0) => "CI not all read".to_owned(),
             (failed, 0) => format!("CI {failed} failed"),
@@ -323,6 +333,15 @@ pub fn run(args: &[String]) {
             exit(2)
         }
     };
+    // A worker writes its worktree, `.git` file included: git run there as the lead would
+    // read a config the worker planted, and run its helpers.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if cwd
+        .components()
+        .any(|part| part.as_os_str() == ".worktrees")
+    {
+        fail("run it from the main checkout, not inside .worktrees/".to_owned());
+    }
     let common = git(
         ".",
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],

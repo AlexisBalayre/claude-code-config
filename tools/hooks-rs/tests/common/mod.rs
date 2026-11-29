@@ -588,6 +588,10 @@ impl LeadRepo {
                 &fixtures.join(format!("graphql-{}.json", pr["number"])),
                 &state.to_string(),
             );
+            write(
+                &fixtures.join(format!("pr-view-{}.json", pr["number"])),
+                &serde_json::json!({"reviews": pr["reviews"]}).to_string(),
+            );
         }
     }
 

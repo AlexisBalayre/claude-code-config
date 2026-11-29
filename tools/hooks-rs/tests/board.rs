@@ -1,12 +1,18 @@
 mod common;
 
-use common::{git, git_stdout, head_state, ready_pr, review, with_checks, write, LeadRepo};
+use common::{
+    git, git_stdout, head_state, hook, path_with, ready_pr, review, run, with_checks, write,
+    LeadRepo,
+};
 use serde_json::{json, Value};
 
 const OLD: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn clean_state() -> Value {
-    head_state("SUCCESS", "no blocking issues", &[])
+    with_checks(
+        head_state("SUCCESS", "no blocking issues", &[]),
+        json!([check_run("CI", "test", "COMPLETED", "SUCCESS")]),
+    )
 }
 
 /// Serve PR #1, edited by `edit`, with `state`, and return its board row.
@@ -78,7 +84,51 @@ fn reads_github_once_for_the_list_and_once_per_pr() {
             graphql(1).as_str(),
             graphql(2).as_str(),
             "pr list --state open --limit 100 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body",
+            "pr view 1 --json reviews",
+            "pr view 2 --json reviews",
         ]
+    );
+}
+
+#[test]
+fn counts_the_review_rounds_pr_view_pages_past_the_list_s_hundred() {
+    let fixture = LeadRepo::new("board-reviews");
+    let mut pr = ready_pr(1, &fixture.head);
+    let reviews = pr["reviews"].take();
+    pr["reviews"] = json!([]);
+    fixture.serve(&[pr], &clean_state());
+    let view = json!({ "reviews": reviews });
+    write(
+        &fixture.tmp.path().join("gh/pr-view-1.json"),
+        &view.to_string(),
+    );
+    assert!(fixture.row("#1 ").contains("| review r1, 0 important |"));
+}
+
+#[test]
+fn shows_no_ci_yet_on_a_head_without_check_runs() {
+    let state = head_state("SUCCESS", "no blocking issues", &[]);
+    let row = pr_row("board-no-ci", &state, |_| {});
+    assert!(row.contains("| CI none yet |"), "{row}");
+}
+
+#[test]
+fn refuses_to_run_inside_a_worktree() {
+    let fixture = LeadRepo::new("board-in-worktree");
+    add_worktree(&fixture, "w");
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let mut command = hook("board");
+    command
+        .current_dir(fixture.repo.join(".worktrees/w"))
+        .env("PATH", path_with(&[&fixture.tmp.path().join("bin")]))
+        .env("AGENT_WORK", fixture.tmp.path().join("work"));
+    let out = run(&mut command, "");
+    assert_eq!(
+        (out.code, out.stderr),
+        (
+            2,
+            "board: run it from the main checkout, not inside .worktrees/\n".to_owned()
+        )
     );
 }
 
