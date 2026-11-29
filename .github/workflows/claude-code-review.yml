@@ -181,6 +181,10 @@ jobs:
           # Through env, never inline in a script: the comment is free text.
           REVIEW_COMMENT: ${{ github.event.comment.body }}
           REVIEW_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          # A push that only rebases the PR copies the previous head's verdict.
+          # Both are SHAs from the event, empty on any other trigger.
+          REVIEW_BEFORE_SHA: ${{ github.event.before }}
+          REVIEW_AFTER_SHA: ${{ github.event.after }}
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/review-preflight.script.ts
 
