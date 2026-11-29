@@ -6,7 +6,7 @@ Run from `tools/hooks-rs`.
 
 ```bash
 cargo nextest run   # when cargo-nextest is installed
-cargo test          # otherwise; same results, slower (about 43% on tests/worker_launch.rs)
+cargo test          # otherwise; same results, slower
 ```
 
 CI keeps `cargo test`.
@@ -18,13 +18,25 @@ A local tool, not a CI gate. Run it on the file you changed.
 1. Generated mutants (operators, return values):
 
    ```bash
-   cargo mutants --in-place -j 4 -f src/<file>.rs -- --test <integration-test>
+   cargo mutants --in-place -f src/<file>.rs -o <dir> -- --test <integration-test>
    ```
 
-   `.cargo/mutants.toml` selects nextest. `--in-place` is required: by default cargo-mutants
-   copies only the crate directory, which breaks any `include_str!` that reads outside it
-   (such as `../../../.claude/...`). In place it mutates the real tree and restores it.
-   Do not edit sources while it runs. Add `--output <dir>` to keep `mutants.out/` out of the tree.
+   `.cargo/mutants.toml` selects nextest. By default cargo-mutants copies only the crate
+   directory, which breaks any `include_str!` that reads outside it (such as
+   `../../../.claude/...`), so the run mutates the real tree in place and restores it. Do not
+   edit sources while it runs, and check `git diff` after a run you interrupted: it can leave a
+   mutant behind. `-o <dir>` keeps its output out of the tree.
+
+   `--in-place` refuses `-j`. For parallel jobs, copy the repository out of the tree
+   (`rsync -a --exclude target --exclude .git`) and make its root the workspace, so each job
+   copies the whole repository and the `include_str!` paths still resolve. The config there is
+   the root's, hence `--test-tool`:
+
+   ```bash
+   printf '[workspace]\nmembers = ["tools/hooks-rs"]\n' > Cargo.toml
+   cp tools/hooks-rs/Cargo.lock .
+   cargo mutants -j 4 --test-tool nextest -f tools/hooks-rs/src/<file>.rs -o <dir> -- --test <integration-test>
+   ```
 
 2. Then a short hand-written list of domain mutants the tool cannot generate (a branch prefix
    hardcoded, a quoting rule dropped). Apply each by hand, run the tests, revert.
