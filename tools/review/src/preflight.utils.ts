@@ -175,3 +175,13 @@ export function reviewableChanges(
   }
   return { lines, files, skipped };
 }
+
+// The line goes into every reviewer's brief, so a regenerated tree of thousands
+// of files would cost its paths once per reviewer.
+const SKIPPED_NAMED = 20;
+
+/** The invocation's `Skipped files:` line: the first paths by name, then a count. */
+export function skippedLine(skipped: string[]): string {
+  const rest = skipped.length - SKIPPED_NAMED;
+  return `Skipped files: ${skipped.slice(0, SKIPPED_NAMED).join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`;
+}

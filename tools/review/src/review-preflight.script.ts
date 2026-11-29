@@ -9,6 +9,7 @@ import {
   parseReviewRequest,
   porcelainPaths,
   reviewableChanges,
+  skippedLine,
   workflowPath,
 } from "./preflight.utils";
 import { isRebaseOnly, successVerdict } from "./rebase-only.utils";
@@ -256,7 +257,7 @@ async function main(): Promise<void> {
       generatedPathsRegex(profile),
     );
     out("changed_line", `Changed lines: ${delta.lines} across ${delta.files} reviewable files`);
-    if (delta.skipped.length > 0) out("skipped_line", `Skipped files: ${delta.skipped.join(", ")}`);
+    if (delta.skipped.length > 0) out("skipped_line", skippedLine(delta.skipped));
   } catch {
     warn("could not size the reviewable change; the review falls back to the whole diff");
   }

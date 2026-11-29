@@ -7,6 +7,7 @@ import {
   parseReviewRequest,
   porcelainPaths,
   reviewableChanges,
+  skippedLine,
   workflowPath,
 } from "@src/preflight.utils";
 import { describe, expect, it } from "vitest";
@@ -238,5 +239,16 @@ describe("reviewableChanges", () => {
 
   it("reviews a path with a control character instead of naming it", () => {
     expect(reviewableChanges(numstat("1\t1\tevil\nforged.lock"), "")).toEqual({ lines: 2, files: 1, skipped: [] });
+  });
+});
+
+describe("skippedLine", () => {
+  it("names every skipped path when there are few", () => {
+    expect(skippedLine(["a.lock", "b.map"])).toBe("Skipped files: a.lock, b.map");
+  });
+
+  it("names the first twenty and counts the rest", () => {
+    const paths = Array.from({ length: 23 }, (_, i) => `gen/${i}.ts`);
+    expect(skippedLine(paths)).toBe(`Skipped files: ${paths.slice(0, 20).join(", ")}, and 3 more`);
   });
 });
