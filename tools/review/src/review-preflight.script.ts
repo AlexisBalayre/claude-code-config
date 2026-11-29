@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import {
+  budgetDecision,
   decideMode,
   generatedPathsRegex,
   isPartialReview,
@@ -8,6 +9,7 @@ import {
   type PriorRecord,
   parseReviewRequest,
   porcelainPaths,
+  positiveInt,
   reviewableChanges,
   skippedLine,
   workflowPath,
@@ -73,6 +75,17 @@ function blob(revisionPath: string): string | null {
 
 function headRefOid(prNumber: string): string {
   return (JSON.parse(gh("pr", "view", prNumber, "--json", "headRefOid")) as { headRefOid: string }).headRefOid;
+}
+
+// The combined status lists each context once, at its latest state.
+function headReviewState(sha: string): string | null {
+  const state = gh(
+    "api",
+    `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status`,
+    "--jq",
+    '.statuses[] | select(.context == "claude-review") | .state',
+  );
+  return state || null;
 }
 
 function priorRecords(prNumber: string): PriorRecord[] {
@@ -242,6 +255,36 @@ async function main(): Promise<void> {
 
   if (decision.kind === "skip-duplicate") {
     process.stdout.write(`::notice::head ${headSha} already reviewed (${decision.priorPath}); nothing new to review\n`);
+    out("skip", "true");
+    return;
+  }
+  // After the duplicate skip, so a ready_for_review on a head already reviewed
+  // keeps its verdict instead of turning pending. A comment is a person asking
+  // on purpose, so only a push is held to the budget; `pending` keeps the
+  // required check from passing an unreviewed head.
+  const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
+  const spend = trigger === "comment" ? "review" : budgetDecision(records, budget, headReviewState(headSha));
+  if (spend === "keep") {
+    process.stdout.write(`::notice::head ${headSha} already carries a review verdict; keeping it\n`);
+    out("skip", "true");
+    return;
+  }
+  if (spend === "hold") {
+    gh(
+      "api",
+      "--method",
+      "POST",
+      `repos/${process.env.GITHUB_REPOSITORY}/statuses/${headSha}`,
+      "-f",
+      "state=pending",
+      "-f",
+      "context=claude-review",
+      "-f",
+      `description=Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`,
+      "-f",
+      `target_url=https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+    );
+    process.stdout.write(`::notice::${budget} review rounds spent on this PR; skipping the paid review of ${headSha}\n`);
     out("skip", "true");
     return;
   }

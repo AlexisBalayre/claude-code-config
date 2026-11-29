@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
-import { bodyLines, commentBody } from "./review-body.utils";
+import { positiveInt } from "./preflight.utils";
+import { bodyLines, commentBody, DEFAULT_MAX_MINORS } from "./review-body.utils";
 import { noVerdictReason } from "./review-completeness.utils";
 import { type Finding, postedRecordSchema, type ReviewSummary, reviewSummarySchema } from "./review-metrics.schemas";
 
@@ -202,7 +203,7 @@ function main(): void {
     [
       REVIEW_HEADING,
       "",
-      ...bodyLines(summary, noVerdict, findings, anchoredCount),
+      ...bodyLines(summary, noVerdict, findings, anchoredCount, positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS)),
       "",
       `<sub>[review run](${runUrl})</sub>`,
     ].join("\n");

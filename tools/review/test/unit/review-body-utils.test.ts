@@ -204,6 +204,41 @@ describe("collapsedSections", () => {
   });
 });
 
+describe("collapsedSections minor cap", () => {
+  const nits = (count: number) =>
+    Array.from({ length: count }, (_, index) => finding({ tag: "nit", description: `nit ${index}` }));
+
+  it("lists only the first minors up to the cap, in record order", () => {
+    const rendered = collapsedSections(summary({ findings: nits(7) }), 5).join("\n");
+    expect(rendered).toContain("nit 4");
+    expect(rendered).not.toContain("nit 5");
+  });
+
+  it("says how many minors were left out", () => {
+    expect(collapsedSections(summary({ findings: nits(7) }), 5).join("\n")).toContain("2 more minor issues not shown.");
+  });
+
+  it("spends the cap on nits before pre-existing, whatever the record's order", () => {
+    const rendered = collapsedSections(
+      summary({ findings: [finding({ tag: "pre-existing", description: "old" }), ...nits(2)] }),
+      2,
+    ).join("\n");
+    expect(rendered).not.toContain("old");
+    expect(rendered).toContain("1 more minor issue not shown.");
+  });
+
+  it("never caps important findings", () => {
+    const importants = Array.from({ length: 7 }, () => finding());
+    expect(bodyLines(summary({ findings: importants }), null, importants, 0, 5).join("\n")).toContain(
+      "7 important findings",
+    );
+  });
+
+  it("adds no omission line at or under the cap", () => {
+    expect(collapsedSections(summary({ findings: nits(5) }), 5).join("\n")).not.toContain("not shown");
+  });
+});
+
 describe("bodyLines", () => {
   it("declares an unreviewed diff when there is no summary", () => {
     const rendered = bodyLines(

@@ -82,6 +82,28 @@ export function porcelainPaths(porcelain: string): string[] {
   return paths;
 }
 
+/** A positive integer from an env var, or the default when unset or malformed. */
+export function positiveInt(raw: string | undefined, fallback: number): number {
+  return /^[1-9]\d*$/.test(raw ?? "") ? Number(raw) : fallback;
+}
+
+/**
+ * What a push gets once the PR may have used its paid rounds. A round is a
+ * review of a head (REVIEW.md section 1); an errored record is no verdict and
+ * did not complete, so it is not counted, while a quick or area-restricted one
+ * was still paid for. Over budget, a head whose `claude-review` status is
+ * already a verdict keeps it: the run that gave it may not have persisted its
+ * record yet, so the records alone cannot tell that the head was reviewed.
+ */
+export function budgetDecision(
+  records: PriorRecord[],
+  budget: number,
+  headState: string | null,
+): "review" | "hold" | "keep" {
+  if (records.filter((record) => !record.is_error).length < budget) return "review";
+  return headState === "success" || headState === "failure" ? "keep" : "hold";
+}
+
 /**
  * The newest non-errored, complete record, or null when the PR has never had
  * one. A partial review is never the prior: an incremental round diffed from

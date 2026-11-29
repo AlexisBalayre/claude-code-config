@@ -5,8 +5,8 @@ What a review round asks of the author and when a PR is ready to merge. `pr-ci-r
 ## 1. Rounds
 
 - A round is one review of a head: the first is full, and a push after it gets an incremental review of the delta. `@claude review full` asks for a full one. A push that only rebases the PR is no round: the preflight copies the old head's `success` verdict to the new head when the patch is identical.
-- Minors (`nit`, `pre-existing`) never block and need no reply.
-- The author fixes each blocking `important` (§2), then pushes; the push starts the next round.
+- Minors (`nit`, `pre-existing`) never block and need no reply. The review lists at most 5 (`REVIEW_MAX_MINORS`) and counts the rest.
+- The author fixes each blocking `important` (§2), then pushes; the push starts the next round, up to 5 completed rounds per PR (`REVIEW_MAX_ROUNDS`). After that a push is not reviewed: the `claude-review` status stays pending until a `@claude review` comment runs another round.
 - A clean round ends the rounds: do not push again to draw another review.
 - Merge the base into the branch only when GitHub reports the PR `CONFLICTING`, or in a push you were making anyway: a merge commit alone buys a paid round that reviews nothing of yours.
 
