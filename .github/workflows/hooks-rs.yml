@@ -38,5 +38,19 @@ jobs:
       - name: Clippy
         run: cargo clippy --release --locked --all-targets -- -D warnings
 
+      # The worker-tmux tests drive a real tmux server and fail on a runner without one.
+      - name: Install tmux
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          if ! command -v tmux >/dev/null; then
+            if [ "$RUNNER_OS" = Linux ]; then
+              sudo apt-get update -q && sudo apt-get install -y -q tmux
+            else
+              brew install tmux
+            fi
+          fi
+          tmux -V
+
       - name: Test
         run: cargo test --release --locked
