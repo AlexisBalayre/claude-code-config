@@ -218,7 +218,7 @@ pub fn run(args: &[String]) {
         }
         if create(&config, &key).is_err() {
             refuse(&format!(
-                "creating .worktrees/{key} failed (git's error is above)"
+                "creating .worktrees/{key} failed (the error is above)"
             ))
         }
         format!("{trees}{key}")
@@ -248,14 +248,23 @@ pub fn run(args: &[String]) {
     };
     let git_dir = format!("{root}/.git");
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
-    // denied the file alone could swap in an info directory of its own. The settings of the
-    // worker's own worktree hold its hooks, which run outside the sandbox.
+    // denied the file alone could swap in an info directory of its own. The worker's own
+    // worktree's hooks and status line run outside the sandbox: its settings name them, bin and
+    // hooks hold them, and project.env holds the commands the Stop hook runs.
     let guarded: Vec<String> = ["hooks", "config", "info"]
         .iter()
         .map(|entry| format!("{git_dir}/{entry}"))
         .chain(LEAD_ONLY.iter().map(|entry| format!("{work}/{entry}")))
         .chain(
-            ["settings.json", "settings.local.json"].map(|file| format!("{start}/.claude/{file}")),
+            [
+                "settings.json",
+                "settings.local.json",
+                "bin",
+                "hooks",
+                "project.env",
+                "statusline.sh",
+            ]
+            .map(|file| format!("{start}/.claude/{file}")),
         )
         .chain([exe_path.clone()])
         .collect();

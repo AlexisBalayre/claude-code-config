@@ -24,6 +24,13 @@ if [ -d "$WORKTREE_DIR" ]; then
   exit 1
 fi
 
+# .claude/bin is ignored, so a new worktree has no binary, and every hook its session runs calls it.
+BIN=.claude/bin/claude-hooks
+if [ ! -f "$BIN" ]; then
+  echo "Error: no $BIN to copy into the worktree; \`bash scripts/setup.sh\` fetches it." >&2
+  exit 1
+fi
+
 mkdir -p .worktrees
 # From origin's trunk, not the checkout's HEAD, which may be stale or on another branch. By its
 # full name: a bare origin/<trunk> resolves to a local branch or tag of that name first.
@@ -31,6 +38,8 @@ mkdir -p .worktrees
 TRUNK="${GIT_TRUNK:-main}"
 git fetch --quiet origin "$TRUNK"
 git worktree add --no-track "$WORKTREE_DIR" -b "$BRANCH" "refs/remotes/origin/$TRUNK"
+mkdir -p "$WORKTREE_DIR/.claude/bin"
+cp -p "$BIN" "$WORKTREE_DIR/$BIN"
 
 # Fresh worktrees start without installed dependencies.
 if [ -n "${INSTALL_CMD:-}" ]; then

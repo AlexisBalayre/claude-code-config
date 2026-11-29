@@ -67,6 +67,7 @@ impl Fixture {
         write(&repo.join(".claude/worker/worker-prompt.md"), PROMPT);
         executable(&root.join("bin/tmux"), TMUX);
         executable(&root.join("bin/claude"), CLAUDE);
+        executable(&repo.join(".claude/bin/claude-hooks"), "#!/bin/sh\n");
         Fixture {
             _tmp: tmp,
             root,
@@ -137,11 +138,18 @@ impl Fixture {
     }
 
     /// The guarded paths a launch into `.worktrees/<dir>` denies: three under `.git`, the
-    /// lead's state, the worktree's own settings and the binary.
+    /// lead's state, what the worktree's own hooks run, and the binary.
     fn guarded(&self, dir: &str) -> Vec<String> {
         let (repo, work) = (self.repo.display(), self.work.display());
-        let settings = ["settings.json", "settings.local.json"]
-            .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
+        let settings = [
+            "settings.json",
+            "settings.local.json",
+            "bin",
+            "hooks",
+            "project.env",
+            "statusline.sh",
+        ]
+        .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
         let git = ["hooks", "config", "info"].map(|entry| format!("{repo}/.git/{entry}"));
         let state = [
             "requests",
@@ -213,6 +221,18 @@ fn deny_write_is_each_sibling_worktree_and_the_guarded_paths() {
         strings(&settings["sandbox"]["filesystem"]["denyWrite"]),
         sorted(want)
     );
+}
+
+#[test]
+fn what_the_own_worktrees_hooks_run_is_write_denied() {
+    let fixture = Fixture::new("hook-files");
+    fixture.worktree("issue-1-own");
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    for file in ["bin", "hooks", "project.env", "statusline.sh"] {
+        let path = format!("{}/.claude/{file}", fixture.tree("issue-1-own"));
+        assert!(deny.contains(&path), "no {path} in {deny:?}");
+    }
 }
 
 #[test]

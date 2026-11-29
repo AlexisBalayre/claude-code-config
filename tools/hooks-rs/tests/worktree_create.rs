@@ -1,7 +1,10 @@
 mod common;
 
-use common::{git, git_command, git_stdout, hook, run, write, Output, TempDir};
+use common::{executable, git, git_command, git_stdout, hook, run, write, Output, TempDir};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+
+const BIN: &str = ".claude/bin/claude-hooks";
 
 struct Fixture {
     // Held for its Drop, which removes the fixture.
@@ -36,6 +39,7 @@ fn fixture(test: &str) -> Fixture {
     let new_tip = git_stdout(&seed, &["rev-parse", "HEAD"]);
     // A sandboxed worker can create this branch, and a bare origin/main resolves to it first.
     git(&clone, &["branch", "origin/main", &stale_head]);
+    executable(&clone.join(BIN), "#!/bin/sh\n");
     Fixture {
         _tmp: tmp,
         clone,
@@ -142,4 +146,27 @@ fn runs_the_install_command_in_the_new_worktree() {
     );
     create(&fixture, "x");
     assert!(fixture.clone.join(".worktrees/x/installed").is_file());
+}
+
+#[test]
+fn copies_the_hooks_binary_into_the_new_worktree_executable() {
+    let fixture = fixture("binary");
+    create(&fixture, "x");
+    let copy = fixture.clone.join(".worktrees/x").join(BIN);
+    let mode = std::fs::metadata(&copy).map_or(0, |meta| meta.permissions().mode());
+    assert_ne!(mode & 0o111, 0, "{} is not executable", copy.display());
+}
+
+#[test]
+fn refuses_a_checkout_without_the_hooks_binary_before_any_branch() {
+    let fixture = fixture("no-binary");
+    std::fs::remove_file(fixture.clone.join(BIN)).expect("the fixture's binary");
+    let out = attempt(&fixture, &["x"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("setup.sh"), "{}", out.text());
+    let branch = run(
+        git_command(&fixture.clone).args(["rev-parse", "--verify", "-q", "feature/x"]),
+        "",
+    );
+    assert_ne!(branch.code, 0, "feature/x was created");
 }

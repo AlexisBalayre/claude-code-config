@@ -145,15 +145,12 @@ their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.m
    chmod +x ../your-repo/.claude/hooks/*.sh ../your-repo/.claude/statusline.sh ../your-repo/scripts/*
    ```
    Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
-   it aside: the next step merges its content. Then fetch the `claude-hooks` binary the hooks run,
-   for macOS on Apple silicon or Linux on x86_64 or aarch64:
+   it aside: the next step merges its content. Then install the git hooks and fetch the
+   `claude-hooks` binary the hooks run, for macOS on Apple silicon or Linux on x86_64 or aarch64:
    ```bash
-   cd ../your-repo
-   curl -fsSL --create-dirs -o .claude/bin/claude-hooks "https://github.com/AlexisBalayre/claude-code-config/releases/latest/download/claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
-   chmod +x .claude/bin/claude-hooks
+   cd ../your-repo && bash scripts/setup.sh
    ```
-   On another platform, build it with Rust: `cargo build --release` in `tools/hooks-rs`, then copy
-   `target/release/claude-hooks` to `.claude/bin/`.
+   On another platform it prints the `cargo build` line that builds the binary instead.
 2. **Adapt it.** In a worktree of your repo (`scripts/worktree-create.sh adapt-claude-config`), run
    `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
    every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule
@@ -196,7 +193,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 ├── scripts/
 │   ├── worktree-create.sh     # scripts/worktree-create.sh <name>
 │   ├── worktree-remove.sh     # scripts/worktree-remove.sh <name>... | --merged (worktree, then branch once safe)
-│   ├── setup.sh               # installs the git hooks below (run once per clone)
+│   ├── setup.sh               # installs the git hooks below and fetches .claude/bin/claude-hooks (once per clone)
 │   ├── pre-commit             # lints the staged files, blocks local-only paths
 │   ├── verify.sh              # lint, typecheck and tests on the committed tree; stamps it green
 │   ├── pre-push               # refuses a push without a green stamp or above the PR size cap
