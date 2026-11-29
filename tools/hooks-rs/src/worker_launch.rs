@@ -92,6 +92,14 @@ pub fn run(args: &[String]) {
     if let Some(arg) = extra.iter().find(|arg| reserved(arg)) {
         refuse(&format!("no option that names, resumes or moves the session, and no /command prompt, among the extra arguments (got '{arg}')"))
     }
+    // tmux ends its command at an argument that ends in ';', even after '--', and runs the rest
+    // as a tmux command of its own. Escaped, the ';' passes, but tmux drops the backslashes
+    // before it unevenly, so one that already ends in '\;' cannot reach claude intact.
+    if let Some(arg) = extra.iter().find(|arg| arg.ends_with("\\;")) {
+        refuse(&format!(
+            "no extra argument may end in '\\;', which tmux rewrites (got '{arg}')"
+        ))
+    }
 
     // The main checkout holds `.worktrees/` and the worker templates. Physical, as git records
     // each worktree's path.
@@ -347,16 +355,6 @@ pub fn run(args: &[String]) {
         }
         model.extend(["--model".to_owned(), worker]);
     }
-    // Server-wide on this workers-only server, before the window opens: set on the window
-    // afterwards, it could come too late for a claude that exits at once, and its window
-    // would close with the error it printed.
-    let kept = tmux()
-        .args(["set-option", "-gw", "remain-on-exit", "on"])
-        .status()
-        .is_ok_and(|status| status.success());
-    if !kept {
-        refuse("tmux cannot keep a window whose claude exits, so a failed start would pass")
-    }
     let opened = tmux()
         .args(["new-window", "-d", "-P", "-F", "#{pane_id}"])
         .args(["-t", &format!("={SESSION}:"), "-n", name, "-c", &start])
@@ -377,7 +375,22 @@ pub fn run(args: &[String]) {
         .arg("--settings")
         .arg(&settings_file)
         .args(model)
-        .args(extra)
+        .args(extra.iter().map(|arg| match arg.strip_suffix(';') {
+            Some(head) => format!("{head}\\;"),
+            None => arg.clone(),
+        }))
+        // In the same tmux command, so it lands before the server can reap a claude that exits
+        // at once, and on this window alone: a separate call could come too late, and a
+        // server-wide one would keep every window that closes later, the user's own too.
+        .args([
+            ";",
+            "set-option",
+            "-w",
+            "-t",
+            &format!("={SESSION}:={name}"),
+            "remain-on-exit",
+            "on",
+        ])
         .output();
     let pane = match opened {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_owned(),
@@ -423,5 +436,10 @@ pub fn run(args: &[String]) {
         let _ = tmux().args(["kill-window", "-t", &pane]).status();
         exit(1)
     }
+    // A window claude leaves later closes, as tmux's own do: a dead one would refuse the
+    // relaunch, and worker-tmux would reach a pane nothing runs in.
+    let _ = tmux()
+        .args(["set-option", "-wu", "-t", &pane, "remain-on-exit"])
+        .status();
     println!("{name}: started in {start}, pane {pane}");
 }

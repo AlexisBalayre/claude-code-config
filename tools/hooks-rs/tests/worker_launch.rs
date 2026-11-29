@@ -11,10 +11,10 @@ use std::process::Command;
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
 const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
 
-// Logs each call. list-windows prints $FAKE/windows, new-window runs its command in its -c
-// directory as the server would and prints the pane id %7, set-option succeeds, and
-// display-message shows a live pane. A failing new-window prints a pane id too, so only its
-// exit status tells the launch it failed.
+// Logs each call. list-windows prints $FAKE/windows, new-window runs its command, up to the
+// chained one after a lone ';', in its -c directory as the server would and prints the pane
+// id %7, set-option succeeds, and display-message shows a live pane. A failing new-window
+// prints a pane id too, so only its exit status tells the launch it failed.
 const TMUX: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/tmux.log"
 shift 2
@@ -22,8 +22,9 @@ case $1 in
   list-windows) [ -z "${TMUX_NO_SESSION:-}" ] || exit 1; cat "$FAKE/windows" 2>/dev/null; exit 0 ;;
   new-window) [ -z "${NEW_WINDOW_FAIL:-}" ] || { echo %7; exit 1; }
     while [ "$1" != -- ]; do [ "$1" = -c ] && { cd "$2" || exit 1; }; shift; done; shift
+    seen=; for a; do shift; [ "$a" = ";" ] && seen=1; [ -n "$seen" ] || set -- "$@" "$a"; done
     "$@" > /dev/null; echo %7 ;;
-  set-option) case "$*" in *@worker_pane*) [ -z "${SET_FAIL:-}" ] ;; *) [ -z "${KEEP_FAIL:-}" ] ;; esac ;;
+  set-option) case "$*" in *@worker_pane*) [ -z "${SET_FAIL:-}" ] ;; esac ;;
   display-message) echo "${PANE_DEAD:-0}" ;;
   *) exit 1 ;;
 esac
@@ -441,33 +442,46 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {} -- env AGENT_WORKER=w5-1 AGENT_WORK={work} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {} -- env AGENT_WORKER=w5-1 AGENT_WORK={work} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
         fixture.tree("issue-1"),
         work = fixture.work.display(),
     );
-    assert_eq!(fixture.tmux_log().get(2), Some(&want));
+    assert_eq!(fixture.tmux_log().get(1), Some(&want));
 }
 
 #[test]
-fn the_server_keeps_a_window_whose_command_exits_before_the_window_opens() {
-    let fixture = Fixture::new("remain");
+fn a_started_claudes_window_stops_keeping_its_pane_once_claude_is_up() {
+    let fixture = Fixture::new("remain-off");
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
     assert_eq!(
-        fixture.tmux_log().get(1),
+        fixture.tmux_log().last(),
         Some(&format!(
-            "-S {} set-option -gw remain-on-exit on",
+            "-S {} set-option -wu -t %7 remain-on-exit",
             fixture.socket()
         ))
     );
 }
 
 #[test]
-fn a_server_that_cannot_keep_an_exited_window_refuses_the_launch() {
-    let fixture = Fixture::new("remain-fail");
+fn an_extra_argument_ending_in_a_semicolon_reaches_tmux_escaped() {
+    let fixture = Fixture::new("semicolon");
     fixture.worktree("issue-1");
-    let out = run(fixture.command(&["w5-1"]).env("KEEP_FAIL", "1"), "");
+    fixture.launch(&["w5-1", "fix it;", ";", "a;b"]);
+    let log = fixture.tmux_log();
+    let opened = log.get(1).map(String::as_str).unwrap_or("");
+    assert!(
+        opened.contains(r" fix it\; \; a;b ; set-option"),
+        "{opened}"
+    );
+}
+
+#[test]
+fn an_extra_argument_ending_in_an_escaped_semicolon_is_refused() {
+    let fixture = Fixture::new("escaped-semicolon");
+    fixture.worktree("issue-1");
+    let out = fixture.launch(&["w5-1", r"fix it\;"]);
     refused(&fixture, &out);
 }
 
@@ -477,7 +491,7 @@ fn claudes_pane_is_recorded_in_the_windows_option() {
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
     assert_eq!(
-        fixture.tmux_log().get(3),
+        fixture.tmux_log().get(2),
         Some(&format!(
             "-S {} set-option -w -t %7 @worker_pane %7",
             fixture.socket()
@@ -1106,6 +1120,60 @@ fn a_claude_that_exits_at_once_fails_the_launch_with_what_it_printed() {
         (1, true, server.tmux(&["display-message", "-p", "#W"])),
         "{}",
         out.text()
+    );
+}
+
+#[test]
+fn a_real_tmux_closes_the_window_of_a_claude_that_exits_after_the_launch() {
+    let fixture = Fixture::new("real-later");
+    fixture.worktree("issue-1");
+    executable(&fixture.root.join("later/claude"), "#!/bin/sh\nsleep 3\n");
+    let path = path_with(&[&fixture.root.join("later")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let windows = || server.tmux(&["list-windows", "-t", "=workers", "-F", "#W"]);
+    for _ in 0..100 {
+        if !windows().lines().any(|window| window == "w5-1") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(windows(), server.tmux(&["display-message", "-p", "#W"]));
+}
+
+#[test]
+fn a_real_tmux_passes_an_extra_argument_ending_in_a_semicolon_to_claude_as_it_is() {
+    let fixture = Fixture::new("real-semi");
+    fixture.worktree("issue-1");
+    let records = fixture.root.display().to_string();
+    executable(
+        &fixture.root.join("stay/claude"),
+        &format!("{}exec sleep 60\n", CLAUDE.replace("$FAKE", &records)),
+    );
+    let path = path_with(&[&fixture.root.join("stay")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(
+        fixture
+            .command(&["w5-1", "fix it;", "kill-server"])
+            .env("PATH", &path),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    let args = wait_for_line(&fixture.root.join("claude.args"));
+    let tail: Vec<&str> = args.lines().rev().take(2).collect();
+    assert_eq!(
+        (
+            tail,
+            server.tmux(&["display-message", "-p", "-t", "=workers:=w5-1", "#W"])
+        ),
+        (vec!["kill-server", "fix it;"], "w5-1".to_owned())
     );
 }
 
