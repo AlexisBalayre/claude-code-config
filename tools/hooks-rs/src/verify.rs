@@ -96,11 +96,31 @@ pub fn run(_args: &[String]) {
         exit(1);
     }
 
-    let steps: Vec<String> = ["TYPECHECK_CMD", "TEST_CMD"]
+    // The hooks crate's own gates, only when the branch changed it: they cost a release build. A diff
+    // that fails counts as a change.
+    let krate = "tools/hooks-rs";
+    let untouched = Command::new("git")
+        .args(["diff", "--quiet", &base, "HEAD", "--", krate])
+        .status()
+        .is_ok_and(|status| status.success());
+    let mut steps: Vec<String> = if untouched {
+        Vec::new()
+    } else {
+        [
+            "cargo fmt --check",
+            "cargo clippy --release --locked --all-targets -- -D warnings",
+            "cargo test --release --locked",
+        ]
         .iter()
-        .map(|key| config.get(key))
-        .filter(|step| !step.is_empty())
-        .collect();
+        .map(|gate| format!("cd {krate} && {gate}"))
+        .collect()
+    };
+    steps.extend(
+        ["TYPECHECK_CMD", "TEST_CMD"]
+            .iter()
+            .map(|key| config.get(key))
+            .filter(|step| !step.is_empty()),
+    );
     if !steps.is_empty() {
         let script = r#"for step in "$@"; do bash -c "$step" || { echo "verify: red: $step" >&2; exit 1; }; done"#;
         let status = Command::new(&exe)

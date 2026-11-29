@@ -212,6 +212,33 @@ expect 0 'verify with a local origin/main branch' verify
 expect 1 'diffs from refs/remotes/origin/main, so runs no lint' grep -qx lint "$STUB_CALLS"
 git branch -q -D origin/main
 
+# A range that touches the hooks crate runs its gates under the lock, before the suites. The shim
+# stands in for the real cargo, so a gate costs no build.
+cat >"$T/bin/cargo" <<'EOF'
+#!/bin/bash
+echo "cargo $1${GATE_LOCK_HELD:+ locked}" >>"$STUB_CALLS"
+[ "cargo $1" != "${STUB_FAIL:-}" ]
+EOF
+chmod +x "$T/bin/cargo"
+add 1 tools/hooks-rs/src/a.rs && git commit -qm crate
+: >"$STUB_CALLS"
+export STUB_FAIL='cargo clippy'
+expect 1 'verify with a red crate gate' verify
+tail -1 "$T/out" >"$T/red"
+expect 0 'names the red crate gate last' grep -qxF 'verify: red: cd tools/hooks-rs && cargo clippy --release --locked --all-targets -- -D warnings' "$T/red"
+expect 1 'a red crate gate runs no later step' grep -qx 'cargo test locked' "$STUB_CALLS"
+expect 1 'a red crate gate writes no stamp' green
+unset STUB_FAIL
+: >"$STUB_CALLS"
+expect 0 'verify on a range that touches the crate' verify
+printf '%s\n' 'cargo fmt locked' 'cargo clippy locked' 'cargo test locked' typecheck test >"$T/want"
+expect 0 'runs the crate gates under the lock, then the suites' cmp "$T/want" "$STUB_CALLS"
+git update-ref refs/remotes/origin/main HEAD
+add 2 docs/a.md && git commit -qm docs
+: >"$STUB_CALLS"
+expect 0 'verify on a range that leaves the crate alone' verify
+expect 1 'runs no crate gate' grep -q '^cargo' "$STUB_CALLS"
+
 if [ "$failures" -eq 0 ]; then
   echo "all cases passed"
 else

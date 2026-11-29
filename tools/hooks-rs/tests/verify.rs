@@ -16,6 +16,11 @@ echo \"$1\" >>\"$STUB_CALLS\"
 [ \"$1\" = \"${STUB_COMMIT:-}\" ] && git commit -q --allow-empty -m mid-run
 [ \"$1\" != \"${STUB_FAIL:-}\" ] && [ \"$1 ${2:-}\" != \"${STUB_FAIL:-}\" ]
 ";
+// Stands in for the real cargo, so a crate gate costs no build, and logs whether it ran locked.
+const CARGO: &str = "#!/bin/bash
+echo \"cargo $1${GATE_LOCK_HELD:+ locked}\" >>\"$STUB_CALLS\"
+[ \"cargo $1\" != \"${STUB_FAIL:-}\" ]
+";
 
 struct Repo(TempDir);
 
@@ -30,6 +35,9 @@ impl Repo {
         let stub = repo.0.path().join("bin/stub");
         write(&stub, STUB);
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod the stub");
+        let cargo = repo.0.path().join("bin/cargo");
+        write(&cargo, CARGO);
+        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).expect("chmod cargo");
         repo.commit(&[
             (".claude/project.env", env),
             ("a.ts", "let a\n"),
@@ -260,6 +268,56 @@ fn diffs_from_the_remote_trunk_and_lints_only_changed_sources() {
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(repo.calls(), ["typecheck", "test"]);
+}
+
+#[test]
+fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_the_crate() {
+    let repo = Repo::new("crate");
+    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(
+        repo.calls()[2..],
+        [
+            "cargo fmt locked",
+            "cargo clippy locked",
+            "cargo test locked",
+            "typecheck",
+            "test"
+        ]
+    );
+}
+
+#[test]
+fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
+    let repo = Repo::new("crate-untouched");
+    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    git(
+        &repo.dir(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    repo.commit(&[("docs/a.md", "text\n")]);
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(repo.calls(), ["typecheck", "test"]);
+}
+
+#[test]
+fn names_a_red_crate_gate_and_stamps_nothing() {
+    let repo = Repo::new("crate-red");
+    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    let out = repo.verify(&[("STUB_FAIL", "cargo clippy")]);
+    assert_eq!(out.code, 1);
+    assert_eq!(
+        last_line(&out),
+        "verify: red: cd tools/hooks-rs && cargo clippy --release --locked --all-targets -- -D warnings"
+    );
+    assert!(
+        !repo.calls().contains(&"cargo test locked".to_owned()),
+        "{:?}",
+        repo.calls()
+    );
+    assert_eq!(repo.stamp(), "");
 }
 
 #[test]
