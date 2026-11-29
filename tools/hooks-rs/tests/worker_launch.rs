@@ -12,8 +12,9 @@ const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.jso
 const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
 
 // Logs each call. list-windows prints $FAKE/windows, new-window runs its command in its -c
-// directory as the server would and prints the pane id %7, set-option succeeds. A failing
-// new-window prints a pane id too, so only its exit status tells the launch it failed.
+// directory as the server would and prints the pane id %7, set-option succeeds, and
+// display-message shows a live pane. A failing new-window prints a pane id too, so only its
+// exit status tells the launch it failed.
 const TMUX: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/tmux.log"
 shift 2
@@ -22,7 +23,8 @@ case $1 in
   new-window) [ -z "${NEW_WINDOW_FAIL:-}" ] || { echo %7; exit 1; }
     while [ "$1" != -- ]; do [ "$1" = -c ] && { cd "$2" || exit 1; }; shift; done; shift
     "$@" > /dev/null; echo %7 ;;
-  set-option) [ -z "${SET_FAIL:-}" ] ;;
+  set-option) case "$*" in *@worker_pane*) [ -z "${SET_FAIL:-}" ] ;; *) [ -z "${KEEP_FAIL:-}" ] ;; esac ;;
+  display-message) echo "${PANE_DEAD:-0}" ;;
   *) exit 1 ;;
 esac
 "#;
@@ -444,7 +446,29 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
         fixture.tree("issue-1"),
         work = fixture.work.display(),
     );
-    assert_eq!(fixture.tmux_log().get(1), Some(&want));
+    assert_eq!(fixture.tmux_log().get(2), Some(&want));
+}
+
+#[test]
+fn the_server_keeps_a_window_whose_command_exits_before_the_window_opens() {
+    let fixture = Fixture::new("remain");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    assert_eq!(
+        fixture.tmux_log().get(1),
+        Some(&format!(
+            "-S {} set-option -gw remain-on-exit on",
+            fixture.socket()
+        ))
+    );
+}
+
+#[test]
+fn a_server_that_cannot_keep_an_exited_window_refuses_the_launch() {
+    let fixture = Fixture::new("remain-fail");
+    fixture.worktree("issue-1");
+    let out = run(fixture.command(&["w5-1"]).env("KEEP_FAIL", "1"), "");
+    refused(&fixture, &out);
 }
 
 #[test]
@@ -453,12 +477,21 @@ fn claudes_pane_is_recorded_in_the_windows_option() {
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
     assert_eq!(
-        fixture.tmux_log().last(),
+        fixture.tmux_log().get(3),
         Some(&format!(
             "-S {} set-option -w -t %7 @worker_pane %7",
             fixture.socket()
         ))
     );
+}
+
+#[test]
+fn a_claude_that_has_exited_by_the_check_fails_the_launch() {
+    let fixture = Fixture::new("pane-dead");
+    fixture.worktree("issue-1");
+    let out = run(fixture.command(&["w5-1"]).env("PANE_DEAD", "1"), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(!out.stdout.contains("started"), "{}", out.text());
 }
 
 #[test]
@@ -652,7 +685,7 @@ fn a_failed_new_window_sets_no_windows_option() {
     refused(&fixture, &out);
     let log = fixture.tmux_log();
     assert!(
-        !log.iter().any(|call| call.contains("set-option")),
+        !log.iter().any(|call| call.contains("@worker_pane")),
         "{log:?}"
     );
 }
@@ -698,7 +731,9 @@ fn an_extra_argument_that_names_resumes_or_moves_the_session_is_refused() {
         &["--remote-control-session-name-prefix", "lead"],
         &["--rc"],
         &["--cloud", "task"],
+        &["--remote", "task"],
         &["--worktree", "x"],
+        &["--tmux"],
         &["-w"],
         &["--effort", "high", "/resume lead"],
         &["/rename a/b"],
@@ -1045,6 +1080,32 @@ fn a_real_tmux_opens_the_window_in_the_worktree_and_records_claudes_pane() {
             Some("--name"),
             server.tmux(&["display-message", "-p", "-t", window, "#{pane_id}"])
         )
+    );
+}
+
+#[test]
+fn a_claude_that_exits_at_once_fails_the_launch_with_what_it_printed() {
+    let fixture = Fixture::new("real-exit");
+    fixture.worktree("issue-1");
+    executable(
+        &fixture.root.join("quit/claude"),
+        "#!/bin/sh\necho 'error: unknown option'\nexit 1\n",
+    );
+    let path = path_with(&[&fixture.root.join("quit")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
+    assert_eq!(
+        (
+            out.code,
+            out.stderr.contains("error: unknown option"),
+            server.tmux(&["list-windows", "-t", "=workers", "-F", "#W"])
+        ),
+        (1, true, server.tmux(&["display-message", "-p", "#W"])),
+        "{}",
+        out.text()
     );
 }
 

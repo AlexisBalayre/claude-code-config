@@ -5,6 +5,7 @@ use crate::worktree_create::{create, valid_name};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::{exit, Command, Stdio};
+use std::time::Duration;
 
 const USAGE: &str = "usage: claude-hooks worker-launch <handle>-<N> [claude args...]";
 
@@ -346,6 +347,16 @@ pub fn run(args: &[String]) {
         }
         model.extend(["--model".to_owned(), worker]);
     }
+    // Server-wide on this workers-only server, before the window opens: set on the window
+    // afterwards, it could come too late for a claude that exits at once, and its window
+    // would close with the error it printed.
+    let kept = tmux()
+        .args(["set-option", "-gw", "remain-on-exit", "on"])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !kept {
+        refuse("tmux cannot keep a window whose claude exits, so a failed start would pass")
+    }
     let opened = tmux()
         .args(["new-window", "-d", "-P", "-F", "#{pane_id}"])
         .args(["-t", &format!("={SESSION}:"), "-n", name, "-c", &start])
@@ -385,6 +396,31 @@ pub fn run(args: &[String]) {
         .is_ok_and(|status| status.success());
     if !recorded {
         eprintln!("worker-launch: {name} runs in pane {pane}, but the window does not record it, so worker-tmux cannot reach it");
+        exit(1)
+    }
+    // new-window returns once claude's process exists; claude rejects a bad argument only after
+    // it has loaded, within a second or so.
+    std::thread::sleep(Duration::from_secs(2));
+    let alive = tmux()
+        .args(["display-message", "-p", "-t", &pane, "#{pane_dead}"])
+        .output()
+        .is_ok_and(|out| out.status.success() && out.stdout == b"0\n");
+    if !alive {
+        // A dead pane's output is in its scrollback, above the screen tmux clears for its
+        // exit line.
+        let printed = tmux()
+            .args(["capture-pane", "-p", "-J", "-S", "-", "-t", &pane])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        eprintln!("worker-launch: claude exited in {name}'s window, which printed:");
+        for row in printed.lines().filter(|row| !row.trim().is_empty()) {
+            // The pane holds whatever claude printed.
+            let clean: String = row.chars().filter(|c| !c.is_control()).collect();
+            eprintln!("  {clean}");
+        }
+        // Its name would refuse the relaunch.
+        let _ = tmux().args(["kill-window", "-t", &pane]).status();
         exit(1)
     }
     println!("{name}: started in {start}, pane {pane}");
