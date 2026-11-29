@@ -348,6 +348,8 @@ jobs:
             Merge base: ${{ steps.preflight.outputs.merge_base }}
             Depth: ${{ steps.preflight.outputs.depth }}
             Areas: ${{ steps.preflight.outputs.areas }}
+            ${{ steps.preflight.outputs.changed_line }}
+            ${{ steps.preflight.outputs.skipped_line }}
           # Background tasks off: recent Claude Code runs a subagent in the
           # background unless the model asks otherwise, and the action keeps the
           # first `result` a run emits and stops reading. With reviewers still
