@@ -32,7 +32,7 @@ esac
 
 const CLAUDE: &str = r#"#!/bin/sh
 pwd -P > "$FAKE/cwd"
-printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" > "$FAKE/env"
+printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" "$AGENT_WORKTREE" > "$FAKE/env"
 printf '%s\n' "$@" > "$FAKE/claude.args"
 "#;
 
@@ -363,6 +363,17 @@ fn a_would_be_prompt_is_denied_and_goes_to_the_permission_hook_alone() {
 }
 
 #[test]
+fn every_file_tool_goes_through_the_fence_by_the_binarys_own_path() {
+    let fixture = Fixture::new("fence");
+    fixture.worktree("issue-1");
+    let command = format!("{} worker-fence", exe());
+    assert_eq!(
+        fixture.settings(&["w5-1"])["hooks"]["PreToolUse"],
+        json!([{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 30}]}])
+    );
+}
+
+#[test]
 fn the_sandbox_is_on_with_no_unsandboxed_command_and_a_strict_allowlist() {
     let fixture = Fixture::new("sandbox-on");
     fixture.worktree("issue-1");
@@ -442,9 +453,9 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {} -- env AGENT_WORKER=w5-1 AGENT_WORK={work} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
-        fixture.tree("issue-1"),
+        tree = fixture.tree("issue-1"),
         work = fixture.work.display(),
     );
     assert_eq!(fixture.tmux_log().get(1), Some(&want));
@@ -509,14 +520,17 @@ fn a_claude_that_has_exited_by_the_check_fails_the_launch() {
 }
 
 #[test]
-fn claude_runs_with_its_name_state_repository_and_plans_file_in_its_environment() {
+fn claude_runs_with_its_name_state_repository_plans_file_and_worktree_in_its_environment() {
     let fixture = Fixture::new("worker-env");
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
     let work = fixture.work.display();
     assert_eq!(
         fixture.record(&fixture.root.join("env")),
-        format!("w5-1\n{work}\nacme/tool\n{work}/approved-plans\n")
+        format!(
+            "w5-1\n{work}\nacme/tool\n{work}/approved-plans\n{}\n",
+            fixture.tree("issue-1")
+        )
     );
 }
 
@@ -582,7 +596,7 @@ fn the_prompt_is_filled_with_the_state_directory_the_worker_and_its_worktree() {
     fixture.launch(&["w5-1"]);
     let prompt = fixture.record(&fixture.work.join("launch/w5-1.prompt.md"));
     for filled in [
-        format!("{}/handoffs/$(date -u +%F)-w5-1.md", fixture.work.display()),
+        format!("{}/handoffs/<YYYY-MM-DD>-w5-1.md", fixture.work.display()),
         "Your issue is #1 (`gh issue view 1 -R acme/tool`)".to_owned(),
         "`.worktrees/issue-1-own`".to_owned(),
     ] {
@@ -606,6 +620,13 @@ fn the_prompt_keeps_no_unfilled_placeholder() {
 fn the_prompt_has_the_worker_stamp_status_lines_in_utc() {
     // The lead's board compares STATUS times in UTC.
     assert!(PROMPT.contains("`date -u +'%Y-%m-%d %H:%M'`"), "{PROMPT}");
+}
+
+#[test]
+fn the_prompt_names_no_handoff_path_built_by_a_command_substitution() {
+    // Claude Code cannot resolve a redirect target built with $(...), so even in the sandbox it
+    // asks, and the worker's append would wait on a grant.
+    assert!(!PROMPT.contains("handoffs/$("), "{PROMPT}");
 }
 
 #[test]

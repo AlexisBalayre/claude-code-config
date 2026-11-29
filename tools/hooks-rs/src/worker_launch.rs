@@ -318,6 +318,10 @@ pub fn run(args: &[String]) {
         "matcher": "*",
         "hooks": [{"type": "command", "command": format!("{exe} worker-permission"), "timeout": 30}],
     }]);
+    settings["hooks"]["PreToolUse"] = json!([{
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [{"type": "command", "command": format!("{exe} worker-fence"), "timeout": 30}],
+    }]);
 
     // In the state directory, not TMPDIR: a worker that could rewrite its own settings file
     // could loosen its profile.
@@ -363,6 +367,7 @@ pub fn run(args: &[String]) {
         // The plans file by its absolute path: the push gate reads no relative one.
         .args(["--", "env", &format!("AGENT_WORKER={name}")])
         .arg(format!("AGENT_WORK={work}"))
+        .arg(format!("AGENT_WORKTREE={start}"))
         .arg(format!("AGENT_GH_REPO={repo}"))
         .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
         .args(["claude", "--name", name, "--append-system-prompt-file"])
