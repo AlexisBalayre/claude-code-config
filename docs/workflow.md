@@ -82,7 +82,7 @@ gh label create "Needs Conflict Resolution" --color B60205
 
 ## Releases
 
-`.github/workflows/release.yml` releases on its own: after each merge to the trunk, `scripts/next-version.sh` reads the commit subjects since the last `vX.Y.Z` tag and the workflow tags that commit and publishes a GitHub release with generated notes. The PR title is the squash commit's subject, so it decides the version:
+`.github/workflows/release.yml` releases on its own: after each merge to the trunk, `scripts/next-version.sh` reads the commit subjects since the last `vX.Y.Z` tag and the workflow tags that commit and publishes a GitHub release with generated notes and a `claude-hooks` binary per platform, built first so a release never lacks them. The PR title is the squash commit's subject, so it decides the version:
 
 | Since the last tag | Next version |
 | :--- | :--- |

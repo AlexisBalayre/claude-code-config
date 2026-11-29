@@ -21,6 +21,7 @@ secrets.env
 .DS_Store
 *.log
 
-# Rust build output (tools/hooks-rs)
+# Rust build output (tools/hooks-rs), and the release binary the README downloads
 target/
+.claude/bin/
 mutants.out*/

@@ -145,7 +145,15 @@ their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.m
    chmod +x ../your-repo/.claude/hooks/*.sh ../your-repo/.claude/statusline.sh ../your-repo/scripts/*
    ```
    Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
-   it aside: the next step merges its content.
+   it aside: the next step merges its content. Then fetch the `claude-hooks` binary the hooks run,
+   for macOS on Apple silicon or Linux on x86_64 or aarch64:
+   ```bash
+   cd ../your-repo
+   curl -fsSL --create-dirs -o .claude/bin/claude-hooks "https://github.com/AlexisBalayre/claude-code-config/releases/latest/download/claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+   chmod +x .claude/bin/claude-hooks
+   ```
+   On another platform, build it with Rust: `cargo build --release` in `tools/hooks-rs`, then copy
+   `target/release/claude-hooks` to `.claude/bin/`.
 2. **Adapt it.** In a worktree of your repo (`scripts/worktree-create.sh adapt-claude-config`), run
    `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
    every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule

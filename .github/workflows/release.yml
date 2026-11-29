@@ -3,27 +3,33 @@ name: Release
 # Tags and publishes a release when a merge to the trunk warrants one:
 # scripts/next-version.sh reads the Conventional Commit subjects since the last
 # vX.Y.Z tag, and a range of docs, chore, test or refactor commits releases
-# nothing. No file is committed back, so the trunk stays PR-only.
+# nothing. No file is committed back, so the trunk stays PR-only. The release
+# carries a claude-hooks binary per platform; a PR that edits this file builds
+# them too, so the build is proven before the merge that first publishes.
 on:
   push:
     # GIT_TRUNK of .claude/project.env; a workflow cannot read that file here.
     branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
 
 permissions:
   contents: read
 
+# One release at a time, across all three jobs. A waiting run that a newer one
+# replaces loses nothing: the newer run's range holds its commits.
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
-    name: Release
-    # One release at a time. A waiting run that a newer one replaces loses
-    # nothing: the newer run's range holds its commits.
-    concurrency:
-      group: release
-      cancel-in-progress: false
+  version:
+    name: Version
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: write
+    outputs:
+      next: ${{ steps.next.outputs.next }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,15 +37,79 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Next version
+        id: next
+        run: echo "next=$(bash scripts/next-version.sh)" >>"$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.asset }})
+    needs: version
+    if: needs.version.outputs.next != '' || github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Asset names are `uname -s` lowercased and `uname -m`, so the README's
+        # download line picks its own. musl links statically: one Linux binary
+        # runs on any distribution, whatever its glibc.
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, asset: claude-hooks-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: claude-hooks-linux-aarch64 }
+          - { os: macos-15, target: aarch64-apple-darwin, asset: claude-hooks-darwin-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # In the crate, so the target lands on the toolchain rust-toolchain.toml pins.
+      - name: Build
+        working-directory: tools/hooks-rs
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          rustup target add "$TARGET"
+          cargo build --release --locked --target "$TARGET"
+          mkdir -p "$RUNNER_TEMP/dist"
+          cp "target/$TARGET/release/claude-hooks" "$RUNNER_TEMP/dist/$ASSET"
+
+      # The copy that ships, run against this checkout: it starts, reads git and
+      # prints the size verdict.
+      - name: Smoke
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          "$RUNNER_TEMP/dist/$ASSET" added-lines HEAD HEAD | grep '^pass 0 '
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ runner.temp }}/dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [version, build]
+    if: github.event_name == 'push' && needs.version.outputs.next != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+
+      # The release appears with its binaries attached, so the README's
+      # latest/download line never meets a release without them.
       - name: Tag and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ needs.version.outputs.next }}
         run: |
-          next=$(bash scripts/next-version.sh)
-          if [ -z "$next" ]; then
-            echo "No feat, fix, perf or breaking commit since the last release: nothing to publish."
-            exit 0
-          fi
           # The pushed commit, not the branch: a later merge may already be the tip.
-          gh release create "$next" --target "$GITHUB_SHA" --generate-notes
-          echo "### Released \`$next\`" >>"$GITHUB_STEP_SUMMARY"
+          gh release create "$NEXT" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --generate-notes "$RUNNER_TEMP"/dist/claude-hooks-*
+          echo "### Released \`$NEXT\`" >>"$GITHUB_STEP_SUMMARY"
