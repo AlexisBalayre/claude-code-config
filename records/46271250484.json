@@ -1,0 +1,144 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T14:15:30.514Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46271250484",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46271250484",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c38e4466d831d8f31c14e900470f22f4cc21eccf",
+  "source": "pr",
+  "pr_number": 92,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "920b343f4a37fdeba201b04abe7dcc29a384336b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "321-324",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The worker-fence PreToolUse hook is registered without `\"onFailure\": \"block\"`, so if it crashes, times out or can't start, the file tool runs anyway and the project's bare Edit/Write allows let it write anywhere on disk.",
+      "body": "**The fence fails open when its own hook fails.** The fence is now the only thing that stops a worker's file tools from writing outside its worktree and `handoffs/`. The file tools ignore the sandbox, and the project allows bare `Edit` and `Write` (`.claude/settings.json`). The repo's own hook docs (`.claude/README.md`, exit-code section) say an exit other than 0 or 2 does not block, and that `\"onFailure\": \"block\"` \"makes a hook's crash or timeout block instead of pass\". The project's safety hooks set that key for this reason (`push-gate.sh` and `frozen-paths.sh` in `.claude/settings.json`). The new registration does not:\n\n```rust\nsettings[\"hooks\"][\"PreToolUse\"] = json!([{\n    \"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\",\n    \"hooks\": [{\"type\": \"command\", \"command\": format!(\"{exe} worker-fence\"), \"timeout\": 30}],\n}]);\n```\n\n**When it fires.** `{exe}` is the absolute path of the lead's `claude-hooks` binary. If that file is missing during a worker's session (a `cargo clean`, a removed build worktree, or the moment a rebuild swaps the file), the shell exits 127. That is a non-blocking failure, and the Write goes to whatever path the worker named, which is the README overwrite this commit exists to stop. A hang past 30 s or a panic (exit 101) passes the same way. The fence's code itself fails closed on every input. Only the registration is open.\n\n`every_file_tool_goes_through_the_fence_by_the_binarys_own_path` (tests/worker_launch.rs) pins the exact hook JSON, so it needs the same key. Per `push-gate.sh:186`, clients older than 2.1.295 ignore `onFailure`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/c38e4466d831d8f31c14e900470f22f4cc21eccf/tools/hooks-rs/src/worker_launch.rs#L321-L324>",
+      "suggestion": "    settings[\"hooks\"][\"PreToolUse\"] = json!([{\n        \"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\",\n        \"hooks\": [{\"type\": \"command\", \"command\": format!(\"{exe} worker-fence\"), \"timeout\": 30, \"onFailure\": \"block\"}],\n    }]);"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "45",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: dropping `.canonicalize()` on the allowed roots (AGENT_WORKTREE and AGENT_WORK/handoffs) is not caught, because every test passes an already-physical root path.",
+      "body": "**Test adequacy.** Line 45 canonicalizes the roots so they compare against the resolved `real` path that `landing()` returns. In `tests/worker_fence.rs`, `Fence::new` canonicalizes the temp root and builds `tree` and `work` under it, and `call` passes those as `AGENT_WORKTREE` and `AGENT_WORK`. So the roots are physical in every test. The mutant `.filter_map(|root| Some(PathBuf::from(root)))` behaves the same on every test input and passes all 19 tests. No test in `tests/worker_launch.rs` or `tests/common` runs the fence with a linked root either.\n\nToday the launcher always passes canonical paths: `work` is canonicalized at worker_launch.rs:144-148, and `start` is refused unless it is canonical (228-233). The line matters when the hook runs with an `AGENT_WORK` or `AGENT_WORKTREE` set outside the launcher, which `agent_work()` returns unresolved, or after a launcher change. In that case every legitimate write through a linked root is denied (for example macOS `/tmp` → `/private/tmp`). This is a fix commit, so an untested revert on the fence counts as the gap.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/c38e4466d831d8f31c14e900470f22f4cc21eccf/tools/hooks-rs/src/worker_fence.rs#L36-L46>\n\nA test that closes it (in `tools/hooks-rs/tests/worker_fence.rs`):\n\n```rust\n#[test]\nfn a_worktree_named_through_a_link_still_gets_no_decision() {\n    let fence = Fence::new(\"wf-root-link\");\n    let alias = fence.main.join(\"alias\");\n    symlink(&fence.tree, &alias).expect(\"link\");\n    let payload = json!({\"cwd\": &fence.tree, \"tool_name\": \"Write\", \"tool_input\": {\"file_path\": fence.tree.join(\"f\")}});\n    let mut cmd = hook(\"worker-fence\");\n    cmd.env(\"AGENT_WORKTREE\", &alias).env(\"AGENT_WORK\", &fence.work);\n    let out = run(&mut cmd, &payload.to_string());\n    assert_eq!(out.stdout, \"\", \"{}\", out.text());\n}\n```\n\nA twin test with `AGENT_WORK` given through a link, writing to `work/handoffs/x`, covers the second root.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "17-30",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The fence follows symlinks but not hard links. Where a hard link inside the worktree to a main-checkout file can be created (likely under macOS Seatbelt; bubblewrap on Linux should refuse it across mounts with EXDEV), and if the Write/Edit tools write in place rather than by temp file and rename, a Write through it changes the main checkout's file. Fix by denying a target that already exists and has `nlink > 1`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_fence.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a call carrying both `file_path` and `notebook_path`, so swapping the `file_path`-then-`notebook_path` precedence in worker_fence.rs:49-51 would go uncaught. Two tests, one per key order, with one path inside and one outside, would pin it. Low risk, since each tool sends only one key.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "44",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.filter(|root| !root.is_empty())` is unreachable defensiveness: an empty AGENT_WORKTREE already fails `Path::new(\"\").canonicalize()` and drops out, and for AGENT_WORK the string was already built as `{work}/handoffs`, so it is never empty at this point.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "55-60",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The fence checks `file_path` exactly as given, but Claude Code most likely trims whitespace from it before writing. A path like `\" /main/README.md\"` passes the fence as a relative path inside the worktree, then gets written as the absolute main-checkout path.",
+      "refutation": "The attack needs two things nobody could show: that Claude Code trims `file_path` before writing, and that PreToolUse hooks still get the untrimmed string. Nothing in the tree documents either. The Write tool's schema requires an absolute path, and hooks are documented as receiving `file_path` as an absolute path. With the input normalized before the hook, `\" /main/README.md\"` reaches the fence as `/main/README.md` and is denied. With no proven mechanism, the finding is dropped. It should be reopened if a live run shows a padded path written outside the worktree."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "validator",
+      "description": "The security-tier validator could not read the installed Claude Code source (the sandbox refused /home/runner and /usr/lib/node_modules). So the trim-before-hook claim behind the refuted worker_fence.rs:55-60 finding was settled by reasoning, not by checking the code."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3464716,
+  "duration_ms": 303649,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 12439,
+    "cache_read": 265622,
+    "cache_creation": 52069,
+    "total": 330142
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 68,
+      "output": 45176,
+      "cache_read": 901063,
+      "cache_creation": 169765,
+      "cost_usd": 2.0890366000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 7776,
+      "cache_read": 184040,
+      "cache_creation": 64486,
+      "cost_usd": 0.25743499999999997
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"**/@anthropic-ai/claude-code/cli.js\",\"path\":\"/home/runner\"}"
+    },
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"**/claude-code/**/cli.js\",\"path\":\"/usr/lib/node_modules\"}"
+    }
+  ]
+}
