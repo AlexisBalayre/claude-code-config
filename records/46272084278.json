@@ -1,0 +1,100 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T14:21:18.691Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46272084278",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46272084278",
+  "actor": "AlexisBalayre",
+  "commit_sha": "987097c60c8287bafbe34c6117985a14dcd3db3c",
+  "source": "pr",
+  "pr_number": 92,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "c38e4466d831d8f31c14e900470f22f4cc21eccf",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "321-324",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "45",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_fence.rs",
+      "line": "144-149, 156, 166",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`write_through_linked_roots` repeats the payload, env and `run` plumbing of `Fence::call`/`write_to` but skips its `out.code == 0` assert and returns raw stdout, so the two new link-root tests assert `\"\"` instead of their siblings' `\"none\"` and would pass on a hook that crashed with empty stdout. Letting `Fence::call` take the two roots (or a `call_with_roots` beside it) reuses the exit-code check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `worker-launch`/`worker-fence` rows of the subcommand table don't say the generated fence hook is registered with `onFailure: block` (a crashed or timed-out fence blocks the write), though the same file's `push-gate.sh` row states it for that hook; one clause would record this commit's main safety property.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0055813999999998,
+  "duration_ms": 137572,
+  "num_turns": 9,
+  "tokens": {
+    "input": 12,
+    "output": 5607,
+    "cache_read": 242904,
+    "cache_creation": 38810,
+    "total": 287333
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 38,
+      "output": 13782,
+      "cache_read": 500953,
+      "cache_creation": 76303,
+      "cost_usd": 0.8739276
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 3334,
+      "cache_read": 44023,
+      "cache_creation": 37555,
+      "cost_usd": 0.13165380000000002
+    }
+  ],
+  "permission_denials": []
+}
