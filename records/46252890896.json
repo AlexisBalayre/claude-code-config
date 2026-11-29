@@ -1,0 +1,95 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T10:36:58.236Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46252890896",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46252890896",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fc46f6ec85f300d2500e3de1b7ca5b5df5c02610",
+  "source": "pr",
+  "pr_number": 91,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "66a225ad7a8197ae894c08f84c84718e0b9fd9b5",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "119-123, 136",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "228",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "225-230",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "190-193",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`since-mark-then-brackets` fails under the same mutants as `since-second-mark` (the old `ends_with(']')` and a switch to `rfind`), so it tests the same path a second time. Keep one, or keep both only if the readable \"mark then a stray bracket\" example is worth the extra case.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1596483999999998,
+  "duration_ms": 155099,
+  "num_turns": 11,
+  "tokens": {
+    "input": 10,
+    "output": 6223,
+    "cache_read": 240299,
+    "cache_creation": 53384,
+    "total": 299916
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 24,
+      "output": 16958,
+      "cache_read": 322682,
+      "cache_creation": 86433,
+      "cost_usd": 0.9961093999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 5700,
+      "cache_read": 88205,
+      "cache_creation": 39073,
+      "cost_usd": 0.163539
+    }
+  ],
+  "permission_denials": []
+}
