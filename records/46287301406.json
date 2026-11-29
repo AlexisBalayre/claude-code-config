@@ -1,0 +1,125 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T17:05:34.682Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46287301406",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46287301406",
+  "actor": "AlexisBalayre",
+  "commit_sha": "59ee376cba79b1905a452feeb81109f898c56333",
+  "source": "pr",
+  "pr_number": 98,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "e5d842133e83ad827cc26ca4d19793bd05267faf",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "scripts/verify.sh",
+      "line": "54-59",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "101-117",
+      "status": "resolved"
+    },
+    {
+      "file": "scripts/verify.sh",
+      "line": "55-59",
+      "status": "resolved"
+    },
+    {
+      "file": "tests/scripts/pre-push.test.sh",
+      "line": "215-223",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "19-23, 273-289",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "scripts/verify.sh",
+      "line": "55",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The deleted-crate guard checks for the crate directory, `[ -d \"$crate\" ]` in verify.sh and `!Path::new(krate).is_dir()` in verify.rs. That directory outlives a deletion whenever it still holds ignored files. `tools/hooks-rs/target/` is in .gitignore, and with no `.cargo/config` setting target-dir, any cargo build or test in the crate creates it, including verify's own `cargo test --release` gate. `git rm -r tools/hooks-rs` leaves `target/` in place, and `clean()` ignores ignored files, so the run continues. The diff is not quiet, so the gates run: `cd tools/hooks-rs && cargo fmt --check` fails because there is no Cargo.toml, verify goes red and the branch cannot push. A rename of the crate's directory fails the same way. This is the realistic state of any worktree where the crate was ever built, so the fix only works in a fresh checkout.",
+      "body": "**The deleted-crate guard still fails in any worktree where the crate was ever built.**\n\nThe guard added in 6841e45 treats \"the directory exists\" as \"the branch still holds the crate\":\n\n```bash\nif [ -d \"$crate\" ] && ! git diff --quiet \"$base\" HEAD -- \"$crate\"; then\n```\n\nIn a real worktree the directory usually survives a deletion:\n\n- `.gitignore` L25 is `target/`. There is no root `Cargo.toml`, no `.cargo/config*`, and no `CARGO_TARGET_DIR`, so a build writes `tools/hooks-rs/target/`. Verify's own `cargo test --release --locked` gate is one such build.\n- `git rm -r tools/hooks-rs` and `git mv` act only on tracked files, so `target/` stays behind.\n- `clean()` runs `git status --porcelain --untracked-files=normal` without `--ignored`, so the leftover does not make the tree dirty.\n\nThe result: the diff is not quiet and `[ -d ]` is true, so the gates are queued. `cd tools/hooks-rs && cargo fmt --check` fails because there is no `Cargo.toml`, verify prints `verify: red: cd tools/hooks-rs && cargo fmt --check`, nothing is stamped, and pre-push refuses the push. That is the failure 6841e45 set out to fix.\n\nThe new deleted-crate tests do not reach this state. Both delete a fixture crate that was never built: `git rm -rq` in `tests/scripts/pre-push.test.sh` L243-247, and `fs::remove_dir_all` in `runs_no_crate_gate_when_the_range_deletes_the_crate`. Both pass with the directory check. Leaving an ignored `tools/hooks-rs/target/x` behind before the commit makes them cover this case (the Rust fixture needs `target/` in its `.gitignore`).\n\n**Fix:** check for a tracked file instead of the directory. `clean()` has already shown that tracked and untracked files match HEAD, and `Cargo.toml` is not ignored, so a `Cargo.toml` on disk at this point is the one in HEAD. The Rust twin at `tools/hooks-rs/src/verify.rs` L102-106 has the same defect and is reported separately.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/59ee376cba79b1905a452feeb81109f898c56333/scripts/verify.sh#L55-L55",
+      "suggestion": "if [ -f \"$crate/Cargo.toml\" ] && ! git diff --quiet \"$base\" HEAD -- \"$crate\"; then"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "102-106",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The deleted-crate guard checks for the crate directory, `[ -d \"$crate\" ]` in verify.sh and `!Path::new(krate).is_dir()` in verify.rs. That directory outlives a deletion whenever it still holds ignored files. `tools/hooks-rs/target/` is in .gitignore, and with no `.cargo/config` setting target-dir, any cargo build or test in the crate creates it, including verify's own `cargo test --release` gate. `git rm -r tools/hooks-rs` leaves `target/` in place, and `clean()` ignores ignored files, so the run continues. The diff is not quiet, so the gates run: `cd tools/hooks-rs && cargo fmt --check` fails because there is no Cargo.toml, verify goes red and the branch cannot push. A rename of the crate's directory fails the same way. This is the realistic state of any worktree where the crate was ever built, so the fix only works in a fresh checkout.",
+      "body": "**The Rust twin has the same leftover-`target/` defect as `scripts/verify.sh` L55.**\n\n```rust\nlet untouched = !std::path::Path::new(krate).is_dir()\n    || Command::new(\"git\")\n```\n\nAfter a branch deletes or renames the crate, the ignored `tools/hooks-rs/target/` from any earlier build keeps `is_dir()` true. `clean()` (L11-15) does not pass `--ignored`, so the run goes on. `git diff --quiet` exits non-zero, so `untouched` is false. `cd tools/hooks-rs && cargo fmt --check` then fails with no `Cargo.toml`, and nothing is stamped. `runs_no_crate_gate_when_the_range_deletes_the_crate` deletes the whole fixture directory, so it never reaches this state.\n\n**Fix:** check for the manifest instead, which `clean()` already guarantees matches HEAD:\n\n```rust\nlet untouched = !std::path::Path::new(krate).join(\"Cargo.toml\").is_file()\n    || Command::new(\"git\")\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/59ee376cba79b1905a452feeb81109f898c56333/tools/hooks-rs/src/verify.rs#L102-L106",
+      "suggestion": "    let untouched = !std::path::Path::new(krate).join(\"Cargo.toml\").is_file()\n        || Command::new(\"git\")\n            .args([\"diff\", \"--quiet\", &base, \"HEAD\", \"--\", krate])\n            .status()\n            .is_ok_and(|status| status.success());"
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "306-318",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The setup is a hand copy of the `crate-untouched` setup. That is the `commit` plus `update-ref origin/main` pair, which already appears in four tests in the Rust file. A small `Repo::trunk_at_head()` helper would remove the repetition. It is optional and only worth doing if you touch the file again.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4344277000000003,
+  "duration_ms": 163422,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 9825,
+    "cache_read": 265439,
+    "cache_creation": 66998,
+    "total": 342274
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 48,
+      "output": 18444,
+      "cache_read": 543642,
+      "cache_creation": 116495,
+      "cost_usd": 1.2612694000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 4812,
+      "cache_read": 95363,
+      "cache_creation": 46188,
+      "cost_usd": 0.1731583
+    }
+  ],
+  "permission_denials": []
+}
