@@ -1,0 +1,83 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T14:52:13.891Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46275048943",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46275048943",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fe82e4fa6d73af4754cce08714ab8951b7618755",
+  "source": "pr",
+  "pr_number": 94,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "e263dfe9762d5922e72871fe518ee56d1a353629",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/test-the-hooks-crate.md",
+      "line": "24-26, 32",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/test-the-hooks-crate.md",
+      "line": "26",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The edit left line 26 at about 120 characters while the rest of the paragraph wraps near 100; move \"so the run mutates the real tree in place and restores it.\" onto the next line.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.36893630000000005,
+  "duration_ms": 39649,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 2734,
+    "cache_read": 181270,
+    "cache_creation": 28288,
+    "total": 212302
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 2734,
+      "cache_read": 181270,
+      "cache_creation": 28288,
+      "cost_usd": 0.317278
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 8,
+      "output": 1189,
+      "cache_read": 25973,
+      "cache_creation": 14862,
+      "cost_usd": 0.05165829999999999
+    }
+  ],
+  "permission_denials": []
+}
