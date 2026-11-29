@@ -1,0 +1,173 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T15:45:04.324Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46279521431",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46279521431",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e5d842133e83ad827cc26ca4d19793bd05267faf",
+  "source": "pr",
+  "pr_number": 98,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "scripts/verify.sh",
+      "line": "54-59",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "When a branch deletes or moves `tools/hooks-rs`, the guard sees a change, so the gates run and `cd tools/hooks-rs` fails. Verify stays red on that branch with nothing the author can fix, and `pre-push` then refuses the push.",
+      "body": "**A branch that deletes or moves the hooks crate can never pass verify.**\n\nThe guard only asks whether `git diff --quiet \"$base\" HEAD -- tools/hooks-rs` finds a difference. Deleting or renaming the crate is a difference, so the three crate steps are queued even though the directory is no longer in HEAD:\n\n```bash\ncrate=tools/hooks-rs\nif ! git diff --quiet \"$base\" HEAD -- \"$crate\"; then\n  steps+=(\"cd $crate && cargo fmt --check\"\n```\n\nThe first step fails at `cd`. Verify prints `verify: red: cd tools/hooks-rs && cargo fmt --check` and writes no stamp. `scripts/pre-push` refuses any tree without a stamp. The only way to turn the branch green is to edit verify itself.\n\nThis can realistically happen in two ways:\n- An adopting project drops the template's crate. The README calls it a port in progress, and `settings.json` still calls the shell files.\n- This repo later moves or renames the crate.\n\nThe Rust twin has the same defect: `tools/hooks-rs/src/verify.rs` L101-117, reported as its own finding.\n\nA crate that is missing from HEAD has nothing to gate. Requiring the directory to exist keeps the fail-closed rule wherever it applies. Verify has already changed to the toplevel, so the relative path is correct.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e5d842133e83ad827cc26ca4d19793bd05267faf/scripts/verify.sh#L54-L59",
+      "suggestion": "crate=tools/hooks-rs\nif [ -d \"$crate\" ] && ! git diff --quiet \"$base\" HEAD -- \"$crate\"; then"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "101-117",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "When a branch deletes or moves `tools/hooks-rs`, the guard sees a change, so the gates run and `cd tools/hooks-rs` fails. Verify stays red on that branch with nothing the author can fix, and `pre-push` then refuses the push.",
+      "body": "**The Rust twin has the same deleted-crate defect as `scripts/verify.sh` L54-59.**\n\n`untouched` is false whenever `git diff --quiet <base> HEAD -- tools/hooks-rs` exits non-zero. A branch that deletes or renames the crate therefore still queues the three `cd tools/hooks-rs && cargo ...` steps. The first one fails at `cd`, verify exits red, and no stamp is ever written.\n\nThe fix is to also require the directory to exist. The process has already changed to the toplevel, so the relative path resolves correctly:\n\n```rust\nlet untouched = !std::path::Path::new(krate).is_dir()\n    || Command::new(\"git\")\n        .args([\"diff\", \"--quiet\", &base, \"HEAD\", \"--\", krate])\n        .status()\n        .is_ok_and(|status| status.success());\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e5d842133e83ad827cc26ca4d19793bd05267faf/tools/hooks-rs/src/verify.rs#L101-L117",
+      "suggestion": null
+    },
+    {
+      "file": "scripts/verify.sh",
+      "line": "55-59",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A worker session runs verify inside its sandbox. That sandbox allows only GitHub hosts and cannot write ~/.cargo, and this repo's project.env leaves WORKER_ALLOWED_DOMAINS and WORKER_ALLOWED_WRITES empty. So on a worker branch that touches tools/hooks-rs, the new cargo clippy/test gates cannot fetch crates or a toolchain that is not already local. Verify goes red and the worker cannot push.",
+      "body": "**Before this PR, `scripts/verify.sh` never ran cargo. On a worker branch that touches the crate it now runs cargo inside the worker sandbox, which cannot supply what cargo needs.**\n\nHow workers run verify:\n- `worker-launch` runs verify inside the worker's sandbox. `tools/hooks-rs/src/worker_launch.rs` L270-297 says: \"verify runs inside the sandbox\".\n- `.claude/worker/worker-prompt.md` tells the worker to run it before every push.\n\nWhat the sandbox is missing:\n- **Network:** `.claude/worker/worker-settings.json` sets `strictAllowlist: true` and allows only GitHub hosts. `.claude/project.env` sets `WORKER_ALLOWED_DOMAINS=\"\"`, so crates.io and static.rust-lang.org are unreachable.\n- **Cargo home:** `WORKER_ALLOWED_WRITES=\"\"`. project.env itself says: \"A cargo worker gets its own CARGO_HOME under /tmp instead, through an \\\"env\\\" entry in .claude/worker/worker-settings.json\". This repo's worker-settings.json has no such entry.\n\nWhen it goes red:\n- a cold registry cache;\n- a branch that changes `Cargo.toml` or `Cargo.lock`;\n- a missing pinned toolchain (`rust-toolchain.toml` pins 1.85.0).\n\nIn each case verify goes red, and pre-push refuses the push. Settings writes are denied to the worker, so it cannot fix this itself. The gate fails closed, so nothing is falsely stamped, but a crate PR handed to a worker cannot ship. Whether a fully warm cache works from a read-only cargo home depends on cargo internals, hence medium confidence.\n\nThere are two possible fixes:\n- give this repo's worker profile what a cargo worker needs: the crates.io hosts in `WORKER_ALLOWED_DOMAINS`, and a `CARGO_HOME` under /tmp through the worker-settings `env`, as project.env prescribes;\n- or document that a crate branch needs the lead session to run verify.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e5d842133e83ad827cc26ca4d19793bd05267faf/scripts/verify.sh#L55-L59\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e5d842133e83ad827cc26ca4d19793bd05267faf/tools/hooks-rs/src/worker_launch.rs#L270-L297",
+      "suggestion": null
+    },
+    {
+      "file": "tests/scripts/pre-push.test.sh",
+      "line": "215-223",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the cargo shim logs only `cargo $1` plus a `locked` marker that comes from `GATE_LOCK_HELD` (the lock, not the `--locked` flag), so dropping `--check` from fmt, `--locked`/`--release` from test, or the `cd tools/hooks-rs && ` prefix from fmt or test passes the harness; only the clippy line is pinned, via the red message.",
+      "body": "**Test adequacy: the shim cannot see the gate command lines, which are the content of this feature.**\n\nThe shim logs `cargo $1${GATE_LOCK_HELD:+ locked}`. `GATE_LOCK_HELD` is set by `scripts/gate-lock.sh:106`, so the `locked` marker means \"ran under the lock\", not \"passed `--locked`\". The shim never looks at the rest of argv or at `$PWD`.\n\nThe only full command string any assertion compares is the clippy one, in the `verify: red:` line. These mutants of `scripts/verify.sh` L56-58 therefore pass the harness:\n- `cargo fmt` without `--check`, which would rewrite the tree during verify;\n- `cargo test` without `--locked` or `--release`;\n- `cd tools/hooks-rs && ` dropped from the fmt or test step.\n\nThe fix is to log the full argv and the working directory, then assert on them:\n\n```bash\necho \"$(basename \"$PWD\") cargo $*${GATE_LOCK_HELD:+ locked}\" >>\"$STUB_CALLS\"\n[ \"cargo $1\" != \"${STUB_FAIL:-}\" ]\n```\n\nThen update `$T/want` and the `grep -qx 'cargo test locked'` check to match. The Rust suite has the same gap, reported separately for `tools/hooks-rs/tests/verify.rs`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e5d842133e83ad827cc26ca4d19793bd05267faf/tests/scripts/pre-push.test.sh#L215-L223",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "19-23, 273-289",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the CARGO shim logs only `cargo $1` plus a `locked` marker that comes from `GATE_LOCK_HELD` (the lock, not the `--locked` flag), so dropping `--check` from fmt, `--locked`/`--release` from test, or the `cd tools/hooks-rs && ` prefix from fmt or test in `src/verify.rs` passes the suite; only the clippy line is pinned, via the red message.",
+      "body": "**Test adequacy: the Rust twin's shim has the same blind spot as the shell harness.**\n\n`CARGO` logs only `cargo $1${GATE_LOCK_HELD:+ locked}`. `runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_the_crate` asserts `[\"cargo fmt locked\", \"cargo clippy locked\", \"cargo test locked\", ...]`. Those are the first words only, plus the lock marker. Only `names_a_red_crate_gate_and_stamps_nothing` compares a full command string, and only for clippy.\n\nThese mutants of the gate array in `src/verify.rs` therefore pass the suite:\n- `\"cargo fmt\"` without `--check`;\n- `\"cargo test\"` without `--locked` or `--release`;\n- the fmt or test step built without the `cd {krate} && ` prefix.\n\nThe fix is to have the shim log `$(basename \"$PWD\") cargo $*` and assert on the full expected lines.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e5d842133e83ad827cc26ca4d19793bd05267faf/tools/hooks-rs/tests/verify.rs#L19-L23",
+      "suggestion": null
+    },
+    {
+      "file": "scripts/verify.sh",
+      "line": "55-58",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In an adopting project, any branch that brings in or syncs a template change under `tools/hooks-rs` (including the first adoption) now needs a working Rust toolchain (cargo plus the pinned `rust-toolchain.toml`) on the machine that runs verify; without it every crate step fails with `cargo: command not found` and the branch cannot be stamped. If intended, say so in `docs/workflow.md` or the README.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/verify.sh",
+      "line": "52-59",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the fail-closed branch (a `git diff` that errors counts as a change) has no test in either suite; the 'touched' cases pass only because the fixtures have no `origin/main`, so `base` is the empty tree. A mutant that treats only exit 1 as touched would pass both suites.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tests/scripts/pre-push.test.sh",
+      "line": "228-229",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the red-gate case asserts only that `cargo test locked` did not run, so a mutant that keeps running `typecheck` and `test` after a red clippy would pass; asserting the whole log equals `cargo fmt locked`, `cargo clippy locked` closes it (the Rust twin at `tools/hooks-rs/tests/verify.rs` 315-319 has the same gap).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "99-123",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `if untouched { Vec::new() } else { [..].iter().map(..).collect() }` plus `steps.extend` chain could be shorter: keep the original TYPECHECK_CMD/TEST_CMD collect as `let mut steps`, and prepend the gates only when the crate changed, using `.map` on the array by value (about -4 lines, the same behavior).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "291-303",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`runs_no_crate_gate_when_the_range_leaves_the_crate_alone` largely repeats what `diffs_from_the_remote_trunk_and_lints_only_changed_sources` already asserts (`[\"typecheck\", \"test\"]` on a range with no crate change); it could be folded into that test (about -12 lines) unless it is kept for parity with the shell harness.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.1890286000000003,
+  "duration_ms": 363685,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 17875,
+    "cache_read": 270005,
+    "cache_creation": 55064,
+    "total": 342956
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 122,
+      "output": 56587,
+      "cache_read": 2073649,
+      "cache_creation": 233455,
+      "cost_usd": 2.8794248000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 8213,
+      "cache_read": 195333,
+      "cache_creation": 83149,
+      "cost_usd": 0.3096038
+    }
+  ],
+  "permission_denials": []
+}
