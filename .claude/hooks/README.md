@@ -32,7 +32,8 @@ from [`tools/hooks-rs`](../../tools/hooks-rs). It holds `git-safety`, `frozen-pa
 `scripts/`: `pre-commit`, `pre-push`, `added-lines`, `check-dashes`, `worktree-create`,
 `worktree-remove`, `gate-lock`, `check-agent-config` and `verify`. `settings.json` and the git hooks still call the shell files until every one is
 ported. Its cases are `cargo test --release` there, and
-the `Hooks` workflow runs them with clippy on each PR that touches the crate.
+the `Hooks` workflow runs them with clippy on each PR that touches the crate. `scripts/verify.sh`
+runs the same fmt, clippy and test gates under the lock when the branch touches the crate.
 
 Three subcommands have no shell twin and nothing calls them yet; the worker launcher that wires them
 comes in a later change:

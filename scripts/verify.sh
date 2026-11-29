@@ -1,8 +1,9 @@
 #!/bin/bash
 # scripts/verify.sh: runs the gates a push needs on the committed tree, then records that tree as
 # green in this worktree's git dir, where scripts/pre-push reads it. Lint (LINT_CMD on the source
-# files the branch changed) and the shell harnesses run first; TYPECHECK_CMD and TEST_CMD then run
-# under the repo's gate lock (scripts/gate-lock.sh). Commands come from .claude/project.env; an
+# files the branch changed) and the shell harnesses run first; the hooks crate's fmt, clippy and
+# tests, when the branch changed tools/hooks-rs, then TYPECHECK_CMD and TEST_CMD, run under the
+# repo's gate lock (scripts/gate-lock.sh). Commands come from .claude/project.env; an
 # empty one is skipped. The stamp is keyed on the tree, so a message-only amend stays green. A
 # dirty tree is never stamped: the gates would have run on files the commit lacks.
 set -euo pipefail
@@ -48,6 +49,15 @@ fi
 [ -z "$red" ] || { echo "verify: red: $red" >&2; exit 1; }
 
 steps=()
+# The hooks crate's own gates, only when the branch changed it and still holds it (its manifest: a
+# deleted crate's ignored target/ survives): they cost a release build. A diff that fails counts
+# as a change.
+crate=tools/hooks-rs
+if [ -f "$crate/Cargo.toml" ] && ! git diff --quiet "$base" HEAD -- "$crate"; then
+  steps+=("cd $crate && cargo fmt --check"
+    "cd $crate && cargo clippy --release --locked --all-targets -- -D warnings"
+    "cd $crate && cargo test --release --locked")
+fi
 [ -z "${TYPECHECK_CMD:-}" ] || steps+=("$TYPECHECK_CMD")
 [ -z "${TEST_CMD:-}" ] || steps+=("$TEST_CMD")
 if [ "${#steps[@]}" -gt 0 ]; then
