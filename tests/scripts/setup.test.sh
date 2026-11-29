@@ -12,30 +12,30 @@ failures=0
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
-# A fake binary prints its tag $1 and exits $2 for `source-check`, so a case can tell which copy
+# A fake binary prints its tag and exits a code for `source-check`, so a case can tell which copy
 # setup.sh kept: 0 is built from the checkout, 1 from other sources, 2 predates the subcommand.
 fake_binary() {
   printf '#!/bin/sh\necho %s\nexit %s\n' "$1" "$2" >"$3"
   chmod +x "$3"
 }
-export -f fake_binary
 
 # The fake curl logs the URL, its last argument, then fails or writes a binary exiting $FAKE_CURL.
 mkdir -p "$T/bin"
 cat >"$T/bin/curl" <<'FAKE'
-#!/bin/bash
+#!/bin/sh
 for url; do :; done
 echo "$url" >>"$T/curl.log"
 [ "$FAKE_CURL" = fail ] && exit 22
 while [ "$1" != -o ]; do shift; done
-fake_binary fetched "$FAKE_CURL" "$2"
+printf '#!/bin/sh\necho fetched\nexit %s\n' "$FAKE_CURL" >"$2"
 FAKE
 # The fake cargo fails, or leaves a current binary where a release build would.
 cat >"$T/bin/cargo" <<'FAKE'
-#!/bin/bash
+#!/bin/sh
 [ "$FAKE_CARGO" = ok ] || exit 101
 mkdir -p target/release
-fake_binary built 0 target/release/claude-hooks
+printf '#!/bin/sh\necho built\n' >target/release/claude-hooks
+chmod +x target/release/claude-hooks
 FAKE
 chmod +x "$T/bin/curl" "$T/bin/cargo"
 export PATH="$T/bin:$PATH" T

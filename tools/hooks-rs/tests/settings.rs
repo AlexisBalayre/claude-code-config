@@ -83,3 +83,14 @@ fn every_guard_is_wired_on_pretooluse() {
         );
     }
 }
+
+// A binary that lags the checkout runs stale guards, so every session start says so.
+#[test]
+fn source_check_runs_at_session_start() {
+    assert!(
+        wired_hooks()
+            .iter()
+            .any(|(event, name, _)| event == "SessionStart" && name == "source-check"),
+        "source-check is missing from SessionStart"
+    );
+}
