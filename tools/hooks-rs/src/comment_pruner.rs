@@ -166,7 +166,7 @@ pub fn run(args: &[String]) {
     eprintln!("\ncomment-pruner: {count} net-new comment line(s) added this session.");
     eprintln!("Dispatch the comment-pruner subagent (Agent tool, subagent_type: comment-pruner) to prune the");
     eprintln!("comments ADDED versus HEAD in the files below, then run from the repo root:");
-    eprintln!("  .claude/hooks/comment-pruner.sh seal\n\nFiles:");
+    eprintln!("  .claude/bin/claude-hooks comment-pruner seal\n\nFiles:");
     for file in files {
         eprintln!("{file}");
     }

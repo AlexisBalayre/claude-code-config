@@ -42,7 +42,7 @@ const DISPATCH: &str = "
 comment-pruner: 2 net-new comment line(s) added this session.
 Dispatch the comment-pruner subagent (Agent tool, subagent_type: comment-pruner) to prune the
 comments ADDED versus HEAD in the files below, then run from the repo root:
-  .claude/hooks/comment-pruner.sh seal
+  .claude/bin/claude-hooks comment-pruner seal
 
 Files:
 src/a.ts
