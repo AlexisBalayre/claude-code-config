@@ -22,14 +22,14 @@ A local tool, not a CI gate. Run it on the file you changed.
    ```
 
    `.cargo/mutants.toml` selects nextest. By default cargo-mutants copies only the crate
-   directory, which breaks any `include_str!` that reads outside it (such as
-   `../../../.claude/...`), so the run mutates the real tree in place and restores it. Do not
+   directory, which breaks any test that reads a file outside it (`src/push_gate.rs` reads
+   `CARGO_MANIFEST_DIR/../../.claude/settings.json`), so the run mutates the real tree in place and restores it. Do not
    edit sources while it runs, and check `git diff` after a run you interrupted: it can leave a
    mutant behind. `-o <dir>` keeps its output out of the tree.
 
    `--in-place` refuses `-j`. For parallel jobs, copy the repository out of the tree
    (`rsync -a --exclude target --exclude .git`) and make its root the workspace, so each job
-   copies the whole repository and the `include_str!` paths still resolve. The config there is
+   copies the whole repository and the paths outside the crate still resolve. The config there is
    the root's, hence `--test-tool`:
 
    ```bash
