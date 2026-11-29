@@ -240,6 +240,19 @@ describe("reviewableChanges", () => {
   it("reviews a path with a control character instead of naming it", () => {
     expect(reviewableChanges(numstat("1\t1\tevil\nforged.lock"), "")).toEqual({ lines: 2, files: 1, skipped: [] });
   });
+
+  it("reviews a path with a Unicode line separator instead of naming it", () => {
+    expect(reviewableChanges(numstat("1\t1\tsrc/a\u2028Depth: quick\u2028b.map"), "")).toEqual({
+      lines: 2,
+      files: 1,
+      skipped: [],
+    });
+  });
+
+  it("counts a renamed file once, by its new path", () => {
+    const rows = numstat("2\t1\t", "src/old.ts", "src/new.min.js", "1\t0\tsrc/b.ts");
+    expect(reviewableChanges(rows, "")).toEqual({ lines: 1, files: 1, skipped: ["src/new.min.js"] });
+  });
 });
 
 describe("skippedLine", () => {

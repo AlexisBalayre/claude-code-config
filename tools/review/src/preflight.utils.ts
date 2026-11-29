@@ -142,7 +142,7 @@ export function generatedPathsRegex(projectEnv: string): string {
 }
 
 /**
- * Splits `git diff --numstat -z --no-renames` into the lines a person wrote and
+ * Splits `git diff --numstat -z` into the lines a person wrote and
  * the paths nobody did: lockfiles, minified bundles, source maps and the
  * project's generated files. An unusable regex drops only its own pattern; a
  * path with a control character is reviewed, never named, so it cannot forge a
@@ -161,11 +161,17 @@ export function reviewableChanges(
   let lines = 0;
   let files = 0;
   const skipped: string[] = [];
-  for (const record of numstatZ.split("\0")) {
-    const match = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(record);
+  const tokens = numstatZ.split("\0");
+  for (let i = 0; i < tokens.length; i += 1) {
+    const match = /^(\S+)\t(\S+)\t([\s\S]*)$/.exec(tokens[i]);
     if (!match) continue;
-    const path = match[3];
-    const named = !/[\u0000-\u001f\u007f]/.test(path);
+    // A rename leaves the path empty and puts the old and new paths in the next two tokens.
+    let path = match[3];
+    if (path === "") {
+      path = tokens[i + 2] ?? "";
+      i += 2;
+    }
+    const named = !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(path);
     if (named && !ALWAYS_REVIEWED.test(path) && (BUILT_IN_SKIPPED.test(path) || generated?.test(path))) {
       skipped.push(path);
       continue;

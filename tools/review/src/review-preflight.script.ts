@@ -252,7 +252,7 @@ async function main(): Promise<void> {
       ? git("show", `origin/${baseRef}:.claude/project.env`)
       : "";
     const delta = reviewableChanges(
-      git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "--no-renames",
+      git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",
         decision.kind === "incremental" ? decision.fromSha : mergeBase, "HEAD"),
       generatedPathsRegex(profile),
     );
