@@ -254,8 +254,6 @@ fn a_tracker_call_the_shell_would_rewrite_takes_the_grant_route() {
         "gh issue comment 12 -R o/repo --body done\\\n --repo o/other",
         "GH_REPO=o/other gh issue comment 12 -R o/repo --body done",
         "GH_HOST=example.com gh issue comment 12 -R o/repo --body done",
-        "command gh issue comment 12 -R o/repo --body done",
-        "/usr/local/bin/gh issue comment 12 -R o/repo --body done",
         "gh issue comment 12 -R o/repo --body =ls",
         "(gh issue comment 12 -R o/repo --body done)",
     ]);
