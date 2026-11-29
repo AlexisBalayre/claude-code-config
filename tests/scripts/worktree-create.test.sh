@@ -23,6 +23,7 @@ cd "$T/clone" || exit 1
 stale_head=$(git rev-parse HEAD)
 # A sandboxed worker can create this branch, and the lead and the user run this script.
 git branch origin/main "$stale_head" 2>/dev/null
+mkdir -p .claude/bin && printf '#!/bin/sh\n' >.claude/bin/claude-hooks && chmod +x .claude/bin/claude-hooks
 bash "$SCRIPTS/worktree-create.sh" x >"$T/out" 2>&1 || {
   echo "FAIL worktree-create exited non-zero"
   sed 's/^/    /' "$T/out"
@@ -40,6 +41,21 @@ fi
 
 if git rev-parse --abbrev-ref feature/x@{upstream} >/dev/null 2>&1; then
   echo "FAIL feature/x tracks an upstream; a bare git push would target it"
+  failures=$((failures + 1))
+fi
+
+if [ ! -x .worktrees/x/.claude/bin/claude-hooks ]; then
+  echo "FAIL .worktrees/x has no executable .claude/bin/claude-hooks"
+  failures=$((failures + 1))
+fi
+
+rm .claude/bin/claude-hooks
+if bash "$SCRIPTS/worktree-create.sh" y >"$T/out" 2>&1 || ! grep -q setup.sh "$T/out"; then
+  echo "FAIL a checkout without the binary was not refused with the setup.sh hint"
+  sed 's/^/    /' "$T/out"
+  failures=$((failures + 1))
+elif git rev-parse --verify -q feature/y >/dev/null; then
+  echo "FAIL the refusal created feature/y"
   failures=$((failures + 1))
 fi
 

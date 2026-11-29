@@ -275,7 +275,9 @@ jobs:
       # confines what an allowed call can still reach: no write outside the
       # checkout (the runner's $GITHUB_ENV and the tooling copy among them) and
       # no host but GitHub's API; failIfUnavailable makes a sandbox that cannot
-      # start fail the run, never run it unsandboxed.
+      # start fail the run, never run it unsandboxed. allowManagedHooksOnly
+      # turns off the project's hooks: they call .claude/bin/claude-hooks, which
+      # the runner never builds, and they would run outside the sandbox.
       - name: Lock the review's permissions
         if: steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
         run: |
@@ -283,6 +285,7 @@ jobs:
           sudo tee /etc/claude-code/managed-settings.json >/dev/null <<'EOF'
           {
             "allowManagedPermissionRulesOnly": true,
+            "allowManagedHooksOnly": true,
             "disableAutoMode": "disable",
             "permissions": {
               "defaultMode": "dontAsk",

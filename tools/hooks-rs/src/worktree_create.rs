@@ -23,8 +23,16 @@ fn status(command: &mut Command) -> Result<(), i32> {
 }
 
 /// Create `.worktrees/<name>` under the current directory on `<prefix>/<name>`, from origin's
-/// trunk, with no dependencies installed. Returns the branch; Err holds the failed command's code.
+/// trunk, with this checkout's hooks binary and no dependencies installed. Returns the branch;
+/// Err holds the failed command's code.
 pub(crate) fn create(config: &Config, name: &str) -> Result<String, i32> {
+    // .claude/bin is ignored, so a new worktree has no binary, and every hook its session runs
+    // calls it.
+    let bin = ".claude/bin/claude-hooks";
+    if !Path::new(bin).is_file() {
+        eprintln!("Error: no {bin} to copy into the worktree; `bash scripts/setup.sh` fetches it.");
+        return Err(1);
+    }
     let or_default = |key: &str, default: &str| {
         Some(config.get(key))
             .filter(|value| !value.is_empty())
@@ -47,6 +55,13 @@ pub(crate) fn create(config: &Config, name: &str) -> Result<String, i32> {
         &branch,
         &format!("refs/remotes/origin/{trunk}"),
     ]))?;
+    let copy = Path::new(&dir).join(bin);
+    if let Err(error) = std::fs::create_dir_all(Path::new(&dir).join(".claude/bin"))
+        .and_then(|()| std::fs::copy(bin, &copy))
+    {
+        eprintln!("Error: copying {bin} into {dir}: {error}");
+        return Err(1);
+    }
     Ok(branch)
 }
 
