@@ -18,7 +18,7 @@ echo \"$1\" >>\"$STUB_CALLS\"
 ";
 // Stands in for the real cargo, so a crate gate costs no build, and logs whether it ran locked.
 const CARGO: &str = "#!/bin/bash
-echo \"cargo $1${GATE_LOCK_HELD:+ locked}\" >>\"$STUB_CALLS\"
+echo \"${GATE_LOCK_HELD:+locked }$(basename \"$PWD\"): cargo $*\" >>\"$STUB_CALLS\"
 [ \"cargo $1\" != \"${STUB_FAIL:-}\" ]
 ";
 
@@ -279,9 +279,9 @@ fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_
     assert_eq!(
         repo.calls()[2..],
         [
-            "cargo fmt locked",
-            "cargo clippy locked",
-            "cargo test locked",
+            "locked hooks-rs: cargo fmt --check",
+            "locked hooks-rs: cargo clippy --release --locked --all-targets -- -D warnings",
+            "locked hooks-rs: cargo test --release --locked",
             "typecheck",
             "test"
         ]
@@ -303,6 +303,21 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
 }
 
 #[test]
+fn runs_no_crate_gate_when_the_range_deletes_the_crate() {
+    let repo = Repo::new("crate-deleted");
+    repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
+    git(
+        &repo.dir(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    fs::remove_dir_all(repo.dir().join("tools/hooks-rs")).expect("drop the crate");
+    repo.commit(&[]);
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(repo.calls(), ["typecheck", "test"]);
+}
+
+#[test]
 fn names_a_red_crate_gate_and_stamps_nothing() {
     let repo = Repo::new("crate-red");
     repo.commit(&[("tools/hooks-rs/src/a.rs", "fn a() {}\n")]);
@@ -313,7 +328,7 @@ fn names_a_red_crate_gate_and_stamps_nothing() {
         "verify: red: cd tools/hooks-rs && cargo clippy --release --locked --all-targets -- -D warnings"
     );
     assert!(
-        !repo.calls().contains(&"cargo test locked".to_owned()),
+        !repo.calls().iter().any(|call| call.contains("cargo test")),
         "{:?}",
         repo.calls()
     );

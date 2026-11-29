@@ -49,10 +49,10 @@ fi
 [ -z "$red" ] || { echo "verify: red: $red" >&2; exit 1; }
 
 steps=()
-# The hooks crate's own gates, only when the branch changed it: they cost a release build. A diff
-# that fails counts as a change.
+# The hooks crate's own gates, only when the branch changed it and still holds it: they cost a
+# release build. A diff that fails counts as a change.
 crate=tools/hooks-rs
-if ! git diff --quiet "$base" HEAD -- "$crate"; then
+if [ -d "$crate" ] && ! git diff --quiet "$base" HEAD -- "$crate"; then
   steps+=("cd $crate && cargo fmt --check"
     "cd $crate && cargo clippy --release --locked --all-targets -- -D warnings"
     "cd $crate && cargo test --release --locked")

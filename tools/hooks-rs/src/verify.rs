@@ -96,13 +96,14 @@ pub fn run(_args: &[String]) {
         exit(1);
     }
 
-    // The hooks crate's own gates, only when the branch changed it: they cost a release build. A diff
-    // that fails counts as a change.
+    // The hooks crate's own gates, only when the branch changed it and still holds it: they cost a
+    // release build. A diff that fails counts as a change.
     let krate = "tools/hooks-rs";
-    let untouched = Command::new("git")
-        .args(["diff", "--quiet", &base, "HEAD", "--", krate])
-        .status()
-        .is_ok_and(|status| status.success());
+    let untouched = !std::path::Path::new(krate).is_dir()
+        || Command::new("git")
+            .args(["diff", "--quiet", &base, "HEAD", "--", krate])
+            .status()
+            .is_ok_and(|status| status.success());
     let mut steps: Vec<String> = if untouched {
         Vec::new()
     } else {
