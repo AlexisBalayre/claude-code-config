@@ -427,6 +427,7 @@ fn defers_for_listed_calls_across_lines() {
         "gh pr \\\nview 5",
         "echo \\\\\n gh pr view 5",
         "gh pr view 5\\\n  --json mergeable",
+        "gh auth status \\",
         r"echo \ngh.exe pr view 5",
         "bash x.sh\nwc -c b.md\ngh pr view 5",
     ]);

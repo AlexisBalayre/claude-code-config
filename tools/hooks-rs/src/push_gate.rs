@@ -478,6 +478,12 @@ fn gh_calls_ok(command: &[u8]) -> bool {
     })
 }
 
+/// Whether every `gh` the command spells has a shape `gh_calls_ok` lists.
+pub(crate) fn gh_listed(command: &str) -> bool {
+    // The scan reads the command with the newline a here-string ends it with.
+    !gh_spelt(command.as_bytes()) || gh_calls_ok(format!("{command}\n").as_bytes())
+}
+
 /// Whether `word` stands in the text as a word of its own.
 fn names(text: &str, word: &str, dot_joins: bool) -> bool {
     let bytes = text.as_bytes();
@@ -685,8 +691,7 @@ pub fn run() {
     };
     let (cwd, command) = (cwd.as_str(), command.trim_end_matches('\n'));
 
-    // The scan reads the command with the newline a here-string ends it with.
-    if gh_spelt(command.as_bytes()) && !gh_calls_ok(format!("{command}\n").as_bytes()) {
+    if !gh_listed(command) {
         ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included.");
     }
 
