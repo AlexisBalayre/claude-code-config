@@ -155,7 +155,7 @@ their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.m
 3. **Opt into your tools.** Copy `.claude/settings.local.json.example` to
    `.claude/settings.local.json` (gitignored) and add your personal permissions / MCP servers.
 4. **Personalize.** Copy `.env.example` to `.env` (gitignored) and fill in your
-   issue-tracker IDs.
+   tracker's ticket prefix.
 
 Until `.claude/project.env` names a command, every hook no-ops, so nothing breaks before the
 project is adapted.
@@ -179,7 +179,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 .
 ├── AGENTS.md                  # tool-agnostic always-on memory (any coding agent)
 ├── CLAUDE.md                  # thin Claude Code layer: @AGENTS.md + Claude-only notes
-├── .env.example               # per-machine settings (issue-tracker IDs)
+├── .env.example               # personal skill values (the tracker's ticket prefix)
 ├── .github/
 │   ├── CODEOWNERS             # default reviewer for every path
 │   └── workflows/
