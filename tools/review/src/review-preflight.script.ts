@@ -223,29 +223,6 @@ async function main(): Promise<void> {
     records = priorRecords(prNumber);
   }
 
-  // A comment is a person asking on purpose, so only a push is held to the budget.
-  // `pending` keeps the required check from passing an unreviewed head.
-  const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
-  if (trigger !== "comment" && roundBudgetSpent(records, budget)) {
-    gh(
-      "api",
-      "--method",
-      "POST",
-      `repos/${process.env.GITHUB_REPOSITORY}/statuses/${headSha}`,
-      "-f",
-      "state=pending",
-      "-f",
-      "context=claude-review",
-      "-f",
-      `description=Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`,
-      "-f",
-      `target_url=https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-    );
-    process.stdout.write(`::notice::${budget} review rounds spent on this PR; skipping the paid review of ${headSha}\n`);
-    out("skip", "true");
-    return;
-  }
-
   const prior = newestCleanRecord(records);
   const priorSha = prior?.commit_sha ?? null;
   let hasMerges = false;
@@ -267,6 +244,30 @@ async function main(): Promise<void> {
 
   if (decision.kind === "skip-duplicate") {
     process.stdout.write(`::notice::head ${headSha} already reviewed (${decision.priorPath}); nothing new to review\n`);
+    out("skip", "true");
+    return;
+  }
+  // After the duplicate skip, so a ready_for_review on a head already reviewed
+  // keeps its verdict instead of turning pending. A comment is a person asking
+  // on purpose, so only a push is held to the budget; `pending` keeps the
+  // required check from passing an unreviewed head.
+  const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
+  if (trigger !== "comment" && roundBudgetSpent(records, budget)) {
+    gh(
+      "api",
+      "--method",
+      "POST",
+      `repos/${process.env.GITHUB_REPOSITORY}/statuses/${headSha}`,
+      "-f",
+      "state=pending",
+      "-f",
+      "context=claude-review",
+      "-f",
+      `description=Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`,
+      "-f",
+      `target_url=https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+    );
+    process.stdout.write(`::notice::${budget} review rounds spent on this PR; skipping the paid review of ${headSha}\n`);
     out("skip", "true");
     return;
   }

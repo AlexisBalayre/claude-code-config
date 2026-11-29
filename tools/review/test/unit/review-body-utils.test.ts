@@ -218,9 +218,9 @@ describe("collapsedSections minor cap", () => {
     expect(collapsedSections(summary({ findings: nits(7) }), 5).join("\n")).toContain("2 more minor issues not shown.");
   });
 
-  it("spends the cap across nits and pre-existing together", () => {
+  it("spends the cap on nits before pre-existing, whatever the record's order", () => {
     const rendered = collapsedSections(
-      summary({ findings: [...nits(2), finding({ tag: "pre-existing", description: "old" })] }),
+      summary({ findings: [finding({ tag: "pre-existing", description: "old" }), ...nits(2)] }),
       2,
     ).join("\n");
     expect(rendered).not.toContain("old");

@@ -84,11 +84,12 @@ function plural(count: number, noun: string): string {
 export const DEFAULT_MAX_MINORS = 5;
 
 export function collapsedSections(summary: ReviewSummary, maxMinors = DEFAULT_MAX_MINORS): string[] {
-  // The cap spans both kinds, nits first, in the record's own order.
-  const minors = summary.findings.filter((finding) => finding.tag === "nit" || finding.tag === "pre-existing");
-  const kept = new Set(minors.slice(0, maxMinors));
-  const nits = summary.findings.filter((finding) => finding.tag === "nit" && kept.has(finding));
-  const preExisting = summary.findings.filter((finding) => finding.tag === "pre-existing" && kept.has(finding));
+  // Nits take the cap first: they are about this change, pre-existing ones are not.
+  const allNits = summary.findings.filter((finding) => finding.tag === "nit");
+  const allPreExisting = summary.findings.filter((finding) => finding.tag === "pre-existing");
+  const nits = allNits.slice(0, maxMinors);
+  const preExisting = allPreExisting.slice(0, maxMinors - nits.length);
+  const omitted = allNits.length + allPreExisting.length - nits.length - preExisting.length;
   const sections: string[] = [];
   if (nits.length > 0) {
     // description, not body: sub-important findings carry no body by contract.
@@ -102,7 +103,7 @@ export function collapsedSections(summary: ReviewSummary, maxMinors = DEFAULT_MA
       ),
     );
   }
-  if (minors.length > kept.size) sections.push("", `${plural(minors.length - kept.size, "more minor issue")} not shown.`);
+  if (omitted > 0) sections.push("", `${plural(omitted, "more minor issue")} not shown.`);
   if (summary.refuted_findings.length > 0) {
     // Displayed so a validator that over-killed a real finding is catchable by
     // the one reader who can tell: nothing else surfaces that failure mode.
