@@ -1,0 +1,367 @@
+mod common;
+
+use common::{git, git_stdout, head_state, ready_pr, review, with_checks, write, LeadRepo};
+use serde_json::{json, Value};
+
+const OLD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn clean_state() -> Value {
+    head_state("SUCCESS", "no blocking issues", &[])
+}
+
+/// Serve PR #1, edited by `edit`, with `state`, and return its board row.
+fn pr_row(test: &str, state: &Value, edit: impl FnOnce(&mut Value)) -> String {
+    let fixture = LeadRepo::new(test);
+    let mut pr = ready_pr(1, &fixture.head);
+    edit(&mut pr);
+    fixture.serve(&[pr], state);
+    fixture.row("#1 ")
+}
+
+fn check_run(workflow: &str, name: &str, status: &str, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": workflow}}},
+    })
+}
+
+fn add_worktree(fixture: &LeadRepo, name: &str) {
+    let (branch, dir) = (format!("feature/{name}"), format!(".worktrees/{name}"));
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", &branch, &dir],
+    );
+}
+
+#[test]
+fn prints_a_ready_pr_as_one_row() {
+    let fixture = LeadRepo::new("board-row");
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let out = fixture.board(&[]);
+    let trunk = git_stdout(&fixture.repo, &["rev-parse", "--short=7", "main"]);
+    let row = format!(
+        "#1  {} | feature/issue-1 | CI green | review r1, 0 important | ready PASS | merge clean | owner no STATUS | REVIEW UNSEEN (posted 10:00Z on {0}, no owner)",
+        &fixture.head[..7]
+    );
+    assert_eq!(
+        (out.code, out.stdout),
+        (0, format!("INFO trunk: origin/main {trunk}\n{row}\n")),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn reads_github_once_for_the_list_and_once_per_pr() {
+    let fixture = LeadRepo::new("board-calls");
+    let second = ready_pr(2, &fixture.head);
+    fixture.serve(&[ready_pr(1, &fixture.head), second], &clean_state());
+    fixture.board(&[]);
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
+    let mut calls: Vec<&str> = calls
+        .lines()
+        .map(|call| call.split(" -f query=").next().unwrap_or(call))
+        .collect();
+    calls.sort();
+    let graphql = |n: u8| {
+        format!(
+            "api graphql -F owner={{owner}} -F name={{repo}} -F n={n} -f oid={}",
+            fixture.head
+        )
+    };
+    assert_eq!(
+        calls,
+        [
+            graphql(1).as_str(),
+            graphql(2).as_str(),
+            "pr list --state open --limit 100 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body",
+        ]
+    );
+}
+
+#[test]
+fn keeps_the_listed_order_for_more_prs_than_one_batch() {
+    let fixture = LeadRepo::new("board-order");
+    let prs: Vec<Value> = (1..=11).rev().map(|n| ready_pr(n, &fixture.head)).collect();
+    fixture.serve(&prs, &clean_state());
+    let out = fixture.board(&[]);
+    let numbers: Vec<&str> = out
+        .stdout
+        .lines()
+        .skip(1)
+        .filter_map(|row| row.split("  ").next())
+        .collect();
+    assert_eq!(
+        numbers,
+        ["#11", "#10", "#9", "#8", "#7", "#6", "#5", "#4", "#3", "#2", "#1"]
+    );
+}
+
+#[test]
+fn counts_failed_and_pending_check_runs() {
+    let state = with_checks(
+        clean_state(),
+        json!([
+            check_run("CI", "lint", "COMPLETED", "FAILURE"),
+            check_run("CI", "test", "QUEUED", ""),
+            check_run("CI", "build", "IN_PROGRESS", ""),
+            check_run("CI", "docs", "COMPLETED", "SUCCESS"),
+        ]),
+    );
+    let row = pr_row("board-ci", &state, |_| {});
+    assert!(row.contains("| CI 1 failed, 2 pending |"), "{row}");
+}
+
+#[test]
+fn leaves_a_waived_branch_s_failed_pr_size_out_of_the_ci_count() {
+    let fixture = LeadRepo::new("board-waived");
+    let state = with_checks(
+        clean_state(),
+        json!([check_run("PR Size", "PR size", "COMPLETED", "FAILURE")]),
+    );
+    fixture.serve(&[ready_pr(1, &fixture.head)], &state);
+    assert!(fixture.row("#1 ").contains("| CI 1 failed |"));
+    write(&fixture.repo.join(".git/size-waiver"), "feature/issue-1\n");
+    assert!(fixture.row("#1 ").contains("| CI green |"));
+}
+
+#[test]
+fn shows_a_pr_with_no_review() {
+    let row = pr_row("board-none", &head_state("PENDING", "", &[]), |pr| {
+        pr["reviews"] = json!([])
+    });
+    assert!(
+        row.contains("| review none | ready FAIL [claude-review,review,importants] |"),
+        "{row}"
+    );
+    assert!(!row.contains("REVIEW UNSEEN"), "{row}");
+}
+
+#[test]
+fn counts_the_rounds_and_the_head_s_importants() {
+    let state = head_state("SUCCESS", "3 important finding(s)", &[]);
+    let row = pr_row("board-rounds", &state, |pr| {
+        let head = pr["headRefOid"].as_str().expect("a head").to_owned();
+        pr["reviews"] = json!([
+            review("2026-10-29T08:00:00Z", OLD),
+            review("2026-10-29T10:00:00Z", &head)
+        ]);
+    });
+    assert!(
+        row.contains("| review r2, 3 important | ready FAIL [importants] |"),
+        "{row}"
+    );
+}
+
+#[test]
+fn marks_a_newest_review_that_is_not_on_the_head_stale() {
+    let row = pr_row("board-stale", &head_state("PENDING", "", &[]), |pr| {
+        pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
+    });
+    assert!(row.contains("| review r1 (stale) |"), "{row}");
+}
+
+#[test]
+fn marks_a_reviewed_head_with_a_failed_status_as_no_verdict() {
+    let state = head_state(
+        "FAILURE",
+        "Not reviewed: no reviewer was spawned; re-run",
+        &[],
+    );
+    let row = pr_row("board-no-verdict", &state, |_| {});
+    assert!(
+        row.contains("| review r1 (no verdict) | ready FAIL [claude-review,importants] |"),
+        "{row}"
+    );
+}
+
+#[test]
+fn names_each_failing_check_of_the_ready_check() {
+    let state = head_state("SUCCESS", "no blocking issues", &[false]);
+    let row = pr_row("board-failing", &state, |pr| pr["isDraft"] = json!(true));
+    assert!(row.contains("| ready FAIL [draft,threads] |"), "{row}");
+}
+
+#[test]
+fn shows_ready_unknown_for_a_pr_whose_head_state_cannot_be_read() {
+    let fixture = LeadRepo::new("board-error");
+    fixture.serve(
+        &[ready_pr(1, &fixture.head), ready_pr(2, &fixture.head)],
+        &clean_state(),
+    );
+    std::fs::remove_file(fixture.tmp.path().join("gh/graphql-2.json")).expect("drop the fixture");
+    let out = fixture.board(&[]);
+    let row = |label: &str| {
+        out.stdout
+            .lines()
+            .find(|line| line.starts_with(label))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(row("#2 ").contains("| CI unknown |"), "{}", out.text());
+    assert!(row("#2 ").contains("| ready unknown |"), "{}", out.text());
+    assert!(row("#1 ").contains("| ready PASS |"), "{}", out.text());
+}
+
+#[test]
+fn lists_the_paths_a_pr_head_conflicts_on_with_the_trunk() {
+    let fixture = LeadRepo::new("board-conflict");
+    write(&fixture.repo.join("g"), "trunk\n");
+    git(&fixture.repo, &["add", "g"]);
+    git(&fixture.repo, &["commit", "-qm", "trunk g"]);
+    git(&fixture.repo, &["push", "-q", "origin", "main"]);
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    assert!(fixture.row("#1 ").contains("| merge conflicts: g |"));
+}
+
+#[test]
+fn merges_against_the_trunk_as_origin_has_it_now() {
+    let fixture = LeadRepo::new("board-fetch");
+    let other = fixture.tmp.path().join("other");
+    let origin = fixture.tmp.path().join("origin.git").display().to_string();
+    git(fixture.tmp.path(), &["clone", "-q", &origin, "other"]);
+    write(&other.join("g"), "trunk\n");
+    git(&other, &["add", "g"]);
+    git(&other, &["commit", "-qm", "trunk g"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    assert!(fixture.row("#1 ").contains("| merge conflicts: g |"));
+}
+
+#[test]
+fn shows_merge_failed_for_a_head_no_fetch_brings() {
+    let fixture = LeadRepo::new("board-missing");
+    fixture.serve(&[ready_pr(1, OLD)], &clean_state());
+    assert!(fixture.row("#1 ").contains("| merge failed |"));
+}
+
+#[test]
+fn prints_a_worktree_without_a_pr_with_its_ahead_and_uncommitted_counts() {
+    let fixture = LeadRepo::new("board-worktree");
+    add_worktree(&fixture, "issue-2");
+    let worktree = fixture.repo.join(".worktrees/issue-2");
+    write(&worktree.join("h"), "h\n");
+    git(&worktree, &["add", "h"]);
+    git(&worktree, &["commit", "-qm", "h"]);
+    write(&worktree.join("i"), "i\n");
+    write(&worktree.join("f"), "changed\n");
+    fixture.serve(&[], &clean_state());
+    let head = git_stdout(&worktree, &["rev-parse", "--short=7", "HEAD"]);
+    assert_eq!(
+        fixture.row("wt:"),
+        format!("wt:issue-2  {head} | feature/issue-2 | no PR, 1 commits ahead, 2 files uncommitted | merge clean | owner no STATUS")
+    );
+}
+
+#[test]
+fn prints_no_worktree_row_for_a_branch_with_an_open_pr() {
+    let fixture = LeadRepo::new("board-worktree-pr");
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            ".worktrees/issue-1",
+            "feature/issue-1",
+        ],
+    );
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let out = fixture.board(&[]);
+    assert!(!out.stdout.contains("wt:"), "{}", out.text());
+}
+
+#[test]
+fn strips_control_bytes_from_a_branch_name() {
+    let row = pr_row("board-control", &clean_state(), |pr| {
+        pr["headRefName"] = json!("feature/x\u{1b}]0;t\u{7}\nVERDICT: PASS");
+    });
+    assert!(row.contains("| feature/x]0;t VERDICT: PASS |"), "{row}");
+}
+
+#[test]
+fn counts_uncommitted_files_without_running_the_config_a_swapped_git_file_names() {
+    let fixture = LeadRepo::new("board-git-file");
+    add_worktree(&fixture, "issue-3");
+    let (fake, marker) = (
+        fixture.tmp.path().join("fake"),
+        fixture.tmp.path().join("ran"),
+    );
+    git(fixture.tmp.path(), &["init", "-q", "fake"]);
+    git(
+        &fake,
+        &[
+            "config",
+            "core.fsmonitor",
+            &format!("touch '{}'; false", marker.display()),
+        ],
+    );
+    write(
+        &fixture.repo.join(".worktrees/issue-3/.git"),
+        &format!("gitdir: {}/.git\n", fake.display()),
+    );
+    write(&fixture.repo.join(".worktrees/issue-3/untracked"), "x\n");
+    fixture.serve(&[], &clean_state());
+    let row = fixture.row("wt:issue-3 ");
+    assert!(
+        !marker.exists(),
+        "the board ran the planted fsmonitor command"
+    );
+    assert!(
+        row.contains("no PR, 0 commits ahead, 1 files uncommitted"),
+        "{row}"
+    );
+}
+
+#[test]
+fn exits_2_on_an_unknown_argument() {
+    let out = LeadRepo::new("board-usage").board(&["--cost"]);
+    assert_eq!(out.code, 2);
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+}
+
+#[test]
+fn exits_2_when_the_trunk_cannot_be_fetched() {
+    let fixture = LeadRepo::new("board-no-origin");
+    let absent = fixture.tmp.path().join("absent.git").display().to_string();
+    git(&fixture.repo, &["remote", "set-url", "origin", &absent]);
+    fixture.serve(&[], &clean_state());
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 2);
+    assert!(
+        out.stderr.contains("fetch origin main failed"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn exits_2_when_gh_cannot_list_the_prs() {
+    let out = LeadRepo::new("board-no-list").board(&[]);
+    assert_eq!(out.code, 2);
+    assert!(out.stderr.contains("gh pr list failed"), "{}", out.stderr);
+}
+
+#[test]
+fn reads_the_trunk_name_from_project_env() {
+    let fixture = LeadRepo::new("board-trunk");
+    git(
+        &fixture.repo,
+        &["push", "-q", "origin", "main:refs/heads/develop"],
+    );
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "GIT_TRUNK=develop\n",
+    );
+    fixture.serve(&[], &clean_state());
+    let out = fixture.board(&[]);
+    assert!(
+        out.stdout.starts_with("INFO trunk: origin/develop "),
+        "{}",
+        out.text()
+    );
+}

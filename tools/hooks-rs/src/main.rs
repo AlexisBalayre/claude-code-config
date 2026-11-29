@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 mod added_lines;
+mod board;
 mod check_agent_config;
 mod check_dashes;
 mod comment_pruner;
@@ -40,6 +41,7 @@ fn main() {
         "pre-commit" => pre_commit::run(rest),
         "pre-push" => pre_push::run(rest),
         "ready-check" => ready_check::run(rest),
+        "board" => board::run(rest),
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),

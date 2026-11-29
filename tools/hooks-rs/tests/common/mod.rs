@@ -418,6 +418,44 @@ pub fn review(submitted_at: &str, oid: &str) -> serde_json::Value {
     })
 }
 
+/// Install a `gh` stub in `<dir>/bin` that serves the fixture its arguments name from
+/// `<dir>/gh` (`pr-view-<n>.json`, `pr-list.json`, `graphql-<n>.json`), fails on a missing
+/// one, and logs each call to `<dir>/gh/calls`.
+pub fn fake_gh(dir: &Path) {
+    let fixtures = dir.join("gh");
+    std::fs::create_dir_all(&fixtures).expect("create the gh fixture directory");
+    let script = format!(
+        r#"#!/bin/sh
+cd '{}' || exit 1
+printf '%s\n' "$*" >> calls
+case "$1 $2" in
+  "pr view") file=pr-view-$3.json ;;
+  "pr list") file=pr-list.json ;;
+  "api graphql") for arg in "$@"; do case "$arg" in n=*) file=graphql-${{arg#n=}}.json ;; esac; done ;;
+esac
+[ -f "$file" ] || {{ echo "no fixture for gh $1 $2" >&2; exit 1; }}
+cat "$file"
+"#,
+        fixtures.display()
+    );
+    executable(&dir.join("bin/gh"), &script);
+}
+
+/// Build the PR JSON of a pull request every ready-check row passes, reviewed once on `head`.
+pub fn ready_pr(number: u64, head: &str) -> serde_json::Value {
+    serde_json::json!({
+        "number": number,
+        "state": "OPEN",
+        "isDraft": false,
+        "headRefName": format!("feature/issue-{number}"),
+        "headRefOid": head,
+        "mergeStateStatus": "CLEAN",
+        "reviews": [review("2026-10-29T10:00:00Z", head)],
+        "title": "feat: a change",
+        "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\nProof: test: it_works\n\n## Merge danger\n\nNone.\n",
+    })
+}
+
 /// Build the GraphQL reply for a head: its claude-review status and one thread per `resolved`.
 pub fn head_state(state: &str, description: &str, resolved: &[bool]) -> serde_json::Value {
     let threads: Vec<_> = resolved
@@ -430,6 +468,14 @@ pub fn head_state(state: &str, description: &str, resolved: &[bool]) -> serde_js
     }}})
 }
 
+/// Give a `head_state` reply the check runs of `rollup`, every one of them listed.
+pub fn with_checks(mut state: serde_json::Value, rollup: serde_json::Value) -> serde_json::Value {
+    let total = rollup.as_array().map_or(0, Vec::len);
+    state["data"]["repository"]["object"]["statusCheckRollup"] =
+        serde_json::json!({"contexts": {"totalCount": total, "nodes": rollup}});
+    state
+}
+
 pub const PR_HEAD: &str = "abcdef1234567890abcdef1234567890abcdef12";
 
 /// One pull request, #1 on `feature/issue-1`, that passes every check until a test edits it.
@@ -440,40 +486,13 @@ pub struct ReadyCheck {
 }
 
 impl ReadyCheck {
-    /// Build the fixture with a `gh` stub that serves `gh/pr-view-<n>.json` and
-    /// `gh/graphql-<n>.json`, fails on a missing one, and logs each call to `gh/calls`.
     pub fn new(test: &str) -> ReadyCheck {
         let tmp = TempDir::new(test);
         git(tmp.path(), &["init", "-q", "repo"]);
-        let fixtures = tmp.path().join("gh");
-        std::fs::create_dir_all(&fixtures).expect("create the gh fixture directory");
-        let script = format!(
-            r#"#!/bin/sh
-cd '{}' || exit 1
-printf '%s\n' "$*" >> calls
-case "$1 $2" in
-  "pr view") file=pr-view-$3.json ;;
-  "api graphql") for arg in "$@"; do case "$arg" in n=*) file=graphql-${{arg#n=}}.json ;; esac; done ;;
-esac
-[ -f "$file" ] || {{ echo "no fixture for gh $1 $2" >&2; exit 1; }}
-cat "$file"
-"#,
-            fixtures.display()
-        );
-        executable(&tmp.path().join("bin/gh"), &script);
+        fake_gh(tmp.path());
         ReadyCheck {
             tmp,
-            pr: serde_json::json!({
-                "number": 1,
-                "state": "OPEN",
-                "isDraft": false,
-                "headRefName": "feature/issue-1",
-                "headRefOid": PR_HEAD,
-                "mergeStateStatus": "CLEAN",
-                "reviews": [review("2026-10-29T10:00:00Z", PR_HEAD)],
-                "title": "feat: a change",
-                "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\nProof: test: it_works\n\n## Merge danger\n\nNone.\n",
-            }),
+            pr: ready_pr(1, PR_HEAD),
             state: head_state("SUCCESS", "no blocking issues", &[]),
         }
     }
@@ -510,9 +529,7 @@ cat "$file"
     }
 
     pub fn with_checks(mut self, rollup: serde_json::Value) -> ReadyCheck {
-        let total = rollup.as_array().map_or(0, Vec::len);
-        self.state["data"]["repository"]["object"]["statusCheckRollup"] =
-            serde_json::json!({"contexts": {"totalCount": total, "nodes": rollup}});
+        self.state = with_checks(self.state, rollup);
         self
     }
 
@@ -523,5 +540,79 @@ cat "$file"
 
     pub fn waive(&self, branches: &str) {
         write(&self.tmp.path().join("repo/.git/size-waiver"), branches);
+    }
+}
+
+/// A checkout with a bare origin, a `gh` stub, an agent-work directory and the branch
+/// `feature/issue-1`, one commit past the trunk, for the board's open PR #1.
+pub struct LeadRepo {
+    pub tmp: TempDir,
+    pub repo: PathBuf,
+    pub head: String,
+}
+
+impl LeadRepo {
+    pub fn new(test: &str) -> LeadRepo {
+        let tmp = TempDir::new(test);
+        let repo = tmp.path().join("repo");
+        let origin = tmp.path().join("origin.git").display().to_string();
+        git(
+            tmp.path(),
+            &["init", "-q", "--bare", "-b", "main", "origin.git"],
+        );
+        git(tmp.path(), &["init", "-q", "-b", "main", "repo"]);
+        git(&repo, &["remote", "add", "origin", &origin]);
+        write(&repo.join("f"), "a\n");
+        git(&repo, &["add", "f"]);
+        git(&repo, &["commit", "-qm", "a"]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+        git(&repo, &["checkout", "-q", "-b", "feature/issue-1"]);
+        write(&repo.join("g"), "pr\n");
+        git(&repo, &["add", "g"]);
+        git(&repo, &["commit", "-qm", "g"]);
+        let head = git_stdout(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["checkout", "-q", "main"]);
+        fake_gh(tmp.path());
+        LeadRepo { tmp, repo, head }
+    }
+
+    /// Serve `prs` as the open pull requests, each with `state` as its head state.
+    pub fn serve(&self, prs: &[serde_json::Value], state: &serde_json::Value) {
+        let fixtures = self.tmp.path().join("gh");
+        write(
+            &fixtures.join("pr-list.json"),
+            &serde_json::json!(prs).to_string(),
+        );
+        for pr in prs {
+            write(
+                &fixtures.join(format!("graphql-{}.json", pr["number"])),
+                &state.to_string(),
+            );
+        }
+    }
+
+    pub fn handoff(&self, file: &str, text: &str) {
+        write(&self.tmp.path().join("work/handoffs").join(file), text);
+    }
+
+    /// Run the board with the fixture's agent-work directory.
+    pub fn board(&self, args: &[&str]) -> Output {
+        let mut command = hook("board");
+        command
+            .args(args)
+            .current_dir(&self.repo)
+            .env("PATH", path_with(&[&self.tmp.path().join("bin")]))
+            .env("AGENT_WORK", self.tmp.path().join("work"));
+        run(&mut command, "")
+    }
+
+    /// Run the board and return the row that starts with `label`.
+    pub fn row(&self, label: &str) -> String {
+        let out = self.board(&[]);
+        out.stdout
+            .lines()
+            .find(|line| line.starts_with(label))
+            .unwrap_or_else(|| panic!("no {label} row in: {}", out.text()))
+            .to_owned()
     }
 }
