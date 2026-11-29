@@ -1,0 +1,85 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T17:57:11.357Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46292210441",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46292210441",
+  "actor": "AlexisBalayre",
+  "commit_sha": "35fa57fbfd868064bfa582021cc5e8e05b6fd0a2",
+  "source": "pr",
+  "pr_number": 100,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "c06903b1ad41c41c3800724bfab4c08a18401c90",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "120-131",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "120-122",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The rewritten comment (lines 120-122) wraps at about 99 columns, so it repeats the width nit from the prior round. The comments at lines 3-8, 55-57 and 114-115 wrap at about 80, and the wrapped comment at lines 42-43 is about 96 columns wide. Rewrap lines 120-122 to about 80 columns. The wording `a later release, or an older run re-run since, may have moved` is also hard to parse. Something like `which a later release or another re-run may have moved` says the same thing in fewer words.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.7178754,
+  "duration_ms": 69983,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 4380,
+    "cache_read": 237051,
+    "cache_creation": 35950,
+    "total": 277393
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 22,
+      "output": 8850,
+      "cache_read": 279363,
+      "cache_creation": 65425,
+      "cost_usd": 0.6679356000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 1083,
+      "cache_read": 11943,
+      "cache_creation": 15163,
+      "cost_usd": 0.049939800000000006
+    }
+  ],
+  "permission_denials": []
+}
