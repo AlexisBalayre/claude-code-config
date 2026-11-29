@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import {
+  budgetDecision,
   decideMode,
   generatedPathsRegex,
   isPartialReview,
@@ -10,7 +11,6 @@ import {
   porcelainPaths,
   positiveInt,
   reviewableChanges,
-  roundBudgetSpent,
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
@@ -75,6 +75,17 @@ function blob(revisionPath: string): string | null {
 
 function headRefOid(prNumber: string): string {
   return (JSON.parse(gh("pr", "view", prNumber, "--json", "headRefOid")) as { headRefOid: string }).headRefOid;
+}
+
+// The combined status lists each context once, at its latest state.
+function headReviewState(sha: string): string | null {
+  const state = gh(
+    "api",
+    `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status`,
+    "--jq",
+    '.statuses[] | select(.context == "claude-review") | .state',
+  );
+  return state || null;
 }
 
 function priorRecords(prNumber: string): PriorRecord[] {
@@ -252,7 +263,13 @@ async function main(): Promise<void> {
   // on purpose, so only a push is held to the budget; `pending` keeps the
   // required check from passing an unreviewed head.
   const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
-  if (trigger !== "comment" && roundBudgetSpent(records, budget)) {
+  const spend = trigger === "comment" ? "review" : budgetDecision(records, budget, headReviewState(headSha));
+  if (spend === "keep") {
+    process.stdout.write(`::notice::head ${headSha} already carries a review verdict; keeping it\n`);
+    out("skip", "true");
+    return;
+  }
+  if (spend === "hold") {
     gh(
       "api",
       "--method",

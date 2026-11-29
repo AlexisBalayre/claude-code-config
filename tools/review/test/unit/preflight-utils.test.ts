@@ -1,4 +1,5 @@
 import {
+  budgetDecision,
   decideMode,
   generatedPathsRegex,
   isPartialReview,
@@ -8,7 +9,6 @@ import {
   porcelainPaths,
   positiveInt,
   reviewableChanges,
-  roundBudgetSpent,
   skippedLine,
   workflowPath,
 } from "@src/preflight.utils";
@@ -268,28 +268,36 @@ describe("skippedLine", () => {
   });
 });
 
-describe("roundBudgetSpent", () => {
+describe("budgetDecision", () => {
   const rounds = (count: number, overrides: Partial<PriorRecord> = {}) =>
     Array.from({ length: count }, (_, index) => record({ path: `records/${index}.json`, ...overrides }));
 
-  it("is spent once the completed rounds reach the budget", () => {
-    expect(roundBudgetSpent(rounds(5), 5)).toBe(true);
+  it("holds a push once the completed rounds reach the budget", () => {
+    expect(budgetDecision(rounds(5), 5, null)).toBe("hold");
   });
 
-  it("is not spent one round short", () => {
-    expect(roundBudgetSpent(rounds(4), 5)).toBe(false);
+  it("reviews a push one round short", () => {
+    expect(budgetDecision(rounds(4), 5, null)).toBe("review");
   });
 
   it("does not count an errored round", () => {
-    expect(roundBudgetSpent([...rounds(4), record({ is_error: true })], 5)).toBe(false);
+    expect(budgetDecision([...rounds(4), record({ is_error: true })], 5, null)).toBe("review");
   });
 
   it("counts a partial round, which was still paid for", () => {
-    expect(roundBudgetSpent(rounds(5, { partial: true }), 5)).toBe(true);
+    expect(budgetDecision(rounds(5, { partial: true }), 5, null)).toBe("hold");
   });
 
-  it("is not spent when no record could be read", () => {
-    expect(roundBudgetSpent([], 5)).toBe(false);
+  it("reviews when no record could be read", () => {
+    expect(budgetDecision([], 5, null)).toBe("review");
+  });
+
+  it.each(["success", "failure"])("keeps a head's %s verdict whose record has not landed yet", (state) => {
+    expect(budgetDecision(rounds(5), 5, state)).toBe("keep");
+  });
+
+  it("holds a head whose status is still pending", () => {
+    expect(budgetDecision(rounds(5), 5, "pending")).toBe("hold");
   });
 });
 
