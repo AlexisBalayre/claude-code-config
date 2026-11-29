@@ -1,0 +1,277 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T17:23:54.822Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46288458134",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46288458134",
+  "actor": "AlexisBalayre",
+  "commit_sha": "da26f49e272afbf59eb2fc11ce7571d8f0ba65d2",
+  "source": "pr",
+  "pr_number": 99,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "326-364, 101-105, 263, 283",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Every git call in `board` runs in the directory it was started from. The `git(\".\", ...)` calls cover `rev-parse`, both `fetch`es, `cat-file`, `worktree list` and `rev-list`, and `merge()` runs `Command::new(\"git\")` with no directory set. Nothing checks that this directory is the main checkout. If the lead runs `claude-hooks board` from inside `.worktrees/<worker>`, git follows that worktree's `.git` file, and the worker can rewrite or replace it (the sandbox lets it write its own worktree). `uncommitted()` exists to stop exactly this attack, and its doc comment says so. Its siblings are unguarded.",
+      "body": "**`board` runs git from wherever it is started, so a worker's planted `.git` can make the lead run commands outside the sandbox.**\n\n`run` never anchors to the main checkout. It resolves `common` from `.`, and every later git call (`rev-parse`, both `fetch`es, `cat-file`, `worktree list`, `rev-list`) passes `\".\"`. `merge()` runs `Command::new(\"git\")` with no directory set:\n\n```rust\nlet common = git(\n    \".\",\n    &[\"rev-parse\", \"--path-format=absolute\", \"--git-common-dir\"],\n)\n...\nlet out = Command::new(\"git\")\n    .args([\"merge-tree\", \"--write-tree\", \"--name-only\", trunk, rev])\n```\n\nThe worker can write its worktree's `.git` file. The PR's own `uncommitted()` doc comment and the test `counts_uncommitted_files_without_running_the_config_a_swapped_git_file_names` assume this. If the lead runs `board` from inside `.worktrees/<worker>`, git reads the repository that file names. Its config can name commands, which then run as the lead, outside the worker's sandbox:\n- `git fetch origin` runs `remote.origin.uploadpack`, `core.sshCommand` or `credential.helper=!cmd`;\n- `merge-tree` runs a `merge.<x>.driver` paired with a `.gitattributes`.\n\n`Config::load(main)` also reads `GIT_TRUNK` from the planted repository's parent.\n\nThe README's stated sandbox gap covers a shared ref and \"a hook of the worktree\". This path is new: the lead's own command triggers it. `uncommitted()` shows board already means to defend against exactly this attack, but only for `git status`. Nothing stops board running from a worktree: the README only exits 2 on \"a run outside the repository\".\n\nThe fix is to anchor before the first git call. `post_compact_state.rs:32` does this with `set_current_dir(project_dir())`. Don't copy `worker_launch.rs` / `worktree_remove.rs`: they derive the checkout from the start directory's `--git-common-dir`, which a planted `.git` redirects too. Also refuse a start directory inside `.worktrees/`, since a worker can turn its `.git` into a full repository.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/da26f49e272afbf59eb2fc11ce7571d8f0ba65d2/tools/hooks-rs/src/board.rs#L326-L364\nhttps://github.com/AlexisBalayre/claude-code-config/blob/da26f49e272afbf59eb2fc11ce7571d8f0ba65d2/tools/hooks-rs/src/board.rs#L101-L105",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "185-192",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`Report.green` is true when the head has no check runs at all (`all_listed` is `0 >= 0`). The board's new CI column shows that as `CI green`. Every workflow here runs on `pull_request`, so a head has zero runs right after each push, and for good on a head GitHub cannot test-merge (a conflicting PR).",
+      "body": "**A head with no check runs shows `CI green`.**\n\nIn `evaluate`, `total = contexts[\"totalCount\"].as_u64().unwrap_or(0)`. A commit with no runs has `statusCheckRollup: null`, so `total` is 0. `all_listed` is then `0 >= 0`, and `green = all_listed && failed.is_empty() && pending.is_empty()` is `true` with nothing judged:\nhttps://github.com/AlexisBalayre/claude-code-config/blob/da26f49e272afbf59eb2fc11ce7571d8f0ba65d2/tools/hooks-rs/src/ready_check.rs#L149-L151\n\n`ready-check` prints that case as \"all 0 check runs are green\", so the 0 stays visible. Its verdict also needs the `claude-review` status, which a fresh head lacks. The board's CI column is a new reader of `green` on its own, and it prints a bare label:\n\n```rust\nlet ci = match (report.failed, report.pending) {\n    _ if state.is_err() => \"CI unknown\".to_owned(),\n    _ if report.green => \"CI green\".to_owned(),\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/da26f49e272afbf59eb2fc11ce7571d8f0ba65d2/tools/hooks-rs/src/board.rs#L185-L192\n\nThe board shows `CI green` in two cases where nothing has run:\n- **A head just pushed.** The feature-branch workflows all trigger on `pull_request` and have not registered yet, and the lead polls the board in exactly that window.\n- **A conflicting PR.** GitHub skips `pull_request` workflows on a conflicted PR (as `pr-state-labels.yml` notes), so its head reads `CI green` until the conflict is fixed.\n\n`prints_a_ready_pr_as_one_row` pins `CI green` on a fixture with no `statusCheckRollup` at all.\n\n**Fix:** expose the judged count (or `total`) on `Report`, and print something like `CI none yet` when it is 0, before the `green` arm.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "349-351",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The board reads each PR's reviews from `gh pr list --json reviews`, which gets only the oldest 100 reviews of a PR and does not page. `ready-check`'s `gh pr view` does page. Once a PR passes 100 reviews, the board misses the newest round: wrong round count, a false `(stale)`, `ready FAIL [review]` where `ready-check` passes, and no `REVIEW UNSEEN` tag or notice for the latest review.",
+      "body": "**`gh pr list` truncates reviews to the oldest 100, so board and ready-check can disagree.**\n\n```rust\nlet prs = gh_json(&[\n    \"pr\", \"list\", \"--state\", \"open\", \"--limit\", \"100\", \"--json\", PR_FIELDS,\n])\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/da26f49e272afbf59eb2fc11ce7571d8f0ba65d2/tools/hooks-rs/src/board.rs#L349-L351\n\ngh builds the `reviews` field as `reviews(first: 100)`. Only `pr view`'s single-PR finder pages the rest; `pr list` does not. This is from pinned-version knowledge of gh, hence medium confidence. The connection is in time order, so past 100 reviews the list holds the **oldest** ones.\n\n`evaluate` filters to `github-actions` reviews starting `## Claude code review` only after that truncation, then takes the last as `newest`. Past 100 reviews of any kind (worker thread replies and separately posted inline comments each count as one), the newest CI round is missing. Everything downstream follows from `report.newest` and `report.rounds` in `pr_row`:\n- **Review column:** the round count is too low, and the row shows a false `(stale)`.\n- **Ready column:** the `review` row fails, so the board shows `ready FAIL [review]` while `claude-hooks ready-check <n>` passes.\n- **REVIEW UNSEEN and `--notify`:** the latest review gets no tag and no notice.\n\nThe PRs in this repo have 12 to 17 reviews today, so the threshold is far off, but the board's promise is that it never disagrees with ready-check.\n\n**Fix:** read rounds from a source that holds the newest reviews. Either add `reviews(last:100){...}` to `HEAD_STATE` and have `evaluate` prefer it, or read each PR with `gh pr view <n> --json PR_FIELDS` inside `pr_row`, which already runs in parallel.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "252-258, 397-402, 426",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`--notify` puts rows and `<worker><TAB><message>` lines on the same stdout, and nothing marks a line as a notice except the TAB. A row can contain a TAB too: the owner column copies the worker-written `next:` text, and `clean` keeps `\\t` (the test `strips_control_bytes_from_a_status_line` pins `next: y...\\tz`). A caller that treats every tabbed line as a notice would take a row for one. Its \"worker\" field would start `#N ` or `wt:`, so `worker-tmux` would reject it as a name. Still, the output format is ambiguous before any caller is written. Either replace `\\t` with a space in rows or prefix notice lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "205-206, 227-228",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When the review has no commit, the sent-file key holds only the time of day, with no date. So two no-commit reviews of one PR posted on different days in the same minute (`10:00Z` both days) share the key `w5-1 #1 ?10:00Z`, and the second one is never notified. Putting the full `posted` time into that key (e.g. `format!(\"?{}\", posted.replace(' ', \"T\"))`) keeps it unique. The rows can still show the short time.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "170, 194-199",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When `head_state` fails, CI and ready correctly say `unknown`. But `evaluate` runs on `Value::Null`, so `importants` is `None`, and the review column says `review r1 (no verdict)`, as if CI had posted no verdict. It means \"could not read the verdict\". The same string goes into the `--notify` message. Adding `_ if state.is_err()` as the first arm of the `review` match (as the `ci` match already does) and printing e.g. `review r{rounds} (verdict unknown)` would fix it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "27-39, 367-371",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README says board \"exits 2 when it cannot build the screen: ... or no state directory\". In the code, `agent_work` returns `None` only when both `AGENT_WORK` and `HOME` are unset. It never checks that the directory exists, and `Statuses::read` treats a missing or unreadable `handoffs/` as empty. So a mistyped `AGENT_WORK` exits 0: every owner shows `no STATUS`, every reviewed PR shows `REVIEW UNSEEN (... no owner)`, and `--notify` sends nothing, silently. Treating a missing directory as empty is reasonable on a fresh setup. In that case, word the README as \"no state directory can be named\", or print a stderr warning when `handoffs/` cannot be read.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "72-76",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two places where the README (PR copy) and the code disagree. First, the README says a row gains `REVIEW UNSEEN` \"when CI posted a review after its owner's last STATUS line\". The code also tags every reviewed PR that no worker ever claimed (`newest.is_none()`, shown as `no owner`), so a PR the lead authored itself carries the tag on every run. Second, the README's exit-2 list is about failing to build the screen. The code also exits 2 when the sent-file cannot be opened or written, after the full screen and possibly some notices are already printed and recorded. A caller that drops the output on exit 2 then loses notices whose keys are already on disk. One README sentence covers each.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "129-141",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`uncommitted` finds a worktree's admin dir by an exact string match of `<common>/worktrees/*/gitdir` against `<path>/.git`. `git worktree list` prints the gitdir verbatim only when it is absolute. With `worktree.useRelativePaths` (git 2.48+), gitdir holds a relative path, nothing matches, and every `wt:` row shows `? files uncommitted`. Only matters if the user turns that setting on.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "32, 56-72, 218-223",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A worker can claim any PR with a future-dated STATUS line, and so mute its review notices. The STATUS time is taken as written and never compared with the current time, and \"latest claim wins\" picks the newest claim time (`leads().map(|(_, at)| at).max()`); a notice is due only when `**at <= posted`. A prompt-injected worker can write `STATUS 9999-12-31 23:59: #N` in its own (or, since `handoffs/` is shared, another worker's) handoff file, becoming the only owner of PR #N: `REVIEW UNSEEN` never shows on that row and the real owner never gets a `--notify` message. CI, review, ready and merge columns stay correct. Fix: ignore STATUS lines dated later than the current UTC minute plus a small skew allowance.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "280, 391-394",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A fork PR can hide a worker's worktree row. The board skips a worktree row when any open PR has the same branch name (`if pr_branches.contains(&branch) { continue; }`), built from `pr[\"headRefName\"]` alone, and `gh pr list --state open` also returns fork PRs. Anyone who can open a PR can open one from a fork branch named like a worker's local branch (e.g. `feature/issue-12`), and that worker's `wt:` row (commits ahead, uncommitted count) disappears from the lead's board, with the outsider's PR row in its place. Fix: request `isCrossRepository` and build `pr_branches` only from PRs where it is false.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "49",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A worker can plant a FIFO or a link to `/dev/zero` in the handoffs directory and hang the lead's board or exhaust its memory. `Statuses::read` opens every handoffs entry whose name matches `YYYY-MM-DD-<handle>-<N>.md` with `std::fs::read(handoffs.join(&name))`, which follows links and reads until end of file with no size limit, and workers can write to `$AGENT_WORK/handoffs`. A matching FIFO blocks every board run (including a polling `--notify` loop); a link to `/dev/zero` reads until memory runs out. Fix: skip any entry whose `symlink_metadata()` is not a regular file, and cap the read with `File::open(..)?.take(LIMIT).read_to_end(..)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "320-347",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two README-stated exit-2 conditions have no test: running outside a repository (`fail(\"run it inside the repository\")`, src/board.rs:330) and no state directory (`fail(\"no state directory: set AGENT_WORK\")`, src/board.rs:368). Mutant: make either path continue (an empty common dir, or `agent_work` falling back to a default) and the suite still passes. `reads_handoffs_under_home_when_agent_work_is_unset` only covers the HOME fallback. Closing tests: run board from a temp dir outside any repo (with GIT_CEILING_DIRECTORIES set) and assert code 2 and \"inside the repository\" on stderr; run it from the `LeadRepo` fixture with `AGENT_WORK` and `HOME` removed and assert code 2 and \"no state directory\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "296-300",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `(detached)` branch of a worktree row is untested. Mutant: print an empty branch, or drop the `branch.is_empty()` arm, and every test passes, because all worktree tests use named branches. Closing test, added to tests/board.rs: `let f = LeadRepo::new(\"board-detached\"); git(&f.repo, &[\"worktree\",\"add\",\"-q\",\"--detach\",\".worktrees/issue-5\"]); f.serve(&[], &clean_state()); assert!(f.row(\"wt:issue-5 \").contains(\"| (detached) | no PR, 0 commits ahead\"));`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "354-365",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The step that fetches PR heads the checkout lacks is never exercised successfully. `shows_merge_failed_for_a_head_no_fetch_brings` uses a nonexistent OLD oid, so it passes whether or not the fetch block exists. Mutant: delete lines 359-365 and no test fails. Closing test: push a commit to origin under `refs/pull/1/head` from a second clone (as `merges_against_the_trunk_as_origin_has_it_now` does), serve `ready_pr(1, <that oid>)`, and assert the row contains `| merge clean |`; `git fetch origin <oid>` may need `uploadpack.allowAnySHA1InWant` on the bare origin.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "138-141",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The planted-duplicate admin dir guard (`(admin_dir, None) = ... else { return None }`) has no test. Mutant: take the first admin dir regardless and the suite passes, because `counts_uncommitted_files_without_running_the_config...` only swaps the worktree's `.git` file. Closing test: copy `.git/worktrees/issue-3` to `.git/worktrees/dup` (the `gitdir` file names the same worktree), then assert the row contains `0 commits ahead, ? files uncommitted`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "188-208",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The stderr line `board: <error>` for an unreadable head state is never asserted: `shows_ready_unknown_for_a_pr_whose_head_state_cannot_be_read` checks stdout only. Add `assert!(out.stderr.contains(\"board:\"))` to that test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "210-219",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Delete `lists_the_paths_a_pr_head_conflicts_on_with_the_trunk` (-10 +0). It commits the conflicting `g` on the local main and pushes it to origin, then asserts `| merge conflicts: g |`. The test right below it, `merges_against_the_trunk_as_origin_has_it_now` (L221-233), makes the same assertion but puts the conflict on origin only, through a second clone. That one fails if the board merges against a stale or local trunk; this one passes either way. The deleted test checks nothing the other one misses.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board_status.rs",
+      "line": "230-234",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Delete `tags_a_reviewed_pr_no_worker_leads_a_line_with` (-6 +0). It asserts the tag `REVIEW UNSEEN (posted 10:00Z on <head7>, no owner)` on `ready_pr(1, head)` with a clean head state and no handoffs. `prints_a_ready_pr_as_one_row` in tests/board.rs (L40-55) uses the same fixture and asserts the whole row, ending in that same `| REVIEW UNSEEN (posted 10:00Z on {0}, no owner)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board_status.rs",
+      "line": "382-389",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Delete `records_each_key_it_sends` (-9 +0). It asserts the sent file holds `w5-1 #1 <head7>\\n` after one `--notify` run. `keys_a_notice_by_the_reviewed_commit_not_the_pr_head` (L452-461) asserts the exact file content for the same path, `w5-1 #1 0123456\\n`, so the key format and the write to disk are both pinned there, and `notifies_once_per_owner_and_reviewed_commit` (L392-397) checks the recorded key behaviorally.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.330229299999998,
+  "duration_ms": 536851,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 24407,
+    "cache_read": 451698,
+    "cache_creation": 67959,
+    "total": 544082
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 176,
+      "output": 116667,
+      "cache_read": 2880142,
+      "cache_creation": 397268,
+      "cost_usd": 5.100289399999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 6036,
+      "cache_read": 101309,
+      "cache_creation": 63770,
+      "cost_usd": 0.2299399
+    }
+  ],
+  "permission_denials": []
+}
