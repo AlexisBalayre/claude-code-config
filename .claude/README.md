@@ -162,20 +162,21 @@ Specialized AI workers that run in their own context window. Claude delegates to
 
 ### 5. `hooks/` — Deterministic Automation
 
-Shell scripts that run outside the LLM loop on lifecycle events. Zero context cost, zero hallucination risk — purely deterministic.
+Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outside the LLM loop on lifecycle events. Zero context cost, zero hallucination risk: purely deterministic.
 
 | Hook | Event | What it does |
 |------|-------|-------------|
-| `quality-checks.sh` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; typecheck and tests live in `scripts/verify.sh`) |
-| `convention-spot-check.sh` | Stop | Run `spot-checks.tsv` over changed files; blocks once, silent on the re-run |
-| `comment-pruner.sh` | Stop | Dispatch the `comment-pruner` subagent when the session added net-new comments |
-| `git-safety.sh` | PreToolUse(Bash) | Block `rm -rf`, `git reset --hard`, force push, `checkout -b` on main, push to main |
-| `push-gate.sh` | PreToolUse(Bash) | Ask before a push that can create a branch on origin, and before a `gh` call that can merge |
-| `frozen-paths.sh` | PreToolUse(Edit\|Write\|NotebookEdit) | Block edits to paths matching `FROZEN_PATHS_REGEX` in a session that sets `AGENT_FROZEN_ALLOW` |
-| `tool-result-size.sh` | PostToolUse | Warn when one tool result is large enough to crowd the context |
-| `protect-generated.sh` | PreToolUse(Edit\|Write) | Block edits to paths matching `GENERATED_PATHS_REGEX` |
-| `validate-file-naming.sh` | PreToolUse(Write) | Enforce `FILE_NAMING_REGEX` on new files under this checkout |
-| `post-compact-state.sh` | SessionStart(compact) | Re-inject the session's directory, the project checkout's branch, worktrees, open PRs and their CI-review state after compaction |
+| `quality-checks` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; typecheck and tests live in `scripts/verify.sh`) |
+| `convention-spot-check` | Stop | Run `spot-checks.tsv` over changed files; blocks once, silent on the re-run |
+| `comment-pruner` | Stop | Dispatch the `comment-pruner` subagent when the session added net-new comments |
+| `git-safety` | PreToolUse(Bash) | Block `rm -rf`, `git reset --hard`, force push, `checkout -b` on main, push to main |
+| `push-gate` | PreToolUse(Bash) | Ask before a push that can create a branch on origin, and before a `gh` call that can merge |
+| `frozen-paths` | PreToolUse(Edit\|Write\|NotebookEdit) | Block edits to paths matching `FROZEN_PATHS_REGEX` in a session that sets `AGENT_FROZEN_ALLOW` |
+| `tool-result-size` | PostToolUse | Warn when one tool result is large enough to crowd the context |
+| `protect-generated` | PreToolUse(Edit\|Write) | Block edits to paths matching `GENERATED_PATHS_REGEX` |
+| `validate-file-naming` | PreToolUse(Write) | Enforce `FILE_NAMING_REGEX` on new files under this checkout |
+| `post-compact-state` | SessionStart(compact) | Re-inject the session's directory, the project checkout's branch, worktrees, open PRs and their CI-review state after compaction |
+| `source-check` | SessionStart | Warn when the binary was built from other sources than `tools/hooks-rs`; `scripts/setup.sh` replaces it |
 
 **Exit codes:**
 - `0` — success, continue
@@ -233,6 +234,6 @@ Shared project configuration. Contains:
 3. Restrict `tools` to minimum needed
 
 ### New hook
-1. Create `.claude/hooks/<name>.sh` (must be executable)
-2. Wire it in `settings.json` under the appropriate event
+1. Add its module under `tools/hooks-rs/src/` and its arm in `main.rs`
+2. Wire `"$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks <name>` in `settings.json` under the appropriate event, with `onFailure: block` on a `PreToolUse` hook
 3. Use exit code `2` to block operations

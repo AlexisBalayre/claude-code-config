@@ -18,6 +18,8 @@ mod push_gate;
 mod quality_checks;
 mod ready_check;
 mod session;
+mod source_check;
+mod stamp;
 mod tool_result_size;
 mod validate_file_naming;
 mod verify;
@@ -59,9 +61,12 @@ fn main() {
         "worker-permission" => worker_permission::run(),
         "worker-launch" => worker_launch::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
+        "source-check" => source_check::run(),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {
-            eprintln!("claude-hooks: unknown command '{name}'");
+            eprintln!(
+                "claude-hooks: unknown command '{name}': this binary may be older than the checkout, so run `bash scripts/setup.sh`"
+            );
             std::process::exit(2)
         }
     }

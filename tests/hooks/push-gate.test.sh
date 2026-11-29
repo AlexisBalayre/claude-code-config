@@ -216,7 +216,7 @@ fi
 # gets less, and under 1 s it is not started and asks.
 # shellcheck disable=SC2016 # sed must see the hook's text literally
 budget=$(sed -n 's/.*\$((\([0-9]*\) - SECONDS)).*/\1/p' "$HOOK")
-timeout=$(jq '[.. | objects | select(.command? | type == "string" and endswith("/push-gate.sh")) | .timeout] | first' "${HOOK%/*}/../settings.json")
+timeout=$(jq '[.. | objects | select(.command? | type == "string" and contains("push-gate")) | .timeout] | first' "${HOOK%/*}/../settings.json")
 if ! [ "$budget" -lt "$timeout" ] 2>/dev/null; then
   echo "FAIL push-gate.sh's budget (${budget:-none} s) is not below its settings timeout ($timeout s)"
   failures=$((failures + 1))
