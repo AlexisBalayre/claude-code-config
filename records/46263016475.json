@@ -1,0 +1,193 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T12:44:41.713Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46263016475",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46263016475",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bdb897c07de4fd6b29e3e162694af89fe6ca9a75",
+  "source": "pr",
+  "pr_number": 92,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/project.env",
+      "line": "60-61",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The WORKER_ALLOWED_WRITES example \"~/.cargo\" gives the worker write access to ~/.cargo/bin (cargo, rustfmt, clippy) and to the unpacked crate sources. The lead, its unsandboxed hooks and the user then run those outside the sandbox.",
+      "body": "**Concern.** This new key's documented example is the user's whole cargo home:\n\n```\n# Examples: \"~/.cargo\" | \"~/Library/Caches/pnpm\"\nWORKER_ALLOWED_WRITES=\"\"\n```\n\n`worker_launch.rs` copies each entry straight into `sandbox.filesystem.allowWrite`. This is a Rust repository, so `~/.cargo` is the value an adopter will copy. That directory holds:\n\n- **`~/.cargo/bin`:** the rustup proxies `cargo`, `rustfmt` and `cargo-clippy`. They are on the user's PATH and run outside the sandbox, from the lead's shell, the Stop hook's `LINT_CMD` and the user's own terminal.\n- **`~/.cargo/config.toml`:** a config file that can redirect builds, through `build.rustc-wrapper` or `target.*.runner`.\n- **`~/.cargo/registry/src`:** unpacked crates that cargo reuses without checking them again. A changed `build.rs` there runs at the lead's next build.\n\nIf a sandboxed worker replaces `~/.cargo/bin/cargo`, its code runs in every shell and session outside the sandbox. The README accepts only two risks: a writable `.git` and the worktree's own hooks. Toolchain paths outside the repository are not part of that.\n\n**Fix.** Make the example name only caches that no unsandboxed process runs code from, for example `~/.cargo/registry` and `~/.cargo/git`. Better still, tell adopters to give the worker its own `CARGO_HOME`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bdb897c07de4fd6b29e3e162694af89fe6ca9a75/.claude/project.env#L60-L61",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "368-390",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "When claude exits at startup (a bad extra flag, `claude` missing from the tmux server's PATH), the launch can still record the pane and print `started` with exit 0, and the dead window takes claude's error with it.",
+      "body": "**Concern.** The launcher takes two things as proof that the worker is running: `new-window` returns a pane id, and `set-option` exits 0.\n\n```rust\nlet recorded = tmux()\n    .args([\"set-option\", \"-w\", \"-t\", &pane, \"@worker_pane\", &pane])\n    ...\nprintln!(\"{name}: started in {start}, pane {pane}\");\n```\n\n`new-window -d -P` returns as soon as the child process exists. claude is a Node program and takes hundreds of milliseconds to parse its arguments. So a claude that rejects its arguments usually dies *after* the pane has been recorded. The window has no `remain-on-exit`, so tmux closes it when claude exits, and claude's error message is lost.\n\nWhat each case produces:\n- **False success.** A bad flag gives exit 0 and `w5-1: started in …` for a worker that is not running. Examples: any typo in an extra argument, or a claude too old to know the default `--advisor`. The lead only finds out at its next `worker-tmux send/read`, and by then the cause is gone.\n- **Misleading failure.** When `claude` is missing from the server's PATH, `env` fails before `set-option` runs. The launch exits 1 with `runs in pane %N, but the window does not record it`, which says the worker is running.\n\n**Fix.** Set `remain-on-exit on` on the window, either when it is opened or in the same `set-option` step. Before printing `started`, wait briefly and check `#{pane_dead}`. A dead claude is then reported, with its output still on screen.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bdb897c07de4fd6b29e3e162694af89fe6ca9a75/tools/hooks-rs/src/worker_launch.rs#L368-L390",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "26-28",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the RESERVED entries \"--remote\" and \"--tmux\" are in no test list. Deleting either one from RESERVED passes the whole suite.",
+      "body": "**Concern.** Removing `\"--remote\"` (line 26) or `\"--tmux\"` (line 28) from `RESERVED` leaves every test passing.\n\nThe refusal test `an_extra_argument_that_names_resumes_or_moves_the_session_is_refused` (`tests/worker_launch.rs:682-713`) lists `--name`, `--resume`, `--continue`, `--fork-session`, `--session-id`, `--from-pr`, `--teleport`, `--remote-control*`, `--rc`, `--cloud` and `--worktree`. It does not list `--remote` or `--tmux`.\n\nNo other rule in `reserved()` catches them either:\n- `--remote` is shorter than `--remote-control`, so the `flag.starts_with(\"--remote-control\")` fallback does not match it.\n- `--tmux` has no fallback at all.\n\nThese entries are the guard that stops a worker from joining a remote session or starting outside its sandboxed worktree. Neither mutant is equivalent, so the PR body's claim that \"all but two\" mutants were killed does not hold for them.\n\n**Fix.** Add `&[\"--remote\", \"task\"],` and `&[\"--tmux\"],` to the `for extra in [...]` list in that test.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bdb897c07de4fd6b29e3e162694af89fe6ca9a75/tools/hooks-rs/src/worker_launch.rs#L15-L29\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bdb897c07de4fd6b29e3e162694af89fe6ca9a75/tools/hooks-rs/tests/worker_launch.rs#L682-L713",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "210",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two first launches of different issues run in parallel (a lead's parallel Bash calls) both run `git fetch origin <trunk>` in the main checkout, and the one that loses the `refs/remotes/origin/<trunk>` ref lock exits 2 with `creating .worktrees/issue-<N> failed`. Nothing is left behind and a retry succeeds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1014-1049",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test runs launch and then `worker-tmux` against the same real tmux window, so the `@worker_pane` contract between the two commands is never tested end to end.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "37-38",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The intro prose above the subcommand table is stale now that the PR adds the launcher: it still says 'Three subcommands have no shell twin and nothing calls them yet; the worker launcher that wires them comes in a later change'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The prompt says the worktree is one 'which the launcher created'. worker_launch.rs (lines 191-216) reuses an existing `.worktrees/issue-<N>` or `issue-<N>-<slug>` worktree and creates one only when none exists, so the statement is often false.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "15-29",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The \"--remote-control\" entry in RESERVED is redundant: reserved() already matches any flag that starts with \"--remote-control\" (line 51), and that covers the exact flag too. Drop the entry and size the array at 12 (-2 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "811-817, 1058-1064, 590-600",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Three tests repeat assertions other tests already pin: another_handle_on_the_same_issue_starts_in_that_issues_worktree duplicates a_relaunch_starts_in_the_issues_existing_worktree; a_worker_runs_sonnet_with_an_opus_advisor_unless_told_otherwise duplicates the full default command line test; the_prompts_pr_body_file_is_one_the_allow_rule_covers re-asserts the allow rule. Delete the first two and keep only the prompt-path assertion in the third (about -18 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "244-252",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The guarded list denies writes to the worktree's .claude/settings*.json only. A worker can still write .claude/project.env, which git-safety.sh sources outside the sandbox before every Bash call, and .claude/statusline.sh, which Claude Code runs outside the sandbox.",
+      "refutation": "The worktree's `.claude/hooks/*.sh` scripts are not guarded either. The PR's `.claude/hooks/README.md` explicitly accepts that \"a hook of the worktree runs outside the sandbox\" because the sandbox guards against accidents and prompt injection, not a worker set on leaving it. `project.env` is only an input to those already-writable hook scripts, and `statusline.sh` is another command from the same settings, so neither adds a route beyond the accepted one. This finding also absorbed a correctness instance's report of the same root cause (the Stop hook's lint config and the worktree gitfile)."
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "240-263",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The whole shared .git is writable apart from hooks, config and info. A worker can write .git/commondir (or .git/worktrees/<sibling>/commondir, or config.worktree), which sends the lead's git to a config and hooks directory the worker controls.",
+      "refutation": "The PR's README accepts this route in so many words: \"not a worker set on leaving it: the whole `.git` is writable, so a worker can move a shared ref\". Redirecting `commondir` is a deliberate escape, not an accident. The `config`, `hooks` and `info` denies match the accident goal the README states."
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "15-29, 359-369",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Caller-supplied extra args are appended after the launcher's own `--settings`, `--append-system-prompt-file` and `--mcp-config`, and RESERVED does not list them, so an extra `--settings` can silently replace the whole worker profile (sandbox, denies, PermissionRequest hook).",
+      "refutation": "Only the lead supplies the extra arguments: workers are denied `Bash(... worker-launch *)`. The lead is inside the trust boundary. It already controls the profile through the templates in the main checkout and could pass `--dangerously-skip-permissions` too. RESERVED's stated purpose is to refuse options that name, resume or move the session, not to protect the profile from the lead."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.507926100000001,
+  "duration_ms": 546425,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 18777,
+    "cache_read": 292806,
+    "cache_creation": 73785,
+    "total": 385382
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 154,
+      "output": 113087,
+      "cache_read": 3127208,
+      "cache_creation": 406405,
+      "cost_usd": 5.141177599999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 10530,
+      "cache_read": 363545,
+      "cache_creation": 90004,
+      "cost_usd": 0.36674850000000014
+    }
+  ],
+  "permission_denials": []
+}
