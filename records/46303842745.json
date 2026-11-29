@@ -1,0 +1,142 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T20:05:59.096Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46303842745",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46303842745",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dcc311919c3d4307eb44aa478adba896cdcb2167",
+  "source": "pr",
+  "pr_number": 104,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "169",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The Rust comment-pruner Stop hook, now wired in settings.json, tells the model to seal with `.claude/hooks/comment-pruner.sh seal`. That shell seal writes sha256 hashes, but the Rust check compares raw comment text against the memo. Nothing ever matches, so the pruner is dispatched again at every Stop until the next commit.",
+      "body": "**The memo is written in one format and read in another, and this PR is what starts using it.** The PR wires `claude-hooks comment-pruner` as the `Stop` hook. When that hook blocks, its message still sends the model to the shell seal:\n\n```rust\neprintln!(\"  .claude/hooks/comment-pruner.sh seal\\n\\nFiles:\");\n```\n\n- **What the shell seal writes:** `.claude/hooks/comment-pruner.sh` L81-82 writes `{ printf '%s\\n' \"$HEAD_SHA\"; added_source | extract_hashes; } > \"$MEMO\"`. Each line after HEAD is the `shasum -a 256` of one comment. In a repo with no commits, the HEAD line is `none`.\n- **What the Rust check reads:** `comment_pruner.rs` L146-156 builds `known` from the memo lines exactly as written. It then counts the entries of `current` (the trimmed comment **text**, L128-132) that are not in `known`. A hash never equals the text, so `count > 0` after every shell seal. In a repo with no commits, Rust also expects an empty first line (L78), so `none` fails that check too.\n\n**What happens:** a session adds a comment, and Stop exits 2. The model follows the message, so the shell twin writes a memo of hashes. On the next turn's Stop, every comment that survived pruning counts as net-new again. The `comment-pruner` subagent is dispatched again on every turn until a commit moves HEAD. The memo, the primary brake, never holds.\n\nThe crate tests miss this. `tools/hooks-rs/tests/comment_pruner.rs` seals through the Rust binary (`Fixture::seal`, L106-109). Its expected message at L45 also pins the stale text.\n\n**Fix:** point the message at `.claude/bin/claude-hooks comment-pruner seal`, and update the expected string at `tools/hooks-rs/tests/comment_pruner.rs` L45 to match.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dcc311919c3d4307eb44aa478adba896cdcb2167/tools/hooks-rs/src/comment_pruner.rs#L128-L173",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "94-187",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Every hook in `settings.json` now runs `.claude/bin/claude-hooks`. Nothing refreshes that binary, so a clone keeps running the one it fetched first, however many hook fixes it pulls after that.",
+      "body": "**A `git pull` no longer updates the guards.** Before this PR, every hook ran `.claude/hooks/<name>.sh` from the checkout, so pulling a guard fix changed what the guard did. Now every hook, including the `PreToolUse` guards, runs `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks`. That file is gitignored, carries no version, and nothing ever replaces it:\n\n- `scripts/setup.sh` fetches it only `if [ ! -f \"$BIN\" ]` (L14-30), and `tests/scripts/setup.test.sh` pins that a binary already present is not fetched again. `HOOKS_RELEASE_URL` points at `releases/latest`, but it is read only once.\n- `scripts/worktree-create.sh` (L27-42) and `tools/hooks-rs/src/worktree_create.rs` copy the main checkout's binary, however old, into every new worktree. `worker_launch.rs` then puts that worktree's `.claude/bin` in `denyWrite`, so a worker cannot refresh it either.\n- The release workflow says the binaries carry no version, so nothing can detect a mismatch.\n\n**Consequences:**\n1. A guard fix (#87 closed three ways past the Rust push gate) never reaches a clone whose binary is older, and nothing tells the user.\n2. When a pulled `settings.json` names a subcommand the old binary lacks (the declared status-line and shell-deletion follow-ups), `main.rs` exits 2 on `unknown command`. With `onFailure: block`, every Bash, Edit and Write call is then blocked. Re-running `scripts/setup.sh` does not fix it, because the file already exists.\n\nThe PR's merge-danger note covers a *missing* binary, not a *stale* one.\n\n**Fix direction:** give pulling a refresh path. For example, `setup.sh` could re-fetch when the release is newer than the local copy, or the checkout could hold a version stamp the binary checks. Then document that `setup.sh` must run after a pull.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dcc311919c3d4307eb44aa478adba896cdcb2167/.claude/settings.json#L94-L187\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dcc311919c3d4307eb44aa478adba896cdcb2167/scripts/setup.sh#L14-L30",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "31-63",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: nothing in `tests/` or `tools/hooks-rs` ties each settings.json hook command to a subcommand `main.rs` dispatches. Nothing checks that a PreToolUse hook carries `onFailure: block`. Nothing checks that the hooks the repo relies on still exist.",
+      "body": "**The wiring this PR changes has no test.** The only tests that read `.claude/settings.json` are `budget_ends_before_the_settings_timeout` (`push_gate.rs:753`) and `tests/hooks/push-gate.test.sh:219`. Both read only the push-gate timeout. The suite passes all of these mutants:\n\n- a typo'd subcommand in settings.json (`claude-hooks git-safty`), which falls to the `_ =>` arm of the `main.rs` dispatch;\n- `\"onFailure\": \"block\"` deleted from `git-safety`, `frozen-paths`, `protect-generated` or `validate-file-naming`, which makes that guard fail open;\n- a whole `PreToolUse` entry other than push-gate removed.\n\nA cargo test could parse settings.json and check three things: every hook command is `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks <name>` with `<name>` among the dispatched subcommands, every `PreToolUse` hook has `onFailure == \"block\"`, and the five guards are present. That would catch all three.\n\n```rust\n#[test]\nfn settings_hooks_name_dispatched_subcommands_and_pretooluse_blocks() {\n    const DISPATCHED: &[&str] = &[\"comment-pruner\", \"convention-spot-check\", \"post-compact-state\",\n        \"quality-checks\", \"frozen-paths\", \"git-safety\", \"protect-generated\", \"push-gate\",\n        \"tool-result-size\", \"validate-file-naming\"];\n    let path = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../.claude/settings.json\");\n    let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();\n    let mut seen = Vec::new();\n    for (event, matchers) in settings[\"hooks\"].as_object().unwrap() {\n        for hook in matchers.as_array().unwrap().iter().flat_map(|m| m[\"hooks\"].as_array().unwrap()) {\n            let command = hook[\"command\"].as_str().unwrap();\n            let name = command.strip_prefix(\"\\\"$CLAUDE_PROJECT_DIR\\\"/.claude/bin/claude-hooks \").unwrap();\n            assert!(DISPATCHED.contains(&name), \"{name} is not a dispatched subcommand\");\n            if event == \"PreToolUse\" { assert_eq!(hook[\"onFailure\"], \"block\", \"{name} must fail closed\"); }\n            seen.push(name.to_string());\n        }\n    }\n    for want in [\"git-safety\", \"push-gate\", \"frozen-paths\", \"protect-generated\", \"validate-file-naming\"] {\n        assert!(seen.iter().any(|n| n == want), \"{want} is missing from the settings\");\n    }\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dcc311919c3d4307eb44aa478adba896cdcb2167/tools/hooks-rs/src/main.rs#L31-L63\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dcc311919c3d4307eb44aa478adba896cdcb2167/.claude/settings.json#L121-L166",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `convention-spot-check` row the PR edits still ends \"Comment quality is `comment-pruner.sh`'s.\" Every other name in the table is now a subcommand, so it should read \"`comment-pruner`'s\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tests/hooks/push-gate.test.sh",
+      "line": "219",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`contains(\"push-gate\")` matches any command that has the substring (a future `push-gate-foo` hook, say), and `first` takes the first match. `endswith(\"claude-hooks push-gate\")` keeps the old precision.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tests/hooks/push-gate.test.sh",
+      "line": "216-223",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The bash budget-vs-timeout case still reads the shell twin's budget, against a timeout that now governs the binary. The cargo `budget_ends_before_the_settings_timeout` pins the same property for the binary, so delete the bash case with the shell twins.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": ".claude/settings.json",
+      "line": "121-166",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Every `PreToolUse` hook now runs `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks <name>` outside the Bash sandbox. That file is gitignored (`.gitignore:26 .claude/bin/`), and nothing in the project settings stops a sandboxed Bash call from writing it. Before this PR the hooks ran `.claude/hooks/*.sh`, and Claude Code's built-in sandbox already blocks writes there. So in a sandboxed session other than a worker (such as the sandboxed lead `.claude/hooks/README.md` describes), a sandboxed command can replace the binary, and the next tool call runs that code unsandboxed. Worker sessions are covered, because `worker_launch.rs` denies `{start}/.claude/bin`. The project settings have no matching deny.",
+      "refutation": "This opens no new escape. Before and after this PR, hooks running outside the sandbox execute content a sandboxed command can write. The base `git-safety.sh` (L37), `frozen-paths.sh`, `protect-generated.sh`, `validate-file-naming.sh` and `quality-checks.sh` all source `.claude/project.env`. `quality_checks.rs` still runs its `LINT_CMD`/`FORMAT_FIX_CMD` through `sh`, and the status line runs `.claude/statusline.sh`. None of these has a project-level deny. `worker_launch.rs` L250-267 treats `bin`, `hooks`, `project.env` and `statusline.sh` as one class. So `.claude/bin` is a new writable path inside a boundary that was already open, not a new escape."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.117319200000001,
+  "duration_ms": 386993,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 16818,
+    "cache_read": 288268,
+    "cache_creation": 61695,
+    "total": 366793
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 152,
+      "output": 63440,
+      "cache_read": 3313199,
+      "cache_creation": 342694,
+      "cost_usd": 3.8306028000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 8161,
+      "cache_read": 259269,
+      "cache_creation": 71643,
+      "cost_usd": 0.28671640000000004
+    }
+  ],
+  "permission_denials": []
+}
