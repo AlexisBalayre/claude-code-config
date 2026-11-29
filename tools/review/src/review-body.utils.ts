@@ -81,9 +81,14 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-export function collapsedSections(summary: ReviewSummary): string[] {
-  const nits = summary.findings.filter((finding) => finding.tag === "nit");
-  const preExisting = summary.findings.filter((finding) => finding.tag === "pre-existing");
+export const DEFAULT_MAX_MINORS = 5;
+
+export function collapsedSections(summary: ReviewSummary, maxMinors = DEFAULT_MAX_MINORS): string[] {
+  // The cap spans both kinds, nits first, in the record's own order.
+  const minors = summary.findings.filter((finding) => finding.tag === "nit" || finding.tag === "pre-existing");
+  const kept = new Set(minors.slice(0, maxMinors));
+  const nits = summary.findings.filter((finding) => finding.tag === "nit" && kept.has(finding));
+  const preExisting = summary.findings.filter((finding) => finding.tag === "pre-existing" && kept.has(finding));
   const sections: string[] = [];
   if (nits.length > 0) {
     // description, not body: sub-important findings carry no body by contract.
@@ -97,6 +102,7 @@ export function collapsedSections(summary: ReviewSummary): string[] {
       ),
     );
   }
+  if (minors.length > kept.size) sections.push("", `${plural(minors.length - kept.size, "more minor issue")} not shown.`);
   if (summary.refuted_findings.length > 0) {
     // Displayed so a validator that over-killed a real finding is catchable by
     // the one reader who can tell: nothing else surfaces that failure mode.
@@ -120,6 +126,7 @@ export function bodyLines(
   noVerdict: string | null,
   unanchored: Finding[],
   anchoredCount: number,
+  maxMinors = DEFAULT_MAX_MINORS,
 ): string[] {
   if (noVerdict !== null || summary === null) {
     const blockers = issueLines(summary);
@@ -146,7 +153,7 @@ export function bodyLines(
       ? `Incremental review of the changes since ${summary.incremental_from_sha.slice(0, 7)}. `
       : "";
 
-  const sections = collapsedSections(summary);
+  const sections = collapsedSections(summary, maxMinors);
   if (anchoredCount === 0 && unanchored.length === 0 && sections.length === 0) {
     return [`No issues found. ${scope}${coverage}`];
   }

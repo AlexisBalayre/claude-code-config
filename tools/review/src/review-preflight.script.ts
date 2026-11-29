@@ -8,7 +8,9 @@ import {
   type PriorRecord,
   parseReviewRequest,
   porcelainPaths,
+  positiveInt,
   reviewableChanges,
+  roundBudgetSpent,
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
@@ -219,6 +221,29 @@ async function main(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 30_000));
     gitOk(...GH_CREDENTIAL, "fetch", "origin", "ci/review-metrics");
     records = priorRecords(prNumber);
+  }
+
+  // A comment is a person asking on purpose, so only a push is held to the budget.
+  // `pending` keeps the required check from passing an unreviewed head.
+  const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
+  if (trigger !== "comment" && roundBudgetSpent(records, budget)) {
+    gh(
+      "api",
+      "--method",
+      "POST",
+      `repos/${process.env.GITHUB_REPOSITORY}/statuses/${headSha}`,
+      "-f",
+      "state=pending",
+      "-f",
+      "context=claude-review",
+      "-f",
+      `description=Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`,
+      "-f",
+      `target_url=https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+    );
+    process.stdout.write(`::notice::${budget} review rounds spent on this PR; skipping the paid review of ${headSha}\n`);
+    out("skip", "true");
+    return;
   }
 
   const prior = newestCleanRecord(records);

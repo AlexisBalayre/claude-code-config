@@ -185,6 +185,8 @@ jobs:
           # Both are SHAs from the event, empty on any other trigger.
           REVIEW_BEFORE_SHA: ${{ github.event.before }}
           REVIEW_AFTER_SHA: ${{ github.event.after }}
+          # Paid rounds a PR gets from pushes before it waits for `@claude review`.
+          REVIEW_MAX_ROUNDS: "5"
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/review-preflight.script.ts
 
@@ -398,6 +400,8 @@ jobs:
           REVIEW_COMMIT_SHA: ${{ steps.preflight.outputs.sha }}
           REVIEW_MERGE_BASE: ${{ steps.preflight.outputs.merge_base }}
           REVIEW_PARTIAL: ${{ steps.preflight.outputs.partial }}
+          # Minor findings the posted review lists; the rest are only counted.
+          REVIEW_MAX_MINORS: "5"
           GH_TOKEN: ${{ github.token }}
           # Under the runner's temp, never the checkout: a fork can commit
           # posted.json as a symlink into the tooling copy, and the write follows it.

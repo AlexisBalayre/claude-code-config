@@ -6,7 +6,9 @@ import {
   type PriorRecord,
   parseReviewRequest,
   porcelainPaths,
+  positiveInt,
   reviewableChanges,
+  roundBudgetSpent,
   skippedLine,
   workflowPath,
 } from "@src/preflight.utils";
@@ -263,5 +265,40 @@ describe("skippedLine", () => {
   it("names the first twenty and counts the rest", () => {
     const paths = Array.from({ length: 23 }, (_, i) => `gen/${i}.ts`);
     expect(skippedLine(paths)).toBe(`Skipped files: ${paths.slice(0, 20).join(", ")}, and 3 more`);
+  });
+});
+
+describe("roundBudgetSpent", () => {
+  const rounds = (count: number, overrides: Partial<PriorRecord> = {}) =>
+    Array.from({ length: count }, (_, index) => record({ path: `records/${index}.json`, ...overrides }));
+
+  it("is spent once the completed rounds reach the budget", () => {
+    expect(roundBudgetSpent(rounds(5), 5)).toBe(true);
+  });
+
+  it("is not spent one round short", () => {
+    expect(roundBudgetSpent(rounds(4), 5)).toBe(false);
+  });
+
+  it("does not count an errored round", () => {
+    expect(roundBudgetSpent([...rounds(4), record({ is_error: true })], 5)).toBe(false);
+  });
+
+  it("counts a partial round, which was still paid for", () => {
+    expect(roundBudgetSpent(rounds(5, { partial: true }), 5)).toBe(true);
+  });
+
+  it("is not spent when no record could be read", () => {
+    expect(roundBudgetSpent([], 5)).toBe(false);
+  });
+});
+
+describe("positiveInt", () => {
+  it("reads a positive integer", () => {
+    expect(positiveInt("3", 5)).toBe(3);
+  });
+
+  it.each([undefined, "", "0", "-2", "2.5", "many"])("falls back to the default for %s", (raw) => {
+    expect(positiveInt(raw, 5)).toBe(5);
   });
 });

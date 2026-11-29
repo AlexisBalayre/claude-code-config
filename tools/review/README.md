@@ -10,7 +10,7 @@ the `.claude/agents/review-*.md` manifests (reviewers + validator); the wiring i
 **The model never writes to the PR.** It emits a structured record (schema generated from
 [`src/review-metrics.schemas.ts`](src/review-metrics.schemas.ts), the single source of truth),
 and the poster renders that record: `important` findings as inline comments anchored to the
-diff, everything else (nits, pre-existing, refuted findings) in collapsed sections of one
+diff, everything else (at most `REVIEW_MAX_MINORS`, default 5, nits and pre-existing, the rest counted; refuted findings) in collapsed sections of one
 review body, plus a `claude-review` commit status on the head SHA. Splitting the writer out of
 the model buys three guarantees a model-posted review cannot make:
 
@@ -28,7 +28,7 @@ the model buys three guarantees a model-posted review cannot make:
 
 | Script | Workflow step | What it does |
 | :----- | :------------ | :----------- |
-| `review-preflight.script.ts` | before the model | Asserts the tree is the PR's clean current head, resolves the merge base, and decides **full vs. incremental** against the prior record on `ci/review-metrics` (same-SHA retriggers skip; rebases, force-pushes, and merge-bearing deltas resolve to full; a quick or area-restricted review is never the prior). It also parses the depth and areas a `@claude review` comment asks for. |
+| `review-preflight.script.ts` | before the model | Asserts the tree is the PR's clean current head, resolves the merge base, and decides **full vs. incremental** against the prior record on `ci/review-metrics` (same-SHA retriggers skip; rebases, force-pushes, and merge-bearing deltas resolve to full; a quick or area-restricted review is never the prior). A push on a PR with `REVIEW_MAX_ROUNDS` (default 5) non-errored records skips the review and posts a pending `claude-review` status; a comment always runs. It also parses the depth and areas a `@claude review` comment asks for. |
 | `print-schema.script.ts` | before the model | Emits the structured-output contract as JSON Schema for `--json-schema`, generated from the zod source so the contract cannot drift. |
 | `post-review.script.ts` | after the model, `always()` | The review's only writer: posts one review with anchored inline comments (falling back to per-comment posting if the batch 422s), and pins the `claude-review` commit status. On a `@claude review` comment, it also picks the reaction the workflow leaves there. |
 | `review-metrics.script.ts` | after the poster, `always()` | Builds the normalized run record (findings, refutations, mode, requested depth and areas, reviewers returned, cost and its split by model, the orchestrator's tokens, the tool calls its permission rules refused, `is_error` with its `incomplete_reason`) from the model output + execution log + poster hand-off; the workflow's second job appends it to the `ci/review-metrics` orphan branch for the `tooling` skill's retro mode. |

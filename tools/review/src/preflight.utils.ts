@@ -82,6 +82,20 @@ export function porcelainPaths(porcelain: string): string[] {
   return paths;
 }
 
+/** A positive integer from an env var, or the default when unset or malformed. */
+export function positiveInt(raw: string | undefined, fallback: number): number {
+  return /^[1-9]\d*$/.test(raw ?? "") ? Number(raw) : fallback;
+}
+
+/**
+ * Whether the PR has used its paid rounds. A round is a review of a head
+ * (REVIEW.md section 1); an errored record is no verdict and did not complete,
+ * so it is not counted, while a quick or area-restricted one was still paid for.
+ */
+export function roundBudgetSpent(records: PriorRecord[], budget: number): boolean {
+  return records.filter((record) => !record.is_error).length >= budget;
+}
+
 /**
  * The newest non-errored, complete record, or null when the PR has never had
  * one. A partial review is never the prior: an incremental round diffed from
