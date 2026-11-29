@@ -1,0 +1,112 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-29T17:33:47.366Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46289823851",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46289823851",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6d8be1fb4c8c99291a109993bc69c6d2ba552750",
+  "source": "pr",
+  "pr_number": 100,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "40-42",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "When next-version.sh fails, the run now goes green with no release: `echo \"next=$(...)\"` hides the script's exit status, so the empty output skips build and release.",
+      "body": "**Root cause:** the step's exit status now comes from `echo`, not from the script.\n\n```yaml\n      - name: Next version\n        id: next\n        run: echo \"next=$(bash scripts/next-version.sh)\" >>\"$GITHUB_OUTPUT\"\n```\n\nGitHub's default step shell is `bash -e {0}`. When a command substitution fails inside an `echo` argument, `-e` does not fire, because `echo` itself succeeds. The old step was the bare assignment `next=$(bash scripts/next-version.sh)`. A bare assignment takes the exit status of its substitution, so a script failure used to fail the job and turn the run red.\n\n`scripts/next-version.sh` runs under `set -euo pipefail` and has a deliberate failure path:\n- L15-17 exit 1 when the last tag is not `vX.Y.Z`. That can happen: the `--match 'v[0-9]*.[0-9]*.[0-9]*'` glob also matches tags like `v1.2.3-rc1`, which then fail the regex.\n- Any `git` or `awk` failure in L22-33 also exits non-zero.\n\nThe empty output then becomes a silent success everywhere it is read:\n- `build` (L46): `if: needs.version.outputs.next != '' || ...` skips the matrix on a push.\n- `release` (L94): `if: github.event_name == 'push' && needs.version.outputs.next != ''` skips too. The run shows green with nothing published, which looks the same as \"no feat/fix since the last tag\". The only trace is the `ERROR:` line on stderr.\n- On `pull_request` the failure is hidden as well, so the PR check proves nothing about the version step.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6d8be1fb4c8c99291a109993bc69c6d2ba552750/.github/workflows/release.yml#L40-L42\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6d8be1fb4c8c99291a109993bc69c6d2ba552750/scripts/next-version.sh#L14-L18",
+      "suggestion": "      - name: Next version\n        id: next\n        run: |\n          next=$(bash scripts/next-version.sh)\n          echo \"next=$next\" >>\"$GITHUB_OUTPUT\""
+    },
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "91-115",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "\"Re-run failed jobs\" reuses the old run's version output, so next-version.sh's re-run guard never runs again: a stale version is published at an old SHA and made latest, or the run fails on an existing tag.",
+      "body": "**Root cause:** the version is computed once, in `version`. The `release` job trusts that output at publish time and never re-checks it against the tags that exist by then.\n\n`scripts/next-version.sh` L11-12 has a guard for exactly this case:\n\n```bash\n# A re-run of an old workflow run sits on a commit a later release already shipped.\n[ -z \"$(git tag --contains HEAD --list 'v[0-9]*.[0-9]*.[0-9]*')\" ] || exit 0\n```\n\nBefore this PR, re-running the single `release` job ran the script again, so the guard fired. Now \"Re-run failed jobs\" re-runs only the failed `build` leg and its dependent `release`. The `version` job succeeded, so it is not re-run, and its first-attempt output is reused. `release` has no checkout and only reads that output:\n\n```yaml\n          NEXT: ${{ needs.version.outputs.next }}\n        run: |\n          gh release create \"$NEXT\" --repo \"$GITHUB_REPOSITORY\" --target \"$GITHUB_SHA\" \\\n```\n\nThis PR makes the trigger common: a build leg flakes (three runners, 15-minute builds), and `release` needs every leg.\n\n**Example:**\n1. Run A (a feat, computes `v1.3.0`) fails in `build`.\n2. Merge C (a breaking change) runs after A and releases `v2.0.0`.\n3. Someone re-runs A's failed jobs. `release` creates `v1.3.0` at A's older SHA.\n\n`gh release create` passes no `--latest`, and new releases default to latest (platform default, not checked statically). If so, the README's `releases/latest/download` line then serves the older binary. If C computed the same version, the re-run instead fails on the existing tag: noisy, but harmless.\n\n**Possible fix:** in `release`, add a full-history checkout (`fetch-depth: 0`, `persist-credentials: false`). Then recompute in the publish step and stop when the result no longer matches:\n\n```bash\nnext=$(bash scripts/next-version.sh)\nif [ \"$next\" != \"$NEXT\" ]; then\n  echo \"Version moved since the build ($NEXT -> ${next:-none}): a later release shipped this commit.\"\n  exit 0\nfi\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6d8be1fb4c8c99291a109993bc69c6d2ba552750/.github/workflows/release.yml#L91-L115\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6d8be1fb4c8c99291a109993bc69c6d2ba552750/scripts/next-version.sh#L11-L12",
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "148-149",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README calls `.claude/bin/claude-hooks` \"the binary the hooks run\", but nothing calls that path yet: `.claude/hooks/README.md:33` says settings.json and the git hooks still call the shell files. Reword it so the download doesn't read as required by the hooks today.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "28-35",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The \"Rust port, in progress\" section says the binary is built from `tools/hooks-rs`, but not that each release now ships it per platform or that it lives at `.claude/bin/claude-hooks`. Add a sentence pointing to the release assets.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0312182,
+  "duration_ms": 235723,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 12791,
+    "cache_read": 298674,
+    "cache_creation": 47232,
+    "total": 358711
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 70,
+      "output": 40892,
+      "cache_read": 812143,
+      "cache_creation": 154660,
+      "cost_usd": 1.8955446
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 3279,
+      "cache_read": 90141,
+      "cache_creation": 37535,
+      "cost_usd": 0.1356736
+    }
+  ],
+  "permission_denials": []
+}
