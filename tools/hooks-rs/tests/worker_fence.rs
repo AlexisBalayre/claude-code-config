@@ -141,6 +141,31 @@ fn a_link_in_the_handoffs_directory_out_of_it_is_denied() {
     assert_eq!(fence.write_to(&target), "deny");
 }
 
+fn write_through_linked_roots(fence: &Fence, tree: &Path, work: &Path, target: &Path) -> String {
+    let payload = json!({"cwd": &fence.tree, "tool_name": "Write", "tool_input": {"file_path": target}});
+    let mut cmd = hook("worker-fence");
+    cmd.env("AGENT_WORKTREE", tree).env("AGENT_WORK", work);
+    run(&mut cmd, &payload.to_string()).stdout
+}
+
+#[test]
+fn a_worktree_named_through_a_link_still_gets_no_decision() {
+    let fence = Fence::new("wf-root-link");
+    let alias = fence.main.join("alias");
+    symlink(&fence.tree, &alias).expect("link");
+    let out = write_through_linked_roots(&fence, &alias, &fence.work, &fence.tree.join("f"));
+    assert_eq!(out, "");
+}
+
+#[test]
+fn a_state_directory_named_through_a_link_still_gets_no_decision() {
+    let fence = Fence::new("wf-work-link");
+    let alias = fence.main.join("work-alias");
+    symlink(&fence.work, &alias).expect("link");
+    let target = fence.work.join("handoffs/x.md");
+    assert_eq!(write_through_linked_roots(&fence, &fence.tree, &alias, &target), "");
+}
+
 #[test]
 fn a_dot_dot_segment_is_denied_even_when_it_lands_inside() {
     let fence = Fence::new("wf-dotdot");

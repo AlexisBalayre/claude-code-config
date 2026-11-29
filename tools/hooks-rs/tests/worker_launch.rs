@@ -369,7 +369,7 @@ fn every_file_tool_goes_through_the_fence_by_the_binarys_own_path() {
     let command = format!("{} worker-fence", exe());
     assert_eq!(
         fixture.settings(&["w5-1"])["hooks"]["PreToolUse"],
-        json!([{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 30}]}])
+        json!([{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 30, "onFailure": "block"}]}])
     );
 }
 
