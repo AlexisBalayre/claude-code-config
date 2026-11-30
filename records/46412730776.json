@@ -1,0 +1,126 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T11:55:11.304Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46412730776",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46412730776",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7af31e88bd19ac54e135cb1011a9d12569a1cf86",
+  "source": "pr",
+  "pr_number": 113,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "362f310f857f3c14d7a9fb73a1df09316b0ad692",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "353-382, 384-408",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "271-280",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new binary check runs only when the launch reuses a worktree (`own.is_some()`). A new worktree gets the main checkout's `.claude/bin/claude-hooks` from `worktree_create::create`, not the launcher's binary, and is never compared. So when the lead launches from a newer binary than the main checkout's (for example one rebuilt in the lead's own worktree), the first worker session runs the older hooks. Those may not pin git, so commands the worker configures can run outside the sandbox. This is the exact case the delta's comment names.",
+      "body": "**A new worker worktree can still run hooks that predate the pin.** The new check is gated on `own.is_some()`, so it only runs when the launch reuses a worktree:\n\n```rust\nlet copy = format!(\"{start}/.claude/bin/claude-hooks\");\nif own.is_some()\n    && !matches!((std::fs::read(&copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)\n```\n\nOn the create branch:\n- `worker_launch::run` first changes directory to the main checkout (L117-125).\n- `create` then copies the relative `.claude/bin/claude-hooks`, which is the **main checkout's** binary (`worktree_create.rs` L31, L58-60). It does not copy the launcher's `exe_path`.\n- `exe_path` is the canonicalized `current_exe()`. The comment next to it says the launcher \"on PATH could be a build inside a worktree\", and nothing checks that it is main's binary.\n- `scripts/setup.sh` and a cargo build write `.claude/bin/claude-hooks` in whichever checkout they run in. A lead working in its own worktree can therefore hold a newer binary while main's copy predates this PR.\n\nThe worker's `settings.json` calls comment-pruner, convention-spot-check and the other git-running hooks as `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks`, which is the worktree copy. So for the whole first session those hooks run outside the sandbox without `GIT_COMMON_DIR` / `GIT_CONFIG_COUNT`. Only the next relaunch would catch it. The delta's own comment names this case: \"one older than this binary may not pin git to the real repository\".\n\n**Fix:** compare on both branches. Dropping `own.is_some() &&` would make the refusal fire after `create` has already made the worktree, which contradicts the README's \"before any worktree exists\" list. Instead, check main's `.claude/bin/claude-hooks` against `exe_path` before `create` runs, or word the README to match where the check lands. Add a test that launches into a fresh worktree while main's binary differs from the launcher's.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/7af31e88bd19ac54e135cb1011a9d12569a1cf86/tools/hooks-rs/src/worker_launch.rs#L271-L280>\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/7af31e88bd19ac54e135cb1011a9d12569a1cf86/tools/hooks-rs/src/worktree_create.rs#L31-L60>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "273-279",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `cp` command the new refusal prints can fail in two cases. (a) A worktree added by hand has no `.claude/bin` directory, because that directory is gitignored, and the refusal at L239 tells the user to make exactly such a worktree. Running `cp` then fails with \"No such file or directory\", so the remedy needs `mkdir -p '<start>/.claude/bin' && cp ...`. (b) `exe` gets the `'\\''` escape but `copy` is wrapped in bare `'...'`, so a main checkout path containing `'` breaks the command. Apply the same `replace('\\'', r\"'\\''\")` to `copy`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/convention_spot_check.rs",
+      "line": "176-225",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The clean-filter canary may never fire for convention-spot-check's own git calls. The old fsmonitor canary fired on any index read. The filter fires only when git hashes a worktree file, and this hook runs only `diff --name-only HEAD`, `diff --cached --name-only` and `ls-files --others`. If none of those hashes a file, `a_workers_redirected_common_dir_runs_none_of_its_git_config` and the worktree-config tests here pass without the pin. Add a control run of the hook with `GIT_COMMON_DIR` set to the planted copy and no `AGENT_*`, and assert `marker.exists()`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": "622-660",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`planted_worktree` now plants only a clean filter in the redirected `commondir`. As a result, no redirected-`commondir` test still shows that the `GIT_COMMON_DIR` pin keeps a redirected repository's `core.fsmonitor` or diff driver from running, which are the threats the comment above `PINNED` in `main.rs` L39-42 names. Those keys are now covered only by the relative-config tests in the real repository.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In the worker-launch row, the new sentence \"It also turns `core.hooksPath` and `core.fsmonitor` off through `GIT_CONFIG_COUNT`\" follows a sentence about \"each hook of `settings.json` that runs git\", so \"It\" could be read as the launcher. The code does this per pinned hook (`main.rs` L56-67). Write \"Each of them also turns...\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8684456000000003,
+  "duration_ms": 319089,
+  "num_turns": 15,
+  "tokens": {
+    "input": 18,
+    "output": 12596,
+    "cache_read": 453734,
+    "cache_creation": 69630,
+    "total": 535978
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 102,
+      "output": 46830,
+      "cache_read": 1725236,
+      "cache_creation": 208443,
+      "cost_usd": 2.5331601999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 12649,
+      "cache_read": 325964,
+      "cache_creation": 70454,
+      "cost_usd": 0.3352854
+    }
+  ],
+  "permission_denials": []
+}
