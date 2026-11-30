@@ -97,13 +97,15 @@ fn affects(harness: &str, changed: &[&str]) -> bool {
             })
 }
 
-/// Whether the frontmatter lists a path: a `- ` item after line 1 and before the closing `---`.
+/// Whether the frontmatter lists a path: a `- ` item between an opening `---` on line 1 and the
+/// closing one.
 fn lists_paths(doc: &str) -> bool {
-    doc.lines()
-        .skip(1)
-        .take_while(|line| *line != "---")
-        .filter_map(|line| line.trim_start().strip_prefix("- "))
-        .any(|item| !item.trim_matches('"').is_empty())
+    let mut lines = doc.lines();
+    lines.next() == Some("---")
+        && lines
+            .take_while(|line| *line != "---")
+            .filter_map(|line| line.trim_start().strip_prefix("- "))
+            .any(|item| !item.trim_matches('"').is_empty())
 }
 
 /// How the conventions docs and their rules have drifted apart. A doc with `paths:` needs

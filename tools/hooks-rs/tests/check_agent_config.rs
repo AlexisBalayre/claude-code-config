@@ -163,7 +163,12 @@ fn fails_when_a_conventions_doc_and_its_rule_drift_apart() {
     let rows: [(&str, &str, Option<&str>, Option<&str>); 5] = [
         ("linked", SCOPED, Some(TARGET), None),
         ("no-link", SCOPED, None, Some(&unlinked)),
-        ("wrong-link", SCOPED, Some("../../README.md"), Some(&unlinked)),
+        (
+            "wrong-link",
+            SCOPED,
+            Some("../../README.md"),
+            Some(&unlinked),
+        ),
         ("no-paths", UNSCOPED, Some(TARGET), Some(&unwanted)),
         ("no-paths-no-rule", UNSCOPED, None, None),
     ];
@@ -209,9 +214,8 @@ fn fails_on_a_rule_that_names_no_conventions_doc() {
     let out = repo.check(&[]);
     assert_eq!(out.code, 1);
     assert!(
-        out.stderr.contains(
-            ".claude/rules/gone-conventions.md names no docs/conventions/gone.md"
-        ),
+        out.stderr
+            .contains(".claude/rules/gone-conventions.md names no docs/conventions/gone.md"),
         "{}",
         out.stderr
     );

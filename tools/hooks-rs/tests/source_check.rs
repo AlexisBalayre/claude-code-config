@@ -43,11 +43,7 @@ fn a_changed_source_file_fails_with_the_setup_line() {
     std::fs::write(&main, format!("{text}\n")).unwrap();
     let out = check(project.path());
     assert_eq!(out.code, 1);
-    assert!(
-        out.stderr.contains("bash setup.sh"),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stderr.contains("bash setup.sh"), "{}", out.stderr);
 }
 
 #[test]
