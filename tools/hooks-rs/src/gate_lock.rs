@@ -185,7 +185,7 @@ pub fn run(args: &[String]) {
         exit(1);
     }
     let me = std::process::id().to_string();
-    // Seconds, as the shell version queues: arrivals within one second queue by pid.
+    // Seconds: arrivals within one second queue by pid.
     let entry_name = format!("{}-{me}", now());
     let entry = format!("{queue}/{entry_name}");
     let _ = PATHS.set(Paths {

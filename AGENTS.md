@@ -50,9 +50,9 @@ Build the smallest thing that works; the obligation lives in `docs/conventions/c
 ## Git workflow (CRITICAL)
 
 - NEVER work on or push to the trunk (`GIT_TRUNK` in `.claude/project.env`, default `main`). PRs only.
-- ALWAYS use `scripts/worktree-create.sh <name>` (creates `.worktrees/<name>` on `feature/<name>`). NEVER `git checkout -b` in the main worktree.
+- ALWAYS use `.claude/bin/claude-hooks worktree-create <name>` (creates `.worktrees/<name>` on `feature/<name>`). NEVER `git checkout -b` in the main worktree.
 - `git branch --show-current` MUST NOT be the trunk before committing.
-- Remove a worktree only with `scripts/worktree-remove.sh <name>`: it keeps one that still holds unpushed work. Never `git worktree remove` or `git branch -D` yourself.
+- Remove a worktree only with `.claude/bin/claude-hooks worktree-remove <name>`: it keeps one that still holds unpushed work. Never `git worktree remove` or `git branch -D` yourself.
 
 ## Key commands
 
@@ -60,7 +60,7 @@ Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_
 
 <!-- TODO(adapt): list the commands an agent needs beyond those (dev server, integration tests, codegen, migrations) and any gotcha (services that must be up, env files). -->
 
-- **Before a push:** commit, then run `bash scripts/verify.sh`. It runs lint, typecheck and tests on the committed tree and stamps it green; the pre-push hook (`claude-hooks pre-push`) refuses a tree without that stamp.
-- **Heavy commands** (a whole-repo typecheck or test run outside verify): `bash scripts/gate-lock.sh <cmd>`, so parallel worktrees take turns instead of starving each other.
+- **Before a push:** commit, then run `.claude/bin/claude-hooks verify`. It runs lint, typecheck and tests on the committed tree and stamps it green; the pre-push hook (`claude-hooks pre-push`) refuses a tree without that stamp.
+- **Heavy commands** (a whole-repo typecheck or test run outside verify): `.claude/bin/claude-hooks gate-lock <cmd>`, so parallel worktrees take turns instead of starving each other.
 - **Formatting and lint:** run the lint command before handing work back. (Claude Code only: don't run it manually; its `Stop` hook formats and lints the files you touched. A worker session's hook does neither, so a worker runs both itself.)
 - **After cloning:** `bash scripts/setup.sh` installs the git hooks.

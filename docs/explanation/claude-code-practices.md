@@ -11,7 +11,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Default to one session. | Each parallel agent pays its own start-up context and its own coordination turns. Parallel work costs more tokens for the same tasks, so it must buy wall-clock time you need. | |
 | Grow in steps: one session, then subagents, then two or three sessions, then a lead session. | Add a lead only when relaying between sessions is the bottleneck. | |
 | Delegate reads to subagents, keep decisions and writes in the main session. | A subagent's file dumps stay out of the main context; only its conclusion comes back. A write needs one owner. | `.claude/agents/` |
-| One worktree per editing agent, created by script. | Two agents in one checkout overwrite each other. The remove script keeps a worktree that still holds unpushed work. | `scripts/worktree-create.sh`, `scripts/worktree-remove.sh` |
+| One worktree per editing agent, created by command. | Two agents in one checkout overwrite each other. The remove command keeps a worktree that still holds unpushed work. | `claude-hooks worktree-create`, `claude-hooks worktree-remove` |
 | One agent per package or area at a time. | Sibling PRs in one area conflict and force repeated merges of the trunk. | |
 | A lead session routes, asks and merges. It is not a quality gate. | A lead that followed the work is not independent of it. The automated review judges. | `docs/workflow.md` |
 
@@ -69,7 +69,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 
 | Practice | Why | Where |
 | --- | --- | --- |
-| Give every hook tests. | A hook that fails open is worse than none, because everyone trusts it. | `tools/hooks-rs/tests/`, `scripts/verify.sh` |
+| Give every hook tests. | A hook that fails open is worse than none, because everyone trusts it. | `tools/hooks-rs/tests/`, `claude-hooks verify` |
 | Know the hook semantics. | Exit 2 blocks. A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing. Consecutive `Stop` blocks are capped, and each costs a turn. `"onFailure": "block"` makes a crash or timeout block. | `.claude/README.md` |
 | Treat permission rules as text matches, not a boundary. | A deny rule matches the raw command text, and a quoted or reordered flag walks past it. Hooks parse the command and fail closed; the sandbox and token scopes are the real boundary. | `claude-hooks git-safety` |
 | Ask on merges, token reads and first pushes. | An allow rule broad enough to be useful also allows the irreversible call. | `claude-hooks push-gate`, `permissions.ask` |
@@ -94,8 +94,8 @@ A row with a path is enforced or wired by this template. A row without one is a 
 
 | Practice | Why | Where |
 | --- | --- | --- |
-| One verify command, a green stamp, a pre-push check. | An agent's "tests pass" is a claim. The stamp ties a green run to an exact tree. | `scripts/verify.sh`, `claude-hooks pre-push` |
-| One heavy gate at a time across worktrees. | Parallel typechecks and test runs starve each other and fail in ways that look like flakes. | `scripts/gate-lock.sh` |
+| One verify command, a green stamp, a pre-push check. | An agent's "tests pass" is a claim. The stamp ties a green run to an exact tree. | `claude-hooks verify`, `claude-hooks pre-push` |
+| One heavy gate at a time across worktrees. | Parallel typechecks and test runs starve each other and fail in ways that look like flakes. | `claude-hooks gate-lock` |
 | A size cap on PRs. | Large diffs get weak reviews, from people and from models. | `claude-hooks added-lines` |
 | Name a proof before calling a PR ready. | A test that goes red without the fix, or a check run by hand. Checks that pass for the wrong reason are the common failure. | `pr-description` skill |
 | Verify the merged tree. | Two green PRs can break the trunk together. Merge the trunk last, then verify. | |

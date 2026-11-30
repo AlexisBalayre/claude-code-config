@@ -178,6 +178,29 @@ fn skips_the_dash_check_mid_merge() {
 }
 
 #[test]
+fn lints_without_waiting_for_a_held_gate_lock_and_runs_no_typecheck_or_tests() {
+    let fixture = Fixture::new("held-lock");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n",
+    );
+    let mut holder = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn the lock holder");
+    let pid = fixture.repo.join(".git/gate-lock/pid");
+    write(&pid, &format!("{}\n", holder.id()));
+    fixture.stage("a.ts", "a\n");
+    let out = fixture.hook(false);
+    let waited_out = holder.try_wait().expect("poll the lock holder").is_some();
+    let _ = holder.kill();
+    let _ = holder.wait();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!waited_out, "the hook waited for the lock holder to exit");
+    assert_eq!(fixture.linted(), "lint a.ts");
+}
+
+#[test]
 fn runs_no_lint_without_a_lint_command() {
     let fixture = Fixture::new("no-lint-cmd");
     write(&fixture.repo.join(".claude/project.env"), "");
@@ -185,22 +208,4 @@ fn runs_no_lint_without_a_lint_command() {
     let out = fixture.hook(false);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.linted(), "");
-}
-
-// A commit never waits on the gate lock: the typecheck and the tests are verify's.
-#[test]
-fn lints_under_a_held_gate_lock_and_runs_no_suite() {
-    let fixture = Fixture::new("held-lock");
-    write(
-        &fixture.repo.join(".claude/project.env"),
-        "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n",
-    );
-    write(
-        &fixture.repo.join(".git/gate-lock/pid"),
-        &format!("{}\n", std::process::id()),
-    );
-    fixture.stage("a.ts", "a\n");
-    let out = fixture.hook(false);
-    assert_eq!(out.code, 0, "{}", out.text());
-    assert_eq!(fixture.linted(), "lint a.ts");
 }

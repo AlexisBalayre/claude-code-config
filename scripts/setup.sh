@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install the git hooks and fetch the hooks binary: scripts/setup.sh, once per clone and after a
-# pull that changes tools/hooks-rs (every worktree shares the git hooks, and worktree-create.sh
-# copies the binary into each worktree).
+# pull that changes tools/hooks-rs (every worktree shares the git hooks, and claude-hooks
+# worktree-create copies the binary into each worktree).
 # Each git hook runs the binary of the checkout it fires in, and refuses the commit or push when
 # that checkout has none.
 set -euo pipefail

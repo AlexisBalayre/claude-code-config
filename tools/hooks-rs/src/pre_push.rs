@@ -7,7 +7,7 @@ pub fn run(_args: &[String]) {
     let trunk = Some(Config::load(rev_parse("--show-toplevel")).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
-    // scripts/verify.sh stamps a tree green in the pushing worktree's git dir.
+    // `claude-hooks verify` stamps a tree green in the pushing worktree's git dir.
     let stamps = std::fs::read_to_string(format!("{}/verify-stamp", rev_parse("--git-dir")))
         .unwrap_or_default();
     let in_claude = std::env::var("CLAUDECODE").is_ok_and(|value| value == "1");
@@ -31,12 +31,10 @@ pub fn run(_args: &[String]) {
             .any(|stamp| stamp.starts_with(&format!("{tree} ")))
         {
             println!();
-            println!(
-                "\u{1f6ab} BLOCKED: no green scripts/verify.sh run for {local_sha} (tree {tree})."
-            );
+            println!("\u{1f6ab} BLOCKED: no green verify run for {local_sha} (tree {tree}).");
             println!();
             println!(
-                "Run 'bash scripts/verify.sh' on a clean checkout of that commit, then push again."
+                "Run '.claude/bin/claude-hooks verify' on a clean checkout of that commit, then push again."
             );
             println!();
             exit(1)
