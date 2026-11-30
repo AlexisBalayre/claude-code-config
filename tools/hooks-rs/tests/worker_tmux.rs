@@ -82,6 +82,7 @@ impl Fixture {
             .env("PATH", path_with(&[&self.tmp.path().join("bin")]))
             .env("AGENT_WORK", self.tmp.path())
             .env("HOME", self.tmp.path().join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR")
             // The tests may run inside a tmux pane.
             .env_remove("TMUX")
             .env("FAKE", self.tmp.path());
@@ -93,7 +94,7 @@ impl Fixture {
     fn windows(&self, names: &[&str]) {
         let rows: Vec<String> = (1..)
             .zip(names)
-            .map(|(n, name)| format!("@{n} {n} %{n} {name}\n"))
+            .map(|(n, name)| format!("@{n} {n} 0 %{n} {name}\n"))
             .collect();
         write(&self.tmp.path().join("windows"), &rows.concat());
     }
@@ -809,6 +810,7 @@ impl Real {
                 .args(args)
                 .current_dir(self.dir())
                 .env("HOME", self.dir().join("home"))
+                .env_remove("CLAUDE_CONFIG_DIR")
                 .env_remove("TMUX")
                 .env("AGENT_WORK", self.dir()),
             "",
@@ -965,11 +967,11 @@ fn badge_prints_nothing_for_a_window_with_no_live_session() {
     let dead = gone.id();
     assert!(gone.wait().is_ok());
     for (test, window, hidden) in [
-        ("no-session", "@1 1 %1 w5-2", "none"),
-        ("no-pane", "@1 1  w5-1", "none"),
-        ("no-window", "@2 2 %2 w5-1", "none"),
-        ("pane-gone", "@1 1 %1 w5-1", "%1"),
-        ("dead", "@1 1 %1 w5-9", "none"),
+        ("no-session", "@1 1 0 %1 w5-2", "none"),
+        ("no-pane", "@1 1 0  w5-1", "none"),
+        ("no-window", "@2 2 0 %2 w5-1", "none"),
+        ("pane-gone", "@1 1 0 %1 w5-1", "%1"),
+        ("dead", "@1 1 0 %1 w5-9", "none"),
     ] {
         let fixture = Fixture::new(test);
         write(&fixture.tmp.path().join("windows"), &format!("{window}\n"));
@@ -982,6 +984,27 @@ fn badge_prints_nothing_for_a_window_with_no_live_session() {
         let out = run(fixture.command(&["badge", "@1"]).env("GONE", hidden), "");
         assert_eq!((out.code, out.stdout.as_str()), (0, ""), "{test}");
     }
+}
+
+#[test]
+fn badge_keeps_the_state_on_the_window_and_clears_it_with_the_session() {
+    let fixture = Fixture::new("badge-keep");
+    fixture.windows(&["w5-1", "zsh"]);
+    fixture.session("w5-1", "idle", 0);
+    let kept: Vec<String> = ["@1", "@2"]
+        .iter()
+        .map(|window| {
+            fixture.tmux(&["badge", window]);
+            fixture.log().pop().unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "set-option -wq -t @1 @worker_state idle",
+            "set-option -wq -t @2 -u @worker_state",
+        ]
+    );
 }
 
 #[test]
@@ -1013,6 +1036,57 @@ fn the_latest_session_file_of_a_name_wins_and_updated_at_stands_in() {
     }
     let out = fixture.tmux(&["list"]);
     assert_eq!(out.stdout, "w5-1  idle  5m  1  /elsewhere\n");
+}
+
+#[test]
+fn list_drops_control_characters_and_shortens_only_paths_under_home() {
+    let fixture = Fixture::new("list-clean");
+    fixture.windows(&["w5-1", "w5-2"]);
+    let home = fixture.tmp.path().join("home");
+    // A neighbour of home whose path starts with home's.
+    let beside = format!("{}b/wt", home.display());
+    for (name, cwd) in [("w5-1", "/a\u{1b}[2Jb"), ("w5-2", beside.as_str())] {
+        record(
+            &home,
+            name,
+            json!({"name": name, "pid": std::process::id(), "status": "idle",
+                "statusUpdatedAt": ms_ago(300), "cwd": cwd}),
+        );
+    }
+    let out = fixture.tmux(&["list"]);
+    assert_eq!(
+        out.stdout,
+        format!("w5-1  idle  5m  1  /a[2Jb\nw5-2  idle  5m  2  {beside}\n")
+    );
+}
+
+#[test]
+fn sessions_are_read_from_claude_config_dir_when_it_is_set() {
+    let fixture = Fixture::new("config-dir");
+    fixture.windows(&["w5-1"]);
+    let config = fixture.tmp.path().join("config");
+    write(
+        &config.join("sessions/1.json"),
+        &json!({"name": "w5-1", "pid": std::process::id(), "status": "idle"}).to_string(),
+    );
+    let set = run(
+        fixture
+            .command(&["badge", "@1"])
+            .env("CLAUDE_CONFIG_DIR", &config),
+        "",
+    );
+    // An empty value is unset, which leaves `.claude` under HOME.
+    fixture.session("w5-1", "busy", 0);
+    let empty = run(
+        fixture
+            .command(&["badge", "@1"])
+            .env("CLAUDE_CONFIG_DIR", ""),
+        "",
+    );
+    assert_eq!(
+        (set.stdout.as_str(), empty.stdout.as_str()),
+        (YELLOW, GREEN)
+    );
 }
 
 /// The calls that selected a window.
@@ -1047,6 +1121,25 @@ fn next_picks_the_longest_idle_worker() {
     fixture.session("w5-3", "busy", 90000);
     fixture.tmux(&["next"]);
     assert_eq!(selected(&fixture), ["select-window -t @2"]);
+}
+
+#[test]
+fn next_leaves_the_current_window_for_another_waiting_or_idle_one() {
+    for (test, other, picked) in [("next-away", "idle", "@2"), ("next-only", "busy", "@1")] {
+        let fixture = Fixture::new(test);
+        write(
+            &fixture.tmp.path().join("windows"),
+            "@1 1 1 %1 w5-1\n@2 2 0 %2 w5-2\n",
+        );
+        fixture.session("w5-1", "idle", 7200);
+        fixture.session("w5-2", other, 60);
+        fixture.tmux(&["next"]);
+        assert_eq!(
+            selected(&fixture),
+            [format!("select-window -t {picked}")],
+            "{test}"
+        );
+    }
 }
 
 #[test]
@@ -1113,6 +1206,21 @@ fn jump_inside_the_workers_server_switches_the_client_instead_of_attaching() {
     assert_eq!(
         (out.code, fixture.log().last().map(String::as_str)),
         (0, Some("switch-client -t =workers"))
+    );
+}
+
+#[test]
+fn jump_prefers_an_exact_name_over_a_longer_one_it_prefixes() {
+    let fixture = Fixture::new("jump-exact");
+    fixture.windows(&["w5-120", "w5-12"]);
+    fixture.session("w5-120", "idle", 0);
+    fixture.session("w5-12", "idle", 0);
+    let out = fixture.tmux(&["jump", "w5-12"]);
+    assert_eq!(
+        (out.code, selected(&fixture)),
+        (0, vec!["select-window -t @2".to_owned()]),
+        "{}",
+        out.text()
     );
 }
 

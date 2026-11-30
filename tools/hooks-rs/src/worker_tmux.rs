@@ -1,7 +1,8 @@
-use crate::common::agent_work;
+use crate::common::{agent_work, claude_dir, kill0};
 use crate::worker_permission::issue_of;
-use crate::worker_state::sessions;
 use regex_lite::Regex;
+use serde_json::Value;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -73,6 +74,54 @@ impl Screen {
     }
 }
 
+/// What Claude Code records about a running session.
+struct Session {
+    status: String,
+    /// When the session took that status, in ms since the epoch; the far future when unsaid.
+    since: u64,
+    cwd: String,
+}
+
+/// The live sessions of Claude Code's `sessions/<pid>.json` by name, the latest of each name.
+fn sessions() -> HashMap<String, Session> {
+    let mut live: HashMap<String, Session> = HashMap::new();
+    let Ok(files) = std::fs::read_dir(claude_dir().join("sessions")) else {
+        return live;
+    };
+    for path in files.flatten().map(|file| file.path()) {
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let Some(record) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        else {
+            continue;
+        };
+        let (Some(name), Some(pid)) = (record["name"].as_str(), record["pid"].as_u64()) else {
+            continue;
+        };
+        // EPERM is a process this one may not signal, which runs all the same.
+        if ![0, libc::EPERM].contains(&kill0(&pid.to_string())) {
+            continue;
+        }
+        let text = |key: &str| record[key].as_str().unwrap_or_default().to_owned();
+        let session = Session {
+            status: text("status"),
+            since: record["statusUpdatedAt"]
+                .as_u64()
+                .or_else(|| record["updatedAt"].as_u64())
+                .unwrap_or(u64::MAX),
+            cwd: text("cwd"),
+        };
+        // A pid the system reused keeps an old session's file alive beside the new one.
+        if live.get(name).is_none_or(|kept| kept.since < session.since) {
+            live.insert(name.to_owned(), session);
+        }
+    }
+    live
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Waiting,
@@ -111,6 +160,7 @@ struct Worker {
     state: State,
     since: u64,
     cwd: String,
+    current: bool,
 }
 
 impl Worker {
@@ -248,21 +298,21 @@ impl Tmux {
 
     /// The workers in window order, or only the one in the window `only`.
     fn workers(&self, only: Option<&str>) -> Vec<Worker> {
-        let home = std::env::var_os("HOME").unwrap_or_default();
-        let sessions = sessions(Path::new(&home));
+        let sessions = sessions();
         // Spaces, which no field before the name holds: outside UTF-8 tmux prints `_` for a tab.
         let listing = self.output(&[
             "list-windows",
             "-t",
             "=workers",
             "-F",
-            "#{window_id} #{window_index} #{@worker_pane} #{window_name}",
+            "#{window_id} #{window_index} #{window_active} #{@worker_pane} #{window_name}",
         ]);
         listing
             .lines()
             .filter_map(|line| {
-                let mut fields = line.splitn(4, ' ');
+                let mut fields = line.splitn(5, ' ');
                 let (window, index) = (fields.next()?, fields.next()?);
+                let current = fields.next()? == "1";
                 let (pane, name) = (fields.next()?, fields.next()?);
                 if pane.is_empty() || only.is_some_and(|only| only != window) {
                     return None;
@@ -285,6 +335,7 @@ impl Tmux {
                     state,
                     since: session.since,
                     cwd: session.cwd.clone(),
+                    current,
                 })
             })
             .collect()
@@ -305,13 +356,17 @@ impl Tmux {
         self.output(&args);
     }
 
-    /// Select the one worker whose name starts with `prefix` and bring the user to it.
+    /// Select the worker named `prefix`, else the one whose name starts with it, and bring
+    /// the user to it.
     fn jump(&self, prefix: &str) {
         let workers = self.workers(None);
-        let matching: Vec<&Worker> = workers
-            .iter()
-            .filter(|worker| worker.name.starts_with(prefix))
-            .collect();
+        // A full name is never ambiguous, though `w5-12` also starts `w5-120`.
+        let matching: Vec<&Worker> = match workers.iter().find(|worker| worker.name == prefix) {
+            Some(named) => vec![named],
+            None => (workers.iter())
+                .filter(|worker| worker.name.starts_with(prefix))
+                .collect(),
+        };
         let [one] = matching[..] else {
             let (found, shown) = if matching.is_empty() {
                 ("no worker window starts", workers.iter().collect())
@@ -375,13 +430,14 @@ impl Tmux {
         }
     }
 
-    /// Select the worker waiting the longest, else the one idle the longest.
+    /// Select the worker waiting the longest, else the one idle the longest, taking the
+    /// current window only when no other is either.
     fn next(&self, client: Option<&str>) {
         let workers = self.workers(None);
         let pick = workers
             .iter()
             .filter(|worker| matches!(worker.state, State::Waiting | State::Idle))
-            .min_by_key(|worker| (worker.state != State::Waiting, worker.since));
+            .min_by_key(|worker| (worker.current, worker.state != State::Waiting, worker.since));
         match pick {
             Some(worker) => self.select(worker),
             None => self.message(client, "worker-tmux: no worker is waiting or idle"),
@@ -527,7 +583,17 @@ pub fn run(args: &[String]) {
         // The status line runs this for every window, so it prints nothing for one that holds
         // no worker.
         ("badge", [window]) => {
-            if let Some(worker) = tmux.workers(Some(window)).first() {
+            let worker = tmux.workers(Some(window)).pop();
+            // The `w` tree reads the state from the window: tmux does not redraw the tree when
+            // a `#()` job of its own ends, so one there shows nothing, then the last opening's.
+            let mut keep = tmux.command();
+            keep.args(["set-option", "-wq", "-t", window]);
+            match &worker {
+                Some(worker) => keep.args(["@worker_state", worker.state.word()]),
+                None => keep.args(["-u", "@worker_state"]),
+            };
+            ran(&mut keep);
+            if let Some(worker) = worker {
                 let (colour, word) = (worker.state.colour(), worker.state.word());
                 // A filled pill: black on the state's colour.
                 println!("#[bg={colour},fg=colour16,bold] {word} #[default]");

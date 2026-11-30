@@ -28,7 +28,6 @@ mod verify;
 mod worker_fence;
 mod worker_launch;
 mod worker_permission;
-mod worker_state;
 mod worker_tmux;
 mod worktree_create;
 mod worktree_remove;

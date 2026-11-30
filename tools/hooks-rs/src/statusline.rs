@@ -1,4 +1,4 @@
-use crate::common::{git, payload};
+use crate::common::{claude_dir, git, payload};
 use serde_json::Value;
 use std::env::var;
 use std::fmt::Display;
@@ -77,12 +77,7 @@ fn time_left(reset: i64, now: i64) -> Option<String> {
 // so the parent pid names the registry entry. That is observed behaviour, not a contract,
 // hence the scan as a fallback.
 fn session_name(session_id: &str) -> Option<String> {
-    let config = var("CLAUDE_CONFIG_DIR")
-        .ok()
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(&var("HOME").unwrap_or_default()).join(".claude"));
-    let registry = config.join("sessions");
+    let registry = claude_dir().join("sessions");
     let entry = |path: &Path| serde_json::from_str::<Value>(&read_to_string(path).ok()?).ok();
     let name = |entry: Value| {
         let name = entry["name"].as_str().filter(|name| !name.is_empty())?;
