@@ -262,7 +262,6 @@ pub fn run(args: &[String]) {
                 "bin",
                 "hooks",
                 "project.env",
-                "statusline.sh",
             ]
             .map(|file| format!("{start}/.claude/{file}")),
         )
