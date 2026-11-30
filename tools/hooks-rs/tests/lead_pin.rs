@@ -169,19 +169,111 @@ fn commands_run_in_a_worktree_refuse_planted_git_files() {
 }
 
 #[test]
-fn verify_refuses_a_repository_that_reads_per_worktree_config() {
-    let fixture = Fixture::new("worktree-config", "");
-    git(
-        &fixture.main,
-        &["config", "extensions.worktreeConfig", "true"],
-    );
+fn commands_refuse_a_repository_that_reads_per_worktree_config() {
+    for args in [&["verify"][..], &["worktree-remove", "issue-1"]] {
+        let fixture = Fixture::new("worktree-config", "");
+        git(
+            &fixture.main,
+            &["config", "extensions.worktreeConfig", "true"],
+        );
+        for dir in [&fixture.tree, &fixture.main] {
+            let out = fixture.hook_in(dir, args);
+            assert_eq!(out.code, 1, "{args:?} {dir:?}: {}", out.text());
+            assert!(
+                out.stderr.contains("extensions.worktreeConfig"),
+                "{args:?} {dir:?}: {}",
+                out.text()
+            );
+        }
+    }
+}
+
+#[test]
+fn commands_refuse_a_main_checkout_whose_git_is_a_file() {
+    for args in [
+        &["verify"][..],
+        &["gate-lock", "true"],
+        &["worktree-remove", "issue-1"],
+    ] {
+        let fixture = Fixture::new("dotgit-file", "");
+        let elsewhere = fixture.tmp.path().join("elsewhere.git");
+        fs::rename(fixture.main.join(".git"), &elsewhere).expect("move .git");
+        write(
+            &fixture.main.join(".git"),
+            &format!("gitdir: {}\n", elsewhere.display()),
+        );
+        let out = fixture.hook_in(&fixture.tree, args);
+        assert_eq!(out.code, 1, "{args:?}: {}", out.text());
+        assert!(
+            out.stderr.contains("is not a directory"),
+            "{args:?}: {}",
+            out.text()
+        );
+    }
+}
+
+#[test]
+fn commands_refuse_two_admin_directories_naming_one_worktree() {
+    let fixture = Fixture::new("two-admins", "");
+    let admins = fixture.main.join(".git/worktrees");
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(admins.join("issue-1"))
+        .arg(admins.join("dup"))
+        .status()
+        .expect("spawn cp");
+    assert!(copied.success(), "copy the admin directory");
     let out = fixture.hook_in(&fixture.tree, &["verify"]);
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(
-        out.stderr.contains("extensions.worktreeConfig"),
+        out.stderr.contains("not exactly one directory"),
         "{}",
         out.text()
     );
+    let out = fixture.hook_in(&fixture.main, &["worktree-remove", "issue-1"]);
+    assert!(
+        out.stderr.contains("not exactly one directory"),
+        "{}",
+        out.text()
+    );
+    assert!(fixture.tree.is_dir(), "{}", out.text());
+}
+
+#[test]
+fn verify_refuses_a_worktree_nested_in_a_worktree() {
+    let fixture = Fixture::new("nested-tree", "");
+    let dir = ".worktrees/y";
+    git(
+        &fixture.tree,
+        &["worktree", "add", "-q", "-b", "feature/y", dir],
+    );
+    let out = fixture.hook_in(&fixture.tree.join(dir), &["verify"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.stderr.contains("is nested in the worktree"),
+        "{}",
+        out.text()
+    );
+    assert!(!fixture.stamp().exists(), "{}", out.text());
+}
+
+#[test]
+fn verify_refuses_a_directory_a_link_takes_out_of_its_worktree() {
+    let fixture = Fixture::new("linked-cwd", "");
+    let elsewhere = fixture.tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("create the directory");
+    fs::rename(&fixture.copy, elsewhere.join(".git")).expect("move the copy");
+    write(&elsewhere.join("f"), "a\n");
+    fixture.assert_plant_fires(&elsewhere);
+    let link = fixture.tree.join("sub");
+    std::os::unix::fs::symlink(&elsewhere, &link).expect("link the directory");
+    // PWD is the shell's logical directory, which still names the worktree.
+    let mut command = hook("verify");
+    command.current_dir(&link).env("PWD", &link);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("through a link"), "{}", out.text());
+    assert!(!fixture.marker.exists(), "{}", out.text());
 }
 
 #[test]
@@ -196,7 +288,7 @@ fn verify_keeps_its_repository_when_the_git_files_change_during_the_run() {
     // The suite also fails if the pin reached it, since its own git calls need their own
     // repository.
     let script = format!(
-        "env | grep -E '^GIT_(DIR|COMMON_DIR|WORK_TREE)=' && exit 1\n{plants}touch -t 200001010000 f\n"
+        "env | grep -E '^GIT_(DIR|COMMON_DIR|WORK_TREE|CONFIG_(COUNT|KEY|VALUE))' && exit 1\n{plants}touch -t 200001010000 f\n"
     );
     write(&fixture.main.join("../plant.sh"), &script);
     let out = fixture.hook_in(&fixture.tree, &["verify"]);
@@ -212,6 +304,61 @@ fn verify_leaves_a_nested_repository_s_config_unread() {
     let marker = planted_submodule(&fixture.tree);
     let out = fixture.hook_in(&fixture.tree, &["verify"]);
     assert!(!marker.exists(), "{}", out.text());
+}
+
+#[test]
+fn verify_in_the_main_checkout_leaves_a_nested_repository_s_config_unread() {
+    let fixture = Fixture::new("nested-main", "");
+    let marker = planted_submodule(&fixture.main);
+    let out = fixture.hook_in(&fixture.main, &["verify"]);
+    assert!(!marker.exists(), "{}", out.text());
+}
+
+// A relative path in the real config resolves inside the worktree, whose files the worker writes.
+#[test]
+fn verify_runs_no_monitor_the_real_config_resolves_inside_the_worktree() {
+    let fixture = Fixture::new("relative-monitor", "");
+    git(
+        &fixture.main,
+        &["config", "core.fsmonitor", "./fsmonitor.sh"],
+    );
+    write(&fixture.main.join(".git/info/exclude"), "fsmonitor.sh\n");
+    executable(
+        &fixture.tree.join("fsmonitor.sh"),
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", fixture.marker.display()),
+    );
+    fixture.assert_plant_fires(&fixture.tree);
+    let out = fixture.hook_in(&fixture.tree, &["verify"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!fixture.marker.exists(), "{}", out.text());
+}
+
+#[test]
+fn worktree_remove_pins_the_repository_each_gh_call_reads() {
+    let fixture = Fixture::new("remove-gh-pin", "");
+    git(&fixture.main, &["branch", "feature/issue-2"]);
+    let tip = git_stdout(&fixture.main, &["rev-parse", "HEAD"]);
+    let (file, _) = fixture.plant_file(Route::MainCommondir);
+    let seen = fixture.tmp.path().join("gh-git-dir");
+    // The first call writes a commondir, as a live worker can before the second. It names the
+    // same repository: git reads refs through such a file whatever the environment says.
+    executable(
+        &fixture.main.join("../bin/gh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$GIT_DIR\" >>'{}'\necho . >'{}'\necho {tip}\n",
+            seen.display(),
+            file.display()
+        ),
+    );
+    let out = fixture.hook_in(&fixture.main, &["worktree-remove", "--merged"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let pinned = format!("{}\n", fixture.main.join(".git").display());
+    assert_eq!(
+        fs::read_to_string(&seen).expect("gh ran"),
+        pinned.repeat(2),
+        "{}",
+        out.text()
+    );
 }
 
 #[test]

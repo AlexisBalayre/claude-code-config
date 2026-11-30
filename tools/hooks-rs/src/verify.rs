@@ -7,18 +7,20 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{exit, Command};
 
 // An explicit mode, since status.showUntrackedFiles=no would hide a new file
-// the gates read from disk but the commit lacks. In a `.worktrees/` entry status stays out of
-// nested repositories, whose config the worktree's writer controls.
-fn clean(in_worktree: bool) -> bool {
-    let mut args = vec!["status", "--porcelain", "--untracked-files=normal"];
-    if in_worktree {
-        args.push("--ignore-submodules=dirty");
-    }
+// the gates read from disk but the commit lacks. Status stays out of nested repositories: a
+// worker can add one to an index, the main checkout's too, and its config names commands.
+fn clean() -> bool {
+    let args = [
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=dirty",
+    ];
     git(".", &args).unwrap_or_default().is_empty()
 }
 
 pub fn run(_args: &[String]) {
-    let in_worktree = pin_repository("verify");
+    pin_repository("verify");
     let top = git_loud(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|code| exit(code));
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
@@ -28,7 +30,7 @@ pub fn run(_args: &[String]) {
     }
     let config = Config::load(".");
 
-    if !clean(in_worktree) {
+    if !clean() {
         eprintln!("verify: commit or drop your changes first; a dirty tree is never stamped.");
         exit(1);
     }
@@ -144,7 +146,7 @@ pub fn run(_args: &[String]) {
         }
     }
 
-    if git(".", &["rev-parse", "HEAD"]).as_deref() != Some(&head) || !clean(in_worktree) {
+    if git(".", &["rev-parse", "HEAD"]).as_deref() != Some(&head) || !clean() {
         eprintln!("verify: HEAD or the tree changed during the run, so the gates tested something else. Run .claude/bin/claude-hooks verify again.");
         exit(1);
     }

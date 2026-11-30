@@ -42,8 +42,13 @@ static PIN: OnceLock<GitEnv> = OnceLock::new();
 /// repositories it builds itself.
 pub fn git_command() -> Command {
     let mut command = Command::new("git");
-    command.envs(PIN.get().cloned().unwrap_or_default());
+    command.envs(pinned());
     command
+}
+
+/// This run's pin, for a program that runs git itself.
+pub fn pinned() -> GitEnv {
+    PIN.get().cloned().unwrap_or_default()
 }
 
 pub fn pin(env: GitEnv) {
@@ -77,6 +82,7 @@ pub fn neutral_config() -> GitEnv {
 pub fn worktree_config_off(common: &str) -> bool {
     Command::new("git")
         .env("GIT_DIR", common)
+        .env("GIT_COMMON_DIR", common)
         .args(["config", "--file", &format!("{common}/config")])
         .args(["--bool", "extensions.worktreeConfig"])
         .stderr(Stdio::null())
@@ -129,6 +135,21 @@ pub fn anchor(dir: &Path) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> 
                     main.display()
                 ));
             }
+            // The outer tree is no answer for a worktree inside it.
+            let nested = dirs
+                .windows(2)
+                .take_while(|pair| pair[0] != tree)
+                .find(|pair| {
+                    pair[1].file_name().is_some_and(|name| name == ".worktrees")
+                        && pair[0].join(".git").symlink_metadata().is_ok()
+                });
+            if let Some(pair) = nested {
+                return Err(format!(
+                    "{} is nested in the worktree {}; run from outside it",
+                    pair[0].display(),
+                    tree.display()
+                ));
+            }
             return Ok(Some((main.into(), Some(tree.into()))));
         }
     }
@@ -138,6 +159,24 @@ pub fn anchor(dir: &Path) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> 
         }
     }
     Ok(None)
+}
+
+/// `anchor` of the current directory. Err too when a link leads from a `.worktrees/` path to a
+/// directory outside one, whose repository the link's writer chose.
+pub fn anchor_here() -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let listed = |dir: &Path| dir.iter().any(|name| name == ".worktrees");
+    // The shell's PWD keeps the links the path went through; a stale one names another place.
+    if let Some(logical) = std::env::var_os("PWD").map(PathBuf::from) {
+        if listed(&logical) && !listed(&cwd) && same_place(&logical, &cwd) {
+            return Err(format!(
+                "{} reaches {} through a link out of .worktrees/",
+                logical.display(),
+                cwd.display()
+            ));
+        }
+    }
+    anchor(&cwd)
 }
 
 fn repository_env(git_dir: &Path, common: &Path, tree: &Path) -> GitEnv {
@@ -160,21 +199,22 @@ pub fn main_pin(main: &Path) -> Result<GitEnv, String> {
             redirect.display()
         ));
     }
+    if !worktree_config_off(&common.display().to_string()) {
+        return Err(format!(
+            "extensions.worktreeConfig is on or unreadable in {}, so git would read config a worker writes",
+            common.display()
+        ));
+    }
     Ok(repository_env(&common, &common, main))
 }
 
 /// The variables that hold git to `main`'s repository while it works on the worktree `tree`.
-/// Err when the files a worker writes name another repository. The variables still matter after
-/// that check, since a live worker can rewrite those files during the run.
+/// Err where `main_pin` does, and when the tree's git files do not point at its one admin dir
+/// there. The variables still matter after that check, since a live worker can rewrite those
+/// files during the run: they hold the config git reads, though not the refs.
 pub fn worktree_pin(main: &Path, tree: &Path) -> Result<GitEnv, String> {
     main_pin(main)?;
     let common = main.join(".git");
-    if !worktree_config_off(&common.display().to_string()) {
-        return Err(format!(
-            "extensions.worktreeConfig is on or unreadable in {}, so git would read config the worktree's writer controls",
-            common.display()
-        ));
-    }
     let admin = admin_dir(&common, tree).ok_or_else(|| {
         format!(
             "not exactly one directory of {}/worktrees names {}",
@@ -212,24 +252,18 @@ pub fn worktree_pin(main: &Path, tree: &Path) -> Result<GitEnv, String> {
 }
 
 /// Pin this run's git calls to the repository the current directory's path names, or exit 1
-/// with the reason it cannot. Returns whether that directory is in a `.worktrees/` entry. A
-/// worker session keeps its own view: it runs inside the sandbox.
-pub fn pin_repository(command: &str) -> bool {
+/// with the reason it cannot. A worker session keeps its own view: it runs inside the sandbox.
+pub fn pin_repository(command: &str) {
     if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
-        return false;
+        return;
     }
-    let pinned = std::env::current_dir()
-        .map_err(|error| error.to_string())
-        .and_then(|cwd| match anchor(&cwd)? {
-            Some((main, Some(tree))) => Ok((Some(worktree_pin(&main, &tree)?), true)),
-            Some((main, None)) => Ok((Some(main_pin(&main)?), false)),
-            None => Ok((None, false)),
-        });
-    match pinned {
-        Ok((env, in_worktree)) => {
-            pin(env.unwrap_or_default());
-            in_worktree
-        }
+    let found = anchor_here().and_then(|found| match found {
+        Some((main, Some(tree))) => worktree_pin(&main, &tree),
+        Some((main, None)) => main_pin(&main),
+        None => Ok(GitEnv::new()),
+    });
+    match found {
+        Ok(env) => pin(env),
         Err(reason) => {
             eprintln!("claude-hooks {command}: {reason}");
             exit(1)

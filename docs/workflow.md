@@ -55,9 +55,11 @@ This matters more with an agent in the loop:
 
 A worker session can write its worktree's `.git` file, its admin directory (`.git/worktrees/<id>/`, `commondir` included) and `.git/commondir`. Each can point git at a repository the worker wrote, whose config names a command that git then runs in your shell, outside the worker's sandbox.
 
-`claude-hooks verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the main checkout by its path and name the repository to their own git calls in the environment. They refuse, or keep the worktree, when `.git/commondir` exists, when `extensions.worktreeConfig` is on, or when the worktree's git files point elsewhere. This covers their git calls only: `verify` still runs the branch's code (lint config, tests, build scripts, harnesses) outside the sandbox, so read a diff before you verify it.
+`claude-hooks verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the main checkout by its path and name the repository to their own git calls in the environment. They refuse when `.git/commondir` exists, when `extensions.worktreeConfig` is on, from a worktree nested in a worktree, or from a directory a link takes out of `.worktrees/`; when a worktree's git files point elsewhere, they refuse there and `worktree-remove` keeps it. The environment holds the config git reads, against a rewrite during the run too, but not the refs: git follows a `commondir` written mid-run to read and write them, which gives a worker nothing it lacks, since it can write the refs. This covers their git calls only: `verify` still runs the branch's code (lint config, tests, build scripts, harnesses) outside the sandbox, so read a diff before you verify it.
 
-By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`, `show`, `add`, `commit`, `checkout`, `merge`), and so is whatever runs git there for you: a git-aware shell prompt or an editor. Run git from the main checkout and name the branch instead, after checking that `.git/commondir` does not exist:
+One race stays open. `git worktree remove` checks for uncommitted files by running `status` through the worktree's `.git` file and admin directory, so a worker that rewrites them during the removal can have it read a nested repository's config. Close the worker's session before you remove its worktree.
+
+By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`, `show`, `add`, `commit`, `checkout`, `merge`), and so is whatever runs git there for you: a git-aware shell prompt or an editor. In the main checkout, the worker can write the index too, so `status`, a `diff` against the index or the working tree, and a prompt that runs them can reach a nested repository it planted. Compare commits by name instead, after checking that `.git/commondir` does not exist and `extensions.worktreeConfig` is off:
 
 ```sh
 test ! -e .git/commondir && git diff main...feature/issue-<N>
@@ -70,6 +72,7 @@ wt="$PWD/.worktrees/issue-<N>"             # the worktree's directory, slug incl
 grep -lxF "$wt/.git" .git/worktrees/*/gitdir   # exactly one line
 admin="$PWD/.git/worktrees/<id>"           # the directory of that line
 cat "$admin/HEAD"                          # ref: refs/heads/feature/issue-<N>
+cat "$admin/commondir"                     # ../..
 test ! -e .git/commondir &&
   GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
   git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null merge origin/main

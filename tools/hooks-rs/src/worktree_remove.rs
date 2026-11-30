@@ -1,6 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::{
-    anchor, git, git_command, main_pin, neutral_config, pin, worktree_pin, Config,
+    anchor_here, git, git_command, main_pin, neutral_config, pin, pinned, worktree_pin, Config,
 };
 use crate::worktree_create::valid_name;
 use std::path::{Path, PathBuf};
@@ -62,7 +62,7 @@ impl Repo {
                 ".[].headRefOid",
             ])
             .stderr(Stdio::inherit())
-            .envs(main_pin(&self.main).unwrap_or_default())
+            .envs(pinned())
             .output();
         let oids = match listed {
             Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -208,7 +208,8 @@ impl Repo {
             return;
         }
         // No --force: git refuses a worktree with uncommitted or untracked files. Its status
-        // runs inside the worktree, where the pin and the neutral config follow it.
+        // finds the admin dir through the worktree's `.git` file again, so only the common dir
+        // and the neutral config hold it.
         let removed = git_command()
             .envs(neutral_config())
             .args(["worktree", "remove", &dir])
@@ -238,8 +239,7 @@ pub fn run(args: &[String]) {
         eprintln!("claude-hooks worktree-remove: {reason}");
         exit(1)
     };
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let main = match anchor(&cwd).unwrap_or_else(|reason| refuse(reason)) {
+    let main = match anchor_here().unwrap_or_else(|reason| refuse(reason)) {
         Some((main, _)) => main,
         // A worktree kept outside .worktrees/ is the user's own.
         None => {
