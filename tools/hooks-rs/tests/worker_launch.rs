@@ -10,6 +10,8 @@ use std::process::Command;
 
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
 const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
+// A name holding each kind of character the launcher takes.
+const LEAD: &str = "Repo.lead_2-x";
 
 // Logs each call. list-windows prints $FAKE/windows, new-window runs its command, up to the
 // chained one after a lone ';', in its -c directory as the server would and prints the pane
@@ -32,7 +34,7 @@ esac
 
 const CLAUDE: &str = r#"#!/bin/sh
 pwd -P > "$FAKE/cwd"
-printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" "$AGENT_WORKTREE" > "$FAKE/env"
+printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" "$AGENT_WORKTREE" "$AGENT_LEAD" > "$FAKE/env"
 printf '%s\n' "$@" > "$FAKE/claude.args"
 "#;
 
@@ -98,6 +100,7 @@ impl Fixture {
             .env("PATH", path_with(&[&self.root.join("bin")]))
             .env("HOME", self.root.join("home"))
             .env("AGENT_WORK", &self.work)
+            .env("AGENT_LEAD", LEAD)
             .env("FAKE", &self.root);
         command
     }
@@ -473,7 +476,7 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
         tree = fixture.tree("issue-1"),
         work = fixture.work.display(),
@@ -541,7 +544,7 @@ fn a_claude_that_has_exited_by_the_check_fails_the_launch() {
 }
 
 #[test]
-fn claude_runs_with_its_name_state_repository_plans_file_and_worktree_in_its_environment() {
+fn claude_runs_with_its_name_lead_state_repository_plans_file_and_worktree_in_its_environment() {
     let fixture = Fixture::new("worker-env");
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
@@ -549,7 +552,7 @@ fn claude_runs_with_its_name_state_repository_plans_file_and_worktree_in_its_env
     assert_eq!(
         fixture.record(&fixture.root.join("env")),
         format!(
-            "w5-1\n{work}\nacme/tool\n{work}/approved-plans\n{}\n",
+            "w5-1\n{work}\nacme/tool\n{work}/approved-plans\n{}\n{LEAD}\n",
             fixture.tree("issue-1")
         )
     );
@@ -620,9 +623,41 @@ fn the_prompt_is_filled_with_the_state_directory_the_worker_and_its_worktree() {
         format!("{}/handoffs/<YYYY-MM-DD>-w5-1.md", fixture.work.display()),
         "Your issue is #1 (`gh issue view 1 -R acme/tool`)".to_owned(),
         "`.worktrees/issue-1-own`".to_owned(),
+        format!("under a lead session named `{LEAD}`"),
+        format!("whose sender is the session named `{LEAD}`"),
     ] {
         assert!(prompt.contains(&filled), "no {filled:?} in {prompt}");
     }
+}
+
+#[test]
+fn an_unset_or_empty_lead_name_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("lead-unset");
+    let mut unset = fixture.command(&["w5-1"]);
+    unset.env_remove("AGENT_LEAD");
+    let mut empty = fixture.command(&["w5-1"]);
+    empty.env("AGENT_LEAD", "");
+    for mut command in [unset, empty] {
+        let out = run(&mut command, "");
+        refused(&fixture, &out);
+        assert!(out.text().contains("AGENT_LEAD=<name>"), "{}", out.text());
+    }
+    assert!(fixture.tmux_log().is_empty(), "reached tmux");
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn a_lead_name_with_another_character_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("lead-characters");
+    for lead in [
+        "a b", "a;b", "a/b", "a:b", "a`b", "$HOME", "@WORKER@", "a\n", "lé",
+    ] {
+        let out = run(fixture.command(&["w5-1"]).env("AGENT_LEAD", lead), "");
+        assert_eq!(out.code, 2, "lead {lead:?}: {}", out.text());
+        assert!(out.text().contains("AGENT_LEAD=<name>"), "{}", out.text());
+        assert!(fixture.tmux_log().is_empty(), "lead {lead:?} reached tmux");
+    }
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
 }
 
 #[test]

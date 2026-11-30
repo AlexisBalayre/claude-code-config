@@ -87,7 +87,7 @@ pub fn run(args: &[String]) {
         exit(2)
     };
     let Some(issue) = issue_of(name) else {
-        refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}'); 'lead' is the lead session's own name"))
+        refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}')"))
     };
     if let Some(arg) = extra.iter().find(|arg| reserved(arg)) {
         refuse(&format!("no option that names, resumes or moves the session, and no /command prompt, among the extra arguments (got '{arg}')"))
@@ -100,6 +100,17 @@ pub fn run(args: &[String]) {
             "no extra argument may end in '\\;', which tmux rewrites (got '{arg}')"
         ))
     }
+
+    // Nothing in the launcher's environment names the lead session, so the lead passes it.
+    let lead = std::env::var("AGENT_LEAD")
+        .ok()
+        .filter(|lead| {
+            let plain = |letter: u8| letter.is_ascii_alphanumeric() || b"._-".contains(&letter);
+            !lead.is_empty() && lead.bytes().all(plain)
+        })
+        .unwrap_or_else(|| {
+            refuse("set AGENT_LEAD to the lead session's name, made of letters, digits, '.', '_' and '-': AGENT_LEAD=<name> claude-hooks worker-launch <handle>-<N>")
+        });
 
     // The main checkout holds `.worktrees/` and the worker templates. Physical, as git records
     // each worktree's path.
@@ -355,6 +366,7 @@ pub fn run(args: &[String]) {
         &prompt
             .replace("@AGENT_WORK@", &work)
             .replace("@WORKER@", name)
+            .replace("@LEAD@", &lead)
             .replace("@ISSUE@", issue)
             .replace("@WORKTREE@", start.strip_prefix(&trees).unwrap_or(&key))
             .replace("@REPO@", &repo),
@@ -387,6 +399,7 @@ pub fn run(args: &[String]) {
         // this launcher and the lead's grant look, whatever the tmux server's environment holds.
         // The plans file by its absolute path: the push gate reads no relative one.
         .args(["--", "env", &format!("AGENT_WORKER={name}")])
+        .arg(format!("AGENT_LEAD={lead}"))
         .arg(format!("AGENT_WORK={work}"))
         .arg(format!("AGENT_WORKTREE={start}"))
         .arg(format!("AGENT_GH_REPO={repo}"))
