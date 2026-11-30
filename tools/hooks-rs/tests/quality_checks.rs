@@ -238,6 +238,31 @@ fn failing_lint_exits_2_with_at_most_40_output_lines() {
 }
 
 #[test]
+fn worker_session_runs_no_project_command_and_no_git() {
+    let fixture = Fixture::new("worker");
+    // A logging git too: in a worker's tree, git itself runs what a repointed .git file names.
+    script(&fixture.root.join("bin/git"), STUB);
+    let out = run(
+        fixture
+            .hook()
+            .env("AGENT_WORKER", "w5-1")
+            .env("STUB_FAIL", "lint"),
+        &stop(&fixture.wt),
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn empty_agent_worker_still_lints() {
+    let fixture = Fixture::new("empty-worker");
+    run(fixture.hook().env("AGENT_WORKER", ""), &stop(&fixture.wt));
+    let log = fixture.log();
+    let want = format!("{} stub lint b.ts", fixture.wt.display());
+    assert!(has_line(&log, &want), "want {want:?} in {log:?}");
+}
+
+#[test]
 fn failing_lint_prints_the_last_40_lines_then_the_verdict() {
     let fixture = Fixture::new("lint-fails-text");
     let out = fixture.failing("lint");

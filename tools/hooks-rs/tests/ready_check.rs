@@ -67,7 +67,7 @@ fn asks_for_a_hundred_checks_of_the_head_their_total_and_the_event_of_each_run()
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
         calls.contains(
-            "statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{state}}}}"
+            "statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}"
         ),
         "{calls}"
     );
@@ -80,7 +80,7 @@ fn asks_for_a_hundred_threads_and_their_total() {
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
         calls.contains(
-            "pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}"
+            "pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} "
         ),
         "{calls}"
     );

@@ -31,7 +31,7 @@ around one stack. This one is built on three different bets:
 - **Nothing assumes your stack.** Commands, conventions, naming rules and the trunk name live in
   one `project.env` profile that `/adapt-to-project` fills in by surveying your codebase. You are
   not deleting someone else's Python hooks from a TypeScript repo.
-- **The important rules are deterministic, not prompted.** 7 shell hooks (0 tokens, no model in
+- **The important rules are deterministic, not prompted.** The hooks (0 tokens, no model in
   the loop) enforce formatting, the convention spot-check, file naming, generated-file protection
   and the never-commit-to-`main` rule. An agent cannot talk its way past a hook.
 - **The PR review is a pipeline, not a prompt.** A deterministic preflight resolves the head and
@@ -48,7 +48,7 @@ around one stack. This one is built on three different bets:
 | **`rules/`** | 2+ | Path-scoped symlinks (core, testing, plus one per project area once adapted) that load `docs/conventions/*.md` only when you touch files matching the doc's `paths:`. |
 | **`skills/`** | 7 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), PR & review (`pr-description`, `pr-ci-review`, `address-review-comments`, `review-retro`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (planning, TDD, debugging, grilling, domain modeling) come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin: `claude plugin install mattpocock-skills@claude-plugins-official`. |
 | **`agents/`** | 13 | Isolated subagents: 4 proactive (`convention-checker`, `migration-reviewer`, `security-reviewer`, `architecture-explainer`), 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review`, and `comment-pruner` dispatched by its Stop hook. |
-| **`hooks/`** | 10 | Zero-LLM shell scripts on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state. All stack-specific values come from `project.env`. |
+| **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
 
 The full architecture — what loads when, the context budget, and how to extend each layer — is
 documented in **[`.claude/README.md`](.claude/README.md)**. For when and how to use each skill,
@@ -142,7 +142,7 @@ their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.m
    cp -R .claude AGENTS.md CLAUDE.md docs scripts tests ../your-repo/
    # optional: the CI review pipeline
    cp -R .github tools ../your-repo/
-   chmod +x ../your-repo/.claude/hooks/*.sh ../your-repo/scripts/*
+   chmod +x ../your-repo/scripts/*
    ```
    Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
    it aside: the next step merges its content. Then install the git hooks and fetch the
@@ -200,8 +200,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │   ├── pre-push               # refuses a push without a green stamp or above the PR size cap
 │   └── gate-lock.sh           # one heavy command at a time across worktrees
 ├── tests/
-│   ├── scripts/               # shell harnesses for scripts/ (bash tests/scripts/<name>.test.sh)
-│   └── hooks/                 # shell harnesses for .claude/hooks/
+│   └── scripts/               # shell harnesses for scripts/ (bash tests/scripts/<name>.test.sh)
 ├── .claude/
 │   ├── README.md              # architecture deep-dive (start here)
 │   ├── settings.json          # permissions + hook wiring

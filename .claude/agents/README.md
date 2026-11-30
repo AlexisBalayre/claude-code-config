@@ -20,7 +20,7 @@ They are read-only (no edits).
 
 These are workers for a specific skill or hook, not proactive triggers. The `review-*` family
 is spawned (relevance-gated, model-tiered) by the [`pr-ci-review` skill](../skills/pr-ci-review/SKILL.md);
-`comment-pruner` is dispatched by the `comment-pruner.sh` Stop hook.
+`comment-pruner` is dispatched by the `comment-pruner` Stop hook.
 
 | Agent | What it does | Model · tools |
 | :---- | :----------- | :------------ |

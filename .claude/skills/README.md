@@ -30,7 +30,7 @@ This template ships only the skills bound to its own machinery: the project prof
 | Skill | When to use | Invoke |
 | :---- | :---------- | :----- |
 | `writing-for-agents` | Create or edit a skill, an agent, `AGENTS.md`, or `CLAUDE.md` well: context pointers, information hierarchy, leading words, invocation mechanics, and this repo's house rules. | Auto or `/writing-for-agents` |
-| `ci-and-agent-config` | Editing `.github/workflows/`, `.claude/hooks/`, `.claude/settings.json` or a shell script: the parser harness cases, the macOS against ubuntu gotchas and the live-run rule. | Auto or `/ci-and-agent-config` |
+| `ci-and-agent-config` | Editing `.github/workflows/`, a hook in `tools/hooks-rs`, `.claude/settings.json` or a shell script: the parser cases, the macOS against ubuntu gotchas and the live-run rule. | Auto or `/ci-and-agent-config` |
 
 ## Companion plugin
 

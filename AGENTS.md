@@ -62,5 +62,5 @@ Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_
 
 - **Before a push:** commit, then run `bash scripts/verify.sh`. It runs lint, typecheck and tests on the committed tree and stamps it green; `scripts/pre-push` refuses a tree without that stamp.
 - **Heavy commands** (a whole-repo typecheck or test run outside verify): `bash scripts/gate-lock.sh <cmd>`, so parallel worktrees take turns instead of starving each other.
-- **Formatting and lint:** run the lint command before handing work back. (Claude Code only: don't run it manually; its `Stop` hook formats and lints the files you touched.)
+- **Formatting and lint:** run the lint command before handing work back. (Claude Code only: don't run it manually; its `Stop` hook formats and lints the files you touched. A worker session's hook does neither, so a worker runs both itself.)
 - **After cloning:** `bash scripts/setup.sh` installs the git hooks.

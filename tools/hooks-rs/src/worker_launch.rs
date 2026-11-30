@@ -250,7 +250,7 @@ pub fn run(args: &[String]) {
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. The worker's own
     // worktree's hooks and status line run outside the sandbox: its settings name them, bin and
-    // hooks hold them, and project.env holds the commands the Stop hook runs.
+    // hooks hold them, and project.env holds the settings they read.
     let guarded: Vec<String> = ["hooks", "config", "info"]
         .iter()
         .map(|entry| format!("{git_dir}/{entry}"))

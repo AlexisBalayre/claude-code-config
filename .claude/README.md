@@ -21,7 +21,7 @@ This directory contains all Claude Code customizations for the project. Run `/ad
 │  Subagents (own context window, return summary)          │
 ├─────────────────────────────────────────────────────────┤
 │                    External (Zero Cost)                   │
-│  Hooks (shell scripts, no LLM, deterministic)            │
+│  Hooks (claude-hooks binary, no LLM, deterministic)      │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -48,7 +48,7 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 ├── settings.json              # Shared project config (permissions, hooks)
 ├── settings.local.json.example # Template for personal overrides (real file gitignored)
 ├── project.env                # Project profile: commands, generated paths, naming, trunk
-├── spot-checks.tsv            # Checks run by convention-spot-check.sh
+├── spot-checks.tsv            # Checks run by claude-hooks convention-spot-check
 │
 ├── rules/                 # Symlinks to docs/conventions/ (auto-load by path)
 │   ├── core-conventions.md
@@ -72,17 +72,20 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 ├── worker/                # Templates claude-hooks worker-launch fills for a worker session
 │   ├── worker-prompt.md           worker-settings.json
 │
-└── hooks/                    # Deterministic shell scripts (zero LLM cost)
-    ├── quality-checks.sh          # Stop: format/lint the dirty files of the session's tree
-    ├── convention-spot-check.sh   # Stop: spot-checks.tsv scan (blocks once)
-    ├── comment-pruner.sh          # Stop: dispatch the comment-pruner subagent on new comments
-    ├── git-safety.sh              # PreToolUse(Bash): block dangerous git/shell ops
-    ├── push-gate.sh               # PreToolUse(Bash): ask before a first push or a merge
-    ├── frozen-paths.sh            # PreToolUse(Edit|Write|NotebookEdit): block frozen paths
-    ├── tool-result-size.sh        # PostToolUse: warn on a context-crowding result
-    ├── protect-generated.sh       # PreToolUse(Edit|Write): block generated files
-    ├── validate-file-naming.sh    # PreToolUse(Write): enforce the project's file naming
-    └── post-compact-state.sh      # SessionStart(compact): re-inject live git/PR state
+├── bin/claude-hooks       # Deterministic hooks, one subcommand each (gitignored; scripts/setup.sh)
+│   ├── quality-checks             # Stop: format/lint the dirty files of the session's tree
+│   ├── convention-spot-check      # Stop: spot-checks.tsv scan (blocks once)
+│   ├── comment-pruner             # Stop: dispatch the comment-pruner subagent on new comments
+│   ├── git-safety                 # PreToolUse(Bash): block dangerous git/shell ops
+│   ├── push-gate                  # PreToolUse(Bash): ask before a first push or a merge
+│   ├── frozen-paths               # PreToolUse(Edit|Write|NotebookEdit): block frozen paths
+│   ├── tool-result-size           # PostToolUse: warn on a context-crowding result
+│   ├── protect-generated          # PreToolUse(Edit|Write): block generated files
+│   ├── validate-file-naming       # PreToolUse(Write): enforce the project's file naming
+│   ├── post-compact-state         # SessionStart(compact): re-inject live git/PR state
+│   └── source-check               # SessionStart: warn on a binary built from other sources
+│
+└── hooks/README.md        # Catalog of those subcommands
 ```
 
 ---
@@ -145,7 +148,7 @@ Specialized AI workers that run in their own context window. Claude delegates to
 | `security-reviewer` | Opus | Read, Glob, Grep, Bash | Deep security analysis |
 | `architecture-explainer` | Sonnet | Read, Glob, Grep | Answer why/how architecture questions, grounded in `docs/` |
 | `review-*` (8 agents) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `pr-ci-review` skill |
-| `comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner.sh` Stop hook |
+| `comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner` Stop hook |
 
 **Frontmatter options:**
 - `tools` — allowlist of tools (restricts to only what's needed)
@@ -166,7 +169,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 
 | Hook | Event | What it does |
 |------|-------|-------------|
-| `quality-checks` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; typecheck and tests live in `scripts/verify.sh`) |
+| `quality-checks` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; runs nothing in a worker session; typecheck and tests live in `scripts/verify.sh`) |
 | `convention-spot-check` | Stop | Run `spot-checks.tsv` over changed files; blocks once, silent on the re-run |
 | `comment-pruner` | Stop | Dispatch the `comment-pruner` subagent when the session added net-new comments |
 | `git-safety` | PreToolUse(Bash) | Block `rm -rf`, `git reset --hard`, force push, `checkout -b` on main, push to main |
@@ -185,7 +188,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 
 A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing: block or stay silent. Each `Stop` block costs a turn, and consecutive blocks are capped. `"onFailure": "block"` in `settings.json` makes a hook's crash or timeout block instead of pass.
 
-**Project profile:** hooks never hardcode a toolchain. They source `.claude/project.env` (committed), and an empty key turns its check off. `.env` (gitignored) holds personal keys such as `TRACKER_ISSUE_PREFIX`, which `pr-description` reads.
+**Project profile:** hooks never hardcode a toolchain. They read `.claude/project.env` (committed), and an empty key turns its check off. `.env` (gitignored) holds personal keys such as `TRACKER_ISSUE_PREFIX`, which `pr-description` reads.
 
 **When to add a hook:** For deterministic checks that should always run. If it doesn't need LLM reasoning, it's a hook.
 
@@ -197,7 +200,7 @@ Shared project configuration. Contains:
 - **`permissions.allow`** — pre-approved tool patterns (worktree scripts, git, MCP tools; `/adapt-to-project` adds the project's commands)
 - **`permissions.deny`**: explicitly blocked operations (force push, hard reset, rm -rf, reading secrets, editing settings and shell rc files outside the project)
 - **`permissions.ask`**: operations that need the user each time (merge, rebase, branch deletion, git flags that run a command or write a file)
-- **`hooks`** — wires hook scripts to lifecycle events
+- **`hooks`**: wires `claude-hooks` subcommands to lifecycle events
 
 **`settings.local.json`** (gitignored) extends this with personal preferences — additional MCP servers, machine-specific permissions, etc. Copy `settings.local.json.example` to `settings.local.json` to start; it is merged on top of `settings.json`, never replacing it.
 
