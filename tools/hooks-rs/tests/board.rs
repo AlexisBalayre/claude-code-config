@@ -464,6 +464,53 @@ fn a_planted_commondir_stops_the_board() {
 }
 
 #[test]
+fn merges_in_a_blobless_clone_without_writing_to_its_store() {
+    let mut fixture = LeadRepo::new("board-partial");
+    let repo = fixture.repo.clone();
+    // Each side changes its own end of one file, so the merge needs the contents of both.
+    write(&repo.join("f"), "a\nb\nc\nd\ne\n");
+    git(&repo, &["commit", "-qam", "base"]);
+    git(&repo, &["checkout", "-q", "-B", "feature/issue-1"]);
+    write(&repo.join("f"), "a\nb\nc\nd\nhead\n");
+    git(&repo, &["commit", "-qam", "head"]);
+    fixture.head = git_stdout(&repo, &["rev-parse", "HEAD"]);
+    let blob = git_stdout(&repo, &["rev-parse", "HEAD:f"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    write(&repo.join("f"), "trunk\nb\nc\nd\ne\n");
+    git(&repo, &["commit", "-qam", "trunk"]);
+    git(&repo, &["push", "-q", "origin", "main", "feature/issue-1"]);
+
+    let origin = fixture.tmp.path().join("origin.git");
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    git(
+        &origin,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    std::fs::rename(&repo, fixture.tmp.path().join("full")).expect("set the full checkout aside");
+    // By URL, since a clone of a plain path ignores the filter.
+    let url = format!("file://{}", origin.display());
+    let clone = ["clone", "-q", "--filter=blob:none", &url, "repo"];
+    git(fixture.tmp.path(), &clone);
+    let list = ["rev-list", "--objects", "--missing=print", &fixture.head];
+    let missing = format!("?{blob}");
+    let before = git_stdout(&repo, &list);
+    assert!(before.contains(&missing), "{before}");
+
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let trace = fixture.tmp.path().join("trace");
+    let out = run(fixture.board_command(&[]).env("GIT_TRACE", &trace), "");
+    assert!(out.stdout.contains("| merge clean |"), "{}", out.text());
+    let after = git_stdout(&repo, &list);
+    assert!(
+        after.contains(&missing),
+        "the clone gained the blob: {after}"
+    );
+    let trace = std::fs::read_to_string(trace).expect("read git's trace");
+    assert!(trace.contains("--filter=blob:none"), "{trace}");
+    assert!(!trace.contains("maintenance run"), "{trace}");
+}
+
+#[test]
 fn a_planted_worktree_config_stops_the_board_before_it_reads_origin() {
     let fixture = conflicting_pr("board-worktree-config");
     let sentinel = fixture.tmp.path().join("ran");
