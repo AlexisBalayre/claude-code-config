@@ -149,9 +149,11 @@ fn uncommitted(common: &str, worktree: &str) -> Option<Vec<String>> {
     // status out of it whatever the worktree's .gitmodules asks.
     // A relative core.fsmonitor in the lead's config would run a script of the worker's tree.
     // Empty, since before git 2.36 "false" names a hook command. Without renames each entry
-    // holds one path, and every untracked file is listed rather than its directory.
+    // holds one path, and every untracked file is listed rather than its directory. A status
+    // that takes its optional index lock makes the worker's own add or commit fail meanwhile.
     let out = Command::new("git")
-        .args(["-c", "core.fsmonitor=", "status", "--porcelain", "-z"])
+        .args(["--no-optional-locks", "-c", "core.fsmonitor="])
+        .args(["status", "--porcelain", "-z"])
         .args(["--no-renames", "--untracked-files=all"])
         .arg("--ignore-submodules=dirty")
         .current_dir(worktree)
