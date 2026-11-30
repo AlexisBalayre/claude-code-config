@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
 const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
 // A name holding each kind of character the launcher takes.
@@ -15,8 +16,9 @@ const LEAD: &str = "Repo.lead_2-x";
 
 // Logs each call. list-windows prints $FAKE/windows, new-window runs its command, up to the
 // chained one after a lone ';', in its -c directory as the server would and prints the pane
-// id %7, set-option succeeds, and display-message shows a live pane. A failing new-window
-// prints a pane id too, so only its exit status tells the launch it failed.
+// id %7, set-option succeeds, source-file does unless SOURCE_FAIL is set, and display-message
+// shows a live pane. A failing new-window prints a pane id too, so only its exit status tells
+// the launch it failed.
 const TMUX: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/tmux.log"
 shift 2
@@ -28,6 +30,7 @@ case $1 in
     "$@" > /dev/null; echo %7 ;;
   set-option) case "$*" in *@worker_pane*) [ -z "${SET_FAIL:-}" ] ;; esac ;;
   display-message) echo "${PANE_DEAD:-0}" ;;
+  source-file) [ -z "${SOURCE_FAIL:-}" ] ;;
   *) exit 1 ;;
 esac
 "#;
@@ -67,6 +70,7 @@ impl Fixture {
         git(&repo, &["remote", "set-url", "--push", "origin", hosted]);
         write(&repo.join(".claude/worker/worker-settings.json"), SETTINGS);
         write(&repo.join(".claude/worker/worker-prompt.md"), PROMPT);
+        write(&repo.join(".claude/worker/workers.tmux.conf"), BINDINGS);
         executable(&root.join("bin/tmux"), TMUX);
         executable(&root.join("bin/claude"), CLAUDE);
         executable(&repo.join(".claude/bin/claude-hooks"), "#!/bin/sh\n");
@@ -490,7 +494,7 @@ fn a_started_claudes_window_stops_keeping_its_pane_once_claude_is_up() {
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
     assert_eq!(
-        fixture.tmux_log().last(),
+        fixture.tmux_log().iter().rev().nth(1),
         Some(&format!(
             "-S {} set-option -wu -t %7 remain-on-exit",
             fixture.socket()
@@ -1134,6 +1138,109 @@ fn the_state_directory_defaults_to_one_under_home_named_after_the_checkout() {
             fixture.root.display()
         ))
     );
+}
+
+#[test]
+fn a_launch_loads_the_filled_bindings_into_the_workers_server() {
+    let fixture = Fixture::new("bind");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    let file = fixture.work.join("launch/workers.tmux.conf");
+    let want = BINDINGS
+        .replace("@AGENT_WORK@", &fixture.work.display().to_string())
+        .replace("@CLAUDE_HOOKS@", &exe());
+    let load = format!("-S {} source-file {}", fixture.socket(), file.display());
+    assert_eq!(
+        (fixture.record(&file), fixture.tmux_log().last()),
+        (want, Some(&load))
+    );
+}
+
+#[test]
+fn the_bindings_template_leaves_no_placeholder_unfilled() {
+    let filled = BINDINGS
+        .replace("@AGENT_WORK@", "")
+        .replace("@CLAUDE_HOOKS@", "");
+    assert!(!filled.contains('@'), "{filled}");
+}
+
+#[test]
+fn bindings_that_cannot_load_warn_and_the_launch_succeeds() {
+    for case in ["source-fails", "no-template", "unsafe-path"] {
+        let fixture = Fixture::new(case);
+        fixture.worktree("issue-1");
+        let mut command = fixture.command(&["w5-1"]);
+        match case {
+            "source-fails" => {
+                command.env("SOURCE_FAIL", "1");
+            }
+            "no-template" => {
+                let template = fixture.repo.join(".claude/worker/workers.tmux.conf");
+                std::fs::remove_file(template).expect("remove the template");
+            }
+            _ => {
+                command.env("AGENT_WORK", fixture.root.join("wo'rk"));
+            }
+        }
+        let out = run(&mut command, "");
+        let loaded = fixture
+            .tmux_log()
+            .iter()
+            .any(|call| call.contains(" source-file "));
+        assert_eq!(
+            (
+                out.code,
+                out.stderr.contains("no state badges or keys"),
+                loaded
+            ),
+            (0, true, case == "source-fails"),
+            "{case}: {}",
+            out.text()
+        );
+    }
+}
+
+#[test]
+fn a_state_directory_with_a_space_still_gets_the_bindings() {
+    let fixture = Fixture::new("bind-space");
+    fixture.worktree("issue-1");
+    let work = fixture.root.join("wo rk");
+    let out = run(fixture.command(&["w5-1"]).env("AGENT_WORK", &work), "");
+    let filled = fixture.record(&work.join("launch/workers.tmux.conf"));
+    let quoted = format!("AGENT_WORK='{}'", work.display());
+    assert!(filled.contains(&quoted), "{}{filled}", out.text());
+}
+
+#[test]
+fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
+    let fixture = Fixture::new("real-bind");
+    fixture.worktree("issue-1");
+    let records = fixture.root.display().to_string();
+    executable(
+        &fixture.root.join("stay/claude"),
+        &format!("{}exec sleep 60\n", CLAUDE.replace("$FAKE", &records)),
+    );
+    let path = path_with(&[&fixture.root.join("stay")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
+    assert!(!out.stderr.contains("no state badges"), "{}", out.text());
+    let shown = server.tmux(&["show-options", "-gwv", "window-status-format"]);
+    assert!(
+        shown.contains(&format!("'{}' worker-tmux badge '#{{window_id}}'", exe())),
+        "{shown}"
+    );
+    let keys = server.tmux(&["list-keys", "-T", "prefix"]);
+    for bound in [
+        "worker-tmux menu",
+        "worker-tmux next",
+        "last-window",
+        "choose-tree -Z",
+    ] {
+        assert!(keys.contains(bound), "{bound}: {keys}");
+    }
 }
 
 #[test]
