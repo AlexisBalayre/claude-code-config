@@ -7,6 +7,7 @@ use crate::pinned::{self, Pinned};
 use crate::ready_check::sha7;
 use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
+use std::collections::HashSet;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -179,18 +180,23 @@ fn installed(pinned: &Pinned, tree: &Path, env: &GitEnv, head: &str, path: &str)
             == Some(id)
 }
 
-/// The paths the trunk adds where the worktree holds something `head` does not track: an ignored
-/// file, which a merge overwrites without a word.
-fn overwritten(pinned: &Pinned, tree: &Path, head: &str, added: &str) -> Vec<String> {
+/// Of the paths the merge writes, those where the worktree holds something `head` does not track:
+/// an ignored file, which a merge can overwrite without a word.
+fn overwritten<'a>(
+    pinned: &Pinned,
+    tree: &Path,
+    head: &str,
+    written: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
     let untracked = |path: &Path| {
         let name = path.to_string_lossy();
         pinned
             .read(&["--literal-pathspecs", "ls-tree", head, "--", &name])
             .is_none_or(|entry| entry.is_empty())
     };
-    paths(added)
-        .filter(|added| {
-            Path::new(added)
+    written
+        .filter(|written| {
+            Path::new(written)
                 .ancestors()
                 .enumerate()
                 .filter(|(_, path)| !path.as_os_str().is_empty())
@@ -354,8 +360,22 @@ fn merge(
             uninstalled.join(" ")
         ));
     }
-    // The diff runs from the trunk to the branch, so "D" is a file the branch has yet to get.
-    let lost = overwritten(pinned, tree, &head, &diff("--diff-filter=D")?);
+    // The merge writes a file the branch lacks only when the trunk added or changed it: one the
+    // branch alone deleted stays deleted.
+    let bases = pinned
+        .read(&["merge-base", "--all", &tip, &head])
+        .ok_or("the branch and the trunk share no commit")?;
+    let mut changed = String::new();
+    for base in bases.lines() {
+        changed += &pinned
+            .read(&["diff", "--name-only", "-z", "--no-renames", base, &tip])
+            .ok_or("could not compare the trunk with the merge base")?;
+    }
+    let changed: HashSet<&str> = paths(&changed).collect();
+    // The diff runs from the trunk to the branch, so "D" is a file the branch lacks.
+    let lacking = diff("--diff-filter=D")?;
+    let written = paths(&lacking).filter(|path| changed.contains(path));
+    let lost = overwritten(pinned, tree, &head, written);
     if !lost.is_empty() {
         return Err(format!(
             "the merge would overwrite files git does not track: {}",
@@ -365,15 +385,26 @@ fn merge(
 
     let subject = format!("Merge origin/{trunk} into {branch}");
     let trailer = format!("Agent-Session: {worker}");
+    // The checks above see no renames, so the merge must not either: one into .claude/ would
+    // carry the branch's edit to a path they passed.
     let out = ran(tree_git(tree, env)
-        .args(["merge", "--ff", "--no-edit", "--no-autostash"])
+        .args(["merge", "--ff", "--no-edit", "--no-autostash", "--no-log"])
+        .args(["--strategy=ort", "--strategy-option=no-renames"])
         .arg("--no-overwrite-ignore")
         .args(["-m", &subject, "-m", &trailer, &tip]));
     if out.status.success() {
         let new = read(tree, env, &["rev-parse", "HEAD"])?;
         return Ok((0, format!("merged {at} into {branch}: {new}")));
     }
-    let unmerged = read(tree, env, &["diff", "--name-only", "-z", "--diff-filter=U"])?;
+    // Without it, git runs a status inside each nested repository, under that one's config.
+    let conflicts = [
+        "diff",
+        "--ignore-submodules=dirty",
+        "--name-only",
+        "-z",
+        "--diff-filter=U",
+    ];
+    let unmerged = read(tree, env, &conflicts)?;
     let unmerged: Vec<&str> = paths(&unmerged).collect();
     if unmerged.is_empty() {
         return Err(format!(
