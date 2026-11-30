@@ -63,11 +63,13 @@ By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`,
 test ! -e .git/commondir && git diff main...feature/issue-<N>
 ```
 
-When a command has to run in the worktree, such as a trunk merge its sandbox refused, name the repository yourself, from the main checkout. First check that the admin directory's `HEAD` still names the worker's branch, since the worker can write it too:
+When a command has to run in the worktree, such as a trunk merge its sandbox refused, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
 
 ```sh
-wt="$PWD/.worktrees/issue-<N>" admin="$PWD/.git/worktrees/issue-<N>"
-cat "$admin/HEAD"   # ref: refs/heads/feature/issue-<N>
+wt="$PWD/.worktrees/issue-<N>"             # the worktree's directory, slug included
+grep -lxF "$wt/.git" .git/worktrees/*/gitdir   # exactly one line
+admin="$PWD/.git/worktrees/<id>"           # the directory of that line
+cat "$admin/HEAD"                          # ref: refs/heads/feature/issue-<N>
 test ! -e .git/commondir &&
   GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
   git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null merge origin/main
