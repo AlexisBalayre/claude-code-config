@@ -2,7 +2,7 @@ use crate::common::{agent_work, git, Config};
 use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_branches, PR_FIELDS};
 use regex_lite::Regex;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::{exit, Command, Stdio};
@@ -123,10 +123,15 @@ fn merge(trunk: &str, rev: &str) -> String {
     }
 }
 
-/// Count a worktree's uncommitted files without following its `.git` file: its worker can
+/// The paths of a NUL-separated git listing.
+fn paths(listing: &str) -> impl Iterator<Item = &str> {
+    listing.split('\0').filter(|path| !path.is_empty())
+}
+
+/// List a worktree's uncommitted files without following its `.git` file: its worker can
 /// point that at a repository whose config names a command, which git would run here,
 /// outside the worker's sandbox.
-fn uncommitted(common: &str, worktree: &str) -> Option<usize> {
+fn uncommitted(common: &str, worktree: &str) -> Option<Vec<String>> {
     let link = format!("{worktree}/.git");
     let mut admin_dirs = std::fs::read_dir(format!("{common}/worktrees"))
         .ok()?
@@ -141,8 +146,13 @@ fn uncommitted(common: &str, worktree: &str) -> Option<usize> {
     };
     // A gitlink's nested repository is the worker's too, and --ignore-submodules=dirty keeps
     // status out of it whatever the worktree's .gitmodules asks.
+    // A relative core.fsmonitor in the lead's config would run a script of the worker's tree.
+    // Empty, since before git 2.36 "false" names a hook command. Without renames each entry
+    // holds one path, and every untracked file is listed rather than its directory.
     let out = Command::new("git")
-        .args(["status", "--porcelain", "--ignore-submodules=dirty"])
+        .args(["-c", "core.fsmonitor=", "status", "--porcelain", "-z"])
+        .args(["--no-renames", "--untracked-files=all"])
+        .arg("--ignore-submodules=dirty")
         .current_dir(worktree)
         .env("GIT_DIR", admin_dir)
         .env("GIT_COMMON_DIR", common)
@@ -150,9 +160,49 @@ fn uncommitted(common: &str, worktree: &str) -> Option<usize> {
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).lines().count())
+    out.status.success().then(|| {
+        // Each entry is two status letters and a space before its path.
+        paths(&String::from_utf8_lossy(&out.stdout))
+            .filter_map(|entry| entry.get(3..))
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+/// Which open PRs and worktrees change each file.
+#[derive(Default)]
+struct Overlap {
+    files: BTreeMap<String, BTreeSet<String>>,
+    /// The units some of whose files could not be listed.
+    unknown: BTreeSet<String>,
+}
+
+impl Overlap {
+    fn add(&mut self, unit: &str, files: Option<impl IntoIterator<Item = String>>) {
+        let Some(files) = files else {
+            self.unknown.insert(unit.to_owned());
+            return;
+        };
+        for file in files {
+            self.files.entry(file).or_default().insert(unit.to_owned());
+        }
+    }
+
+    fn rows(&self) -> Vec<String> {
+        let unknown = self
+            .unknown
+            .iter()
+            .map(|unit| format!("overlap: unknown for {unit}"));
+        let shared = self
+            .files
+            .iter()
+            .filter(|(_, units)| units.len() > 1)
+            .map(|(file, units)| {
+                let units: Vec<&str> = units.iter().map(String::as_str).collect();
+                format!("overlap: {file} | {}", units.join(", "))
+            });
+        unknown.chain(shared).collect()
+    }
 }
 
 struct Board {
@@ -269,7 +319,26 @@ impl Board {
         (row, notices)
     }
 
-    fn worktree_rows(&self, common: &str, pr_branches: &[&str]) -> Vec<String> {
+    /// The files `rev` changed since it left the trunk, less those the trunk now holds the
+    /// same, so a branch left behind by its squash merge claims none of them.
+    fn committed(&self, rev: &str) -> Option<BTreeSet<String>> {
+        let names = |range: &[&str]| -> Option<BTreeSet<String>> {
+            let diff: &[&str] = &["diff", "--name-only", "--no-renames", "-z"];
+            let listing = git(".", &[diff, range].concat())?;
+            Some(paths(&listing).map(str::to_owned).collect())
+        };
+        let changed = names(&[&format!("{}...{rev}", self.trunk)])?;
+        Some(&changed & &names(&[&self.trunk, rev])?)
+    }
+
+    /// One row per worktree whose branch has no PR in `prs`, a list of `(branch, number)`.
+    /// Every worktree's files go into `overlap`, under its PR's number when it has one.
+    fn worktree_rows(
+        &self,
+        common: &str,
+        prs: &[(&str, u64)],
+        overlap: &mut Overlap,
+    ) -> Vec<String> {
         let listed = git(".", &["worktree", "list", "--porcelain"]).unwrap_or_default();
         let mut rows = Vec::new();
         for block in listed.split("\n\n") {
@@ -287,14 +356,19 @@ impl Board {
             let Some((_, name)) = path.rsplit_once("/.worktrees/") else {
                 continue;
             };
-            if pr_branches.contains(&branch) {
+            let pr = prs.iter().find(|(of, _)| *of == branch);
+            let unit = pr.map_or_else(|| format!("wt:{name}"), |(_, number)| format!("#{number}"));
+            let dirty = uncommitted(common, path);
+            overlap.add(&unit, self.committed(head));
+            overlap.add(&unit, dirty.clone());
+            if pr.is_some() {
                 continue;
             }
             let ahead = git(
                 ".",
                 &["rev-list", "--count", &format!("{}..{head}", self.trunk)],
             );
-            let dirty = uncommitted(common, path).map(|count| count.to_string());
+            let dirty = dirty.map(|files| files.len().to_string());
             let names: Vec<String> = [name, branch]
                 .iter()
                 .filter(|name| !name.is_empty())
@@ -446,16 +520,25 @@ pub fn run(args: &[String]) {
             })
         })
         .collect();
-    let pr_branches: Vec<&str> = prs
-        .iter()
-        .filter_map(|pr| pr["headRefName"].as_str())
-        .collect();
+    let mut overlap = Overlap::default();
+    let mut pr_branches = Vec::new();
+    for pr in prs {
+        let number = pr["number"].as_u64().unwrap_or_default();
+        let head = pr["headRefOid"].as_str().unwrap_or_default();
+        overlap.add(&format!("#{number}"), board.committed(head));
+        if let Some(branch) = pr["headRefName"].as_str() {
+            pr_branches.push((branch, number));
+        }
+    }
 
     println!("INFO trunk: origin/{trunk} {}", sha7(&board.trunk));
     for (row, _) in &pr_rows {
         println!("{}", clean(row));
     }
-    for row in board.worktree_rows(&common, &pr_branches) {
+    for row in board.worktree_rows(&common, &pr_branches, &mut overlap) {
+        println!("{}", clean(&row));
+    }
+    for row in overlap.rows() {
         println!("{}", clean(&row));
     }
 
