@@ -10,6 +10,7 @@ mod frozen_paths;
 mod gate_lock;
 mod git_safety;
 mod grant;
+mod lead;
 mod next_version;
 mod post_compact_state;
 mod pre_commit;
@@ -80,6 +81,8 @@ fn main() {
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),
+        "lead" => lead::lead(rest),
+        "workers" => lead::workers(rest),
         "next-version" => next_version::run(),
         "statusline" => statusline::run(),
         "comment-pruner" => comment_pruner::run(rest),
