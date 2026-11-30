@@ -167,6 +167,7 @@ impl Fixture {
             "grants.log",
             "approved-plans",
             "lead-inbox.txt",
+            "lead-inbox.read",
             "launch-queue.txt",
             "tmux.sock",
             "launch",
