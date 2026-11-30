@@ -57,4 +57,4 @@ Doc comments (docstrings, JSDoc, `///`): an imperative one-line summary is the c
 
 ## Naming
 
-<!-- TODO(adapt): file naming (and whether .claude/hooks/validate-file-naming.sh enforces it via FILE_NAMING_* in .claude/project.env), identifier shapes, banned names and what to use instead. -->
+<!-- TODO(adapt): file naming (and whether claude-hooks validate-file-naming enforces it via FILE_NAMING_* in .claude/project.env), identifier shapes, banned names and what to use instead. -->

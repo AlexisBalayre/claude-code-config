@@ -54,7 +54,7 @@ shipped() {
 }
 
 # Drops a branch's line from the lead's approved-plans file (AGENT_APPROVED_PLANS,
-# read by .claude/hooks/push-gate.sh) once the branch is deleted, so a later branch of that name needs a fresh approval.
+# read by claude-hooks push-gate) once the branch is deleted, so a later branch of that name needs a fresh approval.
 unlist_plan() {
   [ -f "${AGENT_APPROVED_PLANS:-}" ] || {
     echo "Kept $1's line in approved-plans: AGENT_APPROVED_PLANS names no file here (the lead removes it)" >&2

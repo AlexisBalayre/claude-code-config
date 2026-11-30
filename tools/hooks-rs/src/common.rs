@@ -53,7 +53,7 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
 pub struct Config(HashMap<String, String>);
 
 impl Config {
-    // The shell hooks source this file. Only plain assignments are read here: one
+    // The shell scripts source this file. Only plain assignments are read here: one
     // layer of quotes is dropped and nothing is expanded.
     pub fn load(dir: impl AsRef<Path>) -> Config {
         let text =
