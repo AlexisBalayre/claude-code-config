@@ -1239,7 +1239,10 @@ fn the_bindings_template_leaves_no_placeholder_unfilled() {
     let filled = BINDINGS
         .replace("@AGENT_WORK@", "")
         .replace("@CLAUDE_HOOKS@", "");
-    assert!(!filled.contains('@'), "{filled}");
+    // A tmux user option such as `@worker_state` is lowercase, with no closing `@`.
+    let placeholder = regex_lite::Regex::new("@[A-Z_]+@").expect("the pattern");
+    assert!(placeholder.is_match("#{@worker_state} '@FOO@'"));
+    assert!(!placeholder.is_match(&filled), "{filled}");
 }
 
 #[test]
