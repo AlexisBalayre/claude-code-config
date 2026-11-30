@@ -1,0 +1,124 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T10:25:37.915Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46399359122",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46399359122",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5d200257e9bb3137e8703ccce9f945c16b8b799a",
+  "source": "pr",
+  "pr_number": 118,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "11",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-tmux USAGE still ends '<name> is <handle>-<N>, never lead', which assumes the lead is named `lead`. This PR removed that same assumption from the worker-launch refusal and the issue_of comment. Ending it at '<name> is <handle>-<N>' says the real rule.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "49",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-tmux row still says the name is '(`<handle>-<issue number>`, never `lead`)'. That rests on the lead being named `lead`, which this PR drops everywhere else now that the lead's name comes from AGENT_LEAD. Removing ', never `lead`' leaves the actual rule.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "107-110",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `plain` closure copies the character class of `valid_name` (worktree_create.rs:6), which this file already imports. `.filter(|lead| valid_name(lead))` would cut 3 lines. It would also refuse a leading '-' and '..', which the ticket does not ask for, so confirm that first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "632-660",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unset/empty refusal test and the bad-character refusal test assert the same four things. Folding them into one loop, with \"\" in the bad-value list plus one env_remove case, removes about 8 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "13",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment '// A name holding each kind of character the launcher takes.' is borderline under core.md §Comments. The value \"Repo.lead_2-x\" mostly speaks for itself, so keeping or dropping the comment is the author's call.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.2181016000000002,
+  "duration_ms": 137909,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 12614,
+    "cache_read": 288312,
+    "cache_creation": 57089,
+    "total": 358027
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 72,
+      "output": 29930,
+      "cache_read": 1107440,
+      "cache_creation": 167719,
+      "cost_usd": 1.8302379999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 7266,
+      "cache_read": 234196,
+      "cache_creation": 116688,
+      "cost_usd": 0.3878636
+    }
+  ],
+  "permission_denials": []
+}
