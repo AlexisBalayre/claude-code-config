@@ -63,7 +63,8 @@ jobs:
           echo "check-agent-config: green."
 
       # Against the base tip, not the merge base: two PRs that raise a plugin to the same version
-      # merge without a conflict, and the second one's change would then reach nobody.
+      # merge without a conflict, and the second one's change would then reach nobody. A push to the
+      # base starts no run, so the trunk's ruleset must require branches to be up to date.
       - name: Plugin versions
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -74,7 +75,10 @@ jobs:
       # What the crate's check cannot know: whether Claude Code accepts the manifests.
       - name: Plugin manifests
         run: |
-          [ -d plugins ] || exit 0
+          if [ ! -f .claude-plugin/shipped.txt ]; then
+            echo "No .claude-plugin/shipped.txt: this repository publishes no plugin, skipped."
+            exit 0
+          fi
           for target in . plugins/*/; do
             npx --yes @anthropic-ai/claude-code@2.1.332 plugin validate --strict "$target"
           done

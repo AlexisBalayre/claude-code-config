@@ -9,18 +9,12 @@ use std::process::exit;
 
 const MARKETPLACE: &str = ".claude-plugin/marketplace.json";
 
-/// Every skill and agent a plugin ships. A new one is added here, so shipping it shows in a diff.
-const SHIPPED: [&str; 7] = [
-    "core/agents/architecture-explainer",
-    "core/agents/convention-checker",
-    "core/agents/migration-reviewer",
-    "core/agents/security-reviewer",
-    "core/skills/address-review-comments",
-    "core/skills/pr-description",
-    "core/skills/resolve-merge-conflicts",
-];
+/// Every skill and agent a plugin ships, one `<plugin>/<kind>/<name>` a line, so shipping one shows
+/// in a diff. Read from the checked revision, since the running binary may be older than the branch.
+/// A repository without it publishes no plugin this check knows: its `plugins/` may be anything.
+const SHIPPED: &str = ".claude-plugin/shipped.txt";
 
-/// Skills private to one organization: refused even when `SHIPPED` lists them.
+/// Skills private to one organization: refused even when the shipped list names them.
 const NEVER: [&str; 8] = [
     "backfill-issues",
     "daily-note",
@@ -74,6 +68,14 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         .split('\0')
         .filter(|path| !path.is_empty())
         .collect();
+    let list_at = |revision: &str| git(".", &["show", &format!("{revision}:{SHIPPED}")]);
+    let list = list_at(head);
+    // The base's list too, so that removing the file cannot turn the check off.
+    if list.is_none() && list_at(base).is_none() {
+        return Ok(Vec::new());
+    }
+    let list = list.unwrap_or_default();
+    let shipped: Vec<&str> = list.lines().map(str::trim).collect();
 
     let mut found = Vec::new();
     // plugin to the files its symlinks point at
@@ -123,10 +125,8 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         };
         if NEVER.contains(&name) {
             found.push(format!("{path}: {name} must never ship in a plugin"));
-        } else if !SHIPPED.contains(&format!("{plugin}/{kind}/{name}").as_str()) {
-            found.push(format!(
-                "{path} is not in the shipped list of check_plugins.rs"
-            ));
+        } else if !shipped.contains(&format!("{plugin}/{kind}/{name}").as_str()) {
+            found.push(format!("{path} is not in the shipped list, {SHIPPED}"));
         }
         let text = git(".", &["show", &format!("{head}:{path}")]).unwrap_or_default();
         if frontmatter_name(&text) != Some(name) {

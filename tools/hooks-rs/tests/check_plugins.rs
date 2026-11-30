@@ -10,6 +10,7 @@ const MANIFEST: &str = "plugins/core/.claude-plugin/plugin.json";
 const SKILL: &str = "plugins/core/skills/pr-description/SKILL.md";
 const NAMED: &str = "---\nname: pr-description\n---\nbody\n";
 const LINK: &str = "plugins/core/skills/pr-description/RULES.md";
+const SHIPPED: &str = ".claude-plugin/shipped.txt";
 
 fn manifest(version: &str) -> String {
     format!("{{\"name\": \"core\", \"version\": \"{version}\"}}")
@@ -19,14 +20,20 @@ fn manifest(version: &str) -> String {
 struct Repo(TempDir);
 
 impl Repo {
-    fn new(name: &str) -> Repo {
+    fn empty(name: &str) -> Repo {
         let repo = Repo(TempDir::new(name));
         git(repo.0.path(), &["init", "-q", "r"]);
+        repo
+    }
+
+    fn new(name: &str) -> Repo {
+        let repo = Repo::empty(name);
         repo.write(
             MARKETPLACE,
             r#"{"plugins": [{"name": "core", "source": "./plugins/core"}]}"#,
         );
         repo.write(MANIFEST, &manifest("1.2.0"));
+        repo.write(SHIPPED, "core/skills/pr-description\n");
         repo.write(SKILL, NAMED);
         repo.write("shared/RULES.md", "rules\n");
         symlink("../../../../shared/RULES.md", repo.dir().join(LINK)).expect("link the rules");
@@ -254,6 +261,78 @@ fn refuses_a_link_that_could_ship_something_else() {
         symlink(target, repo.dir().join(path)).expect("link");
         repo.fails_with(path);
     }
+}
+
+#[test]
+fn the_shipped_list_is_read_from_head() {
+    let repo = Repo::new("plugins-listed");
+    repo.write(
+        SHIPPED,
+        "core/skills/pr-description\ncore/skills/added-later\n",
+    );
+    repo.write(
+        "plugins/core/skills/added-later/SKILL.md",
+        "---\nname: added-later\n---\n",
+    );
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.passes("a skill this binary never heard of, listed at head");
+}
+
+#[test]
+fn skips_a_repository_with_no_shipped_list() {
+    let repo = Repo::empty("plugins-framework");
+    repo.write("plugins/auth.ts", "export default {}\n");
+    repo.write("plugins/auth/index.ts", "export default {}\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn removing_the_shipped_list_does_not_turn_the_check_off() {
+    let repo = Repo::new("plugins-unlisted");
+    fs::remove_file(repo.dir().join(SHIPPED)).expect("remove the list");
+    repo.fails_with("is not in the shipped list");
+}
+
+#[test]
+fn passes_the_commit_that_introduces_the_first_plugin() {
+    let repo = Repo::empty("plugins-first");
+    repo.write("README.md", "text\n");
+    repo.commit();
+    repo.write(
+        MARKETPLACE,
+        r#"{"plugins": [{"name": "core", "source": "./plugins/core"}]}"#,
+    );
+    repo.write(MANIFEST, &manifest("1.0.0"));
+    repo.write(SHIPPED, "core/skills/pr-description\n");
+    repo.write(SKILL, NAMED);
+    repo.passes("a base with no plugin");
+}
+
+#[test]
+fn refuses_a_listed_plugin_with_no_folder() {
+    let repo = Repo::new("plugins-no-folder");
+    repo.write(
+        MARKETPLACE,
+        r#"{"plugins": [{"name": "core", "source": "./plugins/core"}, {"name": "ghost", "source": "./plugins/ghost"}]}"#,
+    );
+    repo.fails_with("lists ghost, which has no folder");
+}
+
+#[test]
+fn an_unresolvable_revision_fails_loudly() {
+    let repo = Repo::new("plugins-bad-rev");
+    let out = repo.check("no-such-revision");
+    assert_ne!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn wrong_argument_count_is_a_usage_error() {
+    let repo = Repo::new("plugins-usage");
+    let out = run(hook("check-plugins").current_dir(repo.dir()), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
 }
 
 #[test]

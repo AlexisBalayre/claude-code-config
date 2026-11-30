@@ -8,6 +8,8 @@ argument-hint: "[PR number (defaults to the current branch's PR)]"
 
 Take the open review comments on a PR from "what is the reviewer really asking" through to an implemented resolution. You steer; the human decides every judgment call. Handles every open thread, human or bot. Closed and resolved threads are context only.
 
+`REVIEW.md` below is the project's `.claude/skills/pr-ci-review/REVIEW.md` when it has one, else the [copy shipped with this skill](REVIEW.md).
+
 ## Process
 
 ### 1. Gather
@@ -54,7 +56,7 @@ In a solo or lead session, ask the user whether to commit/push. A bot thread get
 
 - **Addressed by a change**, or **agreed, no change needed**: resolve the thread (GraphQL `resolveReviewThread`).
 - **Conceded challenge** (the finding was a false positive): resolve; the user's 👎 on the bot's comment is the record (REVIEW.md §2).
-- **Leave-as-is** (intentional, out-of-scope, or a human reviewer's point the user overrides): leave the thread **open**; a disagreement stays open for the user to close. A blocking `important` ([REVIEW.md](REVIEW.md) §2) is never left as-is: fix it, or challenge it (step 3); it stays open and blocking until it is fixed or the user rules it wrong, and later rounds still list it.
+- **Leave-as-is** (intentional, out-of-scope, or a human reviewer's point the user overrides): leave the thread **open**; a disagreement stays open for the user to close. A blocking `important` (REVIEW.md §2) is never left as-is: fix it, or challenge it (step 3); it stays open and blocking until it is fixed or the user rules it wrong, and later rounds still list it.
 
 ## Invariants
 

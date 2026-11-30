@@ -203,7 +203,7 @@ claude plugin install core@claude-code-config
 
 A local marketplace is read in place, so a merge reaches the next session with no update. To try a worktree's edit, start a session with `--plugin-dir <worktree>/plugins/core`.
 
-A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from its shipped list.
+A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 
 ### 7. `settings.json`: Permissions & Hook Wiring
 
