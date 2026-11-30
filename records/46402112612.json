@@ -1,0 +1,116 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T10:46:27.745Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46402112612",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46402112612",
+  "actor": "AlexisBalayre",
+  "commit_sha": "11090fa8f352268861e94fa2b09c700a7989c618",
+  "source": "pr",
+  "pr_number": 113,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "b52661abe338cd73e4dcdb32f840ea1843f91131",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "61-77",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "63-76",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The worktreeConfig check runs git from the hook's inherited cwd, but both hooks run their own git from CLAUDE_PROJECT_DIR. A worker can cd into a subdirectory where repo discovery dies (a `.git` file naming a missing gitdir), which skips comment-pruner and convention-spot-check while their real git would have worked.",
+      "body": "**The fail-closed check depends on the cwd's repository discovery, not only on `{common}/config`.**\n\n```rust\nlet off = std::process::Command::new(\"git\")\n    .args([\"config\", \"--file\", &format!(\"{common}/config\")])\n    .args([\"--bool\", \"extensions.worktreeConfig\"])\n    .stderr(std::process::Stdio::null())\n    .output()\n    .is_ok_and(|out| {\n        out.status.code() == Some(1)\n            || (out.status.success() && out.stdout == b\"false\\n\")\n    });\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/11090fa8f352268861e94fa2b09c700a7989c618/tools/hooks-rs/src/main.rs#L63-L76\n\n- The check runs in `main()` before dispatch. It sets no `current_dir` and no `GIT_DIR`, so git discovers the repository from the cwd the hook inherited. `--file` does not turn that off. `git config` sets up gently but dies when a `.git` file names a missing gitdir (`fatal: not a git repository`, exit 128; git internals, medium confidence).\n- The guarded hooks never use that cwd. Each calls `enter_project()` (`session.rs` L15-23) and moves to `CLAUDE_PROJECT_DIR` before running git (`comment_pruner.rs` L72-73, `convention_spot_check.rs` L33).\n- Claude Code starts a hook in the session's current directory, and a worker's Bash `cd` persists. So `mkdir x && printf 'gitdir: /nope\\n' > x/.git && cd x`, or a stale nested checkout left as the cwd, makes both Stop hooks print `skipped` and exit 0 while the worktree is healthy.\n\nAt b52661a the same failure fell through and the hook ran (`None` from `common::git`). The fail-closed rule now turns it into a skip, so this delta introduced it. It never fails open, because `--file` always reads the lead's file.\n\n**Fix:** set `GIT_DIR` to the pinned common dir on this one command. Git then skips the cwd walk, and an unparseable `{common}/config` still exits non-zero and skips.",
+      "suggestion": "            let off = std::process::Command::new(\"git\")\n                .env(\"GIT_DIR\", &common)\n                .args([\"config\", \"--file\", &format!(\"{common}/config\")])\n                .args([\"--bool\", \"extensions.worktreeConfig\"])\n                .stderr(std::process::Stdio::null())\n                .output()\n                .is_ok_and(|out| {\n                    out.status.code() == Some(1)\n                        || (out.status.success() && out.stdout == b\"false\\n\")\n                });"
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "310",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: restoring the fail-open check (`is_some_and(|on| on == \"true\")`, i.e. proceeding on any non-true result such as exit 128) still passes the suite, because with `set_var` above the check the pinned read always succeeds in every existing test.",
+      "body": "**No test makes the pinned check itself fail, so the fail-closed half of the fix is untested.**\n\nThe new test [`the_skip_holds_when_a_planted_commondir_breaks_the_check`](https://github.com/AlexisBalayre/claude-code-config/blob/11090fa8f352268861e94fa2b09c700a7989c618/tools/hooks-rs/tests/comment_pruner.rs#L310-L336) breaks `copy/config`, which the planted `commondir` names. With `GIT_COMMON_DIR` set above the check, git ignores the admin dir's `commondir`, so the pinned `git config --file <real>/config` reads the real `true` and skips. A fail-open check gives the same result. Every other worker test gets `true`, `false` or exit 1 from the pinned read. So the predicate's failure arm at [main.rs#L63-L76](https://github.com/AlexisBalayre/claude-code-config/blob/11090fa8f352268861e94fa2b09c700a7989c618/tools/hooks-rs/src/main.rs#L63-L76) never runs, and the fail-open mutant passes the whole suite.\n\n`docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\n**Fix:** add a test where the pinned read itself fails while a planted fsmonitor is present. For example, make `<common>/config`'s `extensions.worktreeConfig` a value that `--bool` rejects, or make the real config unreadable once the plant is in place. Then assert exit 0, `skipped` on stderr, and no marker. Under fail-open the hook would run and the test would fail.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "310",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: moving `std::env::set_var(\"GIT_COMMON_DIR\", ...)` back below the worktreeConfig check in main.rs still passes the whole suite, because the new test's expected skip also happens when the unpinned check dies on the planted config (fail-closed).",
+      "body": "**The new test passes with either half of the fix on its own, so it does not pin the ordering.**\n\nIn [`the_skip_holds_when_a_planted_commondir_breaks_the_check`](https://github.com/AlexisBalayre/claude-code-config/blob/11090fa8f352268861e94fa2b09c700a7989c618/tools/hooks-rs/tests/comment_pruner.rs#L310-L336) the real config is `true`, so a skip is expected either way:\n- With the pin, the check reads `true` and skips.\n- Without the pin (mutant: `set_var` moved below the check), the unpinned git follows the planted `commondir` to the garbage `copy/config` and exits non-zero. Fail-closed skips that too.\n\nThe test fails only on the pre-delta code, where both halves were missing. That falls short of the PR's claim that \"each new test failed with its part of the fix disabled\" and of `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\n**Fix:** add a case where only the pin separates the outcomes. Set the real `extensions.worktreeConfig` to `false`, keep the broken `copy/config` behind the planted `commondir`, and run the hook from `tree`. Pinned, the check reads `false` and the hook runs: assert its non-skip exit, no `skipped` on stderr, and no marker. Unpinned, the check dies, the hook skips, and the test fails.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-launch row still says comment-pruner and convention-spot-check skip when `extensions.worktreeConfig` is on. Since this delta they also skip when the flag can't be read, which the new stderr text calls \"on or unreadable\". Suggested wording: \"...skip their checks when it is on or cannot be read.\"",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4440059000000005,
+  "duration_ms": 352973,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 13280,
+    "cache_read": 270432,
+    "cache_creation": 53029,
+    "total": 336753
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 62,
+      "output": 53267,
+      "cache_read": 806459,
+      "cache_creation": 157420,
+      "cost_usd": 2.173066800000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 9970,
+      "cache_read": 101861,
+      "cache_creation": 64402,
+      "cost_usd": 0.2709391
+    }
+  ],
+  "permission_denials": []
+}
