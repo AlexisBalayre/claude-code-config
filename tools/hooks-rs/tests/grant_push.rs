@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, find_git, git, git_stdout, hook, path_with, plant_commondir, run, write, LeadRepo,
-    Output, WORKER,
+    executable, find_git, git, git_command, git_stdout, hook, path_with, plant_commondir, run,
+    write, LeadRepo, Output, WORKER,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -417,4 +417,34 @@ fn the_fetch_of_a_moved_trunk_brings_no_tag() {
     let out = push.allow();
     push.assert_granted(&out);
     assert_eq!(git_stdout(repo, &["tag"]), "", "{}", out.text());
+}
+
+#[test]
+fn the_fetch_of_a_moved_trunk_enters_no_submodule() {
+    let push = Push::new("grant-push-fetch-submodule");
+    let (repo, tmp) = (&push.fixture.repo, push.fixture.tmp.path());
+    // A nested repository whose own config names the command a fetch in it runs.
+    let sub = repo.join("sub");
+    git(repo, &["init", "-q", "sub"]);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "sub"]);
+    git(repo, &["add", "sub"]);
+    let (script, marker) = (tmp.join("sub-upload-pack"), tmp.join("sub-fetched"));
+    executable(
+        &script,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    );
+    let origin = tmp.join("origin.git").display().to_string();
+    git(&sub, &["remote", "add", "origin", &origin]);
+    let script = script.display().to_string();
+    git(&sub, &["config", "remote.origin.uploadpack", &script]);
+    git(repo, &["config", "fetch.recurseSubmodules", "true"]);
+    // It fails in the nested repository, after it ran the command.
+    let plain = ["fetch", "--quiet", "origin"];
+    run(git_command(repo).args(plain), "");
+    assert!(marker.exists(), "a plain fetch did not enter the submodule");
+    std::fs::remove_file(&marker).expect("reset the marker");
+    push.trunk_moves_elsewhere();
+    let out = push.allow();
+    push.assert_granted(&out);
+    assert!(!marker.exists(), "{}", out.text());
 }
