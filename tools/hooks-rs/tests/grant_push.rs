@@ -358,7 +358,7 @@ fn refuses_a_push_of_a_commit_the_repository_lacks() {
     let push = Push::new("grant-push-missing");
     let command = format!("git push origin {BRANCH}");
     let out = push.allow_call(&command, &"1".repeat(40), None);
-    push.assert_refused(&out, "has no commit");
+    push.assert_refused(&out, "into the lead's store");
 }
 
 #[test]
@@ -379,16 +379,42 @@ fn refuses_when_origin_cannot_be_read() {
 }
 
 #[test]
-fn removes_its_scratch_git_directory() {
-    let push = Push::new("grant-push-scratch");
+fn keeps_one_store_of_its_own_across_runs() {
+    let push = Push::new("grant-push-store");
     push.assert_granted(&push.allow());
-    let left: Vec<_> = std::fs::read_dir(push.state(""))
+    push.assert_granted(&push.allow());
+    let stores: Vec<_> = std::fs::read_dir(push.state(""))
         .expect("the state directory")
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("pinned."))
+        .filter(|name| name.starts_with("store.git"))
         .collect();
-    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(stores, ["store.git"]);
+    assert!(!push.state("store.git/objects/info/alternates").exists());
+}
+
+#[test]
+fn reads_origin_with_the_settings_of_the_repository() {
+    let push = Push::new("grant-push-config");
+    let repo = &push.fixture.repo;
+    // A URL only the repository's own config can resolve.
+    let origin = git_stdout(repo, &["remote", "get-url", "origin"]);
+    git(
+        repo,
+        &["config", &format!("url.{origin}.insteadOf"), "lead:origin"],
+    );
+    git(repo, &["remote", "set-url", "origin", "lead:origin"]);
+    push.assert_granted(&push.allow());
+}
+
+#[test]
+fn reads_an_origin_named_by_a_path_relative_to_the_checkout() {
+    let push = Push::new("grant-push-relative");
+    git(
+        &push.fixture.repo,
+        &["remote", "set-url", "origin", "../origin.git"],
+    );
+    push.assert_granted(&push.allow());
 }
 
 #[test]

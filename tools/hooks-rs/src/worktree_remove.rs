@@ -76,8 +76,8 @@ impl Repo {
         };
         oids.split_whitespace()
             .find(|oid| {
-                (self.pinned.has_commit(oid)
-                    || git(".", &["fetch", "--quiet", "origin", oid]).is_some())
+                self.pinned.obtain(oid)
+                    && self.pinned.fetch_local(tip)
                     && self.pinned.is_ancestor(tip, oid)
             })
             .map(str::to_owned)
@@ -136,7 +136,9 @@ impl Repo {
             } else if remote_tip.is_some() {
                 eprintln!("Kept origin/{branch}: it moved past the merged tip");
             }
-        } else if remote_tip.is_some_and(|remote| self.pinned.is_ancestor(tip, &remote)) {
+        } else if remote_tip.is_some_and(|remote| {
+            self.pinned.fetch_local(tip) && self.pinned.is_ancestor(tip, &remote)
+        }) {
             delete_branch(branch);
             self.unlist_plan(branch);
         } else {
@@ -273,7 +275,7 @@ pub fn run(args: &[String]) {
     let pinned = agent_work(".")
         .and_then(|work| Pinned::new(&main.join(".git"), &work))
         .unwrap_or_else(|| {
-            eprintln!("could not set up the pinned git directory: set AGENT_WORK");
+            eprintln!("could not set up the lead's store: set AGENT_WORK");
             exit(1)
         });
     let repo = Repo {

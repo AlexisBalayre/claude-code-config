@@ -438,22 +438,16 @@ fn a_planted_commondir_stops_the_board() {
     assert!(out.stderr.contains("commondir"), "{}", out.stderr);
 }
 
-/// Replace the fixture's checkout with a `--filter=blob:none` clone of its origin, and return
-/// where the full checkout went.
-fn reclone_blobless(fixture: &LeadRepo) -> std::path::PathBuf {
+/// Replace the fixture's checkout with a `--filter=blob:none` clone of its origin.
+fn reclone_blobless(fixture: &LeadRepo) {
     let origin = fixture.tmp.path().join("origin.git");
     git(&origin, &["config", "uploadpack.allowFilter", "true"]);
-    git(
-        &origin,
-        &["config", "uploadpack.allowAnySHA1InWant", "true"],
-    );
     let full = fixture.tmp.path().join("full");
     std::fs::rename(&fixture.repo, &full).expect("set the full checkout aside");
     // By URL, since a clone of a plain path ignores the filter.
     let url = format!("file://{}", origin.display());
     let clone = ["clone", "-q", "--filter=blob:none", &url, "repo"];
     git(fixture.tmp.path(), &clone);
-    full
 }
 
 #[test]
@@ -478,38 +472,23 @@ fn merges_in_a_blobless_clone_without_writing_to_its_store() {
     let before = git_stdout(&repo, &list);
     assert!(before.contains(&missing), "{before}");
 
+    // A commit not pushed, which only the blobless clone can send.
+    add_worktree(&fixture, "issue-2");
+    let worktree = repo.join(".worktrees/issue-2");
+    write(&worktree.join("h"), "h\n");
+    git(&worktree, &["add", "h"]);
+    git(&worktree, &["commit", "-qm", "h"]);
+
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
-    let trace = fixture.tmp.path().join("trace");
-    let out = run(fixture.board_command(&[]).env("GIT_TRACE", &trace), "");
+    let out = fixture.board(&[]);
     assert!(out.stdout.contains("| merge clean |"), "{}", out.text());
+    let ahead = "no PR, 1 commits ahead, 0 files uncommitted | merge clean |";
+    assert!(out.stdout.contains(ahead), "{}", out.text());
     let after = git_stdout(&repo, &list);
     assert!(
         after.contains(&missing),
         "the clone gained the blob: {after}"
     );
-    let trace = std::fs::read_to_string(trace).expect("read git's trace");
-    assert!(trace.contains("--filter=blob:none"), "{trace}");
-    assert!(!trace.contains("maintenance run"), "{trace}");
-}
-
-#[test]
-fn asking_for_a_commit_a_blobless_clone_lacks_starts_no_lazy_fetch() {
-    let mut fixture = LeadRepo::new("board-partial-head");
-    let full = reclone_blobless(&fixture);
-    git(&full, &["checkout", "-q", "feature/issue-1"]);
-    write(&full.join("h"), "later\n");
-    git(&full, &["add", "h"]);
-    git(&full, &["commit", "-qm", "later"]);
-    git(&full, &["push", "-q", "origin", "feature/issue-1"]);
-    fixture.head = git_stdout(&full, &["rev-parse", "HEAD"]);
-
-    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
-    let trace = fixture.tmp.path().join("trace");
-    let out = run(fixture.board_command(&[]).env("GIT_TRACE", &trace), "");
-    assert!(out.stdout.contains("| merge clean |"), "{}", out.text());
-    let trace = std::fs::read_to_string(trace).expect("read git's trace");
-    // Only git's own fetch of a missing object turns negotiation off.
-    assert!(!trace.contains("negotiationAlgorithm=noop"), "{trace}");
 }
 
 #[test]
