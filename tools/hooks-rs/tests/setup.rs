@@ -231,6 +231,54 @@ fn installs_hooks_that_run_the_binary_of_the_checkout_they_fire_in() {
     );
 }
 
+// The printed functions run the main checkout's binary from anywhere, here a path a shell must
+// quote, and a worktree prints none that would run its own.
+#[test]
+fn prints_functions_that_run_the_binary_of_the_main_checkout() {
+    let repo = Repo::new("setup-functions", None);
+    let main = repo.path("it's a repo");
+    fs::rename(repo.path("repo"), &main).expect("move the checkout");
+    executable(
+        &main.join(".claude/bin/claude-hooks"),
+        "#!/bin/sh\n[ \"$1\" = source-check ] && exit 0\necho \"main $*\"\n",
+    );
+    git(&main, &["commit", "--allow-empty", "-qm", "a"]);
+    let out = run(repo.command("fail", "fail").current_dir(&main), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let functions: Vec<&str> = out.stdout.lines().filter(|l| l.contains("() {")).collect();
+    let script = format!("{}\nlead --continue 'a b'; workers", functions.join("\n"));
+    for shell in ["bash", "zsh"] {
+        if Command::new(shell).args(["-c", ":"]).output().is_err() {
+            continue;
+        }
+        let mut command = Command::new(shell);
+        command
+            .args(["-c", &script])
+            .current_dir(repo.0.path())
+            .env_clear()
+            .env("HOME", repo.0.path());
+        let got = run(&mut command, "");
+        assert_eq!(
+            got.stdout,
+            "main lead --continue a b\nmain workers\n",
+            "{shell}: {}",
+            got.text()
+        );
+    }
+
+    let linked = repo.path("linked");
+    let path = linked.display().to_string();
+    git(&main, &["worktree", "add", "-q", &path]);
+    fs::copy(main.join("setup.sh"), linked.join("setup.sh")).expect("copy setup.sh");
+    executable(
+        &linked.join(".claude/bin/claude-hooks"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let out = run(repo.command("fail", "fail").current_dir(&linked), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.stdout.contains("() {"), "{}", out.text());
+}
+
 #[test]
 fn removes_the_size_counter_an_earlier_setup_installed() {
     let repo = Repo::new("setup-counter", Some(0));
