@@ -1,0 +1,210 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T16:33:46.673Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46461198082",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46461198082",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2d2a49eed14fd247deea11f628dd2948c574dfc7",
+  "source": "pr",
+  "pr_number": 131,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "175-180",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "origin_tip's fallback fetch runs with GIT_DIR set to the shared .git. It writes FETCH_HEAD, the remote-tracking ref and its reflog there, at paths a worker can plant symlinks on. The lead then truncates or appends to a file the worker picks, outside the worker's sandbox.",
+      "body": "**A lead fetch writes through links a worker can plant in the shared `.git`**\n\nWhen the tip `ls-remote` lists is missing locally, `origin_tip` fetches into the shared git directory:\n\n```rust\nif !self.has_commit(&tip) {\n    let _ = run(&[\"fetch\", \"--quiet\", \"origin\", &head]);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2d2a49eed14fd247deea11f628dd2948c574dfc7/tools/hooks-rs/src/pinned.rs#L175-L180\n\n`worker_launch.rs` (~L353-380) adds the whole `.git` to the worker's `allowWrite` and denies only `hooks`, `config`, `info`, the other worktrees' admin dirs, the worker's own `commondir`/`gitdir` and the `LEAD_ONLY` state entries. So a worker can make `.git/FETCH_HEAD`, or `.git/logs/refs/remotes/origin/<branch>`, a symlink to a file it cannot write itself, such as `$AGENT_WORK/grants.log`, `approved-plans` or `lead-inbox.txt`. git opens FETCH_HEAD with `fopen(..., \"w\")`, which truncates the link's target. The opportunistic update of `refs/remotes/origin/<branch>` (through `remote.origin.fetch`) appends a reflog line with `O_APPEND`. Both follow the link (medium confidence, from git's source). The lead, possibly unsandboxed, then truncates or appends to a file the worker chose. This is outside the #135 scope, which covers only the object store.\n\n**Why this PR owns it:** the same sink exists in fetches that predate this PR (`board.rs` ~L483, `worktree_remove.rs` ~L80 and ~L266, `worktree_create.rs` ~L49). But `grant allow` ran no fetch before, and through `push_check::check` → `origin_tip` it now runs this one. A worker can force the fallback whenever origin's trunk has moved.\n\n**Fix:** `origin_tip` reads the tip by id, so it needs no FETCH_HEAD, no tracking ref and no reflog.\n- `--no-write-fetch-head` turns off the FETCH_HEAD write.\n- An empty `--refmap=` stops the tracking-ref update, and the reflog line with it.\n- `--no-auto-maintenance` keeps auto gc from writing `gc.log`, another file a worker could link.\n\nAll three need git 2.29, below the 2.31 the hooks already require. The older fetches above could take the same flags. `worktree_remove`'s `fetch --prune` exists to update the tracking refs, so it would take `-c core.logAllRefUpdates=false` and `--no-write-fetch-head` instead.",
+      "suggestion": "        if !self.has_commit(&tip) {\n            let _ = run(&[\n                \"fetch\",\n                \"--quiet\",\n                \"--no-write-fetch-head\",\n                \"--refmap=\",\n                \"--no-auto-maintenance\",\n                \"origin\",\n                &head,\n            ]);\n            if !self.has_commit(&tip) {\n                return Err(format!(\"fetch origin {branch} failed\"));\n            }\n        }"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "797-804",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When a worker asks for `git push -u origin <branch>` (or `--set-upstream`) and the push is granted, the rewrite drops the flag, so the branch gets no upstream even though the hook answered allow.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "19-29",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.worktrees` guard checks `std::env::current_dir()`, but the repository the check reads comes from `pinned::common_dir(&project_dir())`, which is `CLAUDE_PROJECT_DIR` when that is set. The two can differ. A lead session started in a worktree that `cd`s to the main checkout, as the guard's own message tells it to, passes the guard while git still resolves through that worktree's `.git` file. If that worktree is a worker's, the worker can write that file and point it at a repository it built. `common_dir` then accepts it, because its `commondir` sits under a `worktrees/` parent, and `origin_tip` runs `ls-remote`/`fetch origin` under that repository's config. That config controls the trunk tip the trailer, merge and frozen checks compare against, and an `uploadpack` command it names would run outside the sandbox. `board` avoids this by passing \".\" both to its cwd guard and to `common_dir`. Resolving with `pinned::common_dir(\".\")`, or running the `.worktrees` test on `project_dir()` as well, closes the gap. It is a nit because it needs a lead session started in a worker's worktree with `CLAUDE_PROJECT_DIR` exported to its Bash calls. I could not confirm statically that Claude Code exports that variable to Bash calls. Quote: `let cwd = std::env::current_dir().unwrap_or_default(); if cwd.components().any(|part| part.as_os_str() == \".worktrees\") { ... } let common = pinned::common_dir(&project_dir())?;`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "43-46",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: every grant_push test uses the trunk `main`, so a mutant that ignores `GIT_TRUNK` and hardcodes `main` (or returns an empty trunk) passes the suite; a test with `GIT_TRUNK=trunk` in project.env would pin the config read.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "82-84",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: no test sets an empty `FROZEN_PATHS_REGEX`, so a mutant that compiles `(?i)` with an empty pattern (matching every path and refusing every push) instead of the early `Ok(())` passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "71-74",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `Merge::Failed` and the \"could not list the new commits\" error are never reached; a mutant turning `Merge::Failed` into `Ok` passes the suite. Hard to trigger without breaking git, so a documented gap may be enough.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "57",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the trailer test is `session == worker`, but `refuses_another_session_s_trailer` uses `w-999`, which shares no prefix with the worker id, so a `starts_with`/`contains` mutant passes; a fixture like `format!(\"{WORKER}9\")` would pin exact equality.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "125",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment `/// Merge `rev` into `trunk` in memory.` paraphrases the signature `merge(&self, trunk, rev)` and the `merge-tree` call, which core.md §Comments forbids (\"Never paraphrase the symbol name or a parameter's type\"); the `Merge` variants already carry the contract.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/grant_push.rs",
+      "line": "163-166",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `commit-tree` calls pass `-c user.name=t -c user.email=t@t`, which change nothing: `git_command` in tests/common/mod.rs already sets GIT_AUTHOR_*/GIT_COMMITTER_* to t / t@t. The same pair also appears in tests/board.rs 315-318, tests/board_overlap.rs 74-77 and tests/worktree_remove.rs 291-294 (-16 lines in all).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "797-804",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The granted push names its remote by name, `format!(\"git push {flags} {remote} {head}:refs/heads/{branch}\")`. Git resolves that name in the worker's own view of the repository, the same view push-gate keeps. `push_check::check` instead reads origin's tips with `ls-remote origin` under the main checkout's config (pinned.rs `origin_tip`, `GIT_DIR`/`GIT_COMMON_DIR` = common). The worker can repoint its view: the hooks README says it can rewrite its worktree's `.git` file to point at another repository, and push_gate.rs says it 'can aim origin at any URL'. The granted retry would then send the checked commit to a URL the check never looked at, with the user's git credentials. The planned-branch route guards against this with `push_url(cwd)` (which must equal `AGENT_GH_REPO`) and `remapped(cwd)`. The grant route never applied either check, before or after this PR. It does not let unchecked content reach the real origin: the commit id pins what is sent, and the explicit `refs/heads/` refspec plus `--no-follow-tags --recurse-submodules=no` cancel the remapping cases `remapped` covers. Only the destination is open. A possible fix: when `remote == \"origin\"`, refuse the rewrite unless `push_url(cwd)` is `Some`, or push to the main checkout's origin push URL instead of the name.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "57",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`worktree_create.rs:57` still bases the new worktree on `refs/remotes/origin/<trunk>`, a ref workers can rewrite, in the window after the fetch at line 49. It does not use the `ls-remote` tip the PR moves `board` and `worktree-remove` to.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "A `git diff a4fe59a..HEAD -- worktree_create.rs worktree_remove.rs` call failed on a bwrap sandbox error (`.git/config.worktree.lock: No such file or directory`), so the quality reviewer judged those files from grep hits only. It also did not audit the board.rs source diff, the test diffs past the first 80 lines of grant_push.rs, or docs/adr/."
+    },
+    {
+      "component": "requirements",
+      "description": "The requirements reviewer tried `gh pr diff 131 -- <paths>`, which is denied, and checked the push_check/grant Done items from test names and source files without reading the test bodies, so it did not confirm that each named test asserts what the PR claims."
+    },
+    {
+      "component": "qa",
+      "description": "The qa reviewer read push_check.rs, worker_permission.rs and grant_push.rs only. It did not assess test adequacy for the pinned.rs, board.rs or worktree_* changes."
+    },
+    {
+      "component": "orchestrator",
+      "description": "perf was not spawned: the review-perf manifest lists no hot paths, and these are per-invocation CLI hooks. The orchestrator downgraded correctness's `-u` drop in worker_permission.rs from important to nit, because the worker prompt already forbids `-u` on pushes (the sandbox cannot write .git/config). It also dropped the depth-lens nit that the frozen check refuses when AGENT_FROZEN_ALLOW is unset, since an earlier round already raised it."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.871866299999999,
+  "duration_ms": 585723,
+  "num_turns": 19,
+  "tokens": {
+    "input": 20,
+    "output": 23956,
+    "cache_read": 501982,
+    "cache_creation": 72810,
+    "total": 598768
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 236,
+      "output": 181161,
+      "cache_read": 4632590,
+      "cache_creation": 564388,
+      "cost_usd": 7.591052000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 8177,
+      "cache_read": 225863,
+      "cache_creation": 70556,
+      "cost_usd": 0.2808143
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 131 -- tools/hooks-rs/src/pinned.rs tools/hooks-rs/src/push_check.rs"
+    }
+  ]
+}
