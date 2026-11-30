@@ -123,6 +123,8 @@ fn other_bash_commands_are_told_to_pipe() {
         "echo .claude/bin/claude-hooks verify",
         "grep -n claude-hooks verify.rs",
         "git log -p -- tools/hooks-rs/src/verify.rs",
+        ".claude/bin/claude-hooks verifyx",
+        "bash .claude/bin/claude-hooks verify",
     ] {
         assert_warns(PIPE, "Bash", command, bash_out(25000));
     }
