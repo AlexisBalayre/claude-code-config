@@ -298,10 +298,25 @@ pub fn run(args: &[String]) {
     let admins = std::fs::read_dir(&admins)
         .and_then(|dir| dir.collect::<std::io::Result<Vec<_>>>())
         .unwrap_or_else(|error| refuse(&format!("{admins}: {error}")));
+    let own_link = Path::new(&start).join(".git");
     let redirects = admins
         .iter()
         .flat_map(|admin| {
-            ["commondir", "gitdir"].map(|file| format!("{}/{file}", admin.path().display()))
+            let admin = admin.path();
+            let dir = admin.display().to_string();
+            let own = std::fs::read_to_string(admin.join("gitdir")).is_ok_and(|link| {
+                admin
+                    .join(link.trim_end())
+                    .canonicalize()
+                    .is_ok_and(|real| real == own_link)
+            });
+            // git writes in the worker's own admin dir. Any other is denied whole: a bind
+            // mount on a file does not stop a rename of the directory that holds it.
+            if own {
+                vec![format!("{dir}/commondir"), format!("{dir}/gitdir")]
+            } else {
+                vec![dir]
+            }
         })
         // The main one is normally absent. Linux binds /dev/null over a missing denied path,
         // and git dies on an empty commondir.
