@@ -1,0 +1,194 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T17:33:00.190Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46473121233",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46473121233",
+  "actor": "AlexisBalayre",
+  "commit_sha": "65093cee011a9e7e41eaf23071b40199539a3d71",
+  "source": "pr",
+  "pr_number": 140,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "147-154",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `self.command(&[], &[\"cat-file\", \"-e\", &commit])`. No test fails if this becomes `self.command(&self.remotes, ...)`. In the blobless test the PR head is a commit the clone already holds, so `has_commit` never needs a remote. The other missing-head test, `shows_merge_failed_for_a_head_no_fetch_brings`, runs in a full clone with no promisor. The doc comment says \"a lazy fetch of a commit brings its whole history\". Nothing pins that.",
+      "body": "**Test adequacy:** `has_commit` deliberately names no remote, so that a partial clone never lazily fetches a commit (and with it the commit's whole history):\n\n```rust\nlet commit = format!(\"{id}^{{commit}}\");\nself.command(&[], &[\"cat-file\", \"-e\", &commit])\n```\n\nNo test fails if this becomes `self.command(&self.remotes, ...)`:\n- `merges_in_a_blobless_clone_without_writing_to_its_store` clones after the push, so the clone already holds every commit `has_commit` is asked about.\n- `shows_merge_failed_for_a_head_no_fetch_brings` runs in a full clone, which has no promisor, so nothing is ever lazily fetched.\n\nThe case can happen. A PR head or trunk tip newer than the clone's last fetch is missing from a partial clone, and `board.rs` L476 and `pinned.rs` L214 call `has_commit` in exactly that state. Since this is a `fix`, the PR should ship a test for it. One option: after the blobless clone, push a new commit to origin and make it the PR head. Then run the board with `GIT_TRACE`, as the blobless test already does, and assert that `has_commit` starts no promisor fetch.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/65093cee011a9e7e41eaf23071b40199539a3d71/tools/hooks-rs/src/pinned.rs#L147-L154",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "465",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `tip.ok_or_else(|| format!(\"origin has no {trunk} branch\"))`. No test configures a trunk that origin lacks. `reads_the_trunk_name_from_project_env` uses a `develop` that exists. `exits_2_when_the_trunk_cannot_be_fetched` hits the `ls-remote` failure path instead. Mutants the suite passes: `tip.unwrap_or_default()` (an empty trunk id, then every row reads `merge failed` with exit 0), or any rewording of the message.",
+      "body": "**Test adequacy:** this PR rewrites the board's handling of an `origin_tip` result that is `Ok(None)` (origin has no trunk branch):\n\n```rust\n.and_then(|tip| tip.ok_or_else(|| format!(\"origin has no {trunk} branch\")))\n.unwrap_or_else(|reason| fail(format!(\"fetch origin {trunk} failed: {reason}\")))\n```\n\nNo test reaches that path:\n- `exits_2_when_the_trunk_cannot_be_fetched` points origin at a nonexistent path, so it takes the `ls-remote ... failed` error instead.\n- `reads_the_trunk_name_from_project_env` pushes `develop` first, so the branch exists.\n\nThe suite therefore passes `tip.unwrap_or_default()`, which leaves an empty trunk id, makes every row read `merge failed`, and exits 0. It also passes any rewording of the new reason. The untested exit 2 dates from before this PR, but the reworded line is new. A test along these lines would pin it:\n\n```rust\n#[test]\nfn exits_2_when_origin_has_no_trunk_branch() {\n    let fixture = LeadRepo::new(\"board-no-trunk\");\n    write(&fixture.repo.join(\".claude/project.env\"), \"GIT_TRUNK=absent\\n\");\n    fixture.serve(&[], &clean_state());\n    let out = fixture.board(&[]);\n    assert_eq!(out.code, 2, \"{}\", out.text());\n    assert!(out.stderr.contains(\"origin has no absent branch\"), \"{}\", out.stderr);\n}\n```\n\nThe same `Ok(None)` handling in `push_check.rs` L37 is untested too.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/65093cee011a9e7e41eaf23071b40199539a3d71/tools/hooks-rs/src/board.rs#L463-L466",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "463-466",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The board now wraps every reason from `origin_tip` in \"fetch origin {trunk} failed: {reason}\". Some of those reasons already say the same thing. When the fetch fails, `origin_tip` returns `format!(\"fetch origin {branch} failed\")`, so the user sees `board: fetch origin main failed: fetch origin main failed`. When the new worktree-config refusal fires, the board prints `board: fetch origin main failed: extensions.worktreeConfig is on or unreadable in ...`, which reports a failed fetch that was never tried. Quoted code: `.and_then(|tip| tip.ok_or_else(|| format!(\"origin has no {trunk} branch\")))` / `.unwrap_or_else(|reason| fail(format!(\"fetch origin {trunk} failed: {reason}\")))`. Fix: print the reason alone, e.g. `fail(format!(\"origin {trunk}: {reason}\"))`, or `fail(reason)` with the `ok_or_else` message phrased to stand on its own.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "473-484",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`has_commit` names no remote, so a partial clone never lazily fetches a commit (its doc: \"a lazy fetch of a commit brings its whole history\"). But `read` and `merge` pass `self.remotes`, and the board still calls them on a PR head it may not hold. board.rs:478-484 batch-fetches the missing heads with one `git fetch origin <oid>...` and says \"A head this leaves missing shows as \\\"merge failed\\\" on its row\". In a partial clone that comment no longer holds. `self.merge(head)` (`merge-tree ... trunk rev`) and `committed(head)` (`diff --name-only trunk...rev`) on a missing head start git's lazy fetch for that commit. That fetch runs with `fetch.negotiationAlgorithm=noop` and `--filter=blob:none` (git's promisor-remote.c), so it sends no haves and brings the head's whole commit and tree history into scratch. This happens once for each such row, on every run, and up to PARALLEL fetches run at once. It is reachable whenever the batch fetch fails: one head origin refuses to serve fails the whole batch and leaves every other head missing. Fix: in `merge` and `committed`, skip a head for which `has_commit` is false (show \"failed\", as the comment promises), or pass `&[]` to `command` in those paths when the commit is absent.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "67-75",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "remote_options rebuilds each entry as `-c <key>=<value>` with `entry.replacen('\\n', \"=\", 1)`, but git splits a `-c` argument at its first `=`. A subsection may hold `=` and `.`, so a config entry such as `[remote \"a.uploadpack=CMD\"] url = x` is printed by `--get-regexp` as `remote.a.uploadpack=cmd.url` (key) and value `x`, and then reaches git as `-c remote.a.uploadpack=CMD.url=x`, i.e. key `remote.a.uploadpack`. Any `remote.<name>.<var>` key can be smuggled this way (uploadpack, vcs, proxy). The prefix is always `remote.`, so `core.sshCommand` and other sections stay out of reach. This makes the new README sentence (.claude/hooks/README.md:115-117, PR copy) 'only the remotes' url and promisor keys apply to that fetch ... a credential helper or ssh command set in the repository alone does not' too strong. It is not exploitable: only a writer of the write-denied `.git/config` can plant such a subsection, and that writer already controls `ls-remote origin`. A one-line fix keeps the doc true: drop entries whose key holds `=`, e.g. `.filter(|entry| !entry.split('\\n').next().unwrap_or_default().contains('='))` before the flat_map.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "113-119",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new partial-clone paragraph says a pinned read \"fetches a missing object from the promisor remote\" without naming the exception: `has_commit` passes no remote (`self.command(&[], …)`, doc: \"a partial clone fetches nothing here\"), so a README-only reader expects every pinned read to fetch; say every read except the `has_commit` existence check fetches.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `board` paragraph's exit-2 list (\"a usage error, a run outside the repository, a failed fetch, …\") does not name the new worktree-config refusal that `origin_tip` now raises; the added paragraph at the README's end covers it, so the list is incomplete rather than false.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "520-530",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `a_planted_worktree_config_stops_the_board_before_it_reads_origin`, the `planted` array and `&[&planted[..], &[&command]].concat()` only build one argument list; pass it inline as `git(repo, &[\"config\", \"--file\", \".git/config.worktree\", \"core.sshCommand\", &command]);` (about -8 +1 lines, same argv).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "61-77",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "remote_options passes a relative remote url (e.g. `../origin.git`) through unchanged though the scratch git runs from the lead's cwd, and drops `url.<base>.insteadOf` rewrites; the only partial-clone test uses an absolute `file://` url, so neither case is exercised (a lazy fetch there would fail and the row would read `merge failed`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "510",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`assert!(!trace.contains(\"maintenance run\"))` only proves something if the lazy fetch would spawn `git maintenance run` without `maintenance.auto=false`, which is unconfirmed for CI's git version; asserting that the lazy fetch's trace line carries `maintenance.auto=false` would pin the option directly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "478-484",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The board's `git fetch --quiet origin <missing>...` (and worktree-remove's `fetch origin <oid>` at worktree_remove.rs:80 and `fetch --prune origin` at :266) pass no `--no-write-fetch-head` and update tracking refs and reflogs, so a symlink a worker plants at `.git/FETCH_HEAD` or `.git/logs/refs/remotes/origin/*` makes the lead clobber any file it can write; origin_tip was already fixed this way, and the same flags (`--no-write-fetch-head --refmap= --no-tags --no-recurse-submodules --no-auto-maintenance`) would close these too.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "A repo-wide Grep for `GIT_OBJECT_DIRECTORY` was denied as outside the working directory, so docs/ was not checked for stale mentions of the removed env var."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.198717399999999,
+  "duration_ms": 413946,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 17793,
+    "cache_read": 306596,
+    "cache_creation": 58490,
+    "total": 382893
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 84,
+      "output": 89980,
+      "cache_read": 1479342,
+      "cache_creation": 266867,
+      "cost_usd": 3.605609399999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 19790,
+      "cache_read": 358755,
+      "cache_creation": 143693,
+      "cost_usd": 0.5931079999999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Grep",
+      "input": "{\"pattern\":\"GIT_OBJECT_DIRECTORY|redirected object\",\"path\":\"/home/runner/work/claude-code-config\",\"glob\":\"!.claude-pr/**\",\"output_mode\":\"content\"}"
+    }
+  ]
+}
