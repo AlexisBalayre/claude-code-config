@@ -166,7 +166,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 
 | Hook | Event | What it does |
 |------|-------|-------------|
-| `quality-checks` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; typecheck and tests live in `scripts/verify.sh`) |
+| `quality-checks` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; runs nothing in a worker session; typecheck and tests live in `scripts/verify.sh`) |
 | `convention-spot-check` | Stop | Run `spot-checks.tsv` over changed files; blocks once, silent on the re-run |
 | `comment-pruner` | Stop | Dispatch the `comment-pruner` subagent when the session added net-new comments |
 | `git-safety` | PreToolUse(Bash) | Block `rm -rf`, `git reset --hard`, force push, `checkout -b` on main, push to main |

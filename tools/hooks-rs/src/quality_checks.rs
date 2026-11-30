@@ -46,6 +46,11 @@ pub fn xargs(cmd: &str, files: &[String]) -> (bool, Vec<u8>) {
 }
 
 pub fn run() {
+    // A hook runs outside a worker's sandbox, and these commands, like git in its tree, load
+    // what the worker can write (a lint config, a build script, a repointed .git file).
+    if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+        return;
+    }
     // The session's tree is its cwd when that is a worktree of this repository; any other
     // cwd falls back to the project dir. git before 2.31 prints --path-format back
     // instead of a path, hence the shape test.
