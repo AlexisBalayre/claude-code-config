@@ -380,6 +380,7 @@ pub fn run(args: &[String]) {
         .arg(format!("AGENT_WORKTREE={start}"))
         .arg(format!("AGENT_GH_REPO={repo}"))
         .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
+        .arg(format!("AGENT_GIT_COMMON_DIR={git_dir}"))
         .args(["claude", "--name", name, "--append-system-prompt-file"])
         .arg(&prompt_file)
         .args([

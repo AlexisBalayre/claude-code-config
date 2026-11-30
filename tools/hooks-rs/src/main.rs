@@ -36,6 +36,42 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let name = args.first().map(String::as_str).unwrap_or("");
     let rest = args.get(1..).unwrap_or(&[]);
+    // These hooks run outside a worker's sandbox, while the worker can rewrite its worktree's
+    // `.git` file and its admin dir's `commondir`: a repository found through them could hold a
+    // core.fsmonitor or diff driver that git would run here. push-gate keeps the worker's view,
+    // since it checks the config the worker's own push will use and runs nothing from it.
+    const PINNED: [&str; 7] = [
+        "comment-pruner",
+        "convention-spot-check",
+        "frozen-paths",
+        "git-safety",
+        "post-compact-state",
+        "quality-checks",
+        "statusline",
+    ];
+    if let Some(common) = std::env::var("AGENT_GIT_COMMON_DIR")
+        .ok()
+        .filter(|dir| !dir.is_empty() && PINNED.contains(&name))
+    {
+        // With this extension on, git also reads the worktree's own config.worktree, which the
+        // worker can write, and the pin cannot turn it off.
+        if common::git(
+            ".",
+            &[
+                "--git-dir",
+                &common,
+                "config",
+                "--bool",
+                "extensions.worktreeConfig",
+            ],
+        )
+        .is_some_and(|on| on == "true")
+        {
+            eprintln!("claude-hooks {name}: extensions.worktreeConfig is on in {common}, so worker config could run here; turn it off with `git config --unset extensions.worktreeConfig`");
+            std::process::exit(2)
+        }
+        std::env::set_var("GIT_COMMON_DIR", common);
+    }
     match name {
         "added-lines" => added_lines::run(rest),
         "check-agent-config" => check_agent_config::run(rest),

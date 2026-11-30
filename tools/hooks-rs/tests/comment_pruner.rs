@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, hook, run, write, Output, TempDir};
+use common::{git, hook, planted_worktree, run, write, Output, TempDir};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -250,4 +250,42 @@ fn no_source_extensions_is_silent_and_seal_writes_no_memo() {
     assert_silent(&fixture.stop("{}"));
     fixture.seal();
     assert_eq!(fixture.memo(), None);
+}
+
+/// Run the hook as a worker in `tree`, pinned to the real repository's git dir.
+fn worker_stop(fixture: &Fixture, tree: &std::path::Path) -> Output {
+    run(
+        hook("comment-pruner")
+            .env("CLAUDE_PROJECT_DIR", tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    )
+}
+
+#[test]
+fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
+    let fixture = Fixture::new("planted");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    write(&tree.join("src/a.ts"), WITH_CODE);
+    worker_stop(&fixture, &tree);
+    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+#[test]
+fn a_worker_hook_refuses_while_worktree_config_is_on() {
+    let fixture = Fixture::new("worktree-config");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
+    assert!(
+        out.stderr.contains("extensions.worktreeConfig is on"),
+        "stderr: {}",
+        out.stderr
+    );
+    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
 }

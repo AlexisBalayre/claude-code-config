@@ -620,3 +620,51 @@ impl LeadRepo {
             .to_owned()
     }
 }
+
+/// Add a worktree `tree` beside `repo` whose admin dir's `commondir` names a copy of the
+/// repository that runs a core.fsmonitor script, as a worker can, and return the worktree and
+/// the file the script creates each time git runs it.
+pub fn planted_worktree(repo: &Path) -> (PathBuf, PathBuf) {
+    let parent = repo.parent().expect("a parent directory");
+    let (tree, copy, marker) = (parent.join("tree"), parent.join("copy"), parent.join("ran"));
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            tree.to_str().expect("a utf-8 path"),
+        ],
+    );
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(repo.join(".git"))
+        .arg(&copy)
+        .status()
+        .expect("spawn cp");
+    assert!(copied.success(), "copy the repository");
+    let script = parent.join("fsmonitor.sh");
+    executable(
+        &script,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    );
+    git(
+        repo,
+        &[
+            "config",
+            "--file",
+            copy.join("config").to_str().expect("a utf-8 path"),
+            "core.fsmonitor",
+            script.to_str().expect("a utf-8 path"),
+        ],
+    );
+    write(
+        &repo.join(".git/worktrees/tree/commondir"),
+        &format!("{}\n", copy.display()),
+    );
+    // Prove the plant fires before a test relies on its absence.
+    run(git_command(&tree).arg("status"), "");
+    assert!(marker.exists(), "the planted fsmonitor did not run");
+    std::fs::remove_file(&marker).expect("reset the marker");
+    (tree, marker)
+}
