@@ -177,6 +177,7 @@ impl Fixture {
         .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
         let git = ["hooks", "config", "info"].map(|entry| format!("{repo}/.git/{entry}"));
         let state = [
+            "lead-handoff.md",
             "requests",
             "grants",
             "grants.log",
@@ -495,7 +496,7 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
     fixture.worktree("issue-1");
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["permissions"]["deny"]);
-    for verb in ["worker-launch", "worker-tmux", "grant"] {
+    for verb in ["worker-launch", "worker-tmux", "grant", "lead", "workers"] {
         for program in [exe(), "claude-hooks".to_owned()] {
             let rule = format!("Bash({program} {verb} *)");
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");

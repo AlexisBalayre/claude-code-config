@@ -149,6 +149,16 @@ fn refuses_a_new_commit_without_the_trailer() {
 }
 
 #[test]
+fn refuses_a_push_when_origin_has_no_trunk_branch() {
+    let push = Push::new("grant-push-no-trunk");
+    write(
+        &push.fixture.repo.join(".claude/project.env"),
+        "GIT_TRUNK=absent\n",
+    );
+    push.assert_refused(&push.allow(), "origin has no absent branch");
+}
+
+#[test]
 fn a_planted_replace_ref_does_not_sign_a_commit() {
     let push = Push::new("grant-push-replace");
     push.commit("i", "i");

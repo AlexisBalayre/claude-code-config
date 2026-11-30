@@ -150,7 +150,8 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    ```bash
    cd ../your-repo && bash setup.sh
    ```
-   On macOS or another platform, or when no release matches the checkout's `tools/hooks-rs`, it
+   It also prints the `lead` and `workers` shell functions, which start a lead session and open the
+   workers' tmux session. On macOS or another platform, or when no release matches the checkout's `tools/hooks-rs`, it
    builds the binary with cargo, or prints the `cargo build` line when cargo is missing.
 2. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
    `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills

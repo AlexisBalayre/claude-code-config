@@ -462,9 +462,8 @@ pub fn run(args: &[String]) {
         .unwrap_or_else(|| fail("could not set up the pinned git directory".to_owned()));
     let trunk_id = pinned
         .origin_tip(&trunk)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| fail(format!("fetch origin {trunk} failed")));
+        .and_then(|tip| tip.ok_or_else(|| format!("origin has no {trunk} branch")))
+        .unwrap_or_else(|reason| fail(format!("fetch origin {trunk} failed: {reason}")));
 
     let prs = gh_json(&[
         "pr", "list", "--state", "open", "--limit", "100", "--json", PR_FIELDS,

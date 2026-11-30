@@ -194,8 +194,8 @@ impl Worker {
     }
 }
 
-struct Tmux {
-    socket: PathBuf,
+pub struct Tmux {
+    pub socket: PathBuf,
 }
 
 impl Tmux {
@@ -380,6 +380,14 @@ impl Tmux {
             exit(1)
         };
         self.select(one);
+        if !ran(&mut self.attach()) {
+            exit(1)
+        }
+    }
+
+    /// The call that brings the user to `workers`: a switch from inside its server, else an
+    /// attach.
+    pub fn attach(&self) -> Command {
         // $TMUX starts with the socket of the server this process runs under.
         let inside = std::env::var("TMUX").is_ok_and(|tmux| {
             let own = tmux.split(',').next().unwrap_or_default();
@@ -399,9 +407,7 @@ impl Tmux {
         if !inside {
             command.env_remove("TMUX");
         }
-        if !ran(&mut command) {
-            exit(1)
-        }
+        command
     }
 
     /// Open a menu of the workers on `client`, each entry selecting its window.

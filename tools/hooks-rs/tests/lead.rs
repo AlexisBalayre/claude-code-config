@@ -1,0 +1,376 @@
+//! `claude-hooks lead` and `claude-hooks workers`, from the main checkout and from a worktree.
+mod common;
+
+use common::{executable, git, hook, path_with, run, write, Output, TempDir, TmuxServer};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
+
+const CLAUDE: &str = r#"#!/bin/sh
+{ pwd -P; printf '%s\n' "$PWD"; } > "$FAKE/cwd"
+printf '%s\n' "$@" > "$FAKE/claude.args"
+"#;
+
+// Logs each call with the TMUX and LC_ALL it got. has-session succeeds once new-session ran
+// or while $FAKE/session exists.
+const TMUX: &str = r#"#!/bin/sh
+printf '%s|%s|%s\n' "${TMUX-unset}" "${LC_ALL-unset}" "$*" >> "$FAKE/tmux.log"
+shift 2
+case $1 in
+  has-session) [ -f "$FAKE/session" ] ;;
+  new-session) [ -z "${NEW_SESSION_FAIL:-}" ] && : > "$FAKE/session" ;;
+  source-file) [ -z "${SOURCE_FAIL:-}" ] ;;
+  attach-session|switch-client) exit 0 ;;
+  *) exit 1 ;;
+esac
+"#;
+
+struct Fixture {
+    // Held for its Drop, which removes the fixture.
+    _tmp: TempDir,
+    /// The fixture's physical directory, which also takes the fakes' records.
+    root: PathBuf,
+    /// The main checkout, with the worktree `.worktrees/issue-1`.
+    repo: PathBuf,
+    work: PathBuf,
+}
+
+impl Fixture {
+    fn new(test: &str) -> Fixture {
+        let tmp = TempDir::new(test);
+        let root = tmp.path().canonicalize().expect("a physical temp path");
+        let (repo, work) = (root.join("repo"), root.join("work"));
+        git(&root, &["init", "-q", "-b", "main", "repo"]);
+        write(&repo.join("sub/f"), "a\n");
+        git(&repo, &["add", "sub"]);
+        git(&repo, &["commit", "-qm", "a"]);
+        let tree = ".worktrees/issue-1";
+        git(&repo, &["worktree", "add", "-q", "-b", "b", tree]);
+        write(&repo.join(".claude/worker/workers.tmux.conf"), BINDINGS);
+        executable(&root.join("bin/claude"), CLAUDE);
+        executable(&root.join("bin/tmux"), TMUX);
+        Fixture {
+            _tmp: tmp,
+            root,
+            repo,
+            work,
+        }
+    }
+
+    /// The directories a user types the commands in.
+    fn starts(&self) -> [PathBuf; 4] {
+        ["", "sub", ".worktrees/issue-1", ".worktrees/issue-1/sub"].map(|dir| self.repo.join(dir))
+    }
+
+    fn command(&self, dir: &Path, args: &[&str]) -> Command {
+        let mut command = hook(args[0]);
+        command
+            .args(&args[1..])
+            .current_dir(dir)
+            .env("PWD", dir)
+            .env("PATH", path_with(&[&self.root.join("bin")]))
+            .env("HOME", self.root.join("home"))
+            .env("AGENT_WORK", &self.work)
+            .env("FAKE", &self.root)
+            // verify runs these tests from Claude sessions, where `workers` starts no server.
+            .env_remove("CLAUDECODE");
+        command
+    }
+
+    fn run(&self, dir: &Path, args: &[&str]) -> Output {
+        run(&mut self.command(dir, args), "")
+    }
+
+    fn record(&self, name: &str) -> Vec<String> {
+        let text = std::fs::read_to_string(self.root.join(name)).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// Run `lead` from `dir`, which must start claude in the main checkout, and return the
+    /// arguments claude got.
+    fn lead(&self, dir: &Path, args: &[&str]) -> Vec<String> {
+        let _ = std::fs::remove_file(self.root.join("cwd"));
+        let out = self.run(dir, &[&["lead"], args].concat());
+        assert_eq!(out.code, 0, "{}", out.text());
+        let repo = self.repo.display().to_string();
+        assert_eq!(
+            self.record("cwd"),
+            [repo.clone(), repo],
+            "from {}",
+            dir.display()
+        );
+        self.record("claude.args")
+    }
+
+    /// The tmux calls without their socket, which must be the state directory's.
+    fn tmux_calls(&self, work: &Path) -> Vec<String> {
+        let socket = format!("-S {}/tmux.sock ", work.display());
+        self.record("tmux.log")
+            .iter()
+            .map(|line| {
+                assert!(line.contains(&socket), "{line}");
+                line.replace(&socket, "")
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn lead_starts_claude_in_the_main_checkout_from_anywhere_in_it() {
+    let fixture = Fixture::new("lead-start");
+    for dir in fixture.starts() {
+        assert_eq!(fixture.lead(&dir, &[]), ["--name", "lead", "/lead"]);
+    }
+}
+
+#[test]
+fn lead_starts_from_the_handoff_of_the_state_directory() {
+    let fixture = Fixture::new("lead-handoff");
+    let handoff = fixture.work.join("lead-handoff.md");
+    write(&handoff, "in flight\n");
+    let prompt = format!(
+        "/lead Read {} and continue the work it hands off.",
+        handoff.display()
+    );
+    for dir in fixture.starts() {
+        assert_eq!(
+            fixture.lead(&dir, &["--model", "opus"]),
+            ["--name", "lead", &prompt, "--model", "opus"]
+        );
+    }
+}
+
+#[test]
+fn lead_reads_no_handoff_from_an_empty_file_or_the_handoffs_directory() {
+    let fixture = Fixture::new("lead-empty");
+    write(&fixture.work.join("lead-handoff.md"), "");
+    write(&fixture.work.join("handoffs/lead-handoff.md"), "planted\n");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &[]),
+        ["--name", "lead", "/lead"]
+    );
+}
+
+#[test]
+fn with_no_agent_work_the_handoff_sits_under_home_named_for_the_main_checkout() {
+    let fixture = Fixture::new("lead-home");
+    let handoff = fixture.root.join("home/.agent-work/repo/lead-handoff.md");
+    write(&handoff, "in flight\n");
+    for dir in fixture.starts() {
+        for unset in [true, false] {
+            let mut command = fixture.command(&dir, &["lead"]);
+            if unset {
+                command.env_remove("AGENT_WORK");
+            } else {
+                command.env("AGENT_WORK", "");
+            }
+            let out = run(&mut command, "");
+            assert_eq!(out.code, 0, "{}", out.text());
+            let args = fixture.record("claude.args");
+            assert!(args[2].contains(&handoff.display().to_string()), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn lead_continue_resumes_the_main_checkouts_session() {
+    let fixture = Fixture::new("lead-continue");
+    write(&fixture.work.join("lead-handoff.md"), "in flight\n");
+    for dir in fixture.starts() {
+        for flag in ["--continue", "-c"] {
+            assert_eq!(
+                fixture.lead(&dir, &[flag, "--model", "opus"]),
+                ["--continue", "--model", "opus"]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_worktrees_git_files_do_not_move_where_lead_starts() {
+    let fixture = Fixture::new("lead-planted");
+    git(&fixture.root, &["init", "-q", "-b", "main", "planted"]);
+    let tree = fixture.repo.join(".worktrees/issue-1");
+    let planted = fixture.root.join("planted/.git");
+    write(
+        &tree.join(".git"),
+        &format!("gitdir: {}\n", planted.display()),
+    );
+    let handoff = fixture.root.join("home/.agent-work/repo/lead-handoff.md");
+    write(&handoff, "in flight\n");
+    let mut command = fixture.command(&tree, &["lead"]);
+    command.env_remove("AGENT_WORK");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.record("cwd")[0], fixture.repo.display().to_string());
+    let args = fixture.record("claude.args");
+    assert!(args[2].contains(&handoff.display().to_string()), "{args:?}");
+}
+
+#[test]
+fn neither_command_starts_where_git_could_read_another_repository() {
+    let fixture = Fixture::new("lead-refuse");
+    let outside = fixture.root.join("outside");
+    std::fs::create_dir_all(&outside).expect("a directory outside");
+    let commondir = fixture.repo.join(".git/commondir");
+    for command in ["lead", "workers"] {
+        let out = fixture.run(&outside, &[command]);
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert!(out.stderr.contains("main checkout"), "{}", out.stderr);
+        write(&commondir, "../elsewhere\n");
+        let out = fixture.run(&fixture.repo, &[command]);
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert!(out.stderr.contains("commondir"), "{}", out.stderr);
+        std::fs::remove_file(&commondir).expect("remove commondir");
+    }
+    assert!(fixture.record("cwd").is_empty());
+    assert!(fixture.record("tmux.log").is_empty());
+}
+
+#[test]
+fn workers_creates_the_session_with_the_templates_look_then_attaches() {
+    let fixture = Fixture::new("workers-create");
+    let (repo, work) = (&fixture.repo, &fixture.work);
+    let filled = work.join("launch/workers.tmux.conf");
+    for dir in fixture.starts() {
+        let _ = std::fs::remove_dir_all(work);
+        let _ = std::fs::remove_file(fixture.root.join("session"));
+        let _ = std::fs::remove_file(fixture.root.join("tmux.log"));
+        let mut command = fixture.command(&dir, &["workers"]);
+        // Inside another server's pane.
+        command.env("TMUX", "/elsewhere,1,0");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert_eq!(
+            fixture.tmux_calls(work),
+            [
+                "unset|unset|has-session -t =workers".to_owned(),
+                format!(
+                    "unset|unset|new-session -d -s workers -c {}",
+                    repo.display()
+                ),
+                format!("unset|unset|source-file {}", filled.display()),
+                "unset|C.UTF-8|attach-session -t =workers".to_owned(),
+            ]
+        );
+        let conf = std::fs::read_to_string(&filled).expect("the filled template");
+        let exe = Path::new(env!("CARGO_BIN_EXE_claude-hooks"))
+            .canonicalize()
+            .expect("the binary");
+        assert!(conf.contains(&format!("'{}' worker-tmux menu", exe.display())));
+        assert!(conf.contains(&format!("AGENT_WORK='{}'", work.display())));
+        assert!(!conf.contains("@CLAUDE_HOOKS@") && !conf.contains("@AGENT_WORK@"));
+    }
+}
+
+#[test]
+fn workers_only_attaches_to_a_session_that_is_open() {
+    let fixture = Fixture::new("workers-attach");
+    write(&fixture.root.join("session"), "");
+    let out = fixture.run(&fixture.repo.join(".worktrees/issue-1"), &["workers"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fixture.tmux_calls(&fixture.work),
+        [
+            "unset|unset|has-session -t =workers",
+            "unset|C.UTF-8|attach-session -t =workers",
+        ]
+    );
+}
+
+#[test]
+fn workers_switches_the_client_inside_its_own_server() {
+    let fixture = Fixture::new("workers-switch");
+    write(&fixture.root.join("session"), "");
+    let socket = fixture.work.join("tmux.sock");
+    write(&socket, "");
+    let own = format!("{},1,0", socket.display());
+    let mut command = fixture.command(&fixture.repo, &["workers"]);
+    command.env("TMUX", &own);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fixture.tmux_calls(&fixture.work).last(),
+        Some(&format!("{own}|C.UTF-8|switch-client -t =workers"))
+    );
+}
+
+#[test]
+fn workers_attaches_with_a_warning_when_the_template_does_not_load() {
+    let fixture = Fixture::new("workers-unloaded");
+    let mut command = fixture.command(&fixture.repo, &["workers"]);
+    command.env("SOURCE_FAIL", "1");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("key bindings"), "{}", out.stderr);
+    let calls = fixture.tmux_calls(&fixture.work);
+    assert!(calls
+        .last()
+        .is_some_and(|call| call.contains("attach-session")));
+}
+
+#[test]
+fn workers_attaches_to_nothing_when_tmux_starts_no_session() {
+    let fixture = Fixture::new("workers-failed");
+    let mut command = fixture.command(&fixture.repo, &["workers"]);
+    command.env("NEW_SESSION_FAIL", "1");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(fixture.tmux_calls(&fixture.work).len(), 2);
+}
+
+#[test]
+fn workers_starts_no_server_inside_a_claude_session() {
+    let fixture = Fixture::new("workers-nested");
+    let mut command = fixture.command(&fixture.repo, &["workers"]);
+    command.env("CLAUDECODE", "1");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains("outside any Claude session"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        fixture.tmux_calls(&fixture.work),
+        ["unset|unset|has-session -t =workers"]
+    );
+}
+
+#[test]
+fn workers_takes_no_argument() {
+    let fixture = Fixture::new("workers-usage");
+    let out = fixture.run(&fixture.repo, &["workers", "--continue"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(fixture.record("tmux.log").is_empty());
+}
+
+#[test]
+fn a_real_server_gets_the_look_before_any_launch() {
+    let fixture = Fixture::new("workers-real");
+    // A short name: a unix socket's path holds about 100 bytes.
+    let socket = fixture.work.join("tmux.sock");
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // The server's own session stands in for one an earlier run left, under another name.
+    let Some(server) = TmuxServer::start(&socket, &path) else {
+        return;
+    };
+    server.tmux(&["rename-session", "-t", "=workers", "other"]);
+    // With no terminal the attach fails, after the session exists and holds the template.
+    let mut command = fixture.command(&fixture.repo, &["workers"]);
+    command.env("PATH", &path);
+    run(&mut command, "");
+    server.tmux(&["has-session", "-t", "=workers"]);
+    assert_eq!(
+        server.tmux(&["show-options", "-gv", "status-left-length"]),
+        "20"
+    );
+    // The whole table: not every tmux narrows it to a key named after it.
+    let keys = server.tmux(&["list-keys", "-T", "prefix"]);
+    let bound = keys.lines().any(|line| {
+        line.split_whitespace().nth(3) == Some("j") && line.contains("worker-tmux menu")
+    });
+    assert!(bound, "{keys}");
+}
