@@ -1,0 +1,199 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T11:04:11.299Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46403646832",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46403646832",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dc4a8ad09ba4cb547dd4123f9c912cce7c278ac5",
+  "source": "pr",
+  "pr_number": 113,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "235-261",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The pin lives only in the binary, but the project hooks run the worktree's own copy of the binary. When the launch reuses an existing issue worktree, that copy can date from before this PR, so the pin is silently missing.",
+      "body": "**The launcher exports `AGENT_GIT_COMMON_DIR`, but in a reused worktree the hooks that should read it may come from a binary that predates the pin.**\n\n`.claude/settings.json` wires every project hook as `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks <sub>`. In a worker session that path is the worktree's private copy. The copy is made once, when the worktree is created (`std::fs::copy(bin, &copy)` in `worktree_create.rs`, `cp -p \"$BIN\"` in `scripts/worktree-create.sh`). Only `worker-permission` and `worker-fence` run the launcher's own `exe`.\n\nWhen the issue's worktree already exists, worker-launch takes the reuse branch and never checks or refreshes that copy:\n\n```rust\nlet start = if let Some(own) = own {\n    siblings.remove(own)\n} else {\n```\n\nThe launch still exports `AGENT_GIT_COMMON_DIR={git_dir}` (L407). But a worktree created before the upgrade runs a `claude-hooks` with no `PINNED` block. In that session comment-pruner and convention-spot-check run `git diff HEAD` unpinned, with no worktreeConfig skip, and statusline, post-compact-state, git-safety and frozen-paths follow a rewritten `.git` or `commondir`. The worker can't refresh the copy, because `{start}/.claude/bin` is guarded. `scripts/setup.sh` refreshes only the main checkout's binary. On a branch cut before this PR, `source-check` sees a binary that matches its sources and gives no warning.\n\nThis also makes the README's \"each hook of `settings.json` that runs git, `push-gate` aside, sets `GIT_COMMON_DIR`\" false for those sessions.\n\n**Fix:** on the reuse path, refuse the launch when `{start}/.claude/bin/claude-hooks` differs from the launcher's own binary, and print the copy command. Another option is to pass `GIT_COMMON_DIR` itself in the launch env, which pins the session's git whatever binary version runs.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/362f310f857f3c14d7a9fb73a1df09316b0ad692/tools/hooks-rs/src/worker_launch.rs#L235-L261>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "56",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The pin fixes which config git reads, but not what a command named in that config loads from the worktree. A relative `core.hooksPath` (husky sets `core.hooksPath .husky/_` in the local config) or a relative `core.fsmonitor` (git's own sample says `git config core.fsmonitor .git/hooks/query-watchman`) is resolved against the worktree root. The worker writes that tree.",
+      "body": "**The pin trusts `<main>/.git/config`, but git resolves a relative command path in that config against the worktree root, which the worker writes. The worker's `.gitattributes` can also pick which configured driver runs.**\n\n```rust\nstd::env::set_var(\"GIT_COMMON_DIR\", &common);\n```\n\nThe sinks are comment-pruner's `git diff HEAD --name-only` / `--unified=0` ([comment_pruner.rs#L97-L115](https://github.com/AlexisBalayre/claude-code-config/blob/362f310f857f3c14d7a9fb73a1df09316b0ad692/tools/hooks-rs/src/comment_pruner.rs#L97-L115)) and convention-spot-check's `git diff --name-only HEAD` ([convention_spot_check.rs#L67-L71](https://github.com/AlexisBalayre/claude-code-config/blob/362f310f857f3c14d7a9fb73a1df09316b0ad692/tools/hooks-rs/src/convention_spot_check.rs#L67-L71)). Both run outside the sandbox and neutralise nothing.\n\nSteps, when the lead's config holds a relative `core.hooksPath` (husky-style `.husky/_`):\n1. The worker writes an executable `.husky/_/post-index-change` in its worktree.\n2. It `touch`es a tracked file without changing its content.\n3. On Stop, `git diff HEAD` finds the file stat-dirty and refreshes the index (`diff.autoRefreshIndex` defaults to true). Writing the index fires `post-index-change` from the worker's tree.\n\nThe same root cause covers two more routes:\n- A relative `core.fsmonitor` resolves into a `.git` directory the worker puts in place of its `.git` file. The pin makes that directory a valid gitdir.\n- The worker's `.gitattributes` can send any file to a configured `diff=`/`filter=` driver. comment-pruner passes neither `--no-ext-diff` nor `--no-textconv`; `check_dashes.rs` already passes `--no-ext-diff`.\n\nThis repo's own setup sets none of these. It is reachable in a downstream project that uses husky-style hooks or repo-relative drivers. The ticket's first suggested approach (\"run hook git calls with the config that names commands neutralised\") would close it. The repo already does this in `worker_permission.rs` (`-c core.fsmonitor=false`).\n\n**Fix:** for the pinned hooks, also neutralise the command-naming keys. For example, set `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` for `core.hooksPath=/dev/null` and `core.fsmonitor=false` beside `GIT_COMMON_DIR`; this needs git 2.31 or later. Also add `--no-ext-diff --no-textconv` to comment-pruner's `--unified=0` diff.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/362f310f857f3c14d7a9fb73a1df09316b0ad692/tools/hooks-rs/src/main.rs#L52-L56>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "112",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `--ignore-submodules` on the `--unified=0` diff can't be reached: its pathspec is the `tracked` list, which the first `--name-only --ignore-submodules` call has already cleared of gitlinks. No test fails without it. Delete it, or add a comment saying why the pathspec alone is not enough.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "111-115",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker's `.gitattributes` can still send a file to a driver with an absolute path in the user's global or system config (e.g. `filter=lfs` after `git lfs install`), so a user tool parses a worker-chosen file outside the sandbox. `--no-ext-diff --no-textconv` closes the diff half; clean filters stay open.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-launch row says comment-pruner and convention-spot-check skip when `extensions.worktreeConfig` is on. The code also skips when the flag can't be read (main.rs's `off` check; its stderr says \"on or unreadable\"). Suggested: \"...skip their checks, as they do when that setting cannot be read.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "43-51",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The 7-entry `PINNED` list could be `!matches!(name, \"push-gate\" | \"worker-permission\")`, since `AGENT_GIT_COMMON_DIR` exists only in a worker's env (about -9 +1). That would also pin a future git-running hook by default.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "54",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `!dir.is_empty()` filter guards a state nothing produces: worker-launch always writes a non-empty absolute `git_dir`, and nothing else sets `AGENT_GIT_COMMON_DIR`. Drop it, or keep it and add a test that sets the variable empty.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/convention_spot_check.rs",
+      "line": "176-200",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_workers_redirected_common_dir_runs_none_of_its_git_config` hand-rolls the `run(hook(...).env(...))` chain that `worker_spot_check` in the same file already wraps. Move the helper above the test and call it (about -8 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "217-243, 317-338",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_skip_holds_when_a_planted_commondir_breaks_the_check` and `the_skip_reads_the_real_config_whatever_a_planted_commondir_names` assert the same skip as `a_worker_hook_skips_while_worktree_config_is_on`, and the pin makes the planted `commondir` irrelevant. Drop one or both (about -20 to -45). The first also hand-rolls the chain `worker_stop` wraps.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`planted_worktree` and `planted_submodule` repeat the same fsmonitor setup: write the script, set `core.fsmonitor`, prove it fires, remove the marker. One `plant_fsmonitor` helper would save about 12 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "235-254",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "A worker can leave its worktree's `.git` file or `.git/worktrees/issue-N/commondir` pointing at a repo it planted. On relaunch, worker-launch reuses the worktree after checking only for links, and Claude Code's own startup git runs outside every hook and the pin. Fix: check at launch that `rev-parse --git-common-dir` in the worktree equals `git_dir`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/convention_spot_check.rs",
+      "line": "72-85",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "convention-spot-check follows an untracked symlink (`std::fs::read(&file)`) outside the sandbox and reports which `.claude/spot-checks.tsv` rule matched it. The worker writes both the link and the rules, so it can read a sandbox-denied file like `.env` a few characters per Stop.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The PR head moved from dc4a8ad (the checkout every reviewer read) to 362f310 during the review. The new commit adds `.env(\"GIT_DIR\", &common)` to main.rs's worktreeConfig check, plus tests. Each finding was rechecked against `gh pr diff 113`. One qa important (the unreadable-config skip branch had no test) was dropped because 362f310 adds `the_skip_holds_when_the_pinned_check_fails`. Reviewers did not otherwise examine the new commit."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.5452467000000025,
+  "duration_ms": 805624,
+  "num_turns": 23,
+  "tokens": {
+    "input": 28,
+    "output": 22442,
+    "cache_read": 935408,
+    "cache_creation": 82203,
+    "total": 1040081
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 176,
+      "output": 151801,
+      "cache_read": 4174172,
+      "cache_creation": 399404,
+      "cost_usd": 6.115187400000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 13871,
+      "cache_read": 311533,
+      "cache_creation": 104040,
+      "cost_usd": 0.4300593
+    }
+  ],
+  "permission_denials": []
+}
