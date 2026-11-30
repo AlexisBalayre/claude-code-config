@@ -31,7 +31,7 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 
 **Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). The git hooks
 `setup.sh` installs run its `pre-commit` and `pre-push`, and it also serves `added-lines`,
-`check-dashes`, `check-agent-config`, `worktree-create`, `worktree-remove`, `gate-lock`, `verify`,
+`check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`, `gate-lock`, `verify`,
 `next-version` and the status line (`statusline`). Its cases are `cargo test --release` there, and
 the `Hooks` workflow runs them with clippy on each PR that touches the crate or `setup.sh`.
 `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the

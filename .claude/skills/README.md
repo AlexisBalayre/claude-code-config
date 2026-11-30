@@ -16,13 +16,11 @@ This template ships only the skills bound to its own machinery: the project prof
 | :---- | :---------- | :----- |
 | `adapt-to-project` | Right after copying the template into a repo, or when the project grows a new area. Surveys the codebase, fills `.claude/project.env`, `AGENTS.md`, the conventions docs and their rule loaders, the architecture/security/glossary docs, then prunes skills and agents the project can't use. Re-runnable. | Manual only (`/adapt-to-project`) |
 
-## PR & review: from branch to merged
+## CI review
 
 | Skill | When to use | Invoke |
 | :---- | :---------- | :----- |
-| `pr-description` | Draft or rewrite a PR title and body (Goal, What changed, Done with its proof, Merge danger), then create or update the draft PR via `gh`. Other skills call it when they open PRs. | Auto or `/pr-description` |
 | `pr-ci-review` | Cost-optimal multi-agent code review of local changes or a PR: relevance-gated `review-*` subagents, a validation pass, and inline posting. | Manual only (`/pr-ci-review`) |
-| `address-review-comments` | Triage, decide, challenge, and implement a PR's open review threads end to end, replying as you go, with a human in the loop. | Auto or `/address-review-comments` |
 | `review-retro` | Mine past automated-review runs for recurring failures and propose fixes to the review setup as one PR. Needs CI-produced run history. | Manual only (`/review-retro`) |
 
 ## Agent config
@@ -32,11 +30,20 @@ This template ships only the skills bound to its own machinery: the project prof
 | `writing-for-agents` | Create or edit a skill, an agent, `AGENTS.md`, or `CLAUDE.md` well: context pointers, information hierarchy, leading words, invocation mechanics, and this repo's house rules. | Auto or `/writing-for-agents` |
 | `ci-and-agent-config` | Editing `.github/workflows/`, a hook in `tools/hooks-rs`, `.claude/settings.json` or a shell script: the parser cases, the macOS against ubuntu gotchas and the live-run rule. | Auto or `/ci-and-agent-config` |
 
-## Worker sessions and git
+## Worker sessions
 
 | Skill | When to use | Invoke |
 | :---- | :---------- | :----- |
 | `lead` | Run a session that leads worker sessions: authority, launching and briefing, grants, verify for a worker, the pre-push audit, review threads, reporting green and the post-merge steps. | Manual only (`/lead`) |
+
+## The `core` plugin
+
+These ship from [`plugins/core`](../../plugins/core/README.md); install it once, see [Plugins](../README.md#6-plugins).
+
+| Skill | When to use | Invoke |
+| :---- | :---------- | :----- |
+| `pr-description` | Draft or rewrite a PR title and body (Goal, What changed, Done with its proof, Merge danger), then create or update the draft PR via `gh`. Other skills call it when they open PRs. | Auto or `/pr-description` |
+| `address-review-comments` | Triage, decide, challenge, and implement a PR's open review threads end to end, replying as you go, with a human in the loop. | Auto or `/address-review-comments` |
 | `resolve-merge-conflicts` | A merge, pull, rebase or cherry-pick stopped on a conflict, or a PR conflicts with its base. | Auto or `/resolve-merge-conflicts` |
 
 ## Companion plugin

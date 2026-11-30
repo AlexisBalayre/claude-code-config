@@ -61,11 +61,10 @@ Present in one message: the detected stack, the proposed `.claude/project.env` v
 
 ## 7. Prune
 
-Present a keep-or-delete table for every skill and agent, with a one-line reason each, and delete only after the user confirms. Coupled sets go together:
+Present a keep-or-delete table for every skill and agent under `.claude/`, with a one-line reason each, and delete only after the user confirms. Coupled sets go together:
 
 | Set | Delete when |
 | :-- | :---------- |
-| `migration-reviewer` agent | the project has no database schema or migrations |
 | CI review pipeline: `.github/workflows/claude-code-review.yml`, `tools/review/`, `pr-ci-review`, `review-retro`, the `review-*` agents | the repo is not on GitHub, or the user doesn't want automated PR review |
 
 Then drop the matching keys from `.env.example` and update every catalog: `.claude/skills/README.md`, `.claude/agents/README.md`, the counts and trees in `.claude/README.md` and `README.md`.
