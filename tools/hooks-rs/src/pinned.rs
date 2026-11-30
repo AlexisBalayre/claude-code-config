@@ -173,7 +173,19 @@ impl Pinned {
             return Ok(None);
         };
         if !self.has_commit(&tip) {
-            let _ = run(&["fetch", "--quiet", "origin", &head]);
+            // For the objects alone: FETCH_HEAD, a ref or its reflog would be written through
+            // a symlink a worker put there, into any file the lead can write.
+            let _ = run(&[
+                "fetch",
+                "--quiet",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-auto-maintenance",
+                "origin",
+                &head,
+            ]);
             if !self.has_commit(&tip) {
                 return Err(format!("fetch origin {branch} failed"));
             }

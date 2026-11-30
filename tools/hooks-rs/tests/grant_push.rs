@@ -359,3 +359,34 @@ fn a_commondir_planted_mid_run_does_not_redirect_the_remote_read() {
     assert!(listed.starts_with(&old), "{}", out.text());
     push.assert_refused(&out, "it conflicts with origin/main on g");
 }
+
+#[test]
+fn the_fetch_of_a_moved_trunk_writes_through_no_planted_symlink() {
+    let push = Push::new("grant-push-fetch-writes");
+    let (repo, tmp) = (&push.fixture.repo, push.fixture.tmp.path());
+    // The trunk moves from another clone, so the check has to fetch its new tip.
+    git(tmp, &["clone", "-q", "origin.git", "other"]);
+    let other = tmp.join("other");
+    git(&other, &["commit", "-q", "--allow-empty", "-m", "trunk"]);
+    git(&other, &["tag", "v1"]);
+    git(&other, &["push", "-q", "origin", "main", "v1"]);
+    git(repo, &["config", "remote.origin.tagOpt", "--tags"]);
+    // Files of the lead's, outside the repository.
+    let planted = ["FETCH_HEAD", "logs/refs/remotes/origin/main"].map(|name| {
+        let sentinel = tmp.join(name.replace('/', "-"));
+        write(&sentinel, "keep\n");
+        let link = repo.join(".git").join(name);
+        std::fs::create_dir_all(link.parent().expect("a parent directory"))
+            .expect("create the link's directory");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&sentinel, &link).expect("plant a symlink");
+        sentinel
+    });
+    let out = push.allow();
+    push.assert_granted(&out);
+    for sentinel in planted {
+        let text = std::fs::read_to_string(&sentinel).expect("read the sentinel");
+        assert_eq!(text, "keep\n", "{}: {}", sentinel.display(), out.text());
+    }
+    assert_eq!(git_stdout(repo, &["tag"]), "", "{}", out.text());
+}
