@@ -135,6 +135,14 @@ pub fn executable(path: &Path, text: &str) {
         .expect("mark the script executable");
 }
 
+/// The git on PATH, for a wrapper script that runs it.
+pub fn find_git() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git on PATH")
+}
+
 /// Put `dirs` ahead of the inherited PATH, first one searched first.
 pub fn path_with(dirs: &[&Path]) -> std::ffi::OsString {
     let inherited = std::env::var_os("PATH").unwrap_or_default();
@@ -177,10 +185,12 @@ pub fn expect_decision(gate: &mut Command, want: &str, cwd: &str, command: &str,
 /// The worker the worker-permission tests run as, on issue 12.
 pub const WORKER: &str = "w5-12";
 
-/// What the worker-permission hook decided, with the message of a deny.
+/// What the worker-permission hook decided, with the message of a deny and the input an allow
+/// puts in place of the call's own.
 pub struct Verdict {
     pub behavior: String,
     pub message: String,
+    pub input: serde_json::Value,
 }
 
 impl Verdict {
@@ -201,6 +211,7 @@ pub fn verdict(out: &Output) -> Verdict {
     Verdict {
         behavior: decision["behavior"].as_str().unwrap_or("").to_owned(),
         message: decision["message"].as_str().unwrap_or("").to_owned(),
+        input: decision["updatedInput"].clone(),
     }
 }
 
@@ -262,6 +273,25 @@ impl Lead {
         let mut command = hook("grant");
         command.args([verb, id]).env("AGENT_WORK", self.state());
         run(&mut command, "")
+    }
+
+    /// Give `repo` an origin whose trunk is its HEAD, which a push grant reads.
+    pub fn origin(&self, repo: &Path) {
+        let origin = self.tmp.path().join("origin.git").display().to_string();
+        git(self.tmp.path(), &["init", "-q", "--bare", "origin.git"]);
+        git(repo, &["remote", "add", "origin", &origin]);
+        git(repo, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    }
+
+    /// Grant the request `id` from inside `repo`, as a push grant reads its checkout.
+    pub fn allow_in(&self, repo: &Path, id: &str) {
+        let mut command = hook("grant");
+        command
+            .args(["allow", id])
+            .current_dir(repo)
+            .env("AGENT_WORK", self.state());
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{}", out.text());
     }
 
     /// Count the recorded requests.
@@ -619,6 +649,26 @@ impl LeadRepo {
             .unwrap_or_else(|| panic!("no {label} row in: {}", out.text()))
             .to_owned()
     }
+}
+
+/// Point `repo`'s git directory at a copy of itself through a `commondir` file, which git
+/// follows for the config, the refs and the objects.
+pub fn plant_commondir(repo: &Path) {
+    let copy = repo
+        .parent()
+        .expect("a parent directory")
+        .join("planted.git");
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(repo.join(".git"))
+        .arg(&copy)
+        .status()
+        .expect("spawn cp");
+    assert!(copied.success(), "copy the repository");
+    write(
+        &repo.join(".git/commondir"),
+        &format!("{}\n", copy.display()),
+    );
 }
 
 /// Add a worktree `tree` beside `repo` whose admin dir's `commondir` names a copy of the

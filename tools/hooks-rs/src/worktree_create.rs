@@ -1,5 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::Config;
+use crate::pinned;
 use std::path::Path;
 use std::process::{exit, Command};
 
@@ -46,7 +47,7 @@ pub(crate) fn create(config: &Config, name: &str) -> Result<String, i32> {
     // --no-track: a branch tracking the trunk would aim a bare `git push` at it.
     let trunk = or_default("GIT_TRUNK", "main");
     status(Command::new("git").args(["fetch", "--quiet", "origin", &trunk]))?;
-    status(Command::new("git").args([
+    status(pinned::git().args([
         "worktree",
         "add",
         "--no-track",

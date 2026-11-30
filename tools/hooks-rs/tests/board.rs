@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    git, git_stdout, head_state, hook, path_with, ready_pr, review, run, with_checks, write,
-    LeadRepo,
+    git, git_command, git_stdout, head_state, hook, path_with, plant_commondir, ready_pr, review,
+    run, with_checks, write, LeadRepo,
 };
 use serde_json::{json, Value};
 
@@ -280,6 +280,187 @@ fn merges_against_the_trunk_as_origin_has_it_now() {
     git(&other, &["push", "-q", "origin", "main"]);
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
     assert!(fixture.row("#1 ").contains("| merge conflicts: g |"));
+}
+
+/// A PR #1 whose head conflicts with the trunk on `g`.
+fn conflicting_pr(test: &str) -> LeadRepo {
+    let fixture = LeadRepo::new(test);
+    write(&fixture.repo.join("g"), "trunk\n");
+    git(&fixture.repo, &["add", "g"]);
+    git(&fixture.repo, &["commit", "-qm", "trunk g"]);
+    git(&fixture.repo, &["push", "-q", "origin", "main"]);
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    fixture
+}
+
+fn assert_board_sees_the_conflict(fixture: &LeadRepo) {
+    let row = fixture.row("#1 ");
+    assert!(row.contains("| merge conflicts: g |"), "{row}");
+}
+
+/// Assert that plain git now merges the head cleanly, and that the board still sees the conflict.
+fn assert_plant_fools_only_plain_git(fixture: &LeadRepo) {
+    let merge = ["merge-tree", "--write-tree", "main", &fixture.head];
+    git(&fixture.repo, &merge);
+    assert_board_sees_the_conflict(fixture);
+}
+
+#[test]
+fn a_planted_replace_ref_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-replace");
+    // The trunk's tip read as a commit that changes nothing, which the head merges onto cleanly.
+    let unchanged = git_stdout(
+        &fixture.repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            "main~1^{tree}",
+            "-p",
+            "main~1",
+            "-m",
+            "unchanged",
+        ],
+    );
+    git(&fixture.repo, &["replace", "main", &unchanged]);
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+#[test]
+fn a_planted_graft_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-graft");
+    let trunk = git_stdout(&fixture.repo, &["rev-parse", "main"]);
+    // The head read as a child of the trunk's tip.
+    write(
+        &fixture.repo.join(".git/info/grafts"),
+        &format!("{} {trunk}\n", fixture.head),
+    );
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+#[test]
+fn a_planted_merge_attribute_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-attributes");
+    write(
+        &fixture.repo.join(".git/info/attributes"),
+        "g merge=union\n",
+    );
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+#[test]
+fn a_planted_shallow_file_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-shallow");
+    // The head read as a commit with no parent, so with no merge base.
+    write(
+        &fixture.repo.join(".git/shallow"),
+        &format!("{}\n", fixture.head),
+    );
+    let merge = ["merge-tree", "--write-tree", "main", &fixture.head];
+    let plain = run(git_command(&fixture.repo).args(merge), "");
+    assert_ne!(plain.code, 0, "{}", plain.text());
+    assert_board_sees_the_conflict(&fixture);
+}
+
+#[test]
+fn a_planted_commit_graph_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-commit-graph");
+    git(&fixture.repo, &["commit-graph", "write", "--reachable"]);
+    // The merge base read with the trunk's tree, so the trunk's side as unchanged. git takes a
+    // tree from the graph for a commit it walks to, not for the two it is asked to merge.
+    let base = git_stdout(&fixture.repo, &["merge-base", "main", &fixture.head]);
+    let trunk = git_stdout(&fixture.repo, &["rev-parse", "main^{tree}"]);
+    forge_graph_tree(
+        &fixture.repo.join(".git/objects/info/commit-graph"),
+        &base,
+        &trunk,
+    );
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+/// The bytes of a hex object id.
+fn raw_id(id: &str) -> Vec<u8> {
+    (0..id.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("a hex id"))
+        .collect()
+}
+
+/// The offset of chunk `id` in a commit-graph or multi-pack-index file, whose seventh byte
+/// counts the chunks and whose table at `table` holds an id and an offset for each.
+fn chunk(bytes: &[u8], table: usize, id: &[u8]) -> usize {
+    let entry = bytes[table..]
+        .chunks(12)
+        .take(usize::from(bytes[6]))
+        .find(|entry| entry.starts_with(id))
+        .expect("the chunk");
+    u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
+}
+
+/// The index of `id` in the list of object ids at `ids`.
+fn position(bytes: &[u8], ids: usize, id: &str) -> usize {
+    let wanted = raw_id(id);
+    bytes[ids..]
+        .chunks(20)
+        .position(|found| found == wanted.as_slice())
+        .expect("the object in the list")
+}
+
+/// Rewrite a file git leaves read-only.
+fn overwrite(file: &std::path::Path, bytes: Vec<u8>) {
+    std::fs::remove_file(file).expect("remove the file");
+    std::fs::write(file, bytes).expect("write the file");
+}
+
+/// Replace the tree the commit-graph file `graph` records for `commit`.
+fn forge_graph_tree(graph: &std::path::Path, commit: &str, tree: &str) {
+    let mut bytes = std::fs::read(graph).expect("read the commit-graph");
+    // The chunk table follows an 8-byte header.
+    let (ids, data) = (chunk(&bytes, 8, b"OIDL"), chunk(&bytes, 8, b"CDAT"));
+    // A commit's data is its tree's id, two parents and a date: 36 bytes.
+    let at = data + position(&bytes, ids, commit) * 36;
+    bytes[at..at + 20].copy_from_slice(&raw_id(tree));
+    overwrite(graph, bytes);
+}
+
+/// Point the multi-pack-index `index`'s entry for `object` at the packed data of `other`.
+fn forge_midx_entry(index: &std::path::Path, object: &str, other: &str) {
+    let mut bytes = std::fs::read(index).expect("read the multi-pack-index");
+    // The chunk table follows a 12-byte header.
+    let (ids, offsets) = (chunk(&bytes, 12, b"OIDL"), chunk(&bytes, 12, b"OOFF"));
+    // An object's entry is its pack's number and its offset there: 8 bytes.
+    let from = offsets + position(&bytes, ids, other) * 8;
+    let to = offsets + position(&bytes, ids, object) * 8;
+    bytes.copy_within(from..from + 8, to);
+    overwrite(index, bytes);
+}
+
+#[test]
+fn a_planted_multi_pack_index_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-midx");
+    git(&fixture.repo, &["repack", "-adfq"]);
+    git(&fixture.repo, &["multi-pack-index", "write"]);
+    // The merge base's tree read as the trunk's, so the trunk's side as unchanged.
+    let base = git_stdout(&fixture.repo, &["merge-base", "main", &fixture.head]);
+    let base = git_stdout(&fixture.repo, &["rev-parse", &format!("{base}^{{tree}}")]);
+    let trunk = git_stdout(&fixture.repo, &["rev-parse", "main^{tree}"]);
+    forge_midx_entry(
+        &fixture.repo.join(".git/objects/pack/multi-pack-index"),
+        &base,
+        &trunk,
+    );
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+#[test]
+fn a_planted_commondir_stops_the_board() {
+    let fixture = conflicting_pr("board-commondir");
+    plant_commondir(&fixture.repo);
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("commondir"), "{}", out.stderr);
 }
 
 #[test]
