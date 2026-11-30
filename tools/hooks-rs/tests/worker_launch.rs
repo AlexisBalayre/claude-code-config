@@ -1213,7 +1213,7 @@ fn a_state_directory_with_a_space_still_gets_the_bindings() {
 
 #[test]
 fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
-    let fixture = Fixture::new("real-bind");
+    let fixture = Fixture::new("keys");
     fixture.worktree("issue-1");
     let records = fixture.root.display().to_string();
     executable(
@@ -1233,13 +1233,17 @@ fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
         "{shown}"
     );
     let keys = server.tmux(&["list-keys", "-T", "prefix"]);
-    for bound in [
-        "worker-tmux menu",
-        "worker-tmux next",
-        "last-window",
-        "choose-tree -Z",
+    // Stock tmux binds `w` to choose-tree too, so each command is looked for on its own key.
+    for (key, command) in [
+        ("j", "worker-tmux menu"),
+        ("a", "worker-tmux next"),
+        ("Tab", "last-window"),
+        ("w", "worker-tmux badge"),
     ] {
-        assert!(keys.contains(bound), "{bound}: {keys}");
+        let bound = keys
+            .lines()
+            .any(|line| line.split_whitespace().nth(3) == Some(key) && line.contains(command));
+        assert!(bound, "{key} {command}: {keys}");
     }
 }
 
