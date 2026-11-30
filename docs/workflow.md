@@ -51,6 +51,10 @@ This matters more with an agent in the loop:
 | Visibility | `claude-hooks statusline` | Shows the active worktree branch, context usage, and cost in the statusline. |
 | `CLAUDE.md` | repo root | States the rule in always-on context: PRs only, worktrees only, never the trunk. |
 
+## The quality check
+
+`.github/workflows/quality.yml` runs on every PR, on its merge commit, so a green result no longer rests on the local stamp alone. It runs `claude-hooks check-dashes` and `check-agent-config` against the PR's base, then, from `.claude/project.env`, `INSTALL_CMD`, `LINT_CMD` on the source files the PR changes, `TYPECHECK_CMD` and `TEST_CMD`; an empty one logs that it was skipped. Add your toolchain's setup steps where the workflow marks them, then require the `Quality` check in the trunk's ruleset or branch protection: until then a red run does not block a merge. Like any `pull_request` workflow it runs the PR's own copy, so review a diff to it or to `project.env`.
+
 ## The review pipeline
 
 Every PR is reviewed in CI by `.github/workflows/claude-code-review.yml`; nothing runs the paid panel by hand.

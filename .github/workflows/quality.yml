@@ -1,0 +1,115 @@
+name: Quality
+
+# The gates of `claude-hooks verify` on a runner, whose result no local stamp can stand in for:
+# the commands of .claude/project.env, check-dashes and check-agent-config. hooks-rs.yml holds
+# the crate's own gates.
+on:
+  # No paths filter: a required check whose workflow a filter skips stays pending.
+  pull_request:
+    # edited for a base retarget, which changes what the PR adds.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    # The ruleset requires the check by this name.
+    name: Quality
+    concurrency:
+      group: quality-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        # pipefail, which the default shell leaves off.
+        shell: bash
+    steps:
+      # The merge commit: what the trunk holds once the PR lands.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # TODO(adapt): set up the toolchain your commands need beyond the runner's own.
+
+      # In the crate, so cargo picks the toolchain rust-toolchain.toml pins.
+      - name: Build claude-hooks
+        working-directory: tools/hooks-rs
+        run: cargo build --locked
+
+      - name: Find the base
+        env:
+          # Through env, never inline in the script: a branch name is PR text.
+          BASE_REF: ${{ github.base_ref }}
+        # HEAD^2 is the PR head. The base is read from origin, not HEAD^1: after a retarget,
+        # GitHub may not have rebuilt the merge commit yet.
+        run: |
+          base=$(git merge-base "refs/remotes/origin/$BASE_REF" HEAD^2)
+          echo "BASE=$base" >>"$GITHUB_ENV"
+          echo "The PR is checked against $base, its merge base with $BASE_REF."
+
+      - name: Dashes
+        run: |
+          tools/hooks-rs/target/debug/claude-hooks check-dashes "$BASE" HEAD^2
+          echo "check-dashes: no added line holds an em or en dash."
+
+      - name: Agent config
+        run: |
+          tools/hooks-rs/target/debug/claude-hooks check-agent-config "$BASE" HEAD^2
+          echo "check-agent-config: green."
+
+      - name: Install
+        run: |
+          . .claude/project.env
+          if [ -z "${INSTALL_CMD:-}" ]; then
+            echo "INSTALL_CMD is empty: skipped."
+            exit 0
+          fi
+          echo "Running: $INSTALL_CMD"
+          bash -c "$INSTALL_CMD"
+
+      # As verify runs it: on the source files the PR changes, appended as arguments.
+      - name: Lint
+        run: |
+          . .claude/project.env
+          if [ -z "${LINT_CMD:-}" ]; then
+            echo "LINT_CMD is empty: skipped."
+            exit 0
+          fi
+          read -ra extensions <<<"${SOURCE_EXTENSIONS:-}"
+          pattern=$(IFS='|'; echo "${extensions[*]}")
+          git diff -z --name-only --diff-filter=d "$BASE" HEAD^2 >"$RUNNER_TEMP/changed"
+          : >"$RUNNER_TEMP/sources"
+          if [ -n "$pattern" ]; then
+            # grep exits 1 when no file matches, and above 1 on an error.
+            grep -zE "\.($pattern)$" "$RUNNER_TEMP/changed" >"$RUNNER_TEMP/sources" || [ $? -eq 1 ]
+          fi
+          if [ ! -s "$RUNNER_TEMP/sources" ]; then
+            echo "The PR changes no source file: LINT_CMD skipped."
+            exit 0
+          fi
+          echo "Running: $LINT_CMD, on:"
+          tr '\0' '\n' <"$RUNNER_TEMP/sources"
+          xargs -0 sh -c "$LINT_CMD \"\$@\"" _ <"$RUNNER_TEMP/sources"
+
+      - name: Typecheck
+        run: |
+          . .claude/project.env
+          if [ -z "${TYPECHECK_CMD:-}" ]; then
+            echo "TYPECHECK_CMD is empty: skipped."
+            exit 0
+          fi
+          echo "Running: $TYPECHECK_CMD"
+          bash -c "$TYPECHECK_CMD"
+
+      - name: Test
+        run: |
+          . .claude/project.env
+          if [ -z "${TEST_CMD:-}" ]; then
+            echo "TEST_CMD is empty: skipped."
+            exit 0
+          fi
+          echo "Running: $TEST_CMD"
+          bash -c "$TEST_CMD"
