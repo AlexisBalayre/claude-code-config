@@ -1,0 +1,128 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T18:29:02.374Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46483793709",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46483793709",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a0acb18df24a23bc8b1982e68817e5e1285c4117",
+  "source": "pr",
+  "pr_number": 143,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "250-260",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The bash/zsh availability probe `Command::new(shell).args([\"-c\", \":\"]).output().is_err()` resolves the shell on the inherited PATH, but the real run uses `env_clear()`, so execvp falls back to `/bin:/usr/bin`; where a shell lives only elsewhere (NixOS, a Nix-profile zsh) the probe passes and `run()` panics with \"spawn the hook\" instead of skipping. Resolve the shell once and spawn its absolute path, or keep PATH on the run.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "153",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The review preflight's never-skip list `ALWAYS_REVIEWED = /^(\\.github|\\.claude|scripts)\\/|.../` still protects only the old `scripts/` location; now that the installer is the root `setup.sh`, a GENERATED_PATHS_REGEX matching it would drop the file that installs git hooks and runs the hooks binary from CI review. Add `^setup\\.sh$` to keep the old protection.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_agent_config.rs",
+      "line": "160-202",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No row covers a dangling rule symlink for a doc without `paths:`: swapping `fs::symlink_metadata(&rule).is_ok()` in `rules_drift` for `Path::exists` would pass every test, since the `no-paths` row links to a target that exists (the old harness used `-e || -L` for this). Add a test linking the rule to `../../docs/conventions/missing.md` and expecting \"has no paths:, so\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_agent_config.rs",
+      "line": "231-233",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `runs_no_harness_for_a_change_outside_the_lead_tools`, the `workflow`, `script` (setup.sh) and `stray-harness` rows hit the same false branch of the lead-tools prefix check as the `markdown` and `skill` rows, each building its own repo; drop the three rows (-3 lines) with no loss of coverage.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_agent_config.rs",
+      "line": "174-176",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `fails_when_a_conventions_doc_and_its_rule_drift_apart`, the `no-paths-no-rule` and `body-list-no-rule` rows reach the same `rules_drift` branch (`lists_paths` false, no symlink); the rows with a rule already pin each doc shape, so keep one of the two (-1 line).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.711961100000002,
+  "duration_ms": 277382,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 15378,
+    "cache_read": 341555,
+    "cache_creation": 53997,
+    "total": 410946
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 196,
+      "output": 69819,
+      "cache_read": 4482070,
+      "cache_creation": 363947,
+      "cost_usd": 4.275304000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 8558,
+      "cache_read": 432296,
+      "cache_creation": 123107,
+      "cost_usd": 0.4366571000000001
+    }
+  ],
+  "permission_denials": []
+}
