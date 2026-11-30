@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, hook, planted_worktree, run, write, Output, TempDir};
+use common::{git, hook, planted_submodule, planted_worktree, run, write, Output, TempDir};
 use std::path::{Path, PathBuf};
 
 const MESSAGE: &str = "src must not call forbidden_call (core.md)";
@@ -194,4 +194,42 @@ fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
         out.text()
     );
     assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+/// Run the hook as a worker in `tree`, pinned to the real repository's git dir.
+fn worker_spot_check(fixture: &Fixture, tree: &Path) -> Output {
+    run(
+        hook("convention-spot-check")
+            .env("CLAUDE_PROJECT_DIR", tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    )
+}
+
+#[test]
+fn a_worker_hook_skips_while_worktree_config_is_on() {
+    let fixture = Fixture::new("worktree-config");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    write(&tree.join("src/a.ts"), "forbidden_call(1);\n");
+    let checks = std::fs::read_to_string(fixture.tsv()).expect("read the checks");
+    write(&tree.join(".claude/spot-checks.tsv"), &checks);
+    let out = worker_spot_check(&fixture, &tree);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+#[test]
+fn a_nested_repository_runs_none_of_its_git_config() {
+    let fixture = Fixture::new("submodule");
+    let marker = planted_submodule(&fixture.repo);
+    write(&fixture.repo.join("src/a.ts"), "forbidden_call(1);\n");
+    let out = worker_spot_check(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "the hook saw no finding: {}", out.text());
+    assert!(!marker.exists(), "the hook ran the nested repository's fsmonitor");
 }

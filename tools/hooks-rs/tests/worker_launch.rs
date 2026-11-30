@@ -1301,3 +1301,14 @@ fn worktree_config_on_refuses_before_any_tmux_call() {
     );
     assert!(fixture.tmux_log().is_empty(), "the launch reached tmux");
 }
+
+#[test]
+fn worktree_config_false_launches() {
+    let fixture = Fixture::new("worktree-config-false");
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}

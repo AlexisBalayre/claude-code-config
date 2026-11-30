@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, hook, planted_worktree, run, write, Output, TempDir};
+use common::{git, hook, planted_submodule, planted_worktree, run, write, Output, TempDir};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -291,4 +291,47 @@ fn a_worker_hook_skips_while_worktree_config_is_on() {
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
     assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+#[test]
+fn a_worker_hook_runs_while_worktree_config_is_false() {
+    let fixture = Fixture::new("worktree-config-false");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+#[test]
+fn the_skip_reads_the_real_config_whatever_a_planted_commondir_names() {
+    let fixture = Fixture::new("main-commondir");
+    let (tree, _) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let copy = fixture.repo.parent().expect("a parent directory").join("copy");
+    write(
+        &fixture.repo.join(".git/commondir"),
+        &format!("{}\n", copy.display()),
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+}
+
+#[test]
+fn a_nested_repository_runs_none_of_its_git_config() {
+    let fixture = Fixture::new("submodule");
+    let marker = planted_submodule(&fixture.repo);
+    fixture.source(&format!("{COMMITTED}export const c = 3; // new note\n"));
+    let out = worker_stop(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "the hook saw no comment: {}", out.text());
+    assert!(!marker.exists(), "the hook ran the nested repository's fsmonitor");
 }

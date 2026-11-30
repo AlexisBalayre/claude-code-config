@@ -56,14 +56,15 @@ fn main() {
         // With this extension on, git also reads the worktree's own config.worktree, which the
         // worker can write and the pin cannot turn off. Only these two run git that refreshes the
         // index, and as Stop hooks they skip rather than exit 2, which would loop the worker.
+        // The file is read by path because an unpinned git would follow a `commondir` the worker
+        // can plant in the main git dir.
         if ["comment-pruner", "convention-spot-check"].contains(&name)
             && common::git(
                 ".",
                 &[
-                    "--git-dir",
-                    &common,
                     "config",
-                    "--local",
+                    "--file",
+                    &format!("{common}/config"),
                     "--bool",
                     "extensions.worktreeConfig",
                 ],
