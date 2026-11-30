@@ -29,13 +29,13 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 **Configure / disable:** edit the entry under `hooks` in `settings.json`. To add a hook, see
 [`.claude/README.md`](../README.md) ("New hook").
 
-**Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). It also holds
-`worktree-create`, `worktree-remove`, `gate-lock`, `verify`, `next-version` and the status line
-(`statusline`), plus ports of `pre-commit`, `pre-push`, `added-lines`, `check-dashes` and
-`check-agent-config` from `scripts/`; the git hooks still call the shell files. Its cases are
-`cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that touches
-the crate. `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock
-when the branch touches the crate.
+**Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). The git hooks
+`scripts/setup.sh` installs run its `pre-commit` and `pre-push`, and it also serves `added-lines`,
+`check-dashes`, `check-agent-config`, `worktree-create`, `worktree-remove`, `gate-lock`, `verify`,
+`next-version` and the status line (`statusline`). Its cases are `cargo test --release` there, and
+the `Hooks` workflow runs them with clippy on each PR that touches the crate.
+`.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the
+branch touches the crate.
 
 The subcommands below serve worker sessions: `worker-launch` wires `worker-permission` and
 `worker-fence` into the session it starts, and the lead runs the rest.

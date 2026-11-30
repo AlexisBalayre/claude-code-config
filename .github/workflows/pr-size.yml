@@ -1,7 +1,7 @@
 name: PR Size
 
 # Warns at 400 production lines and fails at 800, or above 1,000 for a
-# *.md-only PR: the verdict scripts/added-lines.sh gives scripts/pre-push. CI
+# *.md-only PR: the verdict claude-hooks added-lines shares with the pre-push hook. CI
 # has no waiver, and the job is no required check, so a branch the user waived
 # shows red here and still merges.
 on:
@@ -20,14 +20,19 @@ jobs:
       group: pr-size-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      # The merge commit, not the head: a branch cut before added-lines.sh
-      # existed still runs this workflow, and the merged tree always holds it.
+      # The merge commit, not the head: a branch cut before the base changed the
+      # counter still runs this workflow, and the merged tree holds the base's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # In the crate, so cargo picks the toolchain rust-toolchain.toml pins.
+      - name: Build
+        working-directory: tools/hooks-rs
+        run: cargo build --locked
 
       - name: Count production lines
         env:
@@ -38,7 +43,7 @@ jobs:
           # retarget, GitHub may not have rebuilt the merge commit yet. By its full
           # ref: the checkout fetches tags, and a tag named origin/<base> resolves first.
           base=$(git merge-base "refs/remotes/origin/$BASE_REF" HEAD^2)
-          counted=$(bash scripts/added-lines.sh "$base" HEAD^2)
+          counted=$(tools/hooks-rs/target/debug/claude-hooks added-lines "$base" HEAD^2)
           read -r level added fail_at <<<"$counted"
           echo "PR adds $added production lines over $BASE_REF: $level (warn at 400, fail at $fail_at)."
           if [ "$level" != pass ]; then

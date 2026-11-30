@@ -122,7 +122,9 @@ pub fn run(args: &[String]) {
         args.first().filter(|a| !a.is_empty()),
         args.get(1).filter(|a| !a.is_empty()),
     ) else {
-        eprintln!("check-agent-config: usage: check-agent-config.sh [--affected] <base> <head>");
+        eprintln!(
+            "check-agent-config: usage: claude-hooks check-agent-config [--affected] <base> <head>"
+        );
         exit(1);
     };
     let diff = git_loud(&["diff", "--name-only", "--no-renames", base, head])
@@ -140,7 +142,7 @@ pub fn run(args: &[String]) {
             .any(|dir| file.starts_with(dir));
         let exists = Path::new(file).is_file();
         if !file.ends_with(".sh") {
-            // An extensionless file here (pre-commit, pre-push) is shell when its shebang says so. A
+            // An extensionless file here (a git hook) is shell when its shebang says so. A
             // deleted one counts by name alone: nothing is left to read, and a harness may still call it.
             if !file.starts_with("scripts/")
                 || file

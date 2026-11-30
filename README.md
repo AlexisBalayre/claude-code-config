@@ -192,9 +192,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │       └── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── scripts/
-│   ├── setup.sh               # installs the git hooks below and fetches .claude/bin/claude-hooks (once per clone, again after a pull that changes tools/hooks-rs)
-│   ├── pre-commit             # lints the staged files, blocks local-only paths
-│   └── pre-push               # refuses a push without a green stamp or above the PR size cap
+│   └── setup.sh               # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs)
 ├── tests/
 │   └── scripts/               # shell harnesses for scripts/ (bash tests/scripts/<name>.test.sh)
 ├── .claude/

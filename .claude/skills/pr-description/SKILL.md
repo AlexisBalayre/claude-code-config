@@ -137,7 +137,7 @@ Communicate *what changed and why* at a glance, specific enough that a reviewer 
 
 - **No em dash or en dash** (U+2014, U+2013). Hyphen or colon.
 - **About 200 words of prose**, fenced code, tables, diagrams and headings excluded.
-- **400 production lines or more** (the PR Size warning, the first line `scripts/added-lines.sh` prints): What changed says in one line why the change can't split.
+- **400 production lines or more** (the PR Size warning, the first line `claude-hooks added-lines <base> <head>` prints): What changed says in one line why the change can't split.
 - **No hardcoded hostnames/URLs.** Derive from config; link tracker issues by id/URL only.
 - **Tracker rule.** The title's `(<KEY>-NNN)` links the ticket; the Goal line ends with what the merge does to it:
   - `Closes <KEY>-NNN.` when the merge finishes the ticket: the tracker moves it to Done.
