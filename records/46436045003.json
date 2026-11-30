@@ -1,0 +1,79 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T14:13:14.636Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46436045003",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46436045003",
+  "actor": "AlexisBalayre",
+  "commit_sha": "488d7a6af3208f2150e7e06d480fd12ec35404e2",
+  "source": "pr",
+  "pr_number": 133,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "1e7a3dab19eeaf7c539e75283d8db1438b8d1306",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "153-163, 382",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/board_overlap.rs",
+      "line": "1-128",
+      "status": "resolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.842823,
+  "duration_ms": 83587,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 5609,
+    "cache_read": 202526,
+    "cache_creation": 46752,
+    "total": 254897
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 22,
+      "output": 10377,
+      "cache_read": 286067,
+      "cache_creation": 68139,
+      "cost_usd": 0.7457924
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 2895,
+      "cache_read": 64651,
+      "cache_creation": 24635,
+      "cost_usd": 0.0970306
+    }
+  ],
+  "permission_denials": []
+}
