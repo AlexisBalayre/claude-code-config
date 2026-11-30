@@ -15,7 +15,6 @@ use std::process::{exit, Command, Output, Stdio};
 
 const USAGE: &str = "usage: claude-hooks worker-merge <handle>-<N>";
 
-// What an unfinished merge, rebase, cherry-pick or revert leaves in the admin dir.
 const UNFINISHED: [&str; 5] = [
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
@@ -29,12 +28,10 @@ fn refuse(message: &str) -> ! {
     exit(2)
 }
 
-/// The paths of a NUL-separated git listing.
 fn paths(listing: &str) -> impl Iterator<Item = &str> {
     listing.split('\0').filter(|path| !path.is_empty())
 }
 
-/// The one directory of `.worktrees/` that is the issue's.
 fn worktree_of(main: &Path, key: &str) -> PathBuf {
     let holder = main.join(".worktrees");
     let found: Vec<PathBuf> = std::fs::read_dir(&holder)
@@ -60,7 +57,7 @@ fn worktree_of(main: &Path, key: &str) -> PathBuf {
     }
 }
 
-/// git in the worktree. A worker can record a conflict's resolution in the shared rr-cache,
+/// A worker can record a conflict's resolution in the shared rr-cache,
 /// which rerere would apply to this merge.
 fn tree_git(tree: &Path, env: &GitEnv) -> Command {
     let mut command = pinned::git();
@@ -83,19 +80,18 @@ fn ran(command: &mut Command) -> Output {
         .unwrap_or_else(|error| refuse(&format!("git: {error}")))
 }
 
-/// The stdout of a git call in the worktree that must succeed, without the trailing newline.
-fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> String {
+fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> Result<String, String> {
     let out = ran(tree_git(tree, env).args(args));
     if !out.status.success() {
-        refuse(&format!(
+        return Err(format!(
             "git {} failed: {}",
             args.join(" "),
             String::from_utf8_lossy(&out.stderr).trim_end()
-        ))
+        ));
     }
-    String::from_utf8_lossy(&out.stdout)
+    Ok(String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
-        .to_owned()
+        .to_owned())
 }
 
 /// Refuse a symbolic or hard link: git appends to a reflog and rewrites a message file in place,
@@ -126,7 +122,6 @@ fn refuse_links_under(dir: &Path) {
     }
 }
 
-/// The id git gives a blob of `bytes`.
 fn blob_id(tree: &Path, env: &GitEnv, bytes: &[u8]) -> Option<String> {
     let mut child = tree_git(tree, env)
         .args(["hash-object", "--no-filters", "--stdin"])
@@ -255,7 +250,6 @@ pub fn run(args: &[String]) {
         ))
     };
 
-    // worktree_pin found the one admin dir, and its GIT_DIR names it.
     let admin = env
         .iter()
         .find(|(key, _)| key == "GIT_DIR")
@@ -287,7 +281,7 @@ pub fn run(args: &[String]) {
         "--untracked-files=all",
         "--ignore-submodules=dirty",
     ];
-    let dirty = read(&tree, &env, &status);
+    let dirty = read(&tree, &env, &status).unwrap_or_else(|reason| refuse(&reason));
     if !dirty.is_empty() {
         refuse(&format!(
             "uncommitted changes in {}:\n{dirty}",
@@ -324,7 +318,7 @@ fn merge(
         .origin_tip(trunk)?
         .ok_or_else(|| format!("origin has no {trunk} branch"))?;
     let commit = format!("refs/heads/{branch}^{{commit}}");
-    let head = read(tree, env, &["rev-parse", "--verify", &commit]);
+    let head = read(tree, env, &["rev-parse", "--verify", &commit])?;
     let at = format!("origin/{trunk} {}", sha7(&tip));
     if pinned.is_ancestor(&tip, &head) {
         return Ok((0, format!("{branch} already holds {at}")));
@@ -373,12 +367,13 @@ fn merge(
     let trailer = format!("Agent-Session: {worker}");
     let out = ran(tree_git(tree, env)
         .args(["merge", "--ff", "--no-edit", "--no-autostash"])
+        .arg("--no-overwrite-ignore")
         .args(["-m", &subject, "-m", &trailer, &tip]));
     if out.status.success() {
-        let new = read(tree, env, &["rev-parse", "HEAD"]);
+        let new = read(tree, env, &["rev-parse", "HEAD"])?;
         return Ok((0, format!("merged {at} into {branch}: {new}")));
     }
-    let unmerged = read(tree, env, &["diff", "--name-only", "-z", "--diff-filter=U"]);
+    let unmerged = read(tree, env, &["diff", "--name-only", "-z", "--diff-filter=U"])?;
     let unmerged: Vec<&str> = paths(&unmerged).collect();
     if unmerged.is_empty() {
         return Err(format!(
