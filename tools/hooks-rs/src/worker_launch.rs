@@ -262,6 +262,8 @@ pub fn run(args: &[String]) {
                 "bin",
                 "hooks",
                 "project.env",
+                // A worktree branched before `claude-hooks statusline` still runs this script.
+                "statusline.sh",
             ]
             .map(|file| format!("{start}/.claude/{file}")),
         )

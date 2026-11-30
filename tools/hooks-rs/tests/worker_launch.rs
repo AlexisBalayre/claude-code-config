@@ -147,6 +147,7 @@ impl Fixture {
             "bin",
             "hooks",
             "project.env",
+            "statusline.sh",
         ]
         .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
         let git = ["hooks", "config", "info"].map(|entry| format!("{repo}/.git/{entry}"));
@@ -228,7 +229,7 @@ fn what_the_own_worktrees_hooks_run_is_write_denied() {
     fixture.worktree("issue-1-own");
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    for file in ["bin", "hooks", "project.env"] {
+    for file in ["bin", "hooks", "project.env", "statusline.sh"] {
         let path = format!("{}/.claude/{file}", fixture.tree("issue-1-own"));
         assert!(deny.contains(&path), "no {path} in {deny:?}");
     }
