@@ -908,9 +908,10 @@ fn once_claudes_real_pane_is_gone_send_and_read_fail_and_the_other_pane_gets_not
     assert_eq!((sent.code, read.code, typed), (1, 1, String::new()));
 }
 
-const RED: &str = "#[fg=red]waiting#[fg=default]\n";
-const YELLOW: &str = "#[fg=yellow]idle#[fg=default]\n";
-const GREEN: &str = "#[fg=green]working#[fg=default]\n";
+const RED: &str = "#[bg=colour203,fg=colour16,bold] waiting #[default]\n";
+const YELLOW: &str = "#[bg=colour221,fg=colour16,bold] idle #[default]\n";
+const GREEN: &str = "#[bg=colour114,fg=colour16,bold] working #[default]\n";
+const GREY: &str = "#[bg=colour244,fg=colour16,bold] ? #[default]\n";
 
 #[test]
 fn badge_says_waiting_for_a_pane_showing_a_dialog_whatever_the_session_says() {
@@ -935,7 +936,7 @@ fn badge_reads_idle_and_working_from_the_session_file() {
         ("idle", YELLOW),
         ("busy", GREEN),
         ("shell", GREEN),
-        ("compacting", "#[fg=default]?#[fg=default]\n"),
+        ("compacting", GREY),
     ] {
         let fixture = Fixture::new(&format!("badge-{status}"));
         fixture.windows(&["w5-1"]);
@@ -1190,7 +1191,7 @@ fn a_name_or_status_that_holds_a_format_reaches_tmux_as_text() {
     let log = fixture.log();
     let menu = log.last().map(String::as_str).unwrap_or_default();
     let label = format!("##(touch {})  ?  5m", made.display());
-    assert_eq!(badge.stdout, "#[fg=default]?#[fg=default]\n");
+    assert_eq!(badge.stdout, GREY);
     assert!(menu.contains(&format!("-- {label} 1 ")), "{menu}");
     // A real server expands the label to the name itself, and runs nothing.
     let Some(real) = Real::start("inject-real") else {

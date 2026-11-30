@@ -95,10 +95,10 @@ impl State {
 
     fn colour(self) -> &'static str {
         match self {
-            State::Waiting => "red",
-            State::Idle => "yellow",
-            State::Working => "green",
-            State::Unknown => "default",
+            State::Waiting => "colour203",
+            State::Idle => "colour221",
+            State::Working => "colour114",
+            State::Unknown => "colour244",
         }
     }
 }
@@ -529,7 +529,8 @@ pub fn run(args: &[String]) {
         ("badge", [window]) => {
             if let Some(worker) = tmux.workers(Some(window)).first() {
                 let (colour, word) = (worker.state.colour(), worker.state.word());
-                println!("#[fg={colour}]{word}#[fg=default]");
+                // A filled pill: black on the state's colour.
+                println!("#[bg={colour},fg=colour16,bold] {word} #[default]");
             }
         }
         _ => usage(),
