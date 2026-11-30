@@ -1,0 +1,153 @@
+//! The lead's git on a repository its workers can write: a replace ref, a graft, a shallow
+//! file, a commit-graph or an `info/attributes` line planted there must not change what the
+//! lead reads.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// git with replace refs, grafts and the commit-graph off, for a call that needs the
+/// repository's own refs or index.
+pub fn git() -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(["--no-replace-objects", "-c", "core.commitGraph=false"])
+        // The variables reach the git processes this one starts, too.
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null");
+    command
+}
+
+#[derive(Debug)]
+pub enum Merge {
+    /// The id of the merged tree.
+    Clean(String),
+    /// The conflicting paths, space separated.
+    Conflicts(String),
+    Failed,
+}
+
+/// The repository's objects, read through an empty git directory of the lead's own, so none of
+/// the repository's refs or `info/` files apply. Removed on drop.
+pub struct Pinned {
+    main: PathBuf,
+    scratch: PathBuf,
+    objects: PathBuf,
+}
+
+impl Pinned {
+    /// `common` is the main checkout's git directory. The scratch directory goes under `work`,
+    /// the lead's state directory, since a worker can write the temporary directories.
+    pub fn new(common: &Path, work: &Path) -> Option<Pinned> {
+        let scratch = work.join(format!("pinned.{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(work).ok()?;
+        let pinned = Pinned {
+            main: common.parent()?.to_owned(),
+            objects: common.join("objects"),
+            scratch,
+        };
+        let made = Command::new("git")
+            .args(["init", "--quiet", "--bare", "--template="])
+            .arg(&pinned.scratch)
+            .env_remove("GIT_DIR")
+            .status()
+            .ok()?;
+        made.success().then_some(pinned)
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = git();
+        command
+            .args(args)
+            .env("GIT_DIR", &self.scratch)
+            .env("GIT_OBJECT_DIRECTORY", &self.objects)
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_SHALLOW_FILE")
+            .stderr(Stdio::null());
+        command
+    }
+
+    /// The stdout of a git read of the objects, without the trailing newline, or None when it
+    /// fails. Refs do not exist here: name each commit by its id.
+    pub fn read(&self, args: &[&str]) -> Option<String> {
+        let out = self.command(args).output().ok()?;
+        out.status.success().then(|| {
+            String::from_utf8_lossy(&out.stdout)
+                .trim_end_matches('\n')
+                .to_owned()
+        })
+    }
+
+    pub fn has_commit(&self, id: &str) -> bool {
+        self.read(&["cat-file", "-e", &format!("{id}^{{commit}}")])
+            .is_some()
+    }
+
+    pub fn is_ancestor(&self, commit: &str, of: &str) -> bool {
+        self.read(&["merge-base", "--is-ancestor", commit, of])
+            .is_some()
+    }
+
+    /// Merge `rev` into `trunk` in memory.
+    pub fn merge(&self, trunk: &str, rev: &str) -> Merge {
+        let args = ["merge-tree", "--write-tree", "--name-only", trunk, rev];
+        let Ok(out) = self.command(&args).output() else {
+            return Merge::Failed;
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut lines = stdout.lines();
+        // Exit 1 means a conflict only when the first line is the merged tree's id: git also
+        // exits 1, with no id, on a rev it cannot merge.
+        let tree = lines
+            .next()
+            .filter(|tree| tree.len() >= 40 && tree.bytes().all(|b| b.is_ascii_hexdigit()));
+        match (out.status.code(), tree) {
+            (Some(0), Some(tree)) => Merge::Clean(tree.to_owned()),
+            (Some(1), Some(_)) => {
+                let paths: Vec<&str> = lines.take_while(|line| !line.is_empty()).collect();
+                Merge::Conflicts(paths.join(" "))
+            }
+            _ => Merge::Failed,
+        }
+    }
+
+    /// The commit `origin` has on `branch`, as `ls-remote` reads it (a worker can rewrite the
+    /// tracking ref), fetched when its object is missing. None when origin has no such branch.
+    pub fn origin_tip(&self, branch: &str) -> Result<Option<String>, String> {
+        let head = format!("refs/heads/{branch}");
+        let run = |args: &[&str]| {
+            git()
+                .arg("-C")
+                .arg(&self.main)
+                .args(args)
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+        };
+        let listed = run(&["ls-remote", "origin", &head])
+            .ok_or_else(|| format!("ls-remote origin {branch} failed"))?;
+        // The pattern matches by suffix, so only the exact name counts.
+        let Some(tip) = String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .find_map(|line| Some(line.split_once('\t').filter(|(_, name)| *name == head)?.0))
+            .map(str::to_owned)
+        else {
+            return Ok(None);
+        };
+        if !self.has_commit(&tip) {
+            let _ = run(&["fetch", "--quiet", "origin", &head]);
+            if !self.has_commit(&tip) {
+                return Err(format!("fetch origin {branch} failed"));
+            }
+        }
+        Ok(Some(tip))
+    }
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.scratch);
+    }
+}

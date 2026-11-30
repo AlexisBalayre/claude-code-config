@@ -285,6 +285,41 @@ fn merged_sweep_keeps_a_leftover_directory_holding_an_empty_file() {
 }
 
 #[test]
+fn a_planted_graft_does_not_pass_an_unpushed_commit_for_a_pushed_one() {
+    let fixture = Fixture::new("graft");
+    fixture.worktree("g");
+    let dir = fixture.clone.join(".worktrees/g");
+    let tree = git_stdout(&dir, &["rev-parse", "HEAD^{tree}"]);
+    // A root commit, so the graft below makes no loop.
+    let orphan = git_stdout(
+        &dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            &tree,
+            "-m",
+            "unpushed",
+        ],
+    );
+    git(&dir, &["reset", "-q", "--hard", &orphan]);
+    // Origin's tip read as a child of the unpushed commit.
+    let pushed = git_stdout(&fixture.clone, &["rev-parse", "origin/feature/g"]);
+    write(
+        &fixture.clone.join(".git/info/grafts"),
+        &format!("{pushed} {orphan}\n"),
+    );
+    git(
+        &fixture.clone,
+        &["merge-base", "--is-ancestor", &orphan, &pushed],
+    );
+    let out = fixture.remove(&["g"]);
+    assert!(fixture.has_branch("feature/g"), "{}", out.text());
+}
+
+#[test]
 fn worktree_named_in_the_wrong_case_is_removed_not_taken_for_a_leftover() {
     let fixture = Fixture::new("wrong-case");
     fixture.worktree("c");

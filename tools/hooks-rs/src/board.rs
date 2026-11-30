@@ -1,11 +1,12 @@
 use crate::common::{agent_work, git, Config};
+use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_branches, PR_FIELDS};
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::Path;
-use std::process::{exit, Command, Stdio};
+use std::process::{exit, Stdio};
 
 // Enough to keep a dozen PRs to a few seconds, and far under GitHub's cap on one user's
 // concurrent requests.
@@ -97,32 +98,6 @@ impl Statuses {
     }
 }
 
-/// Merge `rev` into the trunk in memory: "clean", "conflicts: <paths>" or "failed".
-fn merge(trunk: &str, rev: &str) -> String {
-    let out = Command::new("git")
-        .args(["merge-tree", "--write-tree", "--name-only", trunk, rev])
-        .stderr(Stdio::null())
-        .output();
-    let Ok(out) = out else {
-        return "failed".to_owned();
-    };
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut lines = stdout.lines();
-    // Exit 1 means a conflict only when the first line is the merged tree's id: git also
-    // exits 1, with no id, on a rev it cannot merge.
-    let has_tree = lines
-        .next()
-        .is_some_and(|tree| tree.len() >= 40 && tree.bytes().all(|b| b.is_ascii_hexdigit()));
-    match out.status.code() {
-        Some(0) => "clean".to_owned(),
-        Some(1) if has_tree => {
-            let paths: Vec<&str> = lines.take_while(|line| !line.is_empty()).collect();
-            format!("conflicts: {}", paths.join(" "))
-        }
-        _ => "failed".to_owned(),
-    }
-}
-
 /// Count a worktree's uncommitted files without following its `.git` file: its worker can
 /// point that at a repository whose config names a command, which git would run here,
 /// outside the worker's sandbox.
@@ -141,7 +116,7 @@ fn uncommitted(common: &str, worktree: &str) -> Option<usize> {
     };
     // A gitlink's nested repository is the worker's too, and --ignore-submodules=dirty keeps
     // status out of it whatever the worktree's .gitmodules asks.
-    let out = Command::new("git")
+    let out = pinned::git()
         .args(["status", "--porcelain", "--ignore-submodules=dirty"])
         .current_dir(worktree)
         .env("GIT_DIR", admin_dir)
@@ -156,13 +131,23 @@ fn uncommitted(common: &str, worktree: &str) -> Option<usize> {
 }
 
 struct Board {
-    /// The trunk's commit id as fetched, so a ref moved during the run changes no row.
+    pinned: Pinned,
+    /// The trunk's commit id as origin listed it, so a ref moved during the run changes no row.
     trunk: String,
     statuses: Statuses,
     waived: Vec<String>,
 }
 
 impl Board {
+    /// Merge `rev` into the trunk in memory: "clean", "conflicts: <paths>" or "failed".
+    fn merge(&self, rev: &str) -> String {
+        match self.pinned.merge(&self.trunk, rev) {
+            Merge::Clean(_) => "clean".to_owned(),
+            Merge::Conflicts(paths) => format!("conflicts: {paths}"),
+            Merge::Failed => "failed".to_owned(),
+        }
+    }
+
     fn pr_row(&self, pr: &Value) -> (String, Vec<Notice>) {
         let number = pr["number"].as_u64().unwrap_or_default();
         let head = pr["headRefOid"].as_str().unwrap_or_default();
@@ -263,7 +248,7 @@ impl Board {
             "#{number}  {} | {} | {ci} | {review} | {ready} | merge {} | owner {}{tag}",
             sha7(head),
             pr["headRefName"].as_str().unwrap_or_default(),
-            merge(&self.trunk, head),
+            self.merge(head),
             self.statuses.owner(&format!(r"#{number}\b")),
         );
         (row, notices)
@@ -290,10 +275,8 @@ impl Board {
             if pr_branches.contains(&branch) {
                 continue;
             }
-            let ahead = git(
-                ".",
-                &["rev-list", "--count", &format!("{}..{head}", self.trunk)],
-            );
+            let range = format!("{}..{head}", self.trunk);
+            let ahead = self.pinned.read(&["rev-list", "--count", &range]);
             let dirty = uncommitted(common, path).map(|count| count.to_string());
             let names: Vec<String> = [name, branch]
                 .iter()
@@ -310,7 +293,7 @@ impl Board {
                 },
                 ahead.as_deref().unwrap_or("?"),
                 dirty.as_deref().unwrap_or("?"),
-                merge(&self.trunk, head),
+                self.merge(head),
                 // Bounded on both sides, so issue-1 does not claim a line about issue-12.
                 self.statuses
                     .owner(&format!(r"(?:^|[^\w-])(?:{})(?:$|[^\w-])", names.join("|"))),
@@ -351,19 +334,15 @@ pub fn run(args: &[String]) {
     let trunk = Some(Config::load(main).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
-    // By its full name: a bare origin/<trunk> resolves to a branch or tag of that name first.
-    let trunk_ref = format!("refs/remotes/origin/{trunk}");
-    let fetched = git(
-        ".",
-        &[
-            "fetch",
-            "--quiet",
-            "origin",
-            &format!("+refs/heads/{trunk}:{trunk_ref}"),
-        ],
-    )
-    .and_then(|_| git(".", &["rev-parse", &format!("{trunk_ref}^{{commit}}")]));
-    let trunk_id = fetched.unwrap_or_else(|| fail(format!("fetch origin {trunk} failed")));
+    let work =
+        agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".to_owned()));
+    let pinned = Pinned::new(Path::new(&common), &work)
+        .unwrap_or_else(|| fail("could not set up the pinned git directory".to_owned()));
+    let trunk_id = pinned
+        .origin_tip(&trunk)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| fail(format!("fetch origin {trunk} failed")));
 
     let prs = gh_json(&[
         "pr", "list", "--state", "open", "--limit", "100", "--json", PR_FIELDS,
@@ -373,7 +352,7 @@ pub fn run(args: &[String]) {
     let missing: Vec<&str> = prs
         .iter()
         .filter_map(|pr| pr["headRefOid"].as_str())
-        .filter(|oid| git(".", &["cat-file", "-e", &format!("{oid}^{{commit}}")]).is_none())
+        .filter(|oid| !pinned.has_commit(oid))
         .collect();
     if !missing.is_empty() {
         // A head this leaves missing shows as "merge failed" on its row.
@@ -383,9 +362,8 @@ pub fn run(args: &[String]) {
         );
     }
 
-    let work =
-        agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".to_owned()));
     let board = Board {
+        pinned,
         trunk: trunk_id,
         statuses: Statuses::read(&work.join("handoffs")),
         waived: waived_branches(),

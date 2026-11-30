@@ -282,6 +282,70 @@ fn merges_against_the_trunk_as_origin_has_it_now() {
     assert!(fixture.row("#1 ").contains("| merge conflicts: g |"));
 }
 
+/// A PR #1 whose head conflicts with the trunk on `g`.
+fn conflicting_pr(test: &str) -> LeadRepo {
+    let fixture = LeadRepo::new(test);
+    write(&fixture.repo.join("g"), "trunk\n");
+    git(&fixture.repo, &["add", "g"]);
+    git(&fixture.repo, &["commit", "-qm", "trunk g"]);
+    git(&fixture.repo, &["push", "-q", "origin", "main"]);
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    fixture
+}
+
+fn assert_board_sees_the_conflict(fixture: &LeadRepo) {
+    let row = fixture.row("#1 ");
+    assert!(row.contains("| merge conflicts: g |"), "{row}");
+}
+
+/// Assert that plain git now merges the head cleanly, and that the board still sees the conflict.
+fn assert_plant_fools_only_plain_git(fixture: &LeadRepo) {
+    let merge = ["merge-tree", "--write-tree", "main", &fixture.head];
+    git(&fixture.repo, &merge);
+    assert_board_sees_the_conflict(fixture);
+}
+
+#[test]
+fn a_planted_replace_ref_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-replace");
+    // The trunk's tip read as its parent, which the head merges onto cleanly.
+    git(&fixture.repo, &["replace", "main", "main~1"]);
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+#[test]
+fn a_planted_graft_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-graft");
+    let trunk = git_stdout(&fixture.repo, &["rev-parse", "main"]);
+    // The head read as a child of the trunk's tip.
+    write(
+        &fixture.repo.join(".git/info/grafts"),
+        &format!("{} {trunk}\n", fixture.head),
+    );
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+#[test]
+fn a_planted_merge_attribute_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-attributes");
+    write(
+        &fixture.repo.join(".git/info/attributes"),
+        "g merge=union\n",
+    );
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+#[test]
+fn a_planted_shallow_file_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-shallow");
+    // The head read as a commit with no parent, so with no merge base.
+    write(
+        &fixture.repo.join(".git/shallow"),
+        &format!("{}\n", fixture.head),
+    );
+    assert_board_sees_the_conflict(&fixture);
+}
+
 #[test]
 fn shows_merge_failed_for_a_head_no_fetch_brings() {
     let fixture = LeadRepo::new("board-missing");

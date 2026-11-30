@@ -264,6 +264,25 @@ impl Lead {
         run(&mut command, "")
     }
 
+    /// Give `repo` an origin whose trunk is its HEAD, which a push grant reads.
+    pub fn origin(&self, repo: &Path) {
+        let origin = self.tmp.path().join("origin.git").display().to_string();
+        git(self.tmp.path(), &["init", "-q", "--bare", "origin.git"]);
+        git(repo, &["remote", "add", "origin", &origin]);
+        git(repo, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    }
+
+    /// Grant the request `id` from inside `repo`, as a push grant reads its checkout.
+    pub fn allow_in(&self, repo: &Path, id: &str) {
+        let mut command = hook("grant");
+        command
+            .args(["allow", id])
+            .current_dir(repo)
+            .env("AGENT_WORK", self.state());
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{}", out.text());
+    }
+
     /// Count the recorded requests.
     pub fn requests(&self) -> usize {
         std::fs::read_dir(self.state().join("requests")).map_or(0, |entries| entries.count())

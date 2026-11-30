@@ -231,8 +231,9 @@ fn a_lone_push_with_no_approved_plan_takes_the_grant_route_bound_to_head() {
 fn a_granted_lone_push_is_allowed_at_the_head_the_lead_saw() {
     let lead = Lead::new("wpp-lone-granted");
     let repo = lead.repo("repo", "feature/issue-12");
+    lead.origin(&repo);
     let id = lead.bash(&repo, PUSH).id().to_owned();
-    lead.grant("allow", &id);
+    lead.allow_in(&repo, &id);
     assert_eq!(lead.bash(&repo, PUSH).behavior, "allow");
 }
 
@@ -240,8 +241,9 @@ fn a_granted_lone_push_is_allowed_at_the_head_the_lead_saw() {
 fn a_granted_lone_push_is_a_new_request_once_head_moves() {
     let lead = Lead::new("wpp-lone-moved");
     let repo = lead.repo("repo", "feature/issue-12");
+    lead.origin(&repo);
     let id = lead.bash(&repo, PUSH).id().to_owned();
-    lead.grant("allow", &id);
+    lead.allow_in(&repo, &id);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
     let retry = lead.bash(&repo, PUSH);
     let head = git_stdout(&repo, &["rev-parse", "HEAD"]);

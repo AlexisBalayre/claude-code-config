@@ -562,6 +562,17 @@ fn names_merge(input: &str) -> bool {
         .any(|text| merges.is_match(&text.replace(['\\', '"', '\''], "")))
 }
 
+/// The remote and branch of a push in the one shape that ties it to HEAD (see `PUSH_SHAPE`).
+pub(crate) fn lone_push(command: &str) -> Option<(&str, &str)> {
+    let ref_name = "([A-Za-z0-9._/@][A-Za-z0-9._/@-]*)";
+    let shape = pattern(&format!(
+        "^git push(?: -u| --set-upstream)? {ref_name} {ref_name}(?: 2>&1| 2>/dev/null)?$"
+    ));
+    // Only the blanks the shell drops: a trailing no-break space belongs to the last word.
+    let words = shape.captures(command.trim_matches([' ', '\t', '\n']))?;
+    Some((words.get(1)?.as_str(), words.get(2)?.as_str()))
+}
+
 pub fn run() {
     // The hook can sit in settings every session reads. A session that is no worker gets no
     // decision from it, so its dialog opens as usual.
@@ -651,12 +662,7 @@ pub fn run() {
     // directory for the checked-out branch. A push in any other shape is refused with no grant
     // route. A push the words do not show (a string a shell runs, an expansion) takes the grant
     // route like any Bash call, with HEAD hashed in.
-    let ref_name = "([A-Za-z0-9._/@][A-Za-z0-9._/@-]*)";
-    let lone_push = pattern(&format!(
-        "^git push(?: -u| --set-upstream)? {ref_name} {ref_name}(?: 2>&1| 2>/dev/null)?$"
-    ));
-    // Only the blanks the shell drops: a trailing no-break space belongs to the last word.
-    let lone_push = lone_push.captures(command.trim_matches([' ', '\t', '\n']));
+    let lone_push = lone_push(command);
     if lone_push.is_none() && commands.iter().any(|command| runs_push(command)) {
         deny(&format!("{PUSH_SHAPE}. Run the push on its own."));
     }
@@ -674,8 +680,7 @@ pub fn run() {
         deny("no state directory: AGENT_WORK is unset and the project is no git checkout");
     };
 
-    if let Some(push) = lone_push {
-        let (remote, branch) = (&push[1], &push[2]);
+    if let Some((remote, branch)) = lone_push {
         // A detached HEAD reads `HEAD`.
         let Some(current) = checked_out.strip_prefix("refs/heads/") else {
             deny("could not read HEAD in the session's directory, so the push cannot be tied to a commit");

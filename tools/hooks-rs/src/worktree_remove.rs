@@ -1,5 +1,6 @@
 use crate::added_lines::git_loud;
-use crate::common::{git, Config};
+use crate::common::{agent_work, git, Config};
+use crate::pinned::{self, Pinned};
 use crate::worktree_create::valid_name;
 use std::path::Path;
 use std::process::{exit, Command, Stdio};
@@ -14,10 +15,11 @@ struct Repo {
     plans: String,
     fetched: bool,
     merged_only: bool,
+    pinned: Pinned,
 }
 
 fn git_run(args: &[&str]) -> bool {
-    Command::new("git")
+    pinned::git()
         .args(args)
         .status()
         .is_ok_and(|status| status.success())
@@ -70,9 +72,9 @@ impl Repo {
         };
         oids.split_whitespace()
             .find(|oid| {
-                (git(".", &["cat-file", "-e", &format!("{oid}^{{commit}}")]).is_some()
+                (self.pinned.has_commit(oid)
                     || git(".", &["fetch", "--quiet", "origin", oid]).is_some())
-                    && git_loud(&["merge-base", "--is-ancestor", tip, oid]).is_ok()
+                    && self.pinned.is_ancestor(tip, oid)
             })
             .map(str::to_owned)
     }
@@ -113,15 +115,10 @@ impl Repo {
     // still sits at that PR's head; or once origin's copy holds every commit. Otherwise
     // keeps it.
     fn drop_branch(&self, branch: &str, tip: &str, merged_head: Option<&str>) {
-        let remote_tip = git(
-            ".",
-            &[
-                "rev-parse",
-                "-q",
-                "--verify",
-                &format!("refs/remotes/origin/{branch}"),
-            ],
-        );
+        let remote_tip = self.pinned.origin_tip(branch).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            None
+        });
         if let Some(merged_head) = merged_head {
             delete_branch(branch);
             self.unlist_plan(branch);
@@ -135,9 +132,7 @@ impl Repo {
             } else if remote_tip.is_some() {
                 eprintln!("Kept origin/{branch}: it moved past the merged tip");
             }
-        } else if remote_tip
-            .is_some_and(|remote| git_loud(&["merge-base", "--is-ancestor", tip, &remote]).is_ok())
-        {
+        } else if remote_tip.is_some_and(|remote| self.pinned.is_ancestor(tip, &remote)) {
             delete_branch(branch);
             self.unlist_plan(branch);
         } else {
@@ -240,7 +235,14 @@ pub fn run(args: &[String]) {
             exit(1)
         }
     }
+    let pinned = agent_work(".")
+        .and_then(|work| Pinned::new(Path::new(&common_dir), &work))
+        .unwrap_or_else(|| {
+            eprintln!("could not set up the pinned git directory: set AGENT_WORK");
+            exit(1)
+        });
     let repo = Repo {
+        pinned,
         main_toplevel,
         prefix: or_default("WORKTREE_BRANCH_PREFIX", "feature"),
         trunk: or_default("GIT_TRUNK", "main"),
