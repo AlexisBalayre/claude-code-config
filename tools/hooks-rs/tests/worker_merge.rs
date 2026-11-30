@@ -465,6 +465,51 @@ fn refuses_a_claude_change_that_is_not_on_disk() {
 }
 
 #[test]
+fn refuses_a_claude_change_whatever_its_case() {
+    let fixture = Fixture::new("merge-claude-case");
+    let file = ".Claude/planted.json";
+    let blob = git_stdout(&fixture.tree, &["rev-parse", "HEAD:g"]);
+    // Through the index alone: a macOS disk would fold the name into .claude/.
+    let entry = format!("100644,{blob},{file}");
+    git(
+        &fixture.tree,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    git(&fixture.tree, &["commit", "-qm", "case"]);
+    git(&fixture.tree, &["update-index", "--assume-unchanged", file]);
+    fixture.assert_refused(file);
+}
+
+#[test]
+fn starts_no_maintenance_after_the_merge() {
+    let fixture = Fixture::new("merge-maintenance");
+    let trace = fixture.tmp.path().join("trace");
+    let mut command = hook("worker-merge");
+    command
+        .arg("w-1")
+        .current_dir(&fixture.main)
+        .env("AGENT_WORK", fixture.tmp.path().join("work"))
+        .env("GIT_TRACE", &trace);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let trace = fs::read_to_string(trace).expect("read git's trace");
+    assert!(trace.contains("--no-overwrite-ignore"), "{trace}");
+    assert!(!trace.contains("maintenance run"), "{trace}");
+    assert!(!trace.contains("gc --auto"), "{trace}");
+}
+
+#[test]
+fn leaves_nothing_merged_when_the_merge_commit_fails() {
+    let fixture = Fixture::new("merge-unsigned");
+    git(&fixture.main, &["config", "commit.gpgSign", "true"]);
+    git(&fixture.main, &["config", "gpg.program", "false"]);
+    fixture.assert_refused("the merge failed");
+    assert_eq!(git_stdout(&fixture.tree, &["status", "--porcelain"]), "");
+    let started = git_stdout(&fixture.tree, &["rev-parse", "--git-path", "MERGE_HEAD"]);
+    assert!(!fixture.tree.join(started).exists(), "a merge is left open");
+}
+
+#[test]
 fn refuses_a_claude_file_the_branch_deleted_that_is_still_on_disk() {
     let fixture = Fixture::new("merge-claude-gone");
     let file = ".claude/settings.json";
