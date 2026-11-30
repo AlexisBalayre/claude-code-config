@@ -197,7 +197,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │   └── workflows/
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
-├── .claude-plugin/            # marketplace.json: the plugins this repository publishes
+├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
 ├── plugins/core/              # the core plugin's skills and agents
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs)

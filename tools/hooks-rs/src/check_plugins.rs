@@ -38,6 +38,7 @@ const MANIFEST_KEYS: [&str; 8] = [
     "version",
 ];
 const ENTRY_KEYS: [&str; 3] = ["description", "name", "source"];
+const MARKETPLACE_KEYS: [&str; 4] = ["description", "name", "owner", "plugins"];
 
 pub fn run(args: &[String]) {
     pin_repository("check-plugins");
@@ -105,6 +106,13 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         if mode == "120000" {
             let target = git(".", &["show", &format!("{head}:{path}")])
                 .and_then(|link| resolve(path, &link));
+            let private = target.as_deref().and_then(|target| {
+                let mut parts = target.split('/').map(|part| part.trim_end_matches(".md"));
+                parts.find(|part| NEVER.contains(part))
+            });
+            if let Some(name) = private {
+                found.push(format!("{path}: {name} must never ship in a plugin"));
+            }
             match target {
                 Some(target)
                     if !defines
@@ -191,6 +199,7 @@ fn marketplace(head: &str, tree: &BTreeMap<&str, &str>, found: &mut Vec<String>)
         return Vec::new();
     }
     let json = json_at(head, MARKETPLACE).unwrap_or_default();
+    unknown_keys(&json, &MARKETPLACE_KEYS, MARKETPLACE, found);
     let Some(entries) = json["plugins"].as_array() else {
         found.push(format!("{MARKETPLACE} is not JSON with a plugins list"));
         return Vec::new();
