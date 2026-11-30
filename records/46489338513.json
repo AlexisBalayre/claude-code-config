@@ -1,0 +1,156 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T18:58:58.163Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46489338513",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46489338513",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4efd3ec89e547120acaa1283b57be9655ec1d650",
+  "source": "pr",
+  "pr_number": 142,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "86ee1af0676ee1d4e8efd36bf624e99f730a8ed2",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "61-76",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "389-414",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "349-353",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "124",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The roll-back runs `git reset --quiet --merge HEAD` with no `--` after the revision. git then refuses with 'ambiguous argument HEAD' when a file named `HEAD` sits at the worktree root. A worker can commit such a file on its branch, which makes every roll-back fail and leaves the failed merge's trunk changes in the worktree. The error lists what was left, so it is not silent. Passing `--` after `HEAD` fixes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "112-117",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`roll_back` uses `rev-parse --verify MERGE_HEAD` to decide whether a merge is still open. When the worktree has no MERGE_HEAD file, that lookup falls back to `refs/heads/MERGE_HEAD` and similar refs, which a worker can create. After any failed merge, the error then wrongly says the worktree 'still holds the failed merge' with an empty listing. Test `admin.join(\"MERGE_HEAD\")` directly, as the UNFINISHED check in `run` does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "70-71",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `gc.auto=0` override and its 'Before git 2.29' comment cover a git that cannot reach this merge. `--strategy=ort` needs git 2.30 or later, and the pinned fetch's `--no-auto-maintenance` needs 2.29 or later, so on older git the command stops before any gc runs. `maintenance.auto=false` alone stops the spawn, and the test's `gc --auto` assertion checks the same unreachable path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "508-509",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The MERGE_HEAD assertion in `leaves_nothing_merged_when_the_merge_commit_fails` probably proves nothing: when an auto-merge's commit fails, git writes no MERGE_HEAD, so the check passes with or without `roll_back`. The `h` and status checks are the real guards, and `roll_back`'s `open` branch goes unexercised.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "110-134",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test reaches `roll_back`'s error branch, the 'still holds the failed merge' text added to the exit-2 message when the reset fails or the tree stays dirty. A mutant that always returns `Ok(())`, or one that drops the `reason +=` line, passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "483-499",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`starts_no_maintenance_after_the_merge` repeats `Fixture::merge_from`'s setup by hand (the hook, the worker arg, `current_dir`, `AGENT_WORK`) only to add `GIT_TRACE`. A `merge_from` variant that takes extra env would remove the copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "57",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `worker-merge` row still says it 'exits 2, with nothing merged' when the merge fails for another reason. It does not mention the new roll-back, or the 'still holds the failed merge' report when the roll-back itself fails. Its 'the worker first clears what its failed merge left' now applies only to that case.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1093070999999997,
+  "duration_ms": 235759,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 9213,
+    "cache_read": 277460,
+    "cache_creation": 51156,
+    "total": 337841
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 44205,
+      "cache_read": 575425,
+      "cache_creation": 134026,
+      "cost_usd": 1.8229589999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 8352,
+      "cache_read": 206301,
+      "cache_creation": 72860,
+      "cost_usd": 0.2863481
+    }
+  ],
+  "permission_denials": []
+}
