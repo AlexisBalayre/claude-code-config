@@ -70,7 +70,7 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 │   ├── review-spec.md             review-validator.md
 │   └── comment-pruner.md          # dispatched by the comment-pruner Stop hook
 │
-├── worker/                # Templates claude-hooks worker-launch fills for a worker session
+├── worker/                # Templates claude-hooks worker-launch and workers fill
 │   ├── worker-prompt.md           worker-settings.json
 │
 ├── bin/claude-hooks       # Deterministic hooks, one subcommand each (gitignored; scripts/setup.sh)
