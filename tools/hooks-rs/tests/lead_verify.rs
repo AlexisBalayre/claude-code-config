@@ -1,0 +1,346 @@
+mod common;
+
+use common::{
+    executable, forge_object, git, git_command, git_stdout, hook, run, write, Output, TempDir,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const BRANCH: &str = "feature/issue-1";
+const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"stub install\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
+// The `test` step also records what the checkout it runs in holds.
+const STUB: &str = "#!/bin/bash
+echo \"$1 ${GATE_LOCK_HELD:+locked }in $PWD\" >>\"$STUB_CALLS\"
+if [ \"$1\" = test ]; then
+  git rev-parse --path-format=absolute --git-common-dir >\"$STUB_CALLS.common\"
+  ls >\"$STUB_CALLS.files\"
+fi
+[ \"$1\" != \"${STUB_FAIL:-}\" ]
+";
+const CARGO: &str = "#!/bin/bash
+echo \"cargo $1 ${GATE_LOCK_HELD:+locked }in $PWD to ${CARGO_TARGET_DIR:-nowhere}\" >>\"$STUB_CALLS\"
+[ \"cargo $1\" != \"${STUB_FAIL:-}\" ]
+";
+
+/// A checkout `main` on the trunk, and its worktree `.worktrees/issue-1` whose one commit
+/// changes the hooks crate. Both hold an ignored file.
+struct Fixture {
+    tmp: TempDir,
+    main: PathBuf,
+    tree: PathBuf,
+    work: PathBuf,
+    base: String,
+    head: String,
+}
+
+impl Fixture {
+    fn new(test: &str) -> Fixture {
+        let tmp = TempDir::new(test);
+        let root = tmp.path().canonicalize().expect("resolve the temp dir");
+        let (main, work) = (root.join("main"), root.join("work"));
+        executable(&root.join("bin/stub"), STUB);
+        executable(&root.join("bin/cargo"), CARGO);
+        git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git(&root, &["init", "-q", "-b", "main", "main"]);
+        let url = root.join("origin.git").display().to_string();
+        git(&main, &["remote", "add", "origin", &url]);
+        write(&main.join(".gitignore"), ".worktrees/\n*.ignored\n");
+        write(&main.join(".claude/project.env"), ENV);
+        write(&main.join("tools/hooks-rs/Cargo.toml"), "[package]\n");
+        write(&main.join("tools/hooks-rs/src/a.rs"), "fn a() {}\n");
+        git(&main, &["add", "-A"]);
+        git(&main, &["commit", "-qm", "a"]);
+        git(&main, &["push", "-q", "origin", "main"]);
+        let base = git_stdout(&main, &["rev-parse", "HEAD"]);
+        let dir = ".worktrees/issue-1";
+        git(&main, &["worktree", "add", "-q", "-b", BRANCH, dir]);
+        let tree = main.join(dir);
+        write(&tree.join("tools/hooks-rs/src/a.rs"), "fn b() {}\n");
+        write(&tree.join("a.ts"), "let a\n");
+        write(&tree.join("dep.ignored"), "planted\n");
+        write(&main.join("dep.ignored"), "planted\n");
+        git(&tree, &["add", "-A"]);
+        git(&tree, &["commit", "-qm", "b"]);
+        let head = git_stdout(&tree, &["rev-parse", "HEAD"]);
+        Fixture {
+            tmp,
+            main,
+            tree,
+            work,
+            base,
+            head,
+        }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.tmp
+            .path()
+            .canonicalize()
+            .expect("resolve the temp dir")
+    }
+
+    fn command(&self, dir: &Path, subcommand: &str, arg: &str) -> std::process::Command {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let mut command = hook(subcommand);
+        command
+            .arg(arg)
+            .current_dir(dir)
+            .env(
+                "PATH",
+                format!("{}:{path}", self.root().join("bin").display()),
+            )
+            .env("STUB_CALLS", self.root().join("calls"))
+            .env("AGENT_WORK", &self.work);
+        command
+    }
+
+    fn verify(&self, arg: &str, stub: &[(&str, &str)]) -> Output {
+        let mut command = self.command(&self.main, "verify", arg);
+        run(command.envs(stub.iter().copied()), "")
+    }
+
+    fn calls(&self) -> Vec<String> {
+        let calls = fs::read_to_string(self.root().join("calls")).unwrap_or_default();
+        calls.lines().map(String::from).collect()
+    }
+
+    fn ran_the_crate_tests(&self) -> bool {
+        self.calls()
+            .iter()
+            .any(|call| call.starts_with("cargo test "))
+    }
+
+    fn stamps(&self) -> String {
+        fs::read_to_string(self.work.join("stamps")).unwrap_or_default()
+    }
+
+    fn checkout(&self) -> PathBuf {
+        self.work.join("verify/tree")
+    }
+
+    /// Assert no gate ran and nothing was stamped, by the lead or in either git directory.
+    fn assert_refused(&self, out: &Output, reason: &str) {
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert!(
+            out.stderr.contains(reason),
+            "want {reason:?}: {}",
+            out.stderr
+        );
+        assert_eq!(self.calls(), Vec::<String>::new());
+        assert_eq!(self.stamps(), "");
+        self.assert_no_worktree_stamp();
+    }
+
+    fn assert_no_worktree_stamp(&self) {
+        for stamp in [".git/verify-stamp", ".git/worktrees/issue-1/verify-stamp"] {
+            assert!(!self.main.join(stamp).exists(), "{stamp} was written");
+        }
+    }
+}
+
+#[test]
+fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
+    let fixture = Fixture::new("lead-green");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+
+    let checkout = fixture.checkout().display().to_string();
+    let target = fixture.work.join("verify/target").display().to_string();
+    let step = |name: &str| format!("{name} locked in {checkout}");
+    let cargo =
+        |gate: &str| format!("cargo {gate} locked in {checkout}/tools/hooks-rs to {target}");
+    assert_eq!(
+        fixture.calls(),
+        [
+            step("install"),
+            step("lint"),
+            cargo("fmt"),
+            cargo("clippy"),
+            cargo("test"),
+            step("typecheck"),
+            step("test"),
+        ]
+    );
+    let common = fs::read_to_string(fixture.root().join("calls.common")).expect("the common dir");
+    assert_eq!(
+        common.trim_end(),
+        fixture.work.join("store.git").display().to_string()
+    );
+    let files = fs::read_to_string(fixture.root().join("calls.files")).expect("the listing");
+    assert!(files.contains("a.ts"), "{files}");
+    assert!(!files.contains("dep.ignored"), "{files}");
+
+    let tree = git_stdout(&fixture.tree, &["rev-parse", "HEAD^{tree}"]);
+    let stamps = fixture.stamps();
+    assert!(stamps.starts_with(&format!("{tree} ")), "{stamps}");
+    assert!(
+        stamps.ends_with(&format!(" {}\n", fixture.head)),
+        "{stamps}"
+    );
+    fixture.assert_no_worktree_stamp();
+    assert!(!fixture.checkout().exists(), "the checkout was left behind");
+
+    // The checkout's path serves again.
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.stamps().lines().count(), 2);
+}
+
+#[test]
+fn takes_the_base_from_origin_though_the_tracking_ref_names_the_head() {
+    let fixture = Fixture::new("lead-planted-ref");
+    let tracking = "refs/remotes/origin/main";
+    git(&fixture.main, &["update-ref", tracking, &fixture.head]);
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(fixture.ran_the_crate_tests(), "{:?}", fixture.calls());
+}
+
+#[test]
+fn a_forged_tree_object_does_not_skip_the_crate_gates() {
+    let fixture = Fixture::new("lead-forged-tree");
+    let crate_tree = |commit: &str| {
+        git_stdout(
+            &fixture.main,
+            &["rev-parse", &format!("{commit}:tools/hooks-rs")],
+        )
+    };
+    let (before, after) = (crate_tree(&fixture.base), crate_tree(&fixture.head));
+    forge_object(&fixture.main, &before, &after);
+    // Prove the plant fires: in the shared store the branch now leaves the crate alone.
+    let diff = [
+        "diff",
+        "--quiet",
+        &fixture.base,
+        &fixture.head,
+        "--",
+        "tools/hooks-rs",
+    ];
+    let shared = run(git_command(&fixture.main).args(diff), "");
+    assert_eq!(shared.code, 0, "{}", shared.text());
+
+    // The forged object can also stop the head's copy, which refuses the run.
+    let out = fixture.verify(&fixture.head, &[]);
+    let gated = fixture.ran_the_crate_tests();
+    assert!(gated || out.code != 0, "{}", out.text());
+    assert!(gated || fixture.stamps().is_empty(), "{}", fixture.stamps());
+}
+
+#[test]
+fn stamps_nothing_for_a_red_crate_gate() {
+    let fixture = Fixture::new("lead-red-gate");
+    let out = fixture.verify(&fixture.head, &[("STUB_FAIL", "cargo clippy")]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("verify: red:"), "{}", out.stderr);
+    assert_eq!(fixture.stamps(), "");
+    assert!(!fixture.checkout().exists(), "the checkout was left behind");
+}
+
+#[test]
+fn runs_no_gate_after_a_red_install() {
+    let fixture = Fixture::new("lead-red-install");
+    let out = fixture.verify(&fixture.head, &[("STUB_FAIL", "install")]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.calls().len(), 1, "{:?}", fixture.calls());
+    assert_eq!(fixture.stamps(), "");
+}
+
+#[test]
+fn takes_the_commands_from_the_main_checkout() {
+    let fixture = Fixture::new("lead-config");
+    write(
+        &fixture.tree.join(".claude/project.env"),
+        "TEST_CMD=\"stub planted\"\n",
+    );
+    git(&fixture.tree, &["commit", "-qam", "config"]);
+    let head = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let calls = fixture.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with("test ")),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|call| call.starts_with("planted ")),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn refuses_all_but_a_full_commit_id() {
+    let fixture = Fixture::new("lead-not-an-id");
+    for arg in [BRANCH, &fixture.head[..12]] {
+        let out = fixture.verify(arg, &[]);
+        fixture.assert_refused(&out, "full commit id");
+    }
+}
+
+#[test]
+fn refuses_a_commit_it_cannot_copy() {
+    let fixture = Fixture::new("lead-unknown");
+    let out = fixture.verify(&"1".repeat(40), &[]);
+    fixture.assert_refused(&out, "into the lead's store");
+}
+
+#[test]
+fn refuses_a_head_when_origin_has_no_trunk() {
+    let fixture = Fixture::new("lead-no-trunk");
+    let origin = fixture.root().join("origin.git");
+    git(&origin, &["update-ref", "-d", "refs/heads/main"]);
+    let out = fixture.verify(&fixture.head, &[]);
+    fixture.assert_refused(&out, "origin has no branch main");
+}
+
+#[test]
+fn refuses_to_verify_a_head_for_a_worker_session() {
+    let fixture = Fixture::new("lead-worker");
+    let mut command = fixture.command(&fixture.main, "verify", &fixture.head);
+    let out = run(command.env("AGENT_WORKER", "w-1"), "");
+    fixture.assert_refused(&out, "not in a worker session");
+}
+
+#[test]
+fn refuses_to_verify_a_head_from_a_worktree() {
+    let fixture = Fixture::new("lead-from-tree");
+    let out = run(
+        &mut fixture.command(&fixture.tree, "verify", &fixture.head),
+        "",
+    );
+    fixture.assert_refused(&out, "main checkout");
+}
+
+#[test]
+fn store_prints_the_ids_the_lead_reads_a_branch_by() {
+    let fixture = Fixture::new("lead-store");
+    let tracking = "refs/remotes/origin/main";
+    git(&fixture.main, &["update-ref", tracking, &fixture.head]);
+    let out = run(&mut fixture.command(&fixture.main, "store", BRANCH), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let store = fixture.work.join("store.git").display().to_string();
+    assert_eq!(
+        out.stdout,
+        format!(
+            "store: {store}\nbase: {}\nhead: {}\n",
+            fixture.base, fixture.head
+        )
+    );
+    let range = format!("{}...{}", fixture.base, fixture.head);
+    let changed = git_stdout(
+        &fixture.main,
+        &["--git-dir", &store, "diff", "--name-only", &range],
+    );
+    assert_eq!(changed, "a.ts\ntools/hooks-rs/src/a.rs");
+}
+
+#[test]
+fn store_refuses_a_branch_that_is_not_there() {
+    let fixture = Fixture::new("lead-store-missing");
+    let out = run(
+        &mut fixture.command(&fixture.main, "store", "feature/issue-9"),
+        "",
+    );
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("no branch"), "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+}

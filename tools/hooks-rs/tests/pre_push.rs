@@ -85,6 +85,25 @@ fn allows_a_push_whose_tree_is_stamped() {
 }
 
 #[test]
+fn allows_a_push_whose_tree_the_lead_stamped() {
+    let fixture = Fixture::new("lead-stamped");
+    commit(&fixture.repo, "a");
+    let tree = git_stdout(&fixture.repo, &["rev-parse", "HEAD^{tree}"]);
+    let work = fixture.tmp.path().join("work");
+    write(
+        &work.join("stamps"),
+        &format!("{tree} 2026-01-01T00:00:00Z lead\n"),
+    );
+    let out = run(
+        git_command(&fixture.repo)
+            .args(["push", "-q", "origin", "feature/x"])
+            .env("AGENT_WORK", &work),
+        "",
+    );
+    assert_pushed(&out);
+}
+
+#[test]
 fn blocks_a_push_stamped_only_for_an_older_tree() {
     let fixture = Fixture::new("older-tree");
     commit(&fixture.repo, "a");
