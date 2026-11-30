@@ -21,3 +21,5 @@ Agents are dispatched by their full name, with the `core:` prefix. The skills an
 ## Updates
 
 A merge that changes this plugin raises its version. Updates are off by default for this marketplace: switch them on under `/plugin`, Marketplaces, or set `"autoUpdate": true` on its `extraKnownMarketplaces` entry. To review changes before they reach you, add the marketplace pinned to a tag or leave updates off.
+
+Auto-update runs in interactive sessions. In CI and other headless `claude -p` runs, update explicitly with `claude plugin update core@claude-code-config`.
