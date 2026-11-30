@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    git, git_command, git_stdout, head_state, hook, path_with, plant_commondir, ready_pr, review,
-    run, with_checks, write, LeadRepo,
+    chunk, forge_object, git, git_command, git_stdout, head_state, hook, overwrite, path_with,
+    plant_commondir, position, raw_id, ready_pr, review, run, with_checks, write, LeadRepo,
 };
 use serde_json::{json, Value};
 
@@ -380,40 +380,6 @@ fn a_planted_commit_graph_does_not_change_the_merge_verdict() {
     assert_plant_fools_only_plain_git(&fixture);
 }
 
-/// The bytes of a hex object id.
-fn raw_id(id: &str) -> Vec<u8> {
-    (0..id.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("a hex id"))
-        .collect()
-}
-
-/// The offset of chunk `id` in a commit-graph or multi-pack-index file, whose seventh byte
-/// counts the chunks and whose table at `table` holds an id and an offset for each.
-fn chunk(bytes: &[u8], table: usize, id: &[u8]) -> usize {
-    let entry = bytes[table..]
-        .chunks(12)
-        .take(usize::from(bytes[6]))
-        .find(|entry| entry.starts_with(id))
-        .expect("the chunk");
-    u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
-}
-
-/// The index of `id` in the list of object ids at `ids`.
-fn position(bytes: &[u8], ids: usize, id: &str) -> usize {
-    let wanted = raw_id(id);
-    bytes[ids..]
-        .chunks(20)
-        .position(|found| found == wanted.as_slice())
-        .expect("the object in the list")
-}
-
-/// Rewrite a file git leaves read-only.
-fn overwrite(file: &std::path::Path, bytes: Vec<u8>) {
-    std::fs::remove_file(file).expect("remove the file");
-    std::fs::write(file, bytes).expect("write the file");
-}
-
 /// Replace the tree the commit-graph file `graph` records for `commit`.
 fn forge_graph_tree(graph: &std::path::Path, commit: &str, tree: &str) {
     let mut bytes = std::fs::read(graph).expect("read the commit-graph");
@@ -435,6 +401,15 @@ fn forge_midx_entry(index: &std::path::Path, object: &str, other: &str) {
     let to = offsets + position(&bytes, ids, object) * 8;
     bytes.copy_within(from..from + 8, to);
     overwrite(index, bytes);
+}
+
+#[test]
+fn a_forged_tree_object_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-object");
+    // The merge base's tree read as the trunk's, so the trunk's side as unchanged.
+    let tree = |rev: &str| git_stdout(&fixture.repo, &["rev-parse", &format!("{rev}^{{tree}}")]);
+    forge_object(&fixture.repo, &tree("main~1"), &tree("main"));
+    assert_plant_fools_only_plain_git(&fixture);
 }
 
 #[test]
