@@ -12,11 +12,12 @@ pub(crate) const PR_FIELDS: &str =
 // with another's verdict.
 const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObjectID!){\
 repository(owner:$owner,name:$name){\
-pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}\
+pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} \
+comments(last:100){nodes{body authorAssociation author{__typename login}}}}\
 object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}\
 statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
-checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{state}}}}}}}}";
+checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
 
 /// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
 pub(crate) fn gh_json(args: &[&str]) -> Result<Value, String> {
@@ -42,6 +43,37 @@ fn level(pass: bool) -> &'static str {
     } else {
         "FAIL"
     }
+}
+
+/// The login behind a comment that is `/approve <head>`, a human's verdict on the head.
+/// A comment rather than an approving review, which GitHub refuses the PR's own author. Err says
+/// why each other such comment does not count.
+fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
+    let mut refused = Vec::new();
+    for comment in comments["nodes"].as_array().into_iter().flatten() {
+        let body = comment["body"].as_str().unwrap_or_default().trim();
+        // The whole id: whoever controls the branch can forge a commit sharing a short prefix.
+        // Only a bare commit id is echoed back: anyone can comment on a public PR.
+        let Some(sha) = body.strip_prefix("/approve ").filter(|sha| {
+            sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }) else {
+            continue;
+        };
+        let login = comment["author"]["login"].as_str().unwrap_or_default();
+        let association = comment["authorAssociation"].as_str().unwrap_or_default();
+        if comment["author"]["__typename"] != "User" {
+            refused.push(format!("the /approve by {login} is not a human's"));
+        } else if !["OWNER", "MEMBER", "COLLABORATOR"].contains(&association) {
+            refused.push(format!(
+                "{login} is no owner, member or collaborator ({association})"
+            ));
+        } else if sha != head {
+            refused.push(format!("{login} approved {sha}, not the head {head}"));
+        } else {
+            return Ok(login.to_owned());
+        }
+    }
+    Err(refused)
 }
 
 /// One PR's verdict: a `(level, check, detail)` per printed line, and the counts behind them.
@@ -84,13 +116,31 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     };
     rows.push((level(!draft), "draft", detail.to_owned()));
 
+    let status = &state["object"]["status"]["context"];
+    let description = text(&status["description"]);
+    let reviewed = status["state"] == "SUCCESS";
+    // A green status is the bot's verdict, which no comment overrides.
+    let human = if reviewed {
+        Err(Vec::new())
+    } else {
+        human_approval(&state["pullRequest"]["comments"], &head)
+    };
+    let by_human = human.as_ref().ok().map(|login| {
+        format!("; passed by a human approval, the /approve comment of {login} on the head")
+    });
+    let judge = |check, pass: bool, detail: String| match &by_human {
+        Some(verdict) => ("PASS", check, detail + verdict),
+        None => (level(pass), check, detail),
+    };
+
     let mut runs: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
     let mut red_statuses = 0;
     let contexts = &state["object"]["statusCheckRollup"]["contexts"];
     let listed = contexts["nodes"].as_array().map_or(&[][..], Vec::as_slice);
     for context in listed {
         if context["__typename"] == "StatusContext" {
-            red_statuses += usize::from(context["state"] != "SUCCESS");
+            let stood_in = by_human.is_some() && context["context"] == "claude-review";
+            red_statuses += usize::from(context["state"] != "SUCCESS" && !stood_in);
         } else {
             let workflow = &context["checkSuite"]["workflowRun"]["workflow"]["name"];
             let check = (text(workflow), text(&context["name"]));
@@ -164,14 +214,14 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     };
     rows.push((level(green), "checks", detail));
 
-    let status = &state["object"]["status"]["context"];
-    let description = text(&status["description"]);
-    let reviewed = status["state"] == "SUCCESS";
-    let detail = match status["state"].as_str() {
+    let mut detail = match status["state"].as_str() {
         Some(state) => format!("{state} ({description})"),
         None => "no status on the head".to_owned(),
     };
-    rows.push((level(reviewed), "claude-review", detail));
+    for reason in human.as_ref().err().into_iter().flatten() {
+        detail += &format!("; {reason}");
+    }
+    rows.push(judge("claude-review", reviewed, detail));
 
     // An inline comment the poster had to send on its own shows up as a review too, with an
     // empty body, so a round is a bot review whose body opens with the poster's heading.
@@ -188,7 +238,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         .collect();
     rounds.sort_by(|a, b| a.0.cmp(&b.0));
     let newest = rounds.last().cloned();
-    let (on_head, detail) = match &newest {
+    let (on_head, mut detail) = match &newest {
         None => (false, "the review bot has posted no review".to_owned()),
         Some((at, oid)) if *oid == head => (true, format!("reviewed at {at}, on the head commit")),
         Some((_, oid)) => (
@@ -200,7 +250,10 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
             ),
         ),
     };
-    rows.push((level(on_head), "review", detail));
+    if !on_head && !reviewed && by_human.is_none() {
+        detail += &format!("; to pass on your own verdict, comment: /approve {head}");
+    }
+    rows.push(judge("review", on_head, detail));
 
     // The count comes from the status, not from a review body. The poster computes it from
     // the findings it posted, while a body carries finding text that can quote a count line;
@@ -218,7 +271,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         None if description.is_empty() => "no verdict on the head".to_owned(),
         None => format!("no verdict on the head: {description}"),
     };
-    rows.push((level(importants == Some(0)), "importants", detail));
+    rows.push(judge("importants", importants == Some(0), detail));
 
     let threads = &state["pullRequest"]["reviewThreads"];
     let total = threads["totalCount"].as_u64().unwrap_or(0);
