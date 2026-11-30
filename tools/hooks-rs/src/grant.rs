@@ -1,5 +1,6 @@
 use crate::common::{agent_work, project_dir};
-use crate::worker_permission::{ascii, fresh};
+use crate::push_check;
+use crate::worker_permission::{ascii, fresh, lone_push};
 use serde_json::Value;
 use std::io::Write;
 use std::process::{exit, Command};
@@ -60,6 +61,19 @@ pub fn run(args: &[String]) {
             println!("{}", ascii(line));
         }
         return;
+    }
+
+    // Any other call is the user's to judge from the record. A push is also checked for what
+    // it sends, which the record does not show.
+    let command = record["input"]["command"].as_str().unwrap_or_default();
+    if let Some((remote, branch)) = lone_push(command).filter(|_| record["tool"] == "Bash") {
+        let checked = record["head"]
+            .as_str()
+            .ok_or_else(|| "the request records no head".to_owned())
+            .and_then(|head| push_check::check(&work, worker, remote, branch, head));
+        if let Err(reason) = checked {
+            refuse(&ascii(&format!("push refused: {reason}")));
+        }
     }
 
     let date = Command::new("date")
