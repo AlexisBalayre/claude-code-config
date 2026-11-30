@@ -94,10 +94,11 @@ pub fn run(args: &[String]) {
     };
     // A gitlink's nested repository is the worker's too, and its config would run when git
     // checks it for changes.
-    let tracked: Vec<String> = git_lines(&[&["diff", "HEAD", "--name-only", "--ignore-submodules"]])
-        .into_iter()
-        .filter(wanted)
-        .collect();
+    let tracked: Vec<String> =
+        git_lines(&[&["diff", "HEAD", "--name-only", "--ignore-submodules"]])
+            .into_iter()
+            .filter(wanted)
+            .collect();
     let untracked: Vec<String> = git_lines(&[&["ls-files", "--others", "--exclude-standard"]])
         .into_iter()
         .filter(wanted)

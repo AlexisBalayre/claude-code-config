@@ -315,7 +315,11 @@ fn the_skip_reads_the_real_config_whatever_a_planted_commondir_names() {
         &fixture.repo,
         &["config", "extensions.worktreeConfig", "true"],
     );
-    let copy = fixture.repo.parent().expect("a parent directory").join("copy");
+    let copy = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("copy");
     write(
         &fixture.repo.join(".git/commondir"),
         &format!("{}\n", copy.display()),
@@ -333,5 +337,8 @@ fn a_nested_repository_runs_none_of_its_git_config() {
     fixture.source(&format!("{COMMITTED}export const c = 3; // new note\n"));
     let out = worker_stop(&fixture, &fixture.repo);
     assert_eq!(out.code, 2, "the hook saw no comment: {}", out.text());
-    assert!(!marker.exists(), "the hook ran the nested repository's fsmonitor");
+    assert!(
+        !marker.exists(),
+        "the hook ran the nested repository's fsmonitor"
+    );
 }

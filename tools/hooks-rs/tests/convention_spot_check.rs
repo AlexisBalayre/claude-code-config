@@ -231,5 +231,8 @@ fn a_nested_repository_runs_none_of_its_git_config() {
     write(&fixture.repo.join("src/a.ts"), "forbidden_call(1);\n");
     let out = worker_spot_check(&fixture, &fixture.repo);
     assert_eq!(out.code, 2, "the hook saw no finding: {}", out.text());
-    assert!(!marker.exists(), "the hook ran the nested repository's fsmonitor");
+    assert!(
+        !marker.exists(),
+        "the hook ran the nested repository's fsmonitor"
+    );
 }

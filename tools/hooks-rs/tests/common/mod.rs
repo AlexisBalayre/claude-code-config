@@ -678,14 +678,21 @@ pub fn planted_submodule(tree: &Path) -> PathBuf {
     write(&sub.join("f"), "x\n");
     git(&sub, &["add", "f"]);
     git(&sub, &["commit", "-qm", "sub"]);
-    let script = tree.parent().expect("a parent directory").join("sub-fsmonitor.sh");
+    let script = tree
+        .parent()
+        .expect("a parent directory")
+        .join("sub-fsmonitor.sh");
     executable(
         &script,
         &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
     );
     git(
         &sub,
-        &["config", "core.fsmonitor", script.to_str().expect("a utf-8 path")],
+        &[
+            "config",
+            "core.fsmonitor",
+            script.to_str().expect("a utf-8 path"),
+        ],
     );
     git(tree, &["add", "sub"]);
     run(git_command(tree).args(["diff", "HEAD", "--name-only"]), "");
