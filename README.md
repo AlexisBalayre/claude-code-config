@@ -46,8 +46,9 @@ around one stack. This one is built on three different bets:
 | **`AGENTS.md`** + **`CLAUDE.md`** | 2 | Always-on project memory, layered: `AGENTS.md` is the tool-agnostic base (role, conventions map, comments/altitude discipline, git workflow) any coding agent can read; `CLAUDE.md` just imports it and adds Claude Code-only notes. Kept tiny on purpose. |
 | **`project.env`** | 1 | The project profile: format/lint/typecheck/test/install commands, generated paths, file-naming pattern, trunk. Every hook and script reads it; an empty key turns its check off. |
 | **`rules/`** | 2+ | Path-scoped symlinks (core, testing, plus one per project area once adapted) that load `docs/conventions/*.md` only when you touch files matching the doc's `paths:`. |
-| **`skills/`** | 7 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), PR & review (`pr-description`, `pr-ci-review`, `address-review-comments`, `review-retro`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (planning, TDD, debugging, grilling, domain modeling) come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin: `claude plugin install mattpocock-skills@claude-plugins-official`. |
-| **`agents/`** | 13 | Isolated subagents: 4 proactive (`convention-checker`, `migration-reviewer`, `security-reviewer`, `architecture-explainer`), 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review`, and `comment-pruner` dispatched by its Stop hook. |
+| **`plugins/core/`** | 7 | The [`core` plugin](plugins/core/README.md): `pr-description`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
+| **`skills/`** | 6 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), CI review (`pr-ci-review`, `review-retro`), worker sessions (`lead`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (planning, TDD, debugging, grilling, domain modeling) come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin: `claude plugin install mattpocock-skills@claude-plugins-official`. |
+| **`agents/`** | 9 | Isolated subagents: 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review`, and `comment-pruner` dispatched by its Stop hook. |
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
 
 The full architecture — what loads when, the context budget, and how to extend each layer — is
@@ -159,6 +160,10 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
    the skills and agents the project can't use (no database, no GitHub PR review...).
    Re-run it whenever the project grows a new area.
+   Then install the `core` plugin, which holds the PR skills and the proactive review agents:
+   ```bash
+   claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config
+   ```
 3. **Opt into your tools.** Copy `.claude/settings.local.json.example` to
    `.claude/settings.local.json` (gitignored) and add your personal permissions / MCP servers.
 4. **Personalize.** Copy `.env.example` to `.env` (gitignored) and fill in your
@@ -178,7 +183,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 | Cheap structural checks on every turn | `.claude/spot-checks.tsv` |
 | What every agent knows up front | `AGENTS.md` (Claude-only notes in `CLAUDE.md`) |
 | System shape, security model, vocabulary, decisions | `docs/reference/`, `docs/explanation/`, `docs/glossary.md`, `docs/adr/` |
-| Which skills and agents exist | delete the directory or file, then update its catalog README |
+| Which skills and agents exist | turn a plugin on or off under `/plugin`; for a local one, delete the directory or file, then update its catalog README |
 
 ## Repository structure
 
@@ -192,6 +197,8 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │   └── workflows/
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
+├── .claude-plugin/            # marketplace.json: the plugins this repository publishes
+├── plugins/core/              # the core plugin's skills and agents
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs)
 ├── .claude/

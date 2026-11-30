@@ -82,7 +82,7 @@ A `filter.<name>.clean` or `smudge` command in your own config still runs on the
 
 ## The quality check
 
-`.github/workflows/quality.yml` runs on every PR, on its head merged into the base, so a green result no longer rests on the local stamp alone. It runs `claude-hooks check-dashes` and `check-agent-config` against the PR's base, then, from `.claude/project.env`, `INSTALL_CMD`, `LINT_CMD` on the source files the PR changes, `TYPECHECK_CMD` and `TEST_CMD`; an empty one logs that it was skipped. Add your toolchain's setup steps where the workflow marks them, then require the `Quality` check in the trunk's ruleset or branch protection: until then a red run does not block a merge. Like any `pull_request` workflow it runs the PR's own copy, so review a diff to it or to `project.env`.
+`.github/workflows/quality.yml` runs on every PR, on its head merged into the base, so a green result no longer rests on the local stamp alone. It runs `claude-hooks check-dashes` and `check-agent-config` against the PR's base, `check-plugins` against the base's tip, `claude plugin validate --strict` on the marketplace and each plugin, then, from `.claude/project.env`, `INSTALL_CMD`, `LINT_CMD` on the source files the PR changes, `TYPECHECK_CMD` and `TEST_CMD`; an empty one logs that it was skipped. Add your toolchain's setup steps where the workflow marks them, then require the `Quality` check in the trunk's ruleset or branch protection: until then a red run does not block a merge. Like any `pull_request` workflow it runs the PR's own copy, so review a diff to it or to `project.env`.
 
 ## The review pipeline
 

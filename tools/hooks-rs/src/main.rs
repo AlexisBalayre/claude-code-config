@@ -3,6 +3,7 @@ mod added_lines;
 mod board;
 mod check_agent_config;
 mod check_dashes;
+mod check_plugins;
 mod comment_pruner;
 mod common;
 mod convention_spot_check;
@@ -74,6 +75,7 @@ fn main() {
         "added-lines" => added_lines::run(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
+        "check-plugins" => check_plugins::run(rest),
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "pre-commit" => pre_commit::run(rest),
