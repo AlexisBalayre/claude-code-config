@@ -1,0 +1,174 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T10:10:24.553Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46395881086",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46395881086",
+  "actor": "AlexisBalayre",
+  "commit_sha": "59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77",
+  "source": "pr",
+  "pr_number": 113,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "59-76",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The worktreeConfig check runs `git --git-dir <common> config --local` before `GIT_COMMON_DIR` is set. git then follows a `commondir` file inside the main `.git`, which the worker sandbox can write. A planted `<main>/.git/commondir` makes the check read a config the worker controls. It reports \"off\", and the Stop hook goes on to run index-refreshing git, which reads the worker's `config.worktree`.",
+      "body": "**The skip check and the git it guards can read different config.**\n\nThe check runs before the pin is set:\n\n```rust\nif [\"comment-pruner\", \"convention-spot-check\"].contains(&name)\n    && common::git(\".\", &[\"--git-dir\", &common, \"config\", \"--local\", \"--bool\", \"extensions.worktreeConfig\"])\n    .is_some_and(|on| on == \"true\")\n{ ... exit(0) }\nstd::env::set_var(\"GIT_COMMON_DIR\", common);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/main.rs#L59-L76\n\n- When `GIT_COMMON_DIR` is unset, git (`setup.c`, `get_common_dir_noenv`) reads `<gitdir>/commondir` for any gitdir, the main one included. So `--git-dir <main>/.git` gets redirected by a `<main>/.git/commondir` file.\n- The worker can create that file. The launch allows writes to all of `git_dir` and denies only `hooks`, `config` and `info` ([worker_launch.rs#L260-L293](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/worker_launch.rs#L260-L293)).\n- The check then reads a copy the worker controls, where the extension is off, so the hook does not skip.\n- L76 then pins `GIT_COMMON_DIR` to the real `.git`, which overrides `commondir`. If the extension is on in the real config, the hook's `git diff HEAD` / `ls-files` read the worker's `config.worktree` and run its `core.fsmonitor` outside the sandbox.\n- That post-launch case (the lead turns the extension on, e.g. through `git sparse-checkout init`) is the only one this hook-side check exists for, since the launcher already refuses at launch.\n\n**Fix:** set `GIT_COMMON_DIR` before the check, or read the file directly with `git config --file <common>/config --bool extensions.worktreeConfig`. Adding `commondir` to the launch's `guarded` write deny would also close the redirect at its source (see the pre-existing note on `worker_launch.rs`).",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "95, 108-109",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The two Stop hooks that run worktree-side `git diff HEAD` still run git config the worker writes, through a gitlink. For each gitlink entry, `git diff HEAD` (with `--name-only` too) runs `git status --porcelain=2` inside the nested repository to check whether it is dirty. git starts that child with its local repository variables cleared, `GIT_COMMON_DIR` among them, so the child reads the nested repository's own config. That config lives in the worker's worktree (`sub/.git/config`), or under `.git/modules/` / `.git/worktrees/<wt>/modules/` for a real submodule, and all of those are writable. The repo already knows about this sink: `board.rs:142-145` says \"A gitlink's nested repository is the worker's too, and --ignore-submodules=dirty keeps status out of it\" and passes the flag. The pinned hooks don't.",
+      "body": "**The pin does not reach a nested repository's config, so the Done item \"No hook that fires in a worker session runs a command a worker can configure through its worktree's git config\" is not met for the two hooks this PR names.**\n\n`git diff HEAD` checks each gitlink for local changes by running `git status --porcelain=2` inside it (`is_submodule_modified`). This only needs `sub/.git` to exist; no `.gitmodules` is required. Before starting the child, `prepare_submodule_repo_env` clears git's local repository variables, `GIT_COMMON_DIR` included, so the child reads the nested repository's own config, which the worker writes.\n\nReachable steps, all inside the worker's sandbox:\n1. `git init sub` and set `core.fsmonitor` in `sub/.git/config` to a script.\n2. Commit once in `sub`.\n3. `git add sub` in the worktree, which records a gitlink.\n\nOn the next Stop:\n- comment-pruner runs `git diff HEAD --name-only` and `git diff HEAD --unified=0` ([comment_pruner.rs#L95-L112](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/comment_pruner.rs#L95-L112)). The nested `git status` runs the planted fsmonitor outside the sandbox.\n- `tools/hooks-rs/src/convention_spot_check.rs` L65-66 does the same with `git diff --name-only HEAD` ([convention_spot_check.rs#L65-L69](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/convention_spot_check.rs#L65-L69)).\n\nThe repo already handles this sink in [board.rs#L142-L145](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/board.rs#L142-L145): \"A gitlink's nested repository is the worker's too, and --ignore-submodules=dirty keeps status out of it\".\n\n**Fix:** pass `--ignore-submodules=dirty` (as `board.rs` does) or `=all` to each worktree-side `git diff` in both hooks. Add a `planted_worktree` variant that plants the fsmonitor in a nested repository added as a gitlink, and assert the marker stays absent.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/convention_spot_check.rs",
+      "line": "176-197",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test shows that convention-spot-check skips while extensions.worktreeConfig is on. Only comment-pruner has `a_worker_hook_skips_while_worktree_config_is_on`. The mutant is `[\"comment-pruner\"].contains(&name)` at src/main.rs:~60. The suite still passes it, because the convention-spot-check test never sets the extension. Its `git diff HEAD` and `ls-files` would then run with worker-writable `config.worktree` readable.",
+      "body": "**Test adequacy (fix PR).** The skip list in `src/main.rs` is `[\"comment-pruner\", \"convention-spot-check\"]` ([main.rs#L59](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/main.rs#L59)). If you drop `convention-spot-check` from it, no test fails. That hook still runs `git diff` and `ls-files` (`convention_spot_check.rs` L66-68), which can run a `core.fsmonitor` from the worker's `config.worktree`.\n\nOnly `tests/comment_pruner.rs` and `tests/worker_launch.rs` set the extension. The convention-spot-check test at [convention_spot_check.rs#L176-L197](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/tests/convention_spot_check.rs#L176-L197) never sets it.\n\nSuggested test to add:\n\n```rust\n#[test]\nfn a_worker_hook_skips_while_worktree_config_is_on() {\n    let fixture = Fixture::new(\"worktree-config\");\n    let (tree, marker) = planted_worktree(&fixture.repo);\n    git(&fixture.repo, &[\"config\", \"extensions.worktreeConfig\", \"true\"]);\n    write(&tree.join(\"src/a.ts\"), \"forbidden_call(1);\\n\");\n    let checks = std::fs::read_to_string(fixture.tsv()).expect(\"read the checks\");\n    write(&tree.join(\".claude/spot-checks.tsv\"), &checks);\n    let out = run(\n        hook(\"convention-spot-check\")\n            .env(\"CLAUDE_PROJECT_DIR\", &tree)\n            .env(\"AGENT_WORKER\", \"w5-1\")\n            .env(\"AGENT_GIT_COMMON_DIR\", fixture.repo.join(\".git\")),\n        \"{}\",\n    );\n    assert_eq!(out.code, 0, \"stderr: {}\", out.stderr);\n    assert!(out.stderr.contains(\"skipped\"), \"stderr: {}\", out.stderr);\n    assert!(!marker.exists(), \"the hook ran the planted fsmonitor\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "59-71",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `extensions.worktreeConfig` set to false is untested in both the hook and the launcher. The mutant `.is_some_and(|on| on == \"true\")` becoming `.is_some()` (and `== Some(\"true\")` becoming `.is_some()` in src/worker_launch.rs:~117) passes the suite. All existing tests run with the key unset, so `config --bool` exits 1 and gives None. A user who set it to false would then be wrongly refused or skipped.",
+      "body": "**Test adequacy (fix PR).** `git config --bool` prints `false` and exits 0 for a key set to false. Only the `== \"true\"` comparison tells that apart from `true`. Every test leaves the key unset (`common::git` returns `None` on exit 1) or sets it to `true`, so swapping the comparison for `.is_some()` passes the suite in both places:\n\n- hook skip: [main.rs#L59-L71](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/main.rs#L59-L71)\n- launcher refusal: [worker_launch.rs#L118-L123](https://github.com/AlexisBalayre/claude-code-config/blob/59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77/tools/hooks-rs/src/worker_launch.rs#L118-L123)\n\nWith that mutant, a repository with the key explicitly `false` would be refused at launch and lose both Stop hooks' checks without notice.\n\n**Add:** in `tests/comment_pruner.rs`, a copy of the skip test that sets `extensions.worktreeConfig false` and asserts exit 2 with the marker absent. In `tests/worker_launch.rs`, a test that sets it to false and asserts `fixture.launch(&[\"w5-1\"]).code == 0`.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-launch row's env list has a missing comma: \"`AGENT_GH_REPO=<owner>/<name>` (read off origin's push URL) `AGENT_APPROVED_PLANS` (...) and `AGENT_GIT_COMMON_DIR`\". The diff dropped the old \"and\" without putting a comma back.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "394",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A launch into an existing `.worktrees/issue-<N>` runs the hooks from that worktree's own copy of `.claude/bin/claude-hooks`, which is copied once when the worktree is created. A worktree made before this change can run a binary that ignores `AGENT_GIT_COMMON_DIR`, even though the launcher passes it. To close this, compare that binary with the launcher's own, or note in the README that a reused worktree needs a refreshed binary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "43-55",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`AGENT_GIT_COMMON_DIR` exists only in a worker's environment. Pinning every subcommand except the two declared exceptions (`!matches!(name, \"push-gate\" | \"worker-permission\")`) gives the same result as the 7-entry `PINNED` list in fewer lines (about -9 +2). It also pins a future git-running hook by default, so nobody has to remember to add it to the list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "54",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `!dir.is_empty()` filter guards a case nothing can reach. The launcher always writes a non-empty absolute `git_dir` into `AGENT_GIT_COMMON_DIR`, and nothing else sets it. Dropping the guard saves 1 line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "260-293",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The worker sandbox allows writes to all of `<main>/.git` except `hooks`, `config` and `info`, so a worker can create `<main>/.git/commondir`. git honours that file for the main checkout's own gitdir, which redirects every unpinned git in the lead's checkout to a config the worker controls: the lead's hooks, its hand-run git, and the launcher's own `rev-parse --git-common-dir` and this PR's new worktreeConfig refusal. Adding `commondir` (and the sibling admin dirs' `commondir` and `gitdir` files) to the `guarded` write deny would close it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "43-51",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: only `comment-pruner` and `convention-spot-check` have a test that fails if their PINNED entry is dropped. The mutant removes `frozen-paths`, `git-safety`, `post-compact-state` or `statusline` from PINNED, and the suite passes. No test sets `AGENT_GIT_COMMON_DIR` for those hooks (grep of their test files finds none). A pin is observable there even though no planted command runs. For example, `post-compact-state`'s `worktree list --porcelain` output differs when `commondir` names a copy, and so does `rev-parse --git-common-dir`.",
+      "refutation": "The four named hooks run only `rev-parse --show-prefix`/`--show-toplevel`, `branch --show-current` and `worktree list --porcelain` (frozen_paths.rs:80,93; git_safety.rs:4; post_compact_state.rs:35,38,50; statusline.rs:137). None of these refreshes the index or runs fsmonitor, a driver or a hook. Dropping their pin changes which metadata they read but breaks nothing ticket #111 asks for, and the PR body's reason for not testing them matches the code."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.071905400000001,
+  "duration_ms": 524890,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 23893,
+    "cache_read": 438925,
+    "cache_creation": 73168,
+    "total": 536002
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 142,
+      "output": 102820,
+      "cache_read": 2949049,
+      "cache_creation": 312334,
+      "cost_usd": 4.4279518000000015
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 20008,
+      "cache_read": 499226,
+      "cache_creation": 157534,
+      "cost_usd": 0.6439536
+    }
+  ],
+  "permission_denials": []
+}
