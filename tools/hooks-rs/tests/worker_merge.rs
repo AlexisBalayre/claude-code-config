@@ -1,6 +1,8 @@
 mod common;
 
-use common::{executable, git, git_command, git_stdout, hook, run, write, Output, TempDir};
+use common::{
+    executable, git, git_command, git_stdout, hook, planted_submodule, run, write, Output, TempDir,
+};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -236,8 +238,85 @@ fn keeps_an_ignored_file_the_trunk_would_overwrite() {
     git(&fixture.other, &["push", "-q", "origin", "main"]);
     let out = fixture.merge();
     assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr
+            .contains("would overwrite files git does not track: kept"),
+        "{}",
+        out.stderr
+    );
     let text = fs::read_to_string(fixture.tree.join("kept")).expect("the ignored file");
     assert_eq!(text, "mine\n");
+}
+
+#[test]
+fn leaves_alone_an_ignored_file_the_branch_stopped_tracking() {
+    let fixture = Fixture::new("merge-untracked-on-purpose");
+    git(&fixture.tree, &["rm", "-q", "--cached", "f"]);
+    fixture.commit_in_tree(".gitignore", "f\n");
+    write(&fixture.tree.join("f"), "rebuilt\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    let text = fs::read_to_string(fixture.tree.join("f")).expect("the ignored file");
+    assert_eq!(text, "rebuilt\n");
+}
+
+#[test]
+fn runs_no_config_of_a_nested_repository_while_listing_conflicts() {
+    let fixture = Fixture::new("merge-submodule");
+    let marker = planted_submodule(&fixture.tree);
+    git(&fixture.tree, &["commit", "-qm", "gitlink"]);
+    fixture.commit_in_tree("h", "worker\n");
+    // The fixture's own commits may have run it.
+    let _ = fs::remove_file(&marker);
+    let out = fixture.merge();
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(!marker.exists(), "the nested fsmonitor ran");
+}
+
+#[test]
+fn adds_no_shortlog_after_the_trailer() {
+    let fixture = Fixture::new("merge-log");
+    git(&fixture.main, &["config", "merge.log", "true"]);
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    let trailer = "--format=%(trailers:key=Agent-Session,valueonly)";
+    assert_eq!(
+        git_stdout(&fixture.tree, &["log", "-1", trailer]).trim(),
+        "w-1"
+    );
+}
+
+/// Commit `from` on the trunk and merge it into the branch, then move it to `to` on the trunk.
+fn trunk_renames_after_the_fork(fixture: &Fixture, from: &str, to: &str) {
+    fixture.move_trunk(from, "one\ntwo\nthree\nfour\nfive\n");
+    assert_eq!(fixture.merge().code, 0);
+    let target = fixture.other.join(to);
+    fs::create_dir_all(target.parent().expect("a parent directory")).expect("create parents");
+    git(&fixture.other, &["mv", from, to]);
+    git(&fixture.other, &["commit", "-qm", "move"]);
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+}
+
+#[test]
+fn keeps_a_branch_edit_out_of_a_file_the_trunk_renames_into_claude() {
+    let fixture = Fixture::new("merge-rename");
+    let to = ".claude/hooks/tool.sh";
+    trunk_renames_after_the_fork(&fixture, "scripts/tool.sh", to);
+    fixture.commit_in_tree("scripts/tool.sh", "one\ntwo\nthree\nfour\nfive\nplanted\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 1, "{}", out.text());
+    let text = fs::read_to_string(fixture.tree.join(to)).expect("the renamed file");
+    assert_eq!(text, "one\ntwo\nthree\nfour\nfive\n");
+}
+
+#[test]
+fn keeps_a_branch_file_out_of_a_directory_the_trunk_renames_into_claude() {
+    let fixture = Fixture::new("merge-dir-rename");
+    trunk_renames_after_the_fork(&fixture, "tool/a", ".claude/skills/tool/a");
+    fixture.commit_in_tree("tool/planted", "planted\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!fixture.tree.join(".claude/skills/tool/planted").exists());
 }
 
 #[test]
