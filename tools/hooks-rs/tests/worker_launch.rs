@@ -496,7 +496,14 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
     fixture.worktree("issue-1");
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["permissions"]["deny"]);
-    for verb in ["worker-launch", "worker-merge", "worker-tmux", "grant", "lead", "workers"] {
+    for verb in [
+        "worker-launch",
+        "worker-merge",
+        "worker-tmux",
+        "grant",
+        "lead",
+        "workers",
+    ] {
         for program in [exe(), "claude-hooks".to_owned()] {
             let rule = format!("Bash({program} {verb} *)");
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");

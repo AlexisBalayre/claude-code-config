@@ -417,7 +417,14 @@ pub fn run(args: &[String]) {
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
     // which every worker reads too. A worker running grant would grant its own request.
-    for verb in ["worker-launch", "worker-merge", "worker-tmux", "grant", "lead", "workers"] {
+    for verb in [
+        "worker-launch",
+        "worker-merge",
+        "worker-tmux",
+        "grant",
+        "lead",
+        "workers",
+    ] {
         deny.extend([
             format!("Bash({exe} {verb} *)"),
             format!("Bash(claude-hooks {verb} *)"),
