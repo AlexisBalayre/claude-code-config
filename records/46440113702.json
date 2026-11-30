@@ -1,0 +1,171 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T14:40:05.517Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46440113702",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46440113702",
+  "actor": "AlexisBalayre",
+  "commit_sha": "625c05fac6b5861de7b0c17c636e1a91f0b8c7c9",
+  "source": "pr",
+  "pr_number": 131,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "5cc514165e4fd198839cd2c729f464225d085be0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "789-799",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "117-130",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "40-56",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "49-69",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "10-18",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "118-137",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "154-156",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`Test adequacy:` the `GIT_DIR`/`GIT_COMMON_DIR` override in `origin_tip` has no test that fails if it is removed.",
+      "body": "**The `origin_tip` override has no test.**\n\nThe override's own comment gives its reason:\n\n```rust\n// Named outright, so a `commondir` planted since `common_dir` ran is not read.\n.env(\"GIT_DIR\", &self.common)\n.env(\"GIT_COMMON_DIR\", &self.common)\n```\n\nNo test plants a `commondir` after the check, so no test reaches the window that comment describes:\n- **The three commondir tests plant it before launch.** These are `a_planted_commondir_stops_the_board`, `a_planted_commondir_stops_the_removal` and `refuses_when_a_planted_commondir_names_another_repository`. Each one calls `plant_commondir` (`tests/common/mod.rs` L648-664) before the command runs. `pinned::common_dir` refuses at `file.exists()` (`pinned.rs` L47), so `Pinned::new` and `origin_tip` never run.\n- **The tracking-ref test plants no commondir.** That is `a_forged_tracking_ref_does_not_pass_an_unpushed_commit_for_a_pushed_one`.\n- **No fixture puts the main checkout's `.git` anywhere but `common`.** Without a planted file, `git -C main` finds `common` anyway.\n\nSo you can delete the two `.env` lines and every test still passes.\n\n**Suggested test.** Add one to `tests/worktree_remove.rs`, reusing the git-wrapper trick from the tracking-ref test:\n1. After the wrapper's first `fetch`, write `.git/commondir` into the clone. Point it at a copy made with `plant_commondir`.\n2. Set the copy's `remote.origin.url` to a second bare repo that holds the unpushed tip as `feature/g`.\n3. Assert `fixture.has_branch(\"feature/g\")`.\n\nWithout the override, `ls-remote origin` reads the copy's config and lists the unpushed tip, and the branch is deleted. With the override, the branch is kept.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/625c05fac6b5861de7b0c17c636e1a91f0b8c7c9/tools/hooks-rs/src/pinned.rs#L145-L179",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "42-55",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: no test runs `common_dir` on a real linked worktree (which must pass) or on a linked worktree whose admin `commondir` is planted (`planted_worktree` builds one), so a wrong `linked` test would go unnoticed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "45-51",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `moved` branch fires on where the git directory sits, not on a file existing, but its message still says `<own>/commondir points git at another repository: remove it`. When a rewritten `.git` file is the cause, that names a file that may not exist, and the README's \"naming the file\" holds only when it does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_push.rs",
+      "line": "240-263",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: `a_granted_lone_push_sends_the_commit_the_lead_saw` covers only `origin` with `-u` and `2>&1`. A non-`origin` remote and the plain `git push origin <branch>` form go untested, and no test states that dropping `-u` is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "208, 29, 33, 76, 91, 129, 188, 217, 233, 274",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`common_dir` checks for a `commondir` file once, at startup. The later main-repo git calls in worktree-remove (`fetch --prune origin`, `fetch origin <oid>`, `remote get-url --push`, `branch -D`, `push --delete`, `worktree remove`/`prune`) find the git directory themselves, so they follow a `.git/commondir` planted after the check, with that config's transport, helper or fsmonitor commands run as the lead. Only `origin_tip` pins it. Setting `GIT_COMMON_DIR` process-wide right after the check would close the window.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "363, 258, 383, 395",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "board checks for a planted `commondir` once (L363). Its later `fetch --quiet origin <missing>` (L395, which runs after a `gh pr list` network call), `worktree list` (L258) and `gh pr list` (L383) then rediscover the git directory and follow a `commondir` planted since the check. Setting `GIT_COMMON_DIR` right after the check, as the PINNED hooks do in `main.rs`, would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "188, 208",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "worktree-remove has no `.worktrees` cwd guard, unlike board and push_check. Run from a worker's worktree, `common_dir` accepts a worker-written gitfile laid out as a linked worktree. Separately, `git worktree remove`'s internal status follows the worker's admin-dir `commondir`, which `common_dir(\".\")` never inspects, so that status can run a config the worker chose.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.2741561,
+  "duration_ms": 407793,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 13869,
+    "cache_read": 410005,
+    "cache_creation": 77187,
+    "total": 501075
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 80,
+      "output": 59664,
+      "cache_read": 1672325,
+      "cache_creation": 222468,
+      "cost_usd": 2.871966
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 13447,
+      "cache_read": 366696,
+      "cache_creation": 92385,
+      "cost_usd": 0.40219010000000005
+    }
+  ],
+  "permission_denials": []
+}
