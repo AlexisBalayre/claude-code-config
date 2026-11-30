@@ -1,0 +1,151 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T14:04:39.673Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46434071093",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46434071093",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fc026ecf618a010ef33ec7d6fdab312b68713ee8",
+  "source": "pr",
+  "pr_number": 130,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "978c92ef9ec1014df896150fffacbaf12c9602e8",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_state.rs",
+      "line": "17",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "309-326",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/worker/workers.tmux.conf",
+      "line": "12",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "88-94",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "132-143",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1277-1321",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_state.rs",
+      "line": "1-52",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "589-595",
+      "area": "perf",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`badge` runs `set-option -wq -t <window> @worker_state ...` on every 5 s tick for every window, even when the word hasn't changed and even to unset an option that is already unset. As tmux 3.x's `options_push_changes` is recalled, each successful set-option redraws every attached client, which would mean about N windows × C clients full repaints per tick. Writing the option only when it changes (for example, read `#{@worker_state}` in the existing list-windows format and compare) would make this a no-op. This rests on tmux internals that couldn't be checked in a static run.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "1315",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: only the fake tmux's hand-written `windows` file reads the new `#{window_active}` field. The real-server `next` test runs from a window that holds no worker, so a drift in the list-windows field order against real tmux would pass. Fix: `select-window` one worker, make the other waiting, and assert that `next` picks the other.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "990",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: `badge_keeps_the_state_on_the_window_and_clears_it_with_the_session` covers the `-u @worker_state` branch only for a window with no session. The dead-pid, pane-gone and no-pane paths are never asserted to clear the option. They share the branch, so the risk is low.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR body's \"473 production lines stay in one PR\" is stale. After the fold into `worker_tmux.rs` and the moves to `common.rs`, `tools/hooks-rs/src` is about 450 lines added and about 375 net. Restate the figure or drop it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8472725999999997,
+  "duration_ms": 250180,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 15407,
+    "cache_read": 470226,
+    "cache_creation": 71549,
+    "total": 557200
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 72,
+      "output": 52748,
+      "cache_read": 1036352,
+      "cache_creation": 215082,
+      "cost_usd": 2.5525754000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 6888,
+      "cache_read": 236632,
+      "cache_creation": 80836,
+      "cost_usd": 0.29469720000000005
+    }
+  ],
+  "permission_denials": []
+}
