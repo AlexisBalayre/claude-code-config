@@ -375,8 +375,7 @@ pub fn run(args: &[String]) {
     let trunk = Some(Config::load(main).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
-    let work =
-        agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".to_owned()));
+    let work = work();
     let pinned = Pinned::new(Path::new(&common), &work)
         .unwrap_or_else(|| fail("could not set up the pinned git directory".to_owned()));
     let trunk_id = pinned
@@ -406,7 +405,7 @@ pub fn run(args: &[String]) {
     let board = Board {
         pinned,
         trunk: trunk_id,
-        statuses: Statuses::read(&work().join("handoffs")),
+        statuses: Statuses::read(&work.join("handoffs")),
         waived: waived_branches(),
     };
 
