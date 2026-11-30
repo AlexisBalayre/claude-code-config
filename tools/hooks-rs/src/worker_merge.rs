@@ -58,19 +58,17 @@ fn worktree_of(main: &Path, key: &str) -> PathBuf {
     }
 }
 
-/// A worker can record a conflict's resolution in the shared rr-cache,
-/// which rerere would apply to this merge.
+/// A worker can record a conflict's resolution in the shared rr-cache, which rerere would apply
+/// to this merge, and plant links in the shared .git, which the gc a merge starts writes through.
 fn tree_git(tree: &Path, env: &GitEnv) -> Command {
     let mut command = pinned::git();
     command
         .arg("-C")
         .arg(tree)
-        .args([
-            "-c",
-            "rerere.enabled=false",
-            "-c",
-            "submodule.recurse=false",
-        ])
+        .args(["-c", "rerere.enabled=false"])
+        .args(["-c", "submodule.recurse=false"])
+        // Before git 2.29 a merge runs gc itself, which only gc.auto stops.
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .envs(env.iter().map(|(key, value)| (key, value)));
     command
 }
@@ -93,6 +91,46 @@ fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
         .to_owned())
+}
+
+/// What `git status` lists in the worktree, a nested repository's own changes left out.
+fn changes(tree: &Path, env: &GitEnv) -> Result<String, String> {
+    let status = [
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignore-submodules=dirty",
+    ];
+    read(tree, env, &status)
+}
+
+/// A merge can fail after git has written the trunk's files, as when signing its commit fails.
+/// Put the worktree, clean before the merge, back, and say what could not be.
+fn roll_back(tree: &Path, env: &GitEnv) -> Result<(), String> {
+    let left = || -> Result<Option<String>, String> {
+        let open = read(
+            tree,
+            env,
+            &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
+        )
+        .is_ok();
+        let changed = changes(tree, env)?;
+        Ok((open || !changed.is_empty()).then_some(changed))
+    };
+    if left()?.is_none() {
+        return Ok(());
+    }
+    let reset = read(tree, env, &["reset", "--quiet", "--merge", "HEAD"]);
+    // A reset can restore the files and then fail on the branch's ref, which never moved.
+    let Some(changed) = left()? else {
+        return Ok(());
+    };
+    Err(format!(
+        "{} still holds the failed merge:\n{changed}\n{}",
+        tree.display(),
+        reset.err().unwrap_or_default()
+    ))
 }
 
 /// Refuse a symbolic or hard link: git appends to a reflog and rewrites a message file in place,
@@ -280,14 +318,7 @@ pub fn run(args: &[String]) {
             tree.display()
         ))
     }
-    let status = [
-        "--no-optional-locks",
-        "status",
-        "--porcelain",
-        "--untracked-files=all",
-        "--ignore-submodules=dirty",
-    ];
-    let dirty = read(&tree, &env, &status).unwrap_or_else(|reason| refuse(&reason));
+    let dirty = changes(&tree, &env).unwrap_or_else(|reason| refuse(&reason));
     if !dirty.is_empty() {
         refuse(&format!(
             "uncommitted changes in {}:\n{dirty}",
@@ -406,11 +437,15 @@ fn merge(
     let unmerged = read(tree, env, &conflicts)?;
     let unmerged: Vec<&str> = paths(&unmerged).collect();
     if unmerged.is_empty() {
-        return Err(format!(
+        let mut reason = format!(
             "the merge failed:\n{}{}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr).trim_end()
-        ));
+        );
+        if let Err(left) = roll_back(tree, env) {
+            reason += &format!("\n{left}");
+        }
+        return Err(reason);
     }
     let mut report = format!("{at} into {branch} conflicts: {}", unmerged.join(" "));
     let guarded: Vec<&str> = unmerged
