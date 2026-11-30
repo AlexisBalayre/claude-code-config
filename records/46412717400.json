@@ -1,0 +1,133 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T11:56:40.320Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46412717400",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46412717400",
+  "actor": "AlexisBalayre",
+  "commit_sha": "62722e06c49c4a89312149d980a1a9e6f1d777a3",
+  "source": "pr",
+  "pr_number": 126,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "120-125",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Before this PR, `verify.sh`, `worktree-create.sh` and `worktree-remove.sh` loaded `.claude/project.env` with `.` (bash `source`), so it had full shell semantics. Their Rust ports use `Config::load`, which only splits on `=` and drops one outer quote pair. A value written in valid shell syntax now arrives changed for the keys only those scripts read.",
+      "body": "Before this PR, sessions ran `scripts/verify.sh` and `scripts/worktree-create.sh`, and both loaded `.claude/project.env` with `.` (bash `source`). The base `.claude/hooks/README.md` said the Rust ports \"are still the ones that run\". With the scripts deleted, [`Config::load`](https://github.com/AlexisBalayre/claude-code-config/blob/62722e06c49c4a89312149d980a1a9e6f1d777a3/tools/hooks-rs/src/common.rs#L55-L78) is now the only reader of `TYPECHECK_CMD`, `TEST_CMD` and `INSTALL_CMD`. It splits on the first `=`, drops one outer quote pair and expands nothing. A value written in valid shell syntax therefore reaches `bash -c` changed:\n\n- `TEST_CMD=\"pytest -m \\\"not slow\\\"\"` arrives as `pytest -m \\\"not slow\\\"`, so pytest gets the arguments `\"not` and `slow\"` instead of `not slow`.\n- `TEST_CMD=\"pnpm test\"  # vitest` keeps its quotes, because the closing quote is not the last character. Bash then looks for a command named `pnpm test`.\n\nThe readers are [`verify.rs` L120-125](https://github.com/AlexisBalayre/claude-code-config/blob/62722e06c49c4a89312149d980a1a9e6f1d777a3/tools/hooks-rs/src/verify.rs#L120-L125) (`TYPECHECK_CMD`, `TEST_CMD`) and [`worktree_create.rs` L89-100](https://github.com/AlexisBalayre/claude-code-config/blob/62722e06c49c4a89312149d980a1a9e6f1d777a3/tools/hooks-rs/src/worktree_create.rs#L89-L100) (`INSTALL_CMD`). `GIT_TRUNK`, `WORKTREE_BRANCH_PREFIX` and `LINT_CMD` already went through `Config::load` before this PR (pre-push, git-safety, worker-launch, pre-commit), so nothing changes for them.\n\nThe [template header](https://github.com/AlexisBalayre/claude-code-config/blob/62722e06c49c4a89312149d980a1a9e6f1d777a3/.claude/project.env#L1-L4) does not say that these keys lost shell semantics. Two fixes would work:\n\n- Document the restricted format there: one quoted string per line, no escapes, no trailing comment. Single quotes keep inner double quotes.\n- List the lost shell semantics under Merge danger.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_agent_config.rs",
+      "line": "212-215",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "This PR deletes tests/scripts/gate-lock.test.sh, which leaves the WHY for `.env_remove(\"GATE_LOCK_HELD\")` in check_agent_config.rs stale. The comment says `// gate lock must not pass its holder pid to the harnesses, whose gate-lock cases build and hold`, but the only harnesses left are tests/scripts/conventions-rules.test.sh and tests/scripts/setup.test.sh, and neither has a gate-lock case or calls gate-lock. A search of the tree for gate-lock/GATE_LOCK finds no shell harness. The env_remove is now pure hygiene: it does no harm, and tests/check_agent_config.rs:278 still pins it. Either reword the comment to the remaining reason (a harness that ever calls `claude-hooks gate-lock` must not pass through under verify's lock) or drop the GATE_LOCK_HELD clause from it. The file is otherwise out of this PR's scope, so this is wording only.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pre_push.rs",
+      "line": "67-70",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `src/pre_push.rs` changed the block message to `Run '.claude/bin/claude-hooks verify' on a clean checkout...`. The tests only check that the output contains `BLOCKED`. A revert to `bash scripts/verify.sh`, a typo, or a path that no longer exists would all pass, and that line is the only remedy a blocked pusher sees. One added line in `blocks_a_push_with_no_stamp` closes the gap: `assert!(out.text().contains(\".claude/bin/claude-hooks verify\"), \"{}\", out.text());`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pre_commit.rs",
+      "line": "180-211",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Replace this hunk with main's `lints_under_a_held_gate_lock_and_runs_no_suite`, which writes the test process's own pid into `.git/gate-lock/pid` (about -20 +15 lines; the file's whole PR diff goes away). Main's test already catches a hook that waits on the lock: its own pid stays alive, so a waiting hook would hang and the test would fail. The added `sleep 30` child, `try_wait`, `kill`/`wait` and the `waited_out` assert only turn that hang into a clean failure message, which is not a second behavior. Moving `runs_no_lint_without_a_lint_command` below this test is pure churn. Reverting also brings back main's WHY comment, which the PR deleted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "211-215",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The added `!repo.calls().contains(&\"typecheck\")` assert repeats `names_a_red_lint_and_runs_no_suite` (line 185-186), which already checks that a red lint (`STUB_FAIL=lint`) never reaches the suites; it can go (-5 lines). This test is about something else: staying red, with no stamp, when the lint report cannot be printed. Its existing `code != 0` and `stamp() == \"\"` asserts already cover that.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.961286499999998,
+  "duration_ms": 417381,
+  "num_turns": 19,
+  "tokens": {
+    "input": 20,
+    "output": 20850,
+    "cache_read": 502880,
+    "cache_creation": 71199,
+    "total": 594949
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 264,
+      "output": 94750,
+      "cache_read": 5708749,
+      "cache_creation": 463103,
+      "cost_usd": 5.566917799999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 8625,
+      "cache_read": 517217,
+      "cache_creation": 102522,
+      "cost_usd": 0.3943686999999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh issue view 117 --repo AlexisBalayre/claude-code-config"
+    }
+  ]
+}
