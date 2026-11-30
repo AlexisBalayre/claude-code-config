@@ -78,6 +78,14 @@ prints a `<worker><TAB><message>` line for each such worker, once per reviewed c
 already sent are kept in `<sent-file>`. It exits 2 when it cannot build the screen: a usage error,
 a run outside the repository, a failed fetch, a PR list it cannot read, or no state directory.
 
+After the `wt:` rows, the board prints one `overlap: <path> | <names>` line for each file that two or
+more open PRs (`#<n>`) or worktrees (`wt:<dir>`) change. A worktree on an open PR's branch counts as
+that PR, with its unpushed commits and uncommitted files. A committed change counts only while the
+file still differs from the trunk's tip, so a branch left behind by its squash merge drops out until
+the trunk changes that file again. A rename counts under both paths. An
+`overlap: unknown for <name>` line says some of that PR's or worktree's files could not be listed,
+so a missing line there proves nothing.
+
 `claude-hooks board --inbox` prints no screen and calls neither origin nor GitHub. It prints the
 lines of `lead-inbox.txt` in the state directory (the requests `worker-permission` announces) that
 no earlier `--inbox` run printed, with control characters dropped. The file `lead-inbox.read` beside
