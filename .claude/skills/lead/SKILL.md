@@ -30,7 +30,7 @@ A `/approve <head>` comment is never yours to post, even on their word: it is th
 
 ## 1. Launch and brief
 
-1. The user starts the tmux session `workers` themselves, with `.claude/bin/claude-hooks workers`; with none, the launch prints a tmux command to hand them.
+1. The user starts the tmux session `workers` themselves, with `.claude/bin/claude-hooks workers` in a terminal of their own, outside any Claude session; with none, the launch prints a tmux command to hand them.
 2. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks worker-launch <handle>-<N>`. It creates the issue's worktree when there is none.
 3. Brief it with `.claude/bin/claude-hooks worker-tmux send <name> <text>`: the issue, what the user already decided, what is ruled out, where to draft a file the sandbox will not let it write (`<state directory>/handoffs/<name>-protected/`), and two stops: send the plan before writing, and ask for the audit (§5) before the first push. `send` types into the worker's prompt, so approvals go by `SendMessage`.
 4. Take the plan to the user. On approval, add `<branch> <push url>` to `approved-plans` in the state directory, the URL as `git remote get-url --push origin` prints it, and relay the approval.
