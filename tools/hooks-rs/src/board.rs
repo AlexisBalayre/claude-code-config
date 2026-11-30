@@ -329,7 +329,7 @@ impl Board {
     fn committed(&self, rev: &str) -> Option<BTreeSet<String>> {
         let names = |range: &[&str]| -> Option<BTreeSet<String>> {
             let diff: &[&str] = &["diff", "--name-only", "--no-renames", "-z"];
-            let listing = git(".", &[diff, range].concat())?;
+            let listing = self.pinned.read(&[diff, range].concat())?;
             Some(paths(&listing).map(str::to_owned).collect())
         };
         let changed = names(&[&format!("{}...{rev}", self.trunk)])?;

@@ -64,6 +64,19 @@ fn counts_a_worktree_s_commits_and_uncommitted_files() {
 }
 
 #[test]
+fn a_planted_replace_ref_does_not_hide_a_pr_s_files() {
+    let fixture = LeadRepo::new("overlap-replace");
+    write(&add_worktree(&fixture, "issue-2").join("g"), "two\n");
+    // The head read as the trunk's tip, so as a branch that changes nothing.
+    git(&fixture.repo, &["replace", &fixture.head, "main"]);
+    let range = format!("main...{}", fixture.head);
+    let plain = git_stdout(&fixture.repo, &["diff", "--name-only", &range]);
+    assert_eq!(plain, "");
+    let rows = overlaps(&fixture, &[ready_pr(1, &fixture.head)]);
+    assert_eq!(rows, ["overlap: g | #1, wt:issue-2"]);
+}
+
+#[test]
 fn lists_a_file_inside_an_untracked_directory() {
     let fixture = LeadRepo::new("overlap-untracked-dir");
     for name in ["issue-2", "issue-3"] {
