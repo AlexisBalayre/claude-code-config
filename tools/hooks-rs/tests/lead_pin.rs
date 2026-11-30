@@ -299,6 +299,22 @@ fn verify_keeps_its_repository_when_the_git_files_change_during_the_run() {
 }
 
 #[test]
+fn verify_in_the_main_checkout_keeps_its_config_when_a_commondir_appears_during_the_run() {
+    let fixture = Fixture::new("mid-run-main", "TEST_CMD=\"bash ../plant.sh\"\n");
+    write(&fixture.main.join(".git/info/exclude"), ".worktrees/\n");
+    let (file, text) = fixture.plant_file(Route::MainCommondir);
+    let script = format!(
+        "printf '%s' '{text}' >'{}'\ntouch -t 200001010000 f\n",
+        file.display()
+    );
+    write(&fixture.main.join("../plant.sh"), &script);
+    let out = fixture.hook_in(&fixture.main, &["verify"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!fixture.marker.exists(), "{}", out.text());
+    fixture.assert_plant_fires(&fixture.main);
+}
+
+#[test]
 fn verify_leaves_a_nested_repository_s_config_unread() {
     let fixture = Fixture::new("nested-verify", "");
     let marker = planted_submodule(&fixture.tree);
