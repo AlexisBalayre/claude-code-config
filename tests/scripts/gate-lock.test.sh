@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Hand-run cases for scripts/gate-lock.sh and its callers (scripts/verify.sh takes the lock,
-# scripts/pre-commit does not): `bash tests/scripts/gate-lock.test.sh`. Every case runs in a throwaway repo
-# against stub commands, so nothing here touches this checkout's lock.
+# Hand-run cases for scripts/gate-lock.sh and its caller scripts/verify.sh:
+# `bash tests/scripts/gate-lock.test.sh`. Every case runs in a throwaway repo against stub commands,
+# so nothing here touches this checkout's lock.
 
 set -uo pipefail
 
@@ -379,15 +379,6 @@ check 'a red lane step stops verify' test $? -ne 0
 check 'names the step on the last line' last_line 'verify: red: stub typecheck'
 check 'before the tests' bash -c "! grep -q '^test' '$T/log'"
 check 'and writes no stamp' unstamped
-reset
-
-echo b >b.ts && git add b.ts
-hold
-PATH="$T/bin:$PATH" bash "$SCRIPTS/pre-commit" >/dev/null 2>"$T/err"
-wait
-check 'the pre-commit lints its staged files without waiting for a held lock' before lint holder-done
-check 'and runs no typecheck or tests' no_suites
-git commit -qm staged
 reset
 
 # The cases above run with no origin/main (verify diffs from the empty tree); from here it exists.

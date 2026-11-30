@@ -1,6 +1,6 @@
 #!/bin/bash
 # scripts/verify.sh: runs the gates a push needs on the committed tree, then records that tree as
-# green in this worktree's git dir, where scripts/pre-push reads it. Lint (LINT_CMD on the source
+# green in this worktree's git dir, where claude-hooks pre-push reads it. Lint (LINT_CMD on the source
 # files the branch changed) and the shell harnesses run first; the hooks crate's fmt, clippy and
 # tests, when the branch changed tools/hooks-rs, then TYPECHECK_CMD and TEST_CMD, run under the
 # repo's gate lock (scripts/gate-lock.sh). Commands come from .claude/project.env; an
@@ -40,7 +40,7 @@ if [ -n "${LINT_CMD:-}" ] && [ -n "$sources" ]; then
   lint_pid=$!
 fi
 red=
-bash "$here/check-agent-config.sh" --affected "$base" HEAD || red=check-agent-config
+"$here/../.claude/bin/claude-hooks" check-agent-config --affected "$base" HEAD || red=check-agent-config
 # red is set before the print, so a print that fails (a closed pipe) cannot pass a red job.
 if [ -n "$lint_pid" ]; then
   if wait "$lint_pid"; then cat "$out"; else red+="${red:+, }lint"; cat "$out" >&2; fi

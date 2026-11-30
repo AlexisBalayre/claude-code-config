@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cases for scripts/worktree-remove.sh, run by scripts/check-agent-config.sh (verify):
+# Cases for scripts/worktree-remove.sh, run by claude-hooks check-agent-config (verify):
 # `bash tests/scripts/worktree-remove.test.sh`. The script runs in a throwaway clone with gh
 # stubbed, under a scratch HOME, so nothing here touches this checkout or its remotes. It checks
 # that deleting a branch drops that branch's line from the lead's approved-plans file,

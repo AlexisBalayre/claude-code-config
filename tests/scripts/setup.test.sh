@@ -51,7 +51,7 @@ run() {
   rm -rf "$T/repo" "$T/curl.log"
   git init -q "$T/repo"
   mkdir -p "$T/repo/scripts" "$T/repo/.claude" "$T/repo/tools/hooks-rs"
-  cp "$SCRIPTS"/{setup.sh,pre-commit,pre-push,added-lines.sh} "$T/repo/scripts/"
+  cp "$SCRIPTS/setup.sh" "$T/repo/scripts/"
   echo 'HOOKS_RELEASE_URL=https://releases.example/download' >"$T/repo/.claude/project.env"
   if [ -n "${3:-}" ]; then
     mkdir -p "$T/repo/.claude/bin"
@@ -123,6 +123,41 @@ if [ "$?" -eq 0 ] || ! grep -q 'cargo install' "$T/out"; then
   fail "a failed fetch and build did not exit non-zero with the cargo install line"
 elif [ -e "$T/repo/.claude/bin/claude-hooks" ]; then
   fail "a failed fetch and build left a binary behind"
+fi
+
+# The installed hooks run the binary of the checkout they fire in. This one logs its arguments, and
+# the ref lines of a push, then refuses, which must stop the commit or push.
+run fail fail 0
+cat >"$T/repo/.claude/bin/claude-hooks" <<'FAKE'
+#!/bin/sh
+{ echo "$@"; [ "$1" = pre-push ] && cat; } >>"$T/hooks.log"
+exit 1
+FAKE
+git init -q --bare "$T/remote.git"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+in_repo() { git -C "$T/repo" "$@" >"$T/out" 2>&1; }
+rm -f "$T/hooks.log"
+if in_repo commit --allow-empty -qm a || [ "$(cat "$T/hooks.log")" != pre-commit ]; then
+  fail "a commit did not stop at claude-hooks pre-commit"
+fi
+in_repo commit --allow-empty --no-verify -qm a
+rm -f "$T/hooks.log"
+if in_repo push -q "$T/remote.git" HEAD:refs/heads/x; then
+  fail "a push the binary refused went through"
+elif ! grep -q "^pre-push $T/remote.git" "$T/hooks.log" || ! grep -q ' refs/heads/x ' "$T/hooks.log"; then
+  fail "claude-hooks pre-push did not get git's arguments and ref lines"
+fi
+
+in_repo worktree add -q "$T/linked"
+if git -C "$T/linked" commit --allow-empty -qm a >"$T/out" 2>&1 ||
+  ! grep -q 'linked/.claude/bin/claude-hooks is missing: run bash scripts/setup.sh' "$T/out"; then
+  fail "a checkout without the binary did not refuse the commit with the setup hint"
+fi
+
+echo stale >"$T/repo/.git/hooks/added-lines.sh"
+(cd "$T/repo" && bash scripts/setup.sh) >"$T/out" 2>&1
+if [ -e "$T/repo/.git/hooks/added-lines.sh" ]; then
+  fail "the size counter an earlier setup installed was left behind"
 fi
 
 if [ "$failures" -gt 0 ]; then

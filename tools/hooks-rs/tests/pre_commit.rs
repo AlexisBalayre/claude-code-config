@@ -186,3 +186,21 @@ fn runs_no_lint_without_a_lint_command() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.linted(), "");
 }
+
+// A commit never waits on the gate lock: the typecheck and the tests are verify's.
+#[test]
+fn lints_under_a_held_gate_lock_and_runs_no_suite() {
+    let fixture = Fixture::new("held-lock");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n",
+    );
+    write(
+        &fixture.repo.join(".git/gate-lock/pid"),
+        &format!("{}\n", std::process::id()),
+    );
+    fixture.stage("a.ts", "a\n");
+    let out = fixture.hook(false);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.linted(), "lint a.ts");
+}
