@@ -62,8 +62,10 @@ pub fn run() {
 
     let mut warnings = String::new();
     // Untracked files included: a freshly written file is where a violation most often lands.
+    // --ignore-submodules keeps git out of a gitlink's nested repository, whose config the
+    // worker writes.
     for file in git_lines(&[
-        &["diff", "--name-only", "HEAD"],
+        &["diff", "--name-only", "--ignore-submodules", "HEAD"],
         &["diff", "--cached", "--name-only"],
         &["ls-files", "--others", "--exclude-standard"],
     ]) {
