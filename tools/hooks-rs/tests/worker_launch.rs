@@ -5,6 +5,7 @@ use common::{
     TmuxServer,
 };
 use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -365,6 +366,46 @@ fn each_git_admin_file_that_redirects_discovery_is_write_denied() {
         let rule = format!("Edit(/{path})");
         assert!(edit.contains(&rule), "no {rule} in {edit:?}");
     }
+}
+
+#[test]
+fn the_own_admin_dir_is_the_one_whose_gitdir_names_the_worktree_not_its_basename() {
+    let fixture = Fixture::new("admin-id");
+    // git numbers the second admin dir of a basename: the worktree's own is issue-1-own1.
+    let elsewhere = fixture.root.join("elsewhere/issue-1-own");
+    let elsewhere = elsewhere.display().to_string();
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "b-out", &elsewhere],
+    );
+    fixture.worktree("issue-1-own");
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    for file in fixture.admin_files("issue-1-own1") {
+        assert!(deny.contains(&file), "no {file} in {deny:?}");
+    }
+    let own = fixture.admin_dir("issue-1-own1");
+    assert!(!deny.contains(&own), "{deny:?}");
+    let other = fixture.admin_dir("issue-1-own");
+    assert!(deny.contains(&other), "no {other} in {deny:?}");
+}
+
+#[test]
+fn a_launch_that_cannot_list_the_admin_dirs_refuses() {
+    let fixture = Fixture::new("admin-unlisted");
+    let admins = fixture.repo.join(".git/worktrees");
+    std::fs::create_dir(&admins).expect("create .git/worktrees");
+    let mode = |mode| {
+        std::fs::set_permissions(&admins, std::fs::Permissions::from_mode(mode))
+            .expect("chmod .git/worktrees")
+    };
+    // git can still add the issue's worktree: it needs to write and search, not to list.
+    mode(0o311);
+    let out = fixture.launch(&["w5-1"]);
+    mode(0o755);
+    refused(&fixture, &out);
+    let named = format!("{}: ", admins.display());
+    assert!(out.stderr.contains(&named), "{}", out.stderr);
 }
 
 #[test]
