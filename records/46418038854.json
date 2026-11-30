@@ -1,0 +1,243 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T12:34:46.807Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46418038854",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46418038854",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cc0dfebc8ba1bf2b2efcffe88c1a130da5c3a2b7",
+  "source": "pr",
+  "pr_number": 113,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "63-64",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`core.fsmonitor=false` turns the fsmonitor hook on, not off, in git 2.31 to 2.35. Those versions honour GIT_CONFIG_COUNT (which worker-launch's `--path-format` already requires), but they read `core.fsmonitor` as a command path. So \"false\" becomes a command named `false`, looked up on PATH from the hook's cwd, which is the worker's worktree root.",
+      "body": "**On git 2.31 to 2.35, the fsmonitor pin turns a hook on instead of off**\n\n```rust\n(\"GIT_CONFIG_KEY_1\", \"core.fsmonitor\"),\n(\"GIT_CONFIG_VALUE_1\", \"false\"),\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/cc0dfebc8ba1bf2b2efcffe88c1a130da5c3a2b7/tools/hooks-rs/src/main.rs#L63-L64>\n\nThe README says the pin needs \"git 2.31 or later\", and worker-launch's `rev-parse --path-format` (worker_launch.rs:117) sets the same minimum. git only parses `core.fsmonitor` as a bool or a path from 2.36 on. In 2.31 to 2.35, `git_config_get_fsmonitor` reads it with `git_config_get_pathname`, so any non-empty value names a hook command. On Ubuntu 22.04 the default git is 2.34.1.\n\nWhat this does on those versions:\n- Every git call in a pinned hook that refreshes the index runs a hook named `false`: comment-pruner's two `git diff HEAD` calls and convention-spot-check's `git diff --name-only HEAD`. The lead's config has no fsmonitor, so without the pin nothing would run. The pin starts a program launch that its comment says it removes.\n- `query_fsmonitor` runs the hook with `cp.dir` set to the worker's worktree and looks `false` up on PATH. An empty, `.` or relative PATH entry before `/usr/bin` therefore runs a `false` the worker planted in its worktree, outside the sandbox. That is the class of bug this PR closes. With a normal PATH it only runs `/usr/bin/false`.\n\nAn empty value turns fsmonitor off on every version: 2.31 to 2.35 treat an empty path as unset, and 2.36+ parses `\"\"` as false. `tools/review/src/post-review.script.ts:71` already uses `core.fsmonitor=` for this reason. The unchanged `tools/hooks-rs/src/worker_permission.rs:722` passes `-c core.fsmonitor=false` and needs the same one-character fix.",
+      "suggestion": "            (\"GIT_CONFIG_KEY_1\", \"core.fsmonitor\"),\n            (\"GIT_CONFIG_VALUE_1\", \"\"),"
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "59-67",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The pin overwrites any GIT_CONFIG_COUNT/KEY_n/VALUE_n the hook inherited instead of appending to it. The user's own command-scope config is silently dropped for every pinned hook in a worker session.",
+      "body": "**The pin replaces inherited `GIT_CONFIG_*` entries instead of adding to them**\n\n```rust\nfor (key, value) in [\n    (\"GIT_CONFIG_COUNT\", \"2\"),\n    (\"GIT_CONFIG_KEY_0\", \"core.hooksPath\"),\n    ...\n] {\n    std::env::set_var(key, value);\n}\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/cc0dfebc8ba1bf2b2efcffe88c1a130da5c3a2b7/tools/hooks-rs/src/main.rs#L59-L67>\n\nworker-launch starts claude through `tmux new-window ... -- env AGENT_...=... claude` with no `-i` and no `env_clear` (worker_launch.rs:412-441). The worker session and its hooks therefore inherit the tmux server's environment, which comes from the user's shell. If the user exports `GIT_CONFIG_COUNT` entries (direnv identity setups, or containers that set `safe.directory` this way), the pin overwrites entries 0 and 1. Setting the count to 2 also makes git ignore every entry from index 2 up. This affects every git call in `comment-pruner`, `convention-spot-check`, `git-safety`, `post-compact-state` and `statusline`, and the `gh` that post-compact-state starts.\n\nIf the dropped entry is the `safe.directory` that let git accept the repository, the pinned hooks fail open without a word. comment-pruner returns when `rev-parse --git-dir` fails, convention-spot-check lists no files, and git-safety's trunk check reads false. Before this PR these hooks saw the user's config unchanged.\n\nFix: append after the inherited count. Read `GIT_CONFIG_COUNT` (0 when unset or not a number), write the two keys at indexes `n` and `n+1`, then set the count to `n+2`. Later entries win, so the pin keeps its priority.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "281-283",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new launch gate only checks that a reused worktree's `.claude/bin/claude-hooks` matches the launcher. An older worktree's tracked `settings.json` may not call that binary at all, so the launch passes while that worker's hooks run git with no pin.",
+      "body": "**A reused worktree whose `settings.json` predates claude-hooks passes the gate unpinned**\n\n```rust\nif own.is_some() {\n    check(&format!(\"{start}/.claude/bin/claude-hooks\"))\n}\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/cc0dfebc8ba1bf2b2efcffe88c1a130da5c3a2b7/tools/hooks-rs/src/worker_launch.rs#L281-L283>\n\nThis gate's comment says the binary is what makes a worker's hooks pin git. The hook commands, though, come from the worktree's own tracked `.claude/settings.json`, which is frozen at the commit the branch was cut from. A worktree branched after worker-launch landed (#92, 05ee6b5) but before #104 (bb401a2) wires `comment-pruner.sh`, `convention-spot-check.sh`, `quality-checks.sh`, `git-safety.sh`, `frozen-paths.sh` and `post-compact-state.sh` as `.claude/hooks/*.sh` (`git show bb401a2^:.claude/settings.json`). None of them reads `AGENT_GIT_COMMON_DIR`.\n\nThe launcher expects such worktrees to reach this point: around line 301 it write-denies `statusline.sh` because \"A worktree branched before `claude-hooks statusline` still runs this script\". Once the lead runs the `cp` the refusal prints, the binary matches and the launch succeeds. That worker's Stop hooks then run index-refreshing git through any `commondir` or `.git` file it plants, outside the sandbox. The ticket's Done item, \"No hook that fires in a worker session runs a command a worker can configure through its worktree's git config\", is not met for that worker. The PR's Scope line only excludes commands the lead runs by hand.\n\nThe trigger is narrow: a reused `.worktrees/issue-<N>` from that window. Fix: also refuse a reused worktree whose `settings.json` runs hooks other than `claude-hooks`, and tell the lead to merge the trunk first.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "136",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The fix the refusal suggests, `refuse(\"extensions.worktreeConfig is on, ...; turn it off with `git config --unset extensions.worktreeConfig`\")`, can quietly break the user's other worktrees. The common way this extension gets turned on is `git sparse-checkout init`/`set`. Those commands enable `extensions.worktreeConfig` themselves and write `core.sparseCheckout` (and on newer git `core.sparseCheckoutCone`) into each worktree's `config.worktree`. Once the extension is unset, git stops reading those files, so a worktree that uses sparse-checkout falls back to a full checkout on its next checkout, with no warning. Any `core.bare`/`core.worktree` moved into `config.worktree` is also ignored. Separately, if the key appears more than once in `.git/config`, `git config --unset` fails with 'has multiple values' and the user needs `--unset-all`. Refusing is still right; only the suggested command is risky. Better text: say what turning it off costs (per-worktree config such as sparse-checkout stops applying) and suggest `git config --unset-all extensions.worktreeConfig`, or just name the setting and leave the fix to the user.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-launch row says comment-pruner and convention-spot-check skip their checks \"With `extensions.worktreeConfig` on\". They also skip when the flag can't be read: main.rs runs a hook only on a clean `false` or an unset key, and its stderr message says \"is on or unreadable\". Make the README say \"on or unreadable\" too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In the worker-launch row, \"It also turns `core.hooksPath` and `core.fsmonitor` off through `GIT_CONFIG_COUNT`\" comes right after a sentence about the hooks of `settings.json`, so it's unclear what \"It\" refers to. The pin is applied by main.rs, once per pinned hook. Name the subject, for example \"Each of those hooks also turns...\". The row also never mentions the `--ignore-submodules` that comment-pruner and convention-spot-check now pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "106-107",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.env(\"GIT_DIR\", &common)` on the worktreeConfig check has no WHY comment. The reason isn't obvious from `--file` alone: GIT_DIR stops git from discovering a repository at the hook's cwd that the worker may have broken, or one reached through a planted commondir. Without that comment, a reader is likely to delete it as redundant.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "51-52",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: no test shows that push-gate stays unpinned, or that an unset or empty `AGENT_GIT_COMMON_DIR` leaves a hook unpinned. Adding \"push-gate\" to PINNED, or dropping the `!dir.is_empty()` filter, leaves the suite green. A push-gate run with `AGENT_GIT_COMMON_DIR` pointing at an empty dir, asserting the same verdict as the unpinned run, would catch the first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "233-254",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README says these refusals come before any worktree or tmux call. The three binary-mismatch refusal tests (two on the reused path, one on the new-worktree path) assert only that claude did not start, not `fixture.tmux_log().is_empty()` as `worktree_config_on_refuses_before_any_tmux_call` does. Add that assert so that moving the check after `new-window` fails a test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/convention_spot_check.rs",
+      "line": "176-197",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_workers_redirected_common_dir_runs_none_of_its_git_config` builds by hand the same worker hook call that `worker_spot_check` (L199-208) wraps. Move the helper above the test and call it, and fold the repeated copy-the-tsv lines (180-182, 218-220) into it. That saves about 11 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "327-334, 374-381, 401-408",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Three tests repeat the same inline `run(hook(\"comment-pruner\").current_dir(..).env(CLAUDE_PROJECT_DIR).env(AGENT_WORKER).env(AGENT_GIT_COMMON_DIR))` block. That block is `worker_stop` plus a cwd. Give `worker_stop` a cwd argument, or add a `worker_stop_in` that it calls. That saves about 21 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "320-324, 363-367, 394-398, 420-424",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Four tests repeat `fixture.repo.parent().expect(\"a parent directory\").join(\"copy\")`, a path `planted_worktree` already builds. Have `planted_worktree` return it, or add a `fixture.sibling(\"copy\")` helper. The test at 387-410 never uses the planted filter, so a plain `git worktree add` is enough there. That saves about 7 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "298-310, 312-353",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two pairs of tests overlap. `a_worker_hook_runs_while_worktree_config_is_false` is a subset of `the_check_reads_the_pinned_dir_past_a_planted_main_commondir`, which also sets the flag to false and asserts exit 2 with no marker. `the_skip_holds_when_a_planted_commondir_breaks_the_check` and `the_skip_holds_when_the_pinned_check_fails` assert the same skip outcome. Dropping the plain-false test, or parameterising the skip pair, saves about 12 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "285-334",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The worker's sandbox can write all of `<main>/.git` except `hooks`, `config` and `info`, so a worker can create `<main>/.git/commondir`. git honours that file in the main gitdir too. Every unpinned git the lead runs in the main checkout would then read config from a directory the worker chose: the lead's own hooks, its hand-run git, and worker-launch's `rev-parse --git-common-dir` and worktreeConfig check. Adding `commondir` (and the admin dirs' `commondir`/`gitdir`) to the guarded write denies would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "290-307",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The write deny covers `{start}/.claude/bin` and its sibling files but not the `{start}/.claude` directory itself, which is inside the worker's writable worktree. On Linux the deny is a read-only bind mount, and renaming the parent directory moves the mounts with it. So a sandboxed `mv .claude .c0 && mkdir -p .claude/bin && cp ... .claude/bin/claude-hooks` could put a worker-written binary at the path every project hook runs, outside the sandbox. The new binary check only catches that at the next relaunch. Denying writes to `{start}/.claude` itself would close it (not verified by running it).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "48-57",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The binary check before `create` holds, but the tree `create` checks out does not. Every running worker can write `<main>/.git/refs/remotes/origin/<trunk>` and `objects/`, so it can re-point the trunk ref, or replace the object behind trunk's `.claude/settings.json`. git does not re-hash objects on checkout. The next new worker's worktree would then hold hook commands the attacker chose, which run outside the sandbox. The README accepts that a worker can move a shared ref but does not state this consequence for new worktrees.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "review-simplicity reported that `gh pr diff 113` came back truncated to a preview, so it reviewed only the test files and `tests/common/mod.rs`. It did not check `src/main.rs`, `src/worker_launch.rs` or `tests/worker_launch.rs` for Altitude cuts."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.8997006000000045,
+  "duration_ms": 656069,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 23527,
+    "cache_read": 445689,
+    "cache_creation": 84153,
+    "total": 553385
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 186,
+      "output": 157213,
+      "cache_read": 3897674,
+      "cache_creation": 449949,
+      "cost_usd": 6.426742800000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 54,
+      "output": 11956,
+      "cache_read": 455348,
+      "cache_creation": 123102,
+      "cost_usd": 0.47295780000000004
+    }
+  ],
+  "permission_denials": []
+}
