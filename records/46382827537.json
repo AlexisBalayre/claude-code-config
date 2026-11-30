@@ -1,0 +1,101 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T08:36:30.722Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46382827537",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46382827537",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d9dc611fa2e0b733c64f1196ed6848ea5dcd62c6",
+  "source": "pr",
+  "pr_number": 108,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d84b561163118e83fa6786d4b509a4102246d008",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "56-74",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "253-255",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: no test fails if `!on_head` is dropped from the `/approve` hint condition (`if !reviewed && by_human.is_none()`). A head whose newest bot review is on the head but whose status is not a success would then print `PASS review: ..., on the head commit; to pass on your own verdict, comment: /approve <head>`. Add a test in `tests/ready_check.rs` with a pending status and the default on-head review asserting the `review` row is exactly `PASS review: reviewed at 2026-10-29T10:00:00Z, on the head commit`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_approval.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test shows the `/approve` hint on a failing `review` row with a stale review: `assert_refused` blanks `reviews`, so the `last reviewed on X, but the head is Y; to pass on your own verdict, ...` text is never asserted. Add a pending-status case with `reviews` set to one review on an older commit and assert the row ends with `; to pass on your own verdict, comment: /approve {PR_HEAD}`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The qa brief called the delta a fix because of its commit message (`fix(hooks): ...`), but the PR title is `feat(hooks): ...`, and the fix rule keys off the title. So qa tagged its `!on_head` hint-guard test gap `important`. The orchestrator downgraded it to `nit` under the non-fix rule: the condition only gates display text, not a guard, filter or write. It went to no validator."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.3013214000000004,
+  "duration_ms": 96853,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 8437,
+    "cache_read": 329004,
+    "cache_creation": 48261,
+    "total": 385716
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 42,
+      "output": 15333,
+      "cache_read": 557004,
+      "cache_creation": 111839,
+      "cost_usd": 1.1222068000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 5015,
+      "cache_read": 75151,
+      "cache_creation": 48567,
+      "cost_usd": 0.1791146
+    }
+  ],
+  "permission_denials": []
+}
