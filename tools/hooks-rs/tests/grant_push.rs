@@ -103,6 +103,20 @@ impl Push {
         assert_eq!(out.code, 0, "{}", out.text());
         assert!(self.state(&format!("grants/{}", "a".repeat(64))).is_file());
     }
+
+    /// Put an unsigned commit under a signed one, apply `plant` to both ids, and assert that
+    /// plain git no longer lists the unsigned commit and `grant allow` still refuses it.
+    fn assert_plant_does_not_hide_a_commit(&self, plant: impl Fn(&str, &str)) {
+        self.commit("i", "i");
+        let unsigned = self.head();
+        self.signed("j");
+        plant(&unsigned, &self.head());
+        let range = format!("main..{BRANCH}");
+        let listed = git_stdout(&self.fixture.repo, &["log", "--format=%H", &range]);
+        assert!(!listed.contains(&unsigned), "{listed}");
+        let reason = format!("trailer on {}\n", &unsigned[..7]);
+        self.assert_refused(&self.allow(), &reason);
+    }
 }
 
 #[test]
@@ -123,6 +137,65 @@ fn refuses_a_new_commit_without_the_trailer() {
         &out,
         &format!("no 'Agent-Session: {WORKER}' trailer on {unsigned}\n"),
     );
+}
+
+#[test]
+fn a_planted_replace_ref_does_not_sign_a_commit() {
+    let push = Push::new("grant-push-replace");
+    push.commit("i", "i");
+    let unsigned = push.head();
+    let repo = &push.fixture.repo;
+    // The same commit with the worker's trailer, read in the unsigned one's place.
+    let (tree, parent) = (format!("{unsigned}^{{tree}}"), format!("{unsigned}^"));
+    let message = format!("i\n\nAgent-Session: {WORKER}");
+    let twin = git_stdout(
+        repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-m",
+            &message,
+        ],
+    );
+    git(repo, &["replace", &unsigned, &twin]);
+    let plain = git_stdout(repo, &["log", "-1", "--format=%B", &unsigned]);
+    assert!(plain.contains(WORKER), "{plain}");
+    let reason = format!("trailer on {}\n", &unsigned[..7]);
+    push.assert_refused(&push.allow(), &reason);
+}
+
+#[test]
+fn a_planted_graft_does_not_hide_an_unsigned_commit() {
+    let push = Push::new("grant-push-graft");
+    push.assert_plant_does_not_hide_a_commit(|unsigned, head| {
+        let repo = &push.fixture.repo;
+        let below = git_stdout(repo, &["rev-parse", &format!("{unsigned}^")]);
+        write(&repo.join(".git/info/grafts"), &format!("{head} {below}\n"));
+    });
+}
+
+#[test]
+fn a_planted_shallow_file_does_not_hide_an_unsigned_commit() {
+    let push = Push::new("grant-push-shallow");
+    push.assert_plant_does_not_hide_a_commit(|_, head| {
+        write(
+            &push.fixture.repo.join(".git/shallow"),
+            &format!("{head}\n"),
+        );
+    });
+}
+
+#[test]
+fn allows_a_push_when_only_the_trunk_changed_a_frozen_path() {
+    let push = Push::new("grant-push-frozen-trunk");
+    push.trunk_moves("frozen/t");
+    push.assert_granted(&push.allow());
 }
 
 #[test]
