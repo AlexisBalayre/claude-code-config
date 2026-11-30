@@ -243,6 +243,17 @@ fn a_relaunch_refuses_a_worktree_with_no_binary() {
 }
 
 #[test]
+fn a_first_launch_refuses_before_creating_a_worktree_when_mains_binary_is_not_the_launchers() {
+    let fixture = Fixture::new("stale-main-binary");
+    let copy = fixture.repo.join(".claude/bin/claude-hooks");
+    executable(&copy, "#!/bin/sh\n");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("refresh it with: cp"), "{}", out.stderr);
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
 fn deny_write_is_each_sibling_worktree_and_the_guarded_paths() {
     let fixture = Fixture::new("deny-write");
     for dir in ["issue-1-own", "other-2", "x9-issue-4-foo"] {

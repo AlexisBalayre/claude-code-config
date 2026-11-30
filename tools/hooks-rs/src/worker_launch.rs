@@ -232,12 +232,37 @@ pub fn run(args: &[String]) {
     )
     .is_some_and(|found| !found.is_empty());
 
+    let exe_path = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .unwrap_or_else(|_| exit(2))
+        .display()
+        .to_string();
+    // This binary's own path, never a bare name: on PATH that could be a build inside a
+    // worktree, which a worker can rewrite. It lands in a hook's shell command and in Bash
+    // rules, which match the command as the worker types it.
+    let safe = |letter: u8| letter.is_ascii_alphanumeric() || b"._/-".contains(&letter);
+    let exe = if exe_path.bytes().all(safe) {
+        exe_path.clone()
+    } else {
+        format!("'{}'", exe_path.replace('\'', r"'\''"))
+    };
+    // The worktree's settings run its own copy, which a new worktree takes from the main
+    // checkout's, and the worker cannot refresh it: one older than this binary may not pin git
+    // to the real repository.
+    let check = |copy: &str| {
+        if !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b) {
+            refuse(&format!(
+                "{copy} is missing or not this binary; refresh it with: cp {exe} '{copy}'"
+            ))
+        }
+    };
     let start = if let Some(own) = own {
         siblings.remove(own)
     } else {
         if branch_exists {
             refuse(&format!("a {prefix}/{key} branch exists with no worktree; remove the branch or add its worktree by hand"))
         }
+        check(&format!("{root}/.claude/bin/claude-hooks"));
         if create(&config, &key).is_err() {
             refuse(&format!(
                 "creating .worktrees/{key} failed (the error is above)"
@@ -253,31 +278,10 @@ pub fn run(args: &[String]) {
     {
         refuse(&format!("{start} is missing or reached through a link"))
     }
-
-    let exe_path = std::env::current_exe()
-        .and_then(|exe| exe.canonicalize())
-        .unwrap_or_else(|_| exit(2))
-        .display()
-        .to_string();
-    // This binary's own path, never a bare name: on PATH that could be a build inside a
-    // worktree, which a worker can rewrite. It lands in a hook's shell command and in Bash
-    // rules, which match the command as the worker types it.
-    let safe = |letter: u8| letter.is_ascii_alphanumeric() || b"._/-".contains(&letter);
-    let exe = if exe_path.bytes().all(safe) {
-        exe_path.clone()
-    } else {
-        format!("'{}'", exe_path.replace('\'', r"'\''"))
-    };
-    // The worktree's settings run its own copy, made when the worktree was, and the worker
-    // cannot refresh it: one older than this binary may not pin git to the real repository.
-    let copy = format!("{start}/.claude/bin/claude-hooks");
-    if own.is_some()
-        && !matches!((std::fs::read(&copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)
-    {
-        refuse(&format!(
-            "{copy} is missing or not this binary; refresh it with: cp {exe} '{copy}'"
-        ))
+    if own.is_some() {
+        check(&format!("{start}/.claude/bin/claude-hooks"))
     }
+
     let git_dir = format!("{root}/.git");
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. The worker's own
