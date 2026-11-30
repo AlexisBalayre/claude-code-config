@@ -188,7 +188,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 
 A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing: block or stay silent. Each `Stop` block costs a turn, and consecutive blocks are capped. `"onFailure": "block"` in `settings.json` makes a hook's crash or timeout block instead of pass.
 
-**Project profile:** hooks never hardcode a toolchain. They source `.claude/project.env` (committed), and an empty key turns its check off. `.env` (gitignored) holds personal keys such as `TRACKER_ISSUE_PREFIX`, which `pr-description` reads.
+**Project profile:** hooks never hardcode a toolchain. They read `.claude/project.env` (committed), and an empty key turns its check off. `.env` (gitignored) holds personal keys such as `TRACKER_ISSUE_PREFIX`, which `pr-description` reads.
 
 **When to add a hook:** For deterministic checks that should always run. If it doesn't need LLM reasoning, it's a hook.
 
@@ -200,7 +200,7 @@ Shared project configuration. Contains:
 - **`permissions.allow`** — pre-approved tool patterns (worktree scripts, git, MCP tools; `/adapt-to-project` adds the project's commands)
 - **`permissions.deny`**: explicitly blocked operations (force push, hard reset, rm -rf, reading secrets, editing settings and shell rc files outside the project)
 - **`permissions.ask`**: operations that need the user each time (merge, rebase, branch deletion, git flags that run a command or write a file)
-- **`hooks`** — wires hook scripts to lifecycle events
+- **`hooks`**: wires `claude-hooks` subcommands to lifecycle events
 
 **`settings.local.json`** (gitignored) extends this with personal preferences — additional MCP servers, machine-specific permissions, etc. Copy `settings.local.json.example` to `settings.local.json` to start; it is merged on top of `settings.json`, never replacing it.
 
