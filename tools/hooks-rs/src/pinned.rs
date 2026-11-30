@@ -148,6 +148,9 @@ impl Pinned {
     /// The commit `origin` has on `branch`, as `ls-remote` reads it (a worker can rewrite the
     /// tracking ref), fetched when its object is missing. None when origin has no such branch.
     pub fn origin_tip(&self, branch: &str) -> Result<Option<String>, String> {
+        // Checked at each call: the extension can be turned on after a worker launched, and
+        // git then reads `config.worktree`, whose ssh command or upload-pack it would run.
+        crate::common::refuse_worktree_config(&self.common)?;
         let head = format!("refs/heads/{branch}");
         let run = |args: &[&str]| {
             git()

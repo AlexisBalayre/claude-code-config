@@ -464,6 +464,30 @@ fn a_planted_commondir_stops_the_board() {
 }
 
 #[test]
+fn a_planted_worktree_config_stops_the_board_before_it_reads_origin() {
+    let fixture = conflicting_pr("board-worktree-config");
+    let sentinel = fixture.tmp.path().join("ran");
+    let repo = &fixture.repo;
+    git(
+        repo,
+        &["remote", "set-url", "origin", "ssh://host.invalid/r"],
+    );
+    git(repo, &["config", "extensions.worktreeConfig", "true"]);
+    let command = format!("touch '{}'; false", sentinel.display());
+    let planted = [
+        "config",
+        "--file",
+        ".git/config.worktree",
+        "core.sshCommand",
+    ];
+    git(repo, &[&planted[..], &[&command]].concat());
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("worktreeConfig"), "{}", out.stderr);
+    assert!(!sentinel.exists(), "git ran the planted ssh command");
+}
+
+#[test]
 fn shows_merge_failed_for_a_head_no_fetch_brings() {
     let fixture = LeadRepo::new("board-missing");
     fixture.serve(&[ready_pr(1, OLD)], &clean_state());
