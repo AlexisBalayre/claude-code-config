@@ -1,0 +1,89 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T15:24:12.777Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46449554830",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46449554830",
+  "actor": "AlexisBalayre",
+  "commit_sha": "563563f4b02e4f4275031390799604c06499fda8",
+  "source": "pr",
+  "pr_number": 131,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "a2f95b7140d6c07fd444564c1b8c468ed7668634",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "47-56",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "84-94",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the new grant_push tests cover a planted replace ref, graft and shallow file, but not a planted commit-graph; `-c core.commitGraph=false` is its only defence, and dropping it passes the suite. A lying graph is hard to build with plain git, so a comment naming the gap may be enough.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5639793000000001,
+  "duration_ms": 62350,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 3952,
+    "cache_read": 210262,
+    "cache_creation": 39311,
+    "total": 253535
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 3952,
+      "cache_read": 210262,
+      "cache_creation": 39311,
+      "cost_usd": 0.43562039999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 4386,
+      "cache_read": 35449,
+      "cache_creation": 32372,
+      "cost_usd": 0.1283589
+    }
+  ],
+  "permission_denials": []
+}
