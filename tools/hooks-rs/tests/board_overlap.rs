@@ -67,8 +67,23 @@ fn counts_a_worktree_s_commits_and_uncommitted_files() {
 fn a_planted_replace_ref_does_not_hide_a_pr_s_files() {
     let fixture = LeadRepo::new("overlap-replace");
     write(&add_worktree(&fixture, "issue-2").join("g"), "two\n");
-    // The head read as the trunk's tip, so as a branch that changes nothing.
-    git(&fixture.repo, &["replace", &fixture.head, "main"]);
+    // The head read as a child of the trunk's tip that changes nothing.
+    let unchanged = git_stdout(
+        &fixture.repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            "main^{tree}",
+            "-p",
+            "main",
+            "-m",
+            "unchanged",
+        ],
+    );
+    git(&fixture.repo, &["replace", &fixture.head, &unchanged]);
     let range = format!("main...{}", fixture.head);
     let plain = git_stdout(&fixture.repo, &["diff", "--name-only", &range]);
     assert_eq!(plain, "");
