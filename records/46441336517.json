@@ -1,0 +1,206 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T14:46:28.777Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46441336517",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46441336517",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0c608489221de999f65fdad4e17dbf13aacd6afe",
+  "source": "pr",
+  "pr_number": 134,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "39bda55069372cb22d887b43ee5a9eb39be43c19",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "154-164",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "210-215",
+      "status": "unresolved"
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "60-64",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "117-134",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "54-66",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "210",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "126-131",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "65",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "95-113",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "166-180",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`anchor_here` treats any path component named `.worktrees` as \"inside `.worktrees/`\". A link from the worker's worktree to a directory the worker wrote gets past it if that directory's physical path also has a `.worktrees` component, for example `<main>/.git/x/.worktrees/w`, which the sandbox lets the worker write. `anchor(&cwd)` then picks a repository the worker chose, and verify's `git status` runs that repository's `core.fsmonitor` in the lead's shell.",
+      "body": "**A link into a target path that has its own `.worktrees` component gets past `anchor_here`'s link check.**\n\n```rust\nlet listed = |dir: &Path| dir.iter().any(|name| name == \".worktrees\");\n// ...\nif listed(&logical) && !listed(&cwd) && same_place(&logical, &cwd) {\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c608489221de999f65fdad4e17dbf13aacd6afe/tools/hooks-rs/src/common.rs#L166-L180\n\n`listed(&cwd)` only checks whether the physical path has a component named `.worktrees`. It does not check that the path is under the `.worktrees/` of the main checkout `$PWD` names. The worker sandbox can write all of `<main>/.git` except `hooks`, `config` and `info` (`worker_launch.rs` L298-324), so a worker can build any tree under `<main>/.git/<anything>/`.\n\n**Attack** (the PR's own `verify_refuses_a_directory_a_link_takes_out_of_its_worktree` with one path component added; validation confirmed every step):\n1. The worker creates `<main>/.git/x/.worktrees/w/.git/`, a repository whose config sets `core.fsmonitor`.\n2. The worker links `<main>/.worktrees/issue-N/sub` to that directory.\n3. The lead runs `cd .worktrees/issue-N/sub && claude-hooks verify`. Both `$PWD` and the physical cwd are listed, so the check does not fire.\n4. `anchor`'s window `(w, .worktrees, <main>/.git/x)` has no holder `.git`, so it falls through. The fallback loop then returns `Some((w, None))` (L156-160).\n5. `main_pin(w)` checks only the worker's own `commondir` and config. It returns `GIT_DIR=w/.git` with no neutral config.\n6. `clean()` runs `git status`, and the planted fsmonitor runs outside the sandbox. verify also `chdir`s to `w` and loads `w/.claude/project.env`, so the lint and test commands are the worker's too.\n\n**Variants:**\n- A gitdir *file* at `w/.git` gives `Ok(None)`, so nothing is pinned.\n- A forged `<main>/.git/x/.git/` passes `worktree_pin`, because every file it checks is worker-written.\n\n**Where it reaches:**\n- `pin_repository`, so `verify`, `gate-lock` and `check-agent-config`.\n- `worktree_remove::run` (L242-251). It pins `main_pin(w)`, `chdir`s to `w`, and runs `git fetch` under the worker's config.\n\nThe new docs (`docs/workflow.md`, `.claude/hooks/README.md`) say these commands refuse \"from a directory a link takes out of `.worktrees/`\". That holds only when the target has no `.worktrees` component.\n\n**Fix direction:** compare the physical cwd with the logical path's own main checkout instead of matching a component name. For example, when `same_place(&logical, &cwd)` and `anchor(&logical)` gives `Some((main, Some(_)))`, refuse unless `cwd.starts_with(main.join(\".worktrees\").canonicalize()?)`. For a regression test, rerun the linked-cwd test with `elsewhere` replaced by `elsewhere/.worktrees/w`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "166-180",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: dropping the `!listed(&cwd)` conjunct in `anchor_here` passes the suite. The mutant is `if listed(&logical) && same_place(&logical, &cwd)`. In production that refuses every `verify` and `worktree-remove` run from a real worktree, where `$PWD` and the physical cwd both sit under `.worktrees/`. Tests never set `PWD`, so `$PWD` is stale and `same_place` is false. Dropping `same_place` also passes: `PWD` is only ever set to the link, which is the same place.",
+      "body": "**Test adequacy: two of `anchor_here`'s three conditions can be deleted without any test failing.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c608489221de999f65fdad4e17dbf13aacd6afe/tools/hooks-rs/src/common.rs#L166-L180\n\nThe test helpers build every command through `isolated()` (`env_clear()`), and `hook_in` sets only `PATH` and `HOME`. So `PWD` is unset everywhere except `verify_refuses_a_directory_a_link_takes_out_of_its_worktree`. That test sets `PWD` to a link whose target has no `.worktrees` component. Validation confirmed:\n- **Mutant 1:** drop `!listed(&cwd)`. The suite passes. In production this refuses every run from a real worktree, because the shell's `PWD` and the cwd are then the same place and both listed.\n- **Mutant 2:** drop `same_place(...)`. The suite passes, because no test sets a stale `PWD`.\n- `worktree-remove`'s switch from `anchor` to `anchor_here` has no link test of its own either.\n\n**Missing tests** (in `tests/lead_pin.rs`, reusing the link test's `hook(...).current_dir(..).env(\"PWD\", ..)` shape, with the fixture's `PATH`/`HOME`):\n1. `verify` from `fixture.tree` with `PWD` set to `fixture.tree`. Expect exit 0 (catches mutant 1).\n2. `verify` from `fixture.main` with `PWD` set to `fixture.tree` (a stale, listed `PWD`). Expect no \"through a link\" refusal (catches mutant 2).\n3. The existing link case run as `worktree-remove issue-1`. Expect the refusal, with the worktree kept.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "139-152",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: dropping `&& pair[0].join(\".git\").symlink_metadata().is_ok()` passes the suite. The only nested case is a real worktree, so the `.worktrees` name check alone also refuses it. No test runs from a plain, non-repository directory under a worktree's own `.worktrees/`, such as `tree/.worktrees/scratch`. The mutant wrongly refuses that.",
+      "body": "**Test adequacy: the `.git` condition in the nested-worktree refusal can be deleted without any test failing.**\n\n```rust\n.find(|pair| {\n    pair[1].file_name().is_some_and(|name| name == \".worktrees\")\n        && pair[0].join(\".git\").symlink_metadata().is_ok()\n});\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c608489221de999f65fdad4e17dbf13aacd6afe/tools/hooks-rs/src/common.rs#L139-L152\n\nThe only nested test, `verify_refuses_a_worktree_nested_in_a_worktree`, uses a real `git worktree add`, whose `.git` file exists. Checking the name alone refuses it too. Validation confirmed the mutant passes the suite. It also wrongly refuses a run from a plain directory such as `<tree>/.worktrees/scratch`.\n\n**Missing test:**\n\n```rust\n#[test]\nfn verify_accepts_a_plain_directory_under_a_worktree_s_worktrees() {\n    let fixture = Fixture::new(\"nested-plain\", \"\");\n    let dir = fixture.tree.join(\".worktrees/scratch\");\n    fs::create_dir_all(&dir).expect(\"create the directory\");\n    let out = fixture.hook_in(&dir, &[\"verify\"]);\n    assert!(!out.stderr.contains(\"is nested\"), \"{}\", out.text());\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "62-65",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The prose now says to check that `extensions.worktreeConfig` is off before comparing commits from the main checkout, but the snippet still tests only `.git/commondir`; with the extension on, git reads the worker-writable `.git/config.worktree` (a `diff.external` or `core.pager` there would run). Add `[ \"$(git config --file .git/config --bool extensions.worktreeConfig)\" != true ] &&` before the diff.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "138-152",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The nested-worktree refusal only matches a `.git` sitting directly under a folder named `.worktrees`. From a worktree registered elsewhere inside the outer tree (`git worktree add sub` run in `.worktrees/x`) or a nested repo in `x`, `anchor` still returns `(main, x)`. verify then gates and stamps the outer tree while the lead is in the inner one: safe, but the wrong target the new comment says it prevents. Refusing on any `.git` between `dir` and `tree` would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "12-20",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With `--ignore-submodules=dirty` now unconditional, verify in the main checkout no longer refuses a submodule that has uncommitted changes inside it. The gates read that content from disk and the tree is stamped, so verify can report green where CI on the pushed commit fails. The trade-off is intentional, but docs/workflow.md could state it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_pin.rs",
+      "line": "325-331",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`verify_in_the_main_checkout_leaves_a_nested_repository_s_config_unread` asserts only that the marker is absent. Add `assert_eq!(out.code, 1)` with the \"commit or drop\" message, so an earlier unrelated refusal cannot make it pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "123",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`anchor` is still `pub`, but its only caller is now `anchor_here` in the same file, because `worktree_remove.rs` switched to `anchor_here`. Make it private.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "82-90",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: dropping `.env(\"GIT_COMMON_DIR\", common)` from `worktree_config_off` passes the suite. `main_pin` refuses a main-`.git` `commondir` before the config probe runs. The mid-run test plants only after the pin, and the probe never runs again.",
+      "refutation": "The mutant is equivalent in every reachable state. The probe uses `git config --file <common>/config`, so `GIT_COMMON_DIR` cannot change which file is read. `main_pin` refuses an existing `commondir` before it calls the probe. The `main.rs` caller exports the same `GIT_COMMON_DIR` just before the probe, and the subprocess inherits it. The only difference is a mid-run plant race, and there the outcome is at worst a fail-safe refusal, which a deterministic test cannot reach."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.2556046999999997,
+  "duration_ms": 396514,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 18125,
+    "cache_read": 405592,
+    "cache_creation": 73770,
+    "total": 497501
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 88,
+      "output": 64544,
+      "cache_read": 1357000,
+      "cache_creation": 212478,
+      "cost_usd": 2.8463320000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 14678,
+      "cache_read": 312847,
+      "cache_creation": 92456,
+      "cost_usd": 0.4092727
+    }
+  ],
+  "permission_denials": []
+}
