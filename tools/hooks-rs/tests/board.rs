@@ -528,10 +528,13 @@ fn a_planted_worktree_config_stops_the_board_before_it_reads_origin() {
         "core.sshCommand",
     ];
     git(repo, &[&planted[..], &[&command]].concat());
+    // Plain git runs the command, so the board has something to refuse.
+    run(git_command(repo).args(["ls-remote", "origin"]), "");
+    std::fs::remove_file(&sentinel).expect("plain git ran the planted ssh command");
     let out = fixture.board(&[]);
+    assert!(!sentinel.exists(), "git ran the planted ssh command");
     assert_eq!(out.code, 2, "{}", out.text());
     assert!(out.stderr.contains("worktreeConfig"), "{}", out.stderr);
-    assert!(!sentinel.exists(), "git ran the planted ssh command");
 }
 
 #[test]
