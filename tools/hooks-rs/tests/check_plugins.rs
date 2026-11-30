@@ -261,6 +261,43 @@ fn refuses_a_link_into_a_private_skill() {
 }
 
 #[test]
+fn refuses_a_link_to_a_private_agent() {
+    let repo = Repo::new("plugins-link-never-agent");
+    repo.write(".claude/agents/to-issues.md", "private\n");
+    fs::remove_file(repo.dir().join(LINK)).expect("unlink the rules");
+    symlink(
+        "../../../../.claude/agents/to-issues.md",
+        repo.dir().join(LINK),
+    )
+    .expect("link to the private agent");
+    repo.fails_with("to-issues must never ship in a plugin");
+}
+
+#[test]
+fn a_change_to_one_plugin_does_not_demand_a_bump_of_another() {
+    let repo = Repo::new("plugins-two");
+    let other = "plugins/core2/.claude-plugin/plugin.json";
+    repo.write(
+        MARKETPLACE,
+        r#"{"plugins": [{"name": "core", "source": "./plugins/core"}, {"name": "core2", "source": "./plugins/core2"}]}"#,
+    );
+    repo.write(other, r#"{"name": "core2", "version": "1.0.0"}"#);
+    repo.commit();
+    repo.write("plugins/core2/README.md", "text\n");
+    repo.write(other, r#"{"name": "core2", "version": "1.0.1"}"#);
+    repo.passes("core2 bumped, core untouched");
+}
+
+#[test]
+fn passes_a_repository_that_removes_its_plugins_with_their_list() {
+    let repo = Repo::new("plugins-pruned");
+    for folder in [".claude-plugin", "plugins", "shared"] {
+        fs::remove_dir_all(repo.dir().join(folder)).expect("prune");
+    }
+    repo.passes("an adopter's prune");
+}
+
+#[test]
 fn refuses_a_link_that_could_ship_something_else() {
     let rows = [
         ("directory", LINK, "../../../../shared"),
