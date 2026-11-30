@@ -29,7 +29,7 @@ This matters more with an agent in the loop:
        ├─ explore + plan (read 2-3 neighbours; match patterns)
        ├─ TDD: red → green → refactor       (red first)
        ├─ Stop hook gates every response     (format/lint dirty files)
-       ├─ convention-checker before commit   (≥3 source files changed)
+       ├─ core:convention-checker before commit (≥3 source files changed)
        ├─ commit (pre-commit lints staged files; lands on feature/ branch, never main)
        ├─ .claude/bin/claude-hooks verify    (lint, typecheck, tests; stamps the tree green)
        └─ open PR  →  /pr-description  →  CI review (pr-ci-review)  →  /address-review-comments

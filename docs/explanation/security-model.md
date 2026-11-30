@@ -1,7 +1,7 @@
 # Security Model
 
 The trust, auth, secrets, and input-handling model for this project. This file is `@imported` by
-the **`security-reviewer`** subagent: it is the spec that review checks against, so keep it
+the **`core:security-reviewer`** subagent: it is the spec that review checks against, so keep it
 concrete and reviewable. State each rule as an obligation a reviewer can verify in a diff.
 
 <!-- TODO(adapt): fill each section from the code; delete a section only when it truly does not apply (e.g. no users means no authn), and say so in one line instead. -->
