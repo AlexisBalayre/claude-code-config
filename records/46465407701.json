@@ -1,0 +1,131 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T16:49:40.515Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46465407701",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46465407701",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9cd8e0030149a78966fc09e5c8c1f971d62adc95",
+  "source": "pr",
+  "pr_number": 131,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2d2a49eed14fd247deea11f628dd2948c574dfc7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "175-180",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "184",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `--no-recurse-submodules` can be reverted and the suite still passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "185",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `--no-auto-maintenance` can be reverted and the suite still passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/grant_push.rs",
+      "line": "386-391",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test asserts `push.assert_granted(&out)` and the sentinels, but never that the fetched tip is now present. If the fetch were dropped, `has_commit` would fail and the grant would be refused, so the grant assertion implies the fetch worked. Adding `git(repo, &[\"cat-file\", \"-e\", &other_tip])` would make the \"objects arrive without refs\" intent explicit, and would also pin that `refs/remotes/origin/main` is not required.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/grant_push.rs",
+      "line": "361-392",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test `the_fetch_of_a_moved_trunk_writes_through_no_planted_symlink` also asserts that `--no-tags` kept tag `v1` out (`assert_eq!(git_stdout(repo, &[\"tag\"]), \"\", ...)`), a second behaviour its name does not mention; testing.md §Principles asks for one reason to fail per test, so move the tagOpt/v1 setup and assertion to their own test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "150-191",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`origin_tip` runs `ls-remote` and the fallback `fetch` with `GIT_DIR=GIT_COMMON_DIR=<main>/.git` and never calls `common::worktree_config_off`, so if `extensions.worktreeConfig` is turned on after a worker launched (e.g. by `git sparse-checkout`), git also reads `<main>/.git/config.worktree`, which worker_launch.rs does not deny; a worker could put `core.sshCommand` / `remote.origin.uploadpack` there and have `grant allow` (via push_check) or `board` run it as the lead. worker_launch.rs:157-162 refuses to launch with the extension on, and `main_pin` refuses it for worktree-remove; adding the same `worktree_config_off` refusal at the top of `origin_tip` would cover every caller.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The qa brief wrongly called the round a fix because the delta commit is `fix(pinned): ...`, but the PR title is `feat(hooks)!:`, so the rule does not apply. qa returned its two untested-flag gaps (`--no-recurse-submodules`, `--no-auto-maintenance`) as important, and the orchestrator downgraded both to nit. The security reviewer raised the `config.worktree` read in `origin_tip` as important. The orchestrator retagged it pre-existing because the delta adds only fetch flags and leaves the `ls-remote`/fetch config surface unchanged. worker_launch.rs:157-162 also refuses to launch a worker while `extensions.worktreeConfig` is on. perf was not spawned: no hot path is involved."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1405025999999996,
+  "duration_ms": 225366,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 9142,
+    "cache_read": 279969,
+    "cache_creation": 54258,
+    "total": 343381
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 60,
+      "output": 41470,
+      "cache_read": 930152,
+      "cache_creation": 155921,
+      "cost_usd": 1.9580494
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 5970,
+      "cache_read": 63422,
+      "cache_creation": 46550,
+      "cost_usd": 0.18245320000000004
+    }
+  ],
+  "permission_denials": []
+}
