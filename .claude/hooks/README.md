@@ -110,3 +110,10 @@ shared object store itself is trusted: a pack or an object file rewritten or add
 `objects/info/alternates` entry and a redirected object directory go unnoticed.
 [#135](https://github.com/AlexisBalayre/claude-code-config/issues/135) tracks the fix, a store of
 the lead's own filled only by fetching from origin.
+
+In a partial clone, such a read fetches a missing object from the promisor remote the main
+checkout's config names, and keeps it in that directory, so each run fetches it again. Of the
+repository's config, only the remotes' `url` and `promisor` keys apply to that fetch, beside the
+user and system config: a credential helper or ssh command set in the repository alone does not.
+`board` and `grant allow` stop before they read origin when `extensions.worktreeConfig` is on or
+unreadable, as `worktree-remove` does at its start.
