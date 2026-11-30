@@ -3,7 +3,7 @@
 Hooks are deterministic subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, wired
 in [`settings.json`](../settings.json) and run on lifecycle events: zero LLM cost, zero context, no
 hallucination. You never invoke them; they fire automatically. Exit code `2` blocks the operation,
-`0` allows it. `scripts/setup.sh` fetches the binary built from the checkout's sources and `scripts/worktree-create.sh` copies it into
+`0` allows it. `scripts/setup.sh` fetches the binary built from the checkout's sources and `claude-hooks worktree-create` copies it into
 each new worktree. Every `PreToolUse` hook is registered with `onFailure: block`, so a missing or
 crashed binary blocks the tool call instead of letting it through; the `Stop`, `PostToolUse` and
 `SessionStart` hooks fail open.
@@ -14,7 +14,7 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 
 | Hook | Fires on | What it does |
 | :--- | :------- | :----------- |
-| `quality-checks` | `Stop` | When source files (`SOURCE_EXTENSIONS`) are dirty: `FORMAT_FIX_CMD` then `LINT_CMD` on the dirty files of the session's tree (its cwd when that is a worktree of this repository, else the project checkout). Blocks (exit 2) on a lint failure, showing the last 40 lines. Typecheck and tests are deliberately not run here: `scripts/verify.sh` runs them before a push. In a worker session (`AGENT_WORKER` set) it runs nothing, no command and no git: the hook runs outside the worker's sandbox, so the worker formats and lints itself. |
+| `quality-checks` | `Stop` | When source files (`SOURCE_EXTENSIONS`) are dirty: `FORMAT_FIX_CMD` then `LINT_CMD` on the dirty files of the session's tree (its cwd when that is a worktree of this repository, else the project checkout). Blocks (exit 2) on a lint failure, showing the last 40 lines. Typecheck and tests are deliberately not run here: `.claude/bin/claude-hooks verify` runs them before a push. In a worker session (`AGENT_WORKER` set) it runs nothing, no command and no git: the hook runs outside the worker's sandbox, so the worker formats and lints itself. |
 | `convention-spot-check` | `Stop` | Runs the checks in [`.claude/spot-checks.tsv`](../spot-checks.tsv) (path regex, forbidden content regex, message) over the session's changed and untracked files. Blocks once (exit 2) so findings actually reach the model (exit-0 output never does), then stays silent on the `stop_hook_active` re-run so a heuristic misfire cannot loop. Comment quality is `comment-pruner`'s. |
 | `comment-pruner` | `Stop` | When the session added net-new comments (hashed against a memo of already-adjudicated ones): exits 2 so the main loop dispatches the `comment-pruner` subagent over the touched files, then seals the memo. A cheap pre-filter: a response that adds no comment pays nothing. |
 | `git-safety` | `PreToolUse(Bash)` | Blocks `rm -rf`, `DROP TABLE`, `git push --force`, `git reset --hard`, `checkout -b` on the trunk, and pushes to the trunk. Trunk name from `GIT_TRUNK` (default `main`). |
@@ -29,13 +29,13 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 **Configure / disable:** edit the entry under `hooks` in `settings.json`. To add a hook, see
 [`.claude/README.md`](../README.md) ("New hook").
 
-**Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). It also holds ports
-of most of `scripts/`: `pre-commit`, `pre-push`, `added-lines`, `check-dashes`, `worktree-create`,
-`worktree-remove`, `gate-lock`, `check-agent-config`, `verify` and `next-version`, plus the status
-line (`statusline`); the git hooks still call the shell files. Its cases are `cargo test --release`
-there, and the `Hooks` workflow runs them with clippy on each PR that touches the crate.
-`scripts/verify.sh` runs the same fmt, clippy and test gates under the lock when the branch touches
-the crate.
+**Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). It also holds
+`worktree-create`, `worktree-remove`, `gate-lock`, `verify`, `next-version` and the status line
+(`statusline`), plus ports of `pre-commit`, `pre-push`, `added-lines`, `check-dashes` and
+`check-agent-config` from `scripts/`; the git hooks still call the shell files. Its cases are
+`cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that touches
+the crate. `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock
+when the branch touches the crate.
 
 The subcommands below serve worker sessions: `worker-launch` wires `worker-permission` and
 `worker-fence` into the session it starts, and the lead runs the rest.
