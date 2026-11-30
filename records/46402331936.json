@@ -1,0 +1,173 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T10:48:39.810Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46402331936",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46402331936",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4b222f6cd3666926ea53fea7c616808cb7d045ba",
+  "source": "pr",
+  "pr_number": 126,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/tool_result_size.rs",
+      "line": "80",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `(\\s|$)` after `claude-hooks\\s+verify` is a boundary the suite never exercises. The surviving mutant drops it: `([^\\s;&|()]*/)?claude-hooks\\s+verify|(bash\\s+)?...`. Every suite case that should stay bare still passes, and every \"pipe\" case still passes. The new \"pipe\" cases that name verify begin with `grep`, `echo`, `cat` or `git`. The anchor `(^|[;&|(\\n])\\s*` already rejects them, so none of them reaches the boundary. Nothing has a verify-prefixed word at command position, such as `claude-hooks verify-foo` or `claude-hooks verifyx`. The `worker-git.sh` boundary has a matching case (`worker-git.sh.bak`), so verify lost its equivalent.",
+      "body": "**Test adequacy: nothing tests the `(\\s|$)` boundary on the new verify alternative.**\n\nThe new bare-only alternative is `([^\\s;&|()]*/)?claude-hooks\\s+verify(\\s|$)`. If you drop `(\\s|$)`, the whole suite still passes:\n\n- Every bare case in `verify_result_warns_from_the_lower_threshold` ends in `verify` at end of string, so it matches either way.\n- The new pipe cases that name verify are `grep -n claude-hooks verify.rs`, `echo .claude/bin/claude-hooks verify`, `cat $(pwd)/.claude/bin/claude-hooks` and the quoted `grep -rnE` cases. The command-position anchor `(^|[;&|(\\n])\\s*` rejects all of them before the regex reaches `verify`, so none of them exercises the boundary.\n\n`worker-git.sh` keeps a test for its own boundary: `bash /u/work/lead-tools/worker-git.sh.bak merge x` must get the pipe hint. Verify lost the equivalent when the `cat scripts/verify.sh`-style cases were rewritten.\n\nFix: add a verify-prefixed word at command position to `other_bash_commands_are_told_to_pipe`. It passes the `contains(\"claude-hooks verify\")` pre-check, so only the boundary decides between bare and pipe:\n\n```rust\n\".claude/bin/claude-hooks verify-foo\",\n\".claude/bin/claude-hooks verifyx\",\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/4b222f6cd3666926ea53fea7c616808cb7d045ba/tools/hooks-rs/src/tool_result_size.rs#L79-L81>\n<https://github.com/AlexisBalayre/claude-code-config/blob/4b222f6cd3666926ea53fea7c616808cb7d045ba/tools/hooks-rs/tests/tool_result_size.rs#L110-L128>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/tool_result_size.rs",
+      "line": "80",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the old regex accepted `(bash\\s+)?` before `scripts/verify.sh`, and the old suite had `bash scripts/verify.sh` and `bash /abs/path/scripts/verify.sh`. The new verify alternative has no `(bash\\s+)?`, and `verify_result_warns_from_the_lower_threshold` has no `bash ...claude-hooks verify` case.",
+      "body": "**Test adequacy: nothing tests that the `bash` prefix was dropped from the verify alternative.**\n\nThe old alternative was `(bash\\s+)?([^\\s;&|()]*/)?scripts/verify\\.sh`, and the old suite pinned the prefix with `bash scripts/verify.sh` and `bash /abs/path/scripts/verify.sh`. The new alternative leaves `(bash\\s+)?` out. That is correct: `.claude/bin/claude-hooks` is a compiled binary that `scripts/setup.sh` fetches or builds with `cargo install`, so `bash .claude/bin/claude-hooks verify` cannot run. But no test covers a `bash ... claude-hooks verify` command, so a mutant that puts `(bash\\s+)?` back passes the whole suite.\n\nThe missing test expects the **pipe** hint, not the bare one. Add `\"bash .claude/bin/claude-hooks verify\"` to `other_bash_commands_are_told_to_pipe`, or assert it in `command_only_naming_verify_is_told_to_pipe_from_the_lower_threshold` at 12000 characters, since it passes the `contains(\"claude-hooks verify\")` pre-check.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/4b222f6cd3666926ea53fea7c616808cb7d045ba/tools/hooks-rs/src/tool_result_size.rs#L79-L81>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/tool_result_size.rs",
+      "line": "80",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new verify match `claude-hooks\\s+verify(\\s|$)` needs whitespace or end of text after `verify`, while the old `scripts/verify\\.sh` had no terminator. So `(cd .worktrees/x && .claude/bin/claude-hooks verify)` or `.claude/bin/claude-hooks verify; echo $?` gets the lower threshold but the 'pipe it' hint instead of 'keep it bare'. The effect is advisory text only. Fix: `claude-hooks\\s+verify([\\s;&|()]|$)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/tool_result_size.rs",
+      "line": "70, 80",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The threshold pre-check `command.contains(\"claude-hooks verify\")` needs exactly one space, but the regex accepts `claude-hooks\\s+verify`. So `.claude/bin/claude-hooks  verify` (two spaces or a tab) stays silent between 10001 and 20000 characters, where real verify output should warn. The old pre-check and regex used the same literal and could not disagree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pre_commit.rs",
+      "line": "187-199",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "If pre-commit regressed into waiting on the lock, the new held-lock test would hang rather than fail. The `sleep 30` holder is a child of the test that is only reaped after `fixture.hook` returns. Once it exits it stays a zombie, `kill(pid, 0)` keeps succeeding, and gate-lock's `alive()` sees a live holder forever. Reaping it in a background thread and asserting `JoinHandle::is_finished()` would let the test fail cleanly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pre_commit.rs",
+      "line": "180-201",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR table maps the deleted harness case 'pre-commit ignores a held lock, runs no suite' to this test, but the deleted case ran the shell hook `scripts/pre-commit`, which git still installs, and this test runs the Rust port. After this PR nothing under `tests/scripts/` runs `scripts/pre-commit`. Either keep the case in a shell harness until the git-hooks issue lands, or say in the table that it now covers only the Rust port.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tests/scripts/pre-push.test.sh",
+      "line": "83-86, 163",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two leftovers from the deleted verify cases can go (-5 lines). The fixture's project.env lines for SOURCE_EXTENSIONS, LINT_CMD, TYPECHECK_CMD and TEST_CMD (83-86) were read only by those cases; the remaining hooks, scripts/pre-push and added-lines.sh, read none of them. The trailing `git checkout -q feature/z` (163) moved back onto feature/z for the deleted verify section, and nothing reads its result now.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "211-215",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new assert that a closed-stderr red lint runs no typecheck repeats `names_a_red_lint_and_runs_no_suite` (lines 180-191) on the same path. In src/verify.rs a red lint is recorded in `red` before its report prints, and `if !red.is_empty()` exits before the suites whether or not stderr is writable. The assert can go (-5 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/tool_result_size.rs",
+      "line": "83-84",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In verify_result_warns_from_the_lower_threshold, `./.claude/bin/claude-hooks verify` and `/abs/path/.claude/bin/claude-hooks verify` exercise the same optional path-prefix group as `.claude/bin/claude-hooks verify` on line 80. The old `./` and absolute variants mattered because they hit the `(bash\\s+)?` alternative, which the new pattern no longer has. Both can go (-2 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "The qa reviewer ran out of budget before reading the deleted shell harnesses (gate-lock, worktree-create, worktree-remove and the verify cases of pre-push.test.sh), so it did not check the PR's case-to-test table. The correctness slice on the deleted scripts and the requirements reviewer did check those mappings, so coverage of that question is not lost."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.379292499999999,
+  "duration_ms": 375789,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 20465,
+    "cache_read": 374607,
+    "cache_creation": 71307,
+    "total": 466393
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 292,
+      "output": 94590,
+      "cache_read": 6712658,
+      "cache_creation": 494913,
+      "cost_usd": 5.923985600000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 12333,
+      "cache_read": 548189,
+      "cache_creation": 110828,
+      "cost_usd": 0.4553069
+    }
+  ],
+  "permission_denials": []
+}
