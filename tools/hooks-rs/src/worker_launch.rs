@@ -82,6 +82,31 @@ fn write_or_refuse(path: &Path, text: &str) {
     }
 }
 
+/// Fill the workers server's status line and keys, from the main checkout's template, with this
+/// binary and the state directory, and load the copy into the server.
+// The server runs outside any sandbox and a `#(...)` in the file runs a shell there, so the
+// copy lands in launch/, which no worker writes.
+fn bind(main: &Path, work: &str, exe: &str, mut tmux: Command) -> Result<(), String> {
+    let safe = |letter: u8| letter.is_ascii_alphanumeric() || b"._/- ".contains(&letter);
+    if let Some(path) = [exe, work].iter().find(|path| !path.bytes().all(safe)) {
+        return Err(format!(
+            "{path} holds a character tmux or a shell would rewrite"
+        ));
+    }
+    let template = main.join(".claude/worker/workers.tmux.conf");
+    let text = std::fs::read_to_string(&template)
+        .map_err(|error| format!("{}: {error}", template.display()))?;
+    let filled = Path::new(work).join("launch/workers.tmux.conf");
+    let text = text
+        .replace("@AGENT_WORK@", work)
+        .replace("@CLAUDE_HOOKS@", exe);
+    std::fs::write(&filled, text).map_err(|error| format!("{}: {error}", filled.display()))?;
+    match tmux.arg("source-file").arg(&filled).status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(format!("tmux did not load {}", filled.display())),
+    }
+}
+
 pub fn run(args: &[String]) {
     let Some((name, extra)) = args.split_first() else {
         eprintln!("{USAGE}");
@@ -532,5 +557,10 @@ pub fn run(args: &[String]) {
     let _ = tmux()
         .args(["set-option", "-wu", "-t", &pane, "remain-on-exit"])
         .status();
+    // On every launch, so a server the user restarted gets them back. The worker runs without
+    // them, so a failure here only warns.
+    if let Err(error) = bind(&main, &work, &exe_path, tmux()) {
+        eprintln!("worker-launch: the {SESSION} session gets no state badges or keys: {error}");
+    }
     println!("{name}: started in {start}, pane {pane}");
 }

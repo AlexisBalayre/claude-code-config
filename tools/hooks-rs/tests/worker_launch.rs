@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
 const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
 // A name holding each kind of character the launcher takes.
@@ -15,8 +16,9 @@ const LEAD: &str = "Repo.lead_2-x";
 
 // Logs each call. list-windows prints $FAKE/windows, new-window runs its command, up to the
 // chained one after a lone ';', in its -c directory as the server would and prints the pane
-// id %7, set-option succeeds, and display-message shows a live pane. A failing new-window
-// prints a pane id too, so only its exit status tells the launch it failed.
+// id %7, set-option succeeds, source-file does unless SOURCE_FAIL is set, and display-message
+// shows a live pane. A failing new-window prints a pane id too, so only its exit status tells
+// the launch it failed.
 const TMUX: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/tmux.log"
 shift 2
@@ -28,6 +30,7 @@ case $1 in
     "$@" > /dev/null; echo %7 ;;
   set-option) case "$*" in *@worker_pane*) [ -z "${SET_FAIL:-}" ] ;; esac ;;
   display-message) echo "${PANE_DEAD:-0}" ;;
+  source-file) [ -z "${SOURCE_FAIL:-}" ] ;;
   *) exit 1 ;;
 esac
 "#;
@@ -67,6 +70,7 @@ impl Fixture {
         git(&repo, &["remote", "set-url", "--push", "origin", hosted]);
         write(&repo.join(".claude/worker/worker-settings.json"), SETTINGS);
         write(&repo.join(".claude/worker/worker-prompt.md"), PROMPT);
+        write(&repo.join(".claude/worker/workers.tmux.conf"), BINDINGS);
         executable(&root.join("bin/tmux"), TMUX);
         executable(&root.join("bin/claude"), CLAUDE);
         std::fs::create_dir_all(repo.join(".claude/bin")).expect("create bin");
@@ -479,6 +483,11 @@ fn a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it
         "",
     );
     assert_eq!(out.code, 0, "{}", out.text());
+    let log = fixture.tmux_log();
+    assert!(
+        !log.iter().any(|call| call.contains(" source-file ")),
+        "{log:?}"
+    );
     let file = fixture.work.join("launch/w5-1.settings.json");
     let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
     let quoted = format!("'{}'", copy.display().to_string().replace('\'', r"'\''"));
@@ -616,7 +625,7 @@ fn a_started_claudes_window_stops_keeping_its_pane_once_claude_is_up() {
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
     assert_eq!(
-        fixture.tmux_log().last(),
+        fixture.tmux_log().iter().rev().nth(1),
         Some(&format!(
             "-S {} set-option -wu -t %7 remain-on-exit",
             fixture.socket()
@@ -1259,6 +1268,173 @@ fn the_state_directory_defaults_to_one_under_home_named_after_the_checkout() {
             "-S {}/home/.agent-work/repo/tmux.sock list-windows -t =workers -F #W",
             fixture.root.display()
         ))
+    );
+}
+
+#[test]
+fn a_launch_loads_the_filled_bindings_into_the_workers_server() {
+    let fixture = Fixture::new("bind");
+    fixture.worktree("issue-1");
+    fixture.launch(&["w5-1"]);
+    let file = fixture.work.join("launch/workers.tmux.conf");
+    let want = BINDINGS
+        .replace("@AGENT_WORK@", &fixture.work.display().to_string())
+        .replace("@CLAUDE_HOOKS@", &exe());
+    let load = format!("-S {} source-file {}", fixture.socket(), file.display());
+    assert_eq!(
+        (fixture.record(&file), fixture.tmux_log().last()),
+        (want, Some(&load))
+    );
+}
+
+#[test]
+fn the_bindings_template_leaves_no_placeholder_unfilled() {
+    let filled = BINDINGS
+        .replace("@AGENT_WORK@", "")
+        .replace("@CLAUDE_HOOKS@", "");
+    // A tmux user option such as `@worker_state` is lowercase, with no closing `@`.
+    let placeholder = regex_lite::Regex::new("@[A-Z_]+@").expect("the pattern");
+    assert!(placeholder.is_match("#{@worker_state} '@FOO@'"));
+    assert!(!placeholder.is_match(&filled), "{filled}");
+}
+
+#[test]
+fn bindings_that_cannot_load_warn_and_the_launch_succeeds() {
+    for case in ["source-fails", "no-template"] {
+        let fixture = Fixture::new(case);
+        fixture.worktree("issue-1");
+        let mut command = fixture.command(&["w5-1"]);
+        match case {
+            "source-fails" => {
+                command.env("SOURCE_FAIL", "1");
+            }
+            _ => {
+                let template = fixture.repo.join(".claude/worker/workers.tmux.conf");
+                std::fs::remove_file(template).expect("remove the template");
+            }
+        }
+        let out = run(&mut command, "");
+        let loaded = fixture
+            .tmux_log()
+            .iter()
+            .any(|call| call.contains(" source-file "));
+        assert_eq!(
+            (
+                out.code,
+                out.stderr.contains("no state badges or keys"),
+                loaded
+            ),
+            (0, true, case == "source-fails"),
+            "{case}: {}",
+            out.text()
+        );
+    }
+}
+
+#[test]
+fn a_state_directory_no_shell_or_format_can_take_gets_no_bindings() {
+    for (n, letter) in "'#$\";`\\%".chars().enumerate() {
+        let fixture = Fixture::new(&format!("unsafe-{n}"));
+        fixture.worktree("issue-1");
+        let work = fixture.root.join(format!("wo{letter}rk"));
+        let out = run(fixture.command(&["w5-1"]).env("AGENT_WORK", work), "");
+        let loaded = fixture
+            .tmux_log()
+            .iter()
+            .any(|call| call.contains(" source-file "));
+        assert_eq!(
+            (
+                out.code,
+                out.stderr.contains("no state badges or keys"),
+                loaded
+            ),
+            (0, true, false),
+            "{letter}: {}",
+            out.text()
+        );
+    }
+}
+
+#[test]
+fn a_state_directory_with_a_space_still_gets_the_bindings() {
+    let fixture = Fixture::new("bind-space");
+    fixture.worktree("issue-1");
+    let work = fixture.root.join("wo rk");
+    let out = run(fixture.command(&["w5-1"]).env("AGENT_WORK", &work), "");
+    let filled = fixture.record(&work.join("launch/workers.tmux.conf"));
+    let quoted = format!("AGENT_WORK='{}'", work.display());
+    assert!(filled.contains(&quoted), "{}{filled}", out.text());
+}
+
+#[test]
+fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
+    let mut fixture = Fixture::new("keys");
+    // The one character a path may hold that a shell would split on.
+    fixture.work = fixture.root.join("wo rk");
+    fixture.worktree("issue-1");
+    let records = fixture.root.display().to_string();
+    executable(
+        &fixture.root.join("stay/claude"),
+        &format!("{}exec sleep 60\n", CLAUDE.replace("$FAKE", &records)),
+    );
+    let path = path_with(&[&fixture.root.join("stay")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
+    assert!(!out.stderr.contains("no state badges"), "{}", out.text());
+    let shown = server.tmux(&["show-options", "-gwv", "window-status-format"]);
+    assert!(
+        shown.contains(&format!("'{}' worker-tmux badge '#{{window_id}}'", exe())),
+        "{shown}"
+    );
+    let keys = server.tmux(&["list-keys", "-T", "prefix"]);
+    // Stock tmux binds `w` to choose-tree too, so each command is looked for on its own key.
+    for (key, command) in [
+        ("j", "worker-tmux menu"),
+        ("a", "worker-tmux next"),
+        ("Tab", "last-window"),
+        // A `#()` job in the tree would show nothing until its next opening.
+        ("w", "#{@worker_state}"),
+    ] {
+        let bound = keys
+            .lines()
+            .any(|line| line.split_whitespace().nth(3) == Some(key) && line.contains(command));
+        assert!(bound, "{key} {command}: {keys}");
+    }
+    // Run the status line's own job as the server would, once tmux has filled the window in.
+    let job = shown
+        .split_once("#(")
+        .and_then(|(_, rest)| rest.rsplit_once(')'))
+        .map_or("", |(job, _)| job);
+    let id = server.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        "=workers:=w5-1",
+        "#{window_id}",
+    ]);
+    // The test's own process stands in for the worker's session, so it counts as live.
+    write(
+        &fixture.root.join("home/.claude/sessions/1.json"),
+        &serde_json::json!({"name": "w5-1", "pid": std::process::id(), "status": "idle"})
+            .to_string(),
+    );
+    let badge = run(
+        Command::new("sh")
+            .arg("-c")
+            .arg(job.replace("#{window_id}", &id))
+            .env("HOME", fixture.root.join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR"),
+        "",
+    );
+    let kept = server.tmux(&["show-options", "-wqv", "-t", &id, "@worker_state"]);
+    assert_eq!(
+        (badge.stdout.contains(" idle "), kept.as_str()),
+        (true, "idle"),
+        "{job}: {}",
+        badge.text()
     );
 }
 

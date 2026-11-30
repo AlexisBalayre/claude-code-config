@@ -1,14 +1,17 @@
 mod common;
 
 use common::{executable, hook, path_with, run, wait_for_line, write, Output, TempDir, TmuxServer};
+use serde_json::json;
 use std::path::Path;
 use std::process::Command;
 
 // Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7,
 // capture-pane the screen the test wrote, and display-message the pane's MODE above that
-// screen. paste-buffer redraws the screen as the file `after`, by default a box holding the
-// buffer; with DRAWN=next the look after the paste still shows the old screen. The subcommand
-// FAIL names exits 1, and the one HOLD names waits for the file `go`.
+// screen, or above `screen-<pane>` where the test drew one; the pane GONE names cannot be
+// shown. list-windows prints the file `windows`, and attach-session records its $TMUX.
+// paste-buffer redraws the screen as the file `after`, by default a box holding the buffer;
+// with DRAWN=next the look after the paste still shows the old screen. The subcommand FAIL
+// names exits 1, and the one HOLD names waits for the file `go`.
 const TMUX: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/tmux.log"
 [ "$3" != "${HOLD:-}" ] || while [ ! -e "$FAKE/go" ]; do sleep 0.05; done
@@ -17,8 +20,11 @@ case $3 in
   load-buffer) cat > "$FAKE/buf" ;;
   show-options) [ -n "${NOPANE:-}" ] || echo %7 ;;
   capture-pane) cat "$FAKE/screen" ;;
-  display-message) echo "${MODE:-0}"; cat "$FAKE/screen"
+  display-message) [ "$6" != "${GONE:-none}" ] || exit 1
+    echo "${MODE:-0}"; cat "$FAKE/screen-$6" 2>/dev/null || cat "$FAKE/screen"
     [ ! -e "$FAKE/next" ] || mv "$FAKE/next" "$FAKE/screen" ;;
+  list-windows) cat "$FAKE/windows" ;;
+  attach-session) echo "TMUX=${TMUX:-}" > "$FAKE/attached" ;;
   paste-buffer)
     [ -e "$FAKE/after" ] || printf '── w5-1 ─\n❯ %s\n────\n' "$(cat "$FAKE/buf")" > "$FAKE/after"
     cp "$FAKE/after" "$FAKE/${DRAWN:-screen}" ;;
@@ -75,8 +81,35 @@ impl Fixture {
             .current_dir(self.tmp.path())
             .env("PATH", path_with(&[&self.tmp.path().join("bin")]))
             .env("AGENT_WORK", self.tmp.path())
+            .env("HOME", self.tmp.path().join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            // The tests may run inside a tmux pane.
+            .env_remove("TMUX")
             .env("FAKE", self.tmp.path());
         command
+    }
+
+    /// Open the fake `workers` windows `@1`, `@2`, and so on, one a name, each recording the
+    /// pane of its own number.
+    fn windows(&self, names: &[&str]) {
+        let rows: Vec<String> = (1..)
+            .zip(names)
+            .map(|(n, name)| format!("@{n} {n} 0 %{n} {name}\n"))
+            .collect();
+        write(&self.tmp.path().join("windows"), &rows.concat());
+    }
+
+    /// Record a live session of `name`, in `status` for `seconds` now.
+    fn session(&self, name: &str, status: &str, seconds: u64) {
+        session(&self.tmp.path().join("home"), name, status, seconds);
+    }
+
+    /// Draw a numbered dialog in the pane `pane` alone.
+    fn dialog(&self, pane: &str) {
+        write(
+            &self.tmp.path().join(format!("screen-{pane}")),
+            "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n",
+        );
     }
 
     fn tmux(&self, args: &[&str]) -> Output {
@@ -95,6 +128,36 @@ impl Fixture {
     fn pasted(&self) -> String {
         std::fs::read_to_string(self.tmp.path().join("buf")).unwrap_or_default()
     }
+}
+
+fn ms_ago(seconds: u64) -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock past 1970");
+    now.as_millis() as u64 - seconds * 1000
+}
+
+/// Write the session file `file` under `home`, as Claude Code keeps one.
+fn record(home: &Path, file: &str, session: serde_json::Value) {
+    write(
+        &home.join(format!(".claude/sessions/{file}.json")),
+        &session.to_string(),
+    );
+}
+
+/// Record a session of `name` run by this test's own process, so it counts as live.
+fn session(home: &Path, name: &str, status: &str, seconds: u64) {
+    record(
+        home,
+        &name.replace('/', "_"),
+        json!({
+            "name": name,
+            "pid": std::process::id(),
+            "status": status,
+            "statusUpdatedAt": ms_ago(seconds),
+            "cwd": home.join("wt"),
+        }),
+    );
 }
 
 fn lines(from: u32, to: u32) -> String {
@@ -676,6 +739,17 @@ fn a_bad_name_verb_or_argument_count_exits_2_without_calling_tmux() {
         &["read", "w5-1", "x"],
         &["kill", "w5-1"],
         &["stop"],
+        &["list", "w5-1"],
+        &["jump"],
+        &["jump", ""],
+        &["jump", "w5", "w6"],
+        &["menu", "a", "b"],
+        &["next", "a", "b"],
+        &["badge"],
+        &["badge", "1"],
+        &["badge", "@"],
+        &["badge", "@1x"],
+        &["badge", "w5-1"],
         &[],
     ] {
         let out = fixture.tmux(args);
@@ -735,6 +809,9 @@ impl Real {
             hook("worker-tmux")
                 .args(args)
                 .current_dir(self.dir())
+                .env("HOME", self.dir().join("home"))
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .env_remove("TMUX")
                 .env("AGENT_WORK", self.dir()),
             "",
         )
@@ -831,6 +908,446 @@ fn once_claudes_real_pane_is_gone_send_and_read_fail_and_the_other_pane_gets_not
     std::thread::sleep(std::time::Duration::from_millis(300));
     let typed = std::fs::read_to_string(real.dir().join("got")).unwrap_or_default();
     assert_eq!((sent.code, read.code, typed), (1, 1, String::new()));
+}
+
+const RED: &str = "#[bg=colour203,fg=colour16,bold] waiting #[default]\n";
+const YELLOW: &str = "#[bg=colour221,fg=colour16,bold] idle #[default]\n";
+const GREEN: &str = "#[bg=colour114,fg=colour16,bold] working #[default]\n";
+const GREY: &str = "#[bg=colour244,fg=colour16,bold] ? #[default]\n";
+
+#[test]
+fn badge_says_waiting_for_a_pane_showing_a_dialog_whatever_the_session_says() {
+    for (test, screen) in [
+        ("badge-options", " ❯ 1. Yes\n   2. No"),
+        ("badge-footer", "Esc to cancel · Tab to amend"),
+        // A dialog that draws its options between two rules of its own.
+        ("badge-ruled", "────\n ❯ 1. Yes\n   2. No\n────"),
+    ] {
+        let fixture = Fixture::new(test);
+        fixture.windows(&["w5-1"]);
+        fixture.session("w5-1", "busy", 0);
+        fixture.screen(screen, "");
+        let out = fixture.tmux(&["badge", "@1"]);
+        assert_eq!(out.stdout, RED, "screen {screen:?}");
+    }
+}
+
+#[test]
+fn badge_reads_idle_and_working_from_the_session_file() {
+    for (status, badge) in [
+        ("idle", YELLOW),
+        ("busy", GREEN),
+        ("shell", GREEN),
+        ("compacting", GREY),
+    ] {
+        let fixture = Fixture::new(&format!("badge-{status}"));
+        fixture.windows(&["w5-1"]);
+        fixture.session("w5-1", status, 0);
+        let out = fixture.tmux(&["badge", "@1"]);
+        assert_eq!(out.stdout, badge, "status {status}");
+    }
+}
+
+#[test]
+fn badge_does_not_take_a_past_message_or_a_typed_draft_for_a_dialog() {
+    let fixture = Fixture::new("badge-draft");
+    fixture.windows(&["w5-1"]);
+    fixture.session("w5-1", "idle", 0);
+    fixture.screen(
+        "❯ 1. Fix the test",
+        "────\n❯ press Esc to cancel\n  ❯ 1. Yes\n────",
+    );
+    assert_eq!(fixture.tmux(&["badge", "@1"]).stdout, YELLOW);
+}
+
+#[test]
+fn badge_prints_nothing_for_a_window_with_no_live_session() {
+    // A pid whose process is gone: this one is reaped.
+    let mut gone = Command::new("true").spawn().expect("true starts");
+    let dead = gone.id();
+    assert!(gone.wait().is_ok());
+    for (test, window, hidden) in [
+        ("no-session", "@1 1 0 %1 w5-2", "none"),
+        ("no-pane", "@1 1 0  w5-1", "none"),
+        ("no-window", "@2 2 0 %2 w5-1", "none"),
+        ("pane-gone", "@1 1 0 %1 w5-1", "%1"),
+        ("dead", "@1 1 0 %1 w5-9", "none"),
+    ] {
+        let fixture = Fixture::new(test);
+        write(&fixture.tmp.path().join("windows"), &format!("{window}\n"));
+        fixture.session("w5-1", "idle", 0);
+        record(
+            &fixture.tmp.path().join("home"),
+            "dead",
+            json!({"name": "w5-9", "pid": dead, "status": "idle"}),
+        );
+        let out = run(fixture.command(&["badge", "@1"]).env("GONE", hidden), "");
+        assert_eq!((out.code, out.stdout.as_str()), (0, ""), "{test}");
+    }
+}
+
+#[test]
+fn badge_keeps_the_state_on_the_window_and_clears_it_with_the_session() {
+    let fixture = Fixture::new("badge-keep");
+    fixture.windows(&["w5-1", "zsh"]);
+    fixture.session("w5-1", "idle", 0);
+    let kept: Vec<String> = ["@1", "@2"]
+        .iter()
+        .map(|window| {
+            fixture.tmux(&["badge", window]);
+            fixture.log().pop().unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "set-option -wq -t @1 @worker_state idle",
+            "set-option -wq -t @2 -u @worker_state",
+        ]
+    );
+}
+
+#[test]
+fn list_prints_a_row_for_each_live_worker_window() {
+    let fixture = Fixture::new("list");
+    fixture.windows(&["zsh", "w5-1", "w5-2"]);
+    fixture.session("w5-1", "idle", 300);
+    fixture.session("w5-2", "busy", 7200);
+    fixture.session("elsewhere-3", "busy", 0);
+    let out = fixture.tmux(&["list"]);
+    assert_eq!(
+        out.stdout,
+        "w5-1  idle  5m  2  ~/wt\nw5-2  working  2h  3  ~/wt\n"
+    );
+}
+
+#[test]
+fn the_latest_session_file_of_a_name_wins_and_updated_at_stands_in() {
+    let fixture = Fixture::new("latest");
+    fixture.windows(&["w5-1"]);
+    let home = fixture.tmp.path().join("home");
+    for (file, status, seconds) in [("old", "busy", 7200), ("new", "idle", 300)] {
+        record(
+            &home,
+            file,
+            json!({"name": "w5-1", "pid": std::process::id(), "status": status,
+                "updatedAt": ms_ago(seconds), "cwd": "/elsewhere"}),
+        );
+    }
+    let out = fixture.tmux(&["list"]);
+    assert_eq!(out.stdout, "w5-1  idle  5m  1  /elsewhere\n");
+}
+
+#[test]
+fn list_drops_control_characters_and_shortens_only_paths_under_home() {
+    let fixture = Fixture::new("list-clean");
+    fixture.windows(&["w5-1", "w5-2"]);
+    let home = fixture.tmp.path().join("home");
+    // A neighbour of home whose path starts with home's.
+    let beside = format!("{}b/wt", home.display());
+    for (name, cwd) in [("w5-1", "/a\u{1b}[2Jb"), ("w5-2", beside.as_str())] {
+        record(
+            &home,
+            name,
+            json!({"name": name, "pid": std::process::id(), "status": "idle",
+                "statusUpdatedAt": ms_ago(300), "cwd": cwd}),
+        );
+    }
+    let out = fixture.tmux(&["list"]);
+    assert_eq!(
+        out.stdout,
+        format!("w5-1  idle  5m  1  /a[2Jb\nw5-2  idle  5m  2  {beside}\n")
+    );
+}
+
+#[test]
+fn sessions_are_read_from_claude_config_dir_when_it_is_set() {
+    let fixture = Fixture::new("config-dir");
+    fixture.windows(&["w5-1"]);
+    let config = fixture.tmp.path().join("config");
+    write(
+        &config.join("sessions/1.json"),
+        &json!({"name": "w5-1", "pid": std::process::id(), "status": "idle"}).to_string(),
+    );
+    let set = run(
+        fixture
+            .command(&["badge", "@1"])
+            .env("CLAUDE_CONFIG_DIR", &config),
+        "",
+    );
+    // An empty value is unset, which leaves `.claude` under HOME.
+    fixture.session("w5-1", "busy", 0);
+    let empty = run(
+        fixture
+            .command(&["badge", "@1"])
+            .env("CLAUDE_CONFIG_DIR", ""),
+        "",
+    );
+    assert_eq!(
+        (set.stdout.as_str(), empty.stdout.as_str()),
+        (YELLOW, GREEN)
+    );
+}
+
+/// The calls that selected a window.
+fn selected(fixture: &Fixture) -> Vec<String> {
+    let log = fixture.log();
+    log.into_iter()
+        .filter(|call| call.starts_with("select-window"))
+        .collect()
+}
+
+#[test]
+fn next_picks_a_waiting_worker_over_one_idle_for_longer() {
+    let fixture = Fixture::new("next-waiting");
+    fixture.windows(&["w5-1", "w5-2", "w5-3"]);
+    fixture.session("w5-1", "idle", 7200);
+    fixture.session("w5-2", "busy", 0);
+    fixture.session("w5-3", "busy", 0);
+    fixture.dialog("%2");
+    let out = fixture.tmux(&["next"]);
+    assert_eq!(
+        (out.code, selected(&fixture)),
+        (0, vec!["select-window -t @2".to_owned()])
+    );
+}
+
+#[test]
+fn next_picks_the_longest_idle_worker() {
+    let fixture = Fixture::new("next-idle");
+    fixture.windows(&["w5-1", "w5-2", "w5-3"]);
+    fixture.session("w5-1", "idle", 60);
+    fixture.session("w5-2", "idle", 7200);
+    fixture.session("w5-3", "busy", 90000);
+    fixture.tmux(&["next"]);
+    assert_eq!(selected(&fixture), ["select-window -t @2"]);
+}
+
+#[test]
+fn next_leaves_the_current_window_for_another_waiting_or_idle_one() {
+    for (test, other, picked) in [("next-away", "idle", "@2"), ("next-only", "busy", "@1")] {
+        let fixture = Fixture::new(test);
+        write(
+            &fixture.tmp.path().join("windows"),
+            "@1 1 1 %1 w5-1\n@2 2 0 %2 w5-2\n",
+        );
+        fixture.session("w5-1", "idle", 7200);
+        fixture.session("w5-2", other, 60);
+        fixture.tmux(&["next"]);
+        assert_eq!(
+            selected(&fixture),
+            [format!("select-window -t {picked}")],
+            "{test}"
+        );
+    }
+}
+
+#[test]
+fn next_with_every_worker_busy_says_so_on_the_pressing_client() {
+    let fixture = Fixture::new("next-busy");
+    fixture.windows(&["w5-1"]);
+    fixture.session("w5-1", "busy", 0);
+    let out = fixture.tmux(&["next", "/dev/ttys001"]);
+    let said = "display-message -c /dev/ttys001 worker-tmux: no worker is waiting or idle";
+    assert_eq!(
+        (
+            out.code,
+            out.stdout.as_str(),
+            fixture.log().last().map(String::as_str)
+        ),
+        (0, "", Some(said))
+    );
+    assert!(selected(&fixture).is_empty());
+}
+
+#[test]
+fn jump_selects_the_one_match_and_attaches_from_outside_the_workers_server() {
+    for (test, tmux) in [("jump-shell", ""), ("jump-other", "/other,1,0")] {
+        let fixture = Fixture::new(test);
+        fixture.windows(&["w5-1", "x7-2"]);
+        fixture.session("w5-1", "idle", 0);
+        fixture.session("x7-2", "idle", 0);
+        write(&fixture.tmp.path().join("tmux.sock"), "");
+        let out = run(fixture.command(&["jump", "x7"]).env("TMUX", tmux), "");
+        let log = fixture.log();
+        let attached = std::fs::read_to_string(fixture.tmp.path().join("attached"));
+        assert_eq!(
+            (
+                out.code,
+                &log[log.len() - 2..],
+                attached.unwrap_or_default()
+            ),
+            (
+                0,
+                &[
+                    "select-window -t @2".to_owned(),
+                    "attach-session -t =workers".to_owned()
+                ][..],
+                "TMUX=\n".to_owned()
+            ),
+            "{test}"
+        );
+    }
+}
+
+#[test]
+fn jump_inside_the_workers_server_switches_the_client_instead_of_attaching() {
+    let fixture = Fixture::new("jump-inside");
+    fixture.windows(&["w5-1"]);
+    fixture.session("w5-1", "idle", 0);
+    let socket = fixture.tmp.path().join("tmux.sock");
+    write(&socket, "");
+    let out = run(
+        fixture
+            .command(&["jump", "w5"])
+            .env("TMUX", format!("{},1,0", socket.display())),
+        "",
+    );
+    assert_eq!(
+        (out.code, fixture.log().last().map(String::as_str)),
+        (0, Some("switch-client -t =workers"))
+    );
+}
+
+#[test]
+fn jump_prefers_an_exact_name_over_a_longer_one_it_prefixes() {
+    let fixture = Fixture::new("jump-exact");
+    fixture.windows(&["w5-120", "w5-12"]);
+    fixture.session("w5-120", "idle", 0);
+    fixture.session("w5-12", "idle", 0);
+    let out = fixture.tmux(&["jump", "w5-12"]);
+    assert_eq!(
+        (out.code, selected(&fixture)),
+        (0, vec!["select-window -t @2".to_owned()]),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn jump_with_several_matches_or_none_exits_1_and_lists_them() {
+    for (prefix, listed) in [("w5", [true, true, false]), ("q", [true, true, true])] {
+        let fixture = Fixture::new(&format!("jump-{prefix}"));
+        let names = ["w5-1", "w5-2", "x7-3"];
+        fixture.windows(&names);
+        for name in names {
+            fixture.session(name, "idle", 0);
+        }
+        let out = fixture.tmux(&["jump", prefix]);
+        let shown = names.map(|name| out.stderr.contains(name));
+        assert_eq!((out.code, shown), (1, listed), "{}", out.stderr);
+        assert!(selected(&fixture).is_empty(), "{prefix}");
+    }
+}
+
+#[test]
+fn menu_lists_each_worker_with_a_key_and_selects_its_window_by_id() {
+    let fixture = Fixture::new("menu");
+    fixture.windows(&["w5-1", "w5-2"]);
+    fixture.session("w5-1", "idle", 300);
+    fixture.session("w5-2", "busy", 7200);
+    let out = fixture.tmux(&["menu", "/dev/ttys001"]);
+    let menu = "display-menu -c /dev/ttys001 -T  workers  -x C -y C -- w5-1  idle  5m 1 select-window -t @1 w5-2  working  2h 2 select-window -t @2";
+    assert_eq!(
+        (out.code, fixture.log().last().map(String::as_str)),
+        (0, Some(menu))
+    );
+}
+
+#[test]
+fn menu_keys_skip_j_and_run_out_after_z() {
+    let fixture = Fixture::new("menu-keys");
+    let names: Vec<String> = (1..=35).map(|n| format!("w5-{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    fixture.windows(&names);
+    for name in &names {
+        fixture.session(name, "idle", 300);
+    }
+    fixture.tmux(&["menu"]);
+    let log = fixture.log();
+    let menu = log.last().map(String::as_str).unwrap_or_default();
+    for entry in [
+        "w5-18  idle  5m i select-window -t @18",
+        "w5-19  idle  5m k select-window -t @19",
+        "w5-34  idle  5m z select-window -t @34",
+        "w5-35  idle  5m  select-window -t @35",
+    ] {
+        assert!(menu.contains(entry), "{entry}: {menu}");
+    }
+}
+
+#[test]
+fn menu_with_no_worker_says_so() {
+    let fixture = Fixture::new("menu-empty");
+    fixture.windows(&["zsh"]);
+    fixture.tmux(&["menu"]);
+    assert_eq!(
+        fixture.log().last().map(String::as_str),
+        Some("display-message worker-tmux: no worker window")
+    );
+}
+
+#[test]
+fn a_name_or_status_that_holds_a_format_reaches_tmux_as_text() {
+    let fixture = Fixture::new("inject");
+    let made = fixture.tmp.path().join("x");
+    let format = format!("#(touch {})", made.display());
+    fixture.windows(&[&format]);
+    fixture.session(&format, &format, 300);
+    let badge = fixture.tmux(&["badge", "@1"]);
+    fixture.tmux(&["menu"]);
+    let log = fixture.log();
+    let menu = log.last().map(String::as_str).unwrap_or_default();
+    let label = format!("##(touch {})  ?  5m", made.display());
+    assert_eq!(badge.stdout, GREY);
+    assert!(menu.contains(&format!("-- {label} 1 ")), "{menu}");
+    // A real server expands the label to the name itself, and runs nothing.
+    let Some(real) = Real::start("inject-real") else {
+        return;
+    };
+    let shown = real.server.tmux(&["display-message", "-p", &label]);
+    // A `#(...)` job runs behind the command that expands it.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!((shown, made.exists()), (format!("{format}  ?  5m"), false));
+}
+
+#[test]
+fn a_real_server_badges_each_pane_and_next_selects_the_waiting_one() {
+    let Some(real) = Real::start("real-badge") else {
+        return;
+    };
+    let dialog = r#"printf ' ❯ 1. Yes\n   2. No\n'; echo up > "$0/dialog"; exec cat"#;
+    real.open("w5-1", HUNDRED_LINES);
+    real.open("w5-2", dialog);
+    real.wait_for("ready");
+    real.wait_for("dialog");
+    // The pane may draw a moment after its script wrote the file.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let home = real.dir().join("home");
+    session(&home, "w5-1", "idle", 7200);
+    session(&home, "w5-2", "busy", 0);
+    let ids = real
+        .server
+        .tmux(&["list-windows", "-t", "=workers", "-F", "#{window_id}"]);
+    // The server's own first window holds no worker.
+    let badges: Vec<String> = ids
+        .lines()
+        .map(|id| real.tmux(&["badge", id]).stdout)
+        .collect();
+    let out = real.tmux(&["next"]);
+    let current = real
+        .server
+        .tmux(&["display-message", "-p", "-t", "=workers:", "#W"]);
+    assert_eq!(
+        (badges, out.code, current),
+        (
+            vec![String::new(), YELLOW.to_owned(), RED.to_owned()],
+            0,
+            "w5-2".to_owned()
+        ),
+        "{}",
+        out.text()
+    );
 }
 
 #[test]

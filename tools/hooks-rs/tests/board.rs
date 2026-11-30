@@ -141,7 +141,7 @@ fn keeps_the_listed_order_for_more_prs_than_one_batch() {
     let numbers: Vec<&str> = out
         .stdout
         .lines()
-        .skip(1)
+        .filter(|row| row.starts_with('#'))
         .filter_map(|row| row.split("  ").next())
         .collect();
     assert_eq!(
