@@ -68,7 +68,7 @@ failing verdict and 2 when it cannot read the PR. A PR passes when:
 - the merge state is `CLEAN`, or `UNSTABLE` while the check runs are green and no commit status is red;
 - the body holds the four headings and the `Proof:` line of the `pr-description` template, with no line that opens with `Generated with`, and neither the title nor the body holds an em or en dash.
 
-`claude-hooks board [--notify <sent-file>]` is the lead's command, not a hook: one screen of what
+`claude-hooks board [--notify <sent-file> | --inbox]` is the lead's command, not a hook: one screen of what
 every open PR and worktree waits on. It fetches the trunk from origin, then prints one row per open
 PR (head, branch, CI, review round and important count, the ready-check verdict, whether the head
 merges cleanly into origin's trunk, and the owner from the newest `STATUS` line of the handoffs in
@@ -77,3 +77,10 @@ when CI posted a review after its owner's last `STATUS` line on that PR. With `-
 prints a `<worker><TAB><message>` line for each such worker, once per reviewed commit: the keys
 already sent are kept in `<sent-file>`. It exits 2 when it cannot build the screen: a usage error,
 a run outside the repository, a failed fetch, a PR list it cannot read, or no state directory.
+
+`claude-hooks board --inbox` prints no screen and calls neither origin nor GitHub. It prints the
+lines of `lead-inbox.txt` in the state directory (the requests `worker-permission` announces) that
+no earlier `--inbox` run printed, with control characters dropped. The file `lead-inbox.read` beside
+it holds the byte offset already printed, moved only after the lines are out, so a run that dies in
+between shows them again. A line with no newline yet waits for the next run. When that offset no
+longer ends a line (the inbox was cut or replaced), the whole inbox is printed.
