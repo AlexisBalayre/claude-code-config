@@ -1,0 +1,53 @@
+mod common;
+
+use common::{write, LeadRepo};
+
+const FIRST: &str = "GRANT? w-1 aaa first call\n";
+const SECOND: &str = "GRANT? w-2 bbb second call\n";
+
+/// Write `text` as the inbox, then return what `board --inbox` prints.
+fn read_inbox(fixture: &LeadRepo, text: &str) -> String {
+    write(&fixture.tmp.path().join("work/lead-inbox.txt"), text);
+    let out = fixture.board(&["--inbox"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    out.stdout
+}
+
+#[test]
+fn shows_each_inbox_line_once() {
+    let fixture = LeadRepo::new("inbox-once");
+    assert_eq!(read_inbox(&fixture, FIRST), FIRST);
+    assert_eq!(read_inbox(&fixture, FIRST), "");
+    assert_eq!(read_inbox(&fixture, &format!("{FIRST}{SECOND}")), SECOND);
+}
+
+#[test]
+fn leaves_a_half_written_line_unread() {
+    let fixture = LeadRepo::new("inbox-partial");
+    let partial = format!("{FIRST}GRANT? w-2");
+    assert_eq!(read_inbox(&fixture, &partial), FIRST);
+    assert_eq!(read_inbox(&fixture, &format!("{FIRST}{SECOND}")), SECOND);
+}
+
+#[test]
+fn starts_over_on_an_inbox_that_was_cut_or_replaced() {
+    let fixture = LeadRepo::new("inbox-replaced");
+    read_inbox(&fixture, &format!("{FIRST}{SECOND}"));
+    assert_eq!(read_inbox(&fixture, SECOND), SECOND);
+    let longer = "GRANT? w-3 ccc a third call that is longer\n";
+    assert_eq!(read_inbox(&fixture, longer), longer);
+}
+
+#[test]
+fn drops_control_characters_from_a_line() {
+    let fixture = LeadRepo::new("inbox-control");
+    assert_eq!(read_inbox(&fixture, "a\u{1b}[2Jb\n"), "a[2Jb\n");
+}
+
+#[test]
+fn prints_nothing_without_an_inbox_and_reads_no_github() {
+    let fixture = LeadRepo::new("inbox-absent");
+    let out = fixture.board(&["--inbox"]);
+    assert_eq!((out.code, out.stdout.as_str()), (0, ""), "{}", out.stderr);
+    assert!(!fixture.tmp.path().join("gh/calls").exists());
+}
