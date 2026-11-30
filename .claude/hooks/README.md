@@ -39,8 +39,9 @@ branch touches the crate.
 Outside a worker session, `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the
 main checkout by its path and name its repository to their git calls, since a worker can write its
 worktree's git files. They refuse when `.git/commondir` exists, when `extensions.worktreeConfig` is
-on, from a worktree nested in a worktree, or from a directory a link takes out of `.worktrees/`;
-when a worktree's git files point elsewhere, they refuse there and `worktree-remove` keeps it.
+on, from a worktree nested in a worktree, from inside a `.git` directory, or from a directory a
+link takes out of `.worktrees/`; when a worktree's git files point elsewhere, they refuse there
+and `worktree-remove` keeps it.
 By-hand git there is unsafe: see
 [docs/workflow.md](../../docs/workflow.md#commands-in-a-workers-worktree).
 
