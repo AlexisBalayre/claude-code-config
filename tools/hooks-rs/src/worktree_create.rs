@@ -31,7 +31,7 @@ pub(crate) fn create(config: &Config, name: &str) -> Result<String, i32> {
     // calls it.
     let bin = ".claude/bin/claude-hooks";
     if !Path::new(bin).is_file() {
-        eprintln!("Error: no {bin} to copy into the worktree; `bash scripts/setup.sh` fetches it.");
+        eprintln!("Error: no {bin} to copy into the worktree; `bash setup.sh` fetches it.");
         return Err(1);
     }
     let or_default = |key: &str, default: &str| {

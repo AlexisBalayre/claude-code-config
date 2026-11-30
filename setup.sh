@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the git hooks and fetch the hooks binary: scripts/setup.sh, once per clone and after a
+# Install the git hooks and fetch the hooks binary: bash setup.sh, once per clone and after a
 # pull that changes tools/hooks-rs (every worktree shares the git hooks, and claude-hooks
 # worktree-create copies the binary into each worktree).
 # Each git hook runs the binary of the checkout it fires in, and refuses the commit or push when
@@ -13,9 +13,9 @@ mkdir -p "$HOOKS"
 for hook in pre-commit pre-push; do
   cat >"$HOOKS/$hook" <<HOOK
 #!/bin/sh
-# Installed by scripts/setup.sh.
+# Installed by setup.sh.
 bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
-[ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash scripts/setup.sh" >&2; exit 1; }
+[ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash setup.sh" >&2; exit 1; }
 exec "\$bin" $hook "\$@"
 HOOK
   chmod +x "$HOOKS/$hook"

@@ -1,12 +1,13 @@
 name: Hooks
 
 # The static gate of tools/hooks-rs: format, clippy with warnings as errors,
-# and the integration tests. Linux only: the code has no per-OS branch, and
-# the hosted macOS runners queue for capacity.
+# and the integration tests, which run setup.sh too. Linux only: the code has
+# no per-OS branch, and the hosted macOS runners queue for capacity.
 on:
   pull_request:
     paths:
       - tools/hooks-rs/**
+      - setup.sh
       - .github/workflows/hooks-rs.yml
 
 permissions:

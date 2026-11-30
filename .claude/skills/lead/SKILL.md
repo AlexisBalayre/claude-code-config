@@ -63,7 +63,7 @@ A worker can write the git files of its worktree and some of the main checkout's
 
 ## 4. Verify for a worker
 
-A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
+A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs` or `setup.sh` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
 
 1. Note `<head>`, then read the whole of `git diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
 2. Ignored files are the worker's too, and no diff shows them: where the project's commands run installed dependencies, reinstall them first. Verify takes its own base from `refs/remotes/origin/<trunk>`, and a green from a moved one can skip gates: `git for-each-ref refs/remotes/origin/<trunk> refs/tags/origin/<trunk> refs/heads/origin/<trunk>` must list only the first, at `<base>`. `git fetch origin` repairs a stale one; anything else goes to the user. Then, in the worktree, run the main checkout's binary by its full path, with a build directory the worker cannot write: `GIT_NO_REPLACE_OBJECTS=1 CARGO_TARGET_DIR=<state directory>/verify-target <main checkout>/.claude/bin/claude-hooks verify`.
@@ -91,7 +91,7 @@ Run `.claude/bin/claude-hooks ready-check <pr>`. On `VERDICT: PASS`, give the us
 ## 8. After the merge
 
 1. In the main checkout, on the trunk and clean: read `<base>` again with `ls-remote`, since the merge moved the trunk, then `git fetch origin` and `git merge --ff-only <base>`.
-2. When the merge changed `tools/hooks-rs`: `bash scripts/setup.sh`.
+2. When the merge changed `tools/hooks-rs` or `setup.sh`: `bash setup.sh`.
 3. `worker-tmux stop <name>`, then `.claude/bin/claude-hooks worktree-remove <worktree>`. It keeps a worktree that still holds work: report why.
 4. Remove the branch's `approved-plans` line if `worktree-remove` says it kept it.
 5. Check `board` for PRs the merge left conflicting, and tell their workers.

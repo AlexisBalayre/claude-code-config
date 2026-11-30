@@ -139,16 +139,16 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    ```bash
    git clone https://github.com/AlexisBalayre/claude-code-config.git
    cd claude-code-config
-   cp -R .claude AGENTS.md CLAUDE.md docs scripts tests ../your-repo/
+   cp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/
    # optional: the CI review pipeline
    cp -R .github tools ../your-repo/
-   chmod +x ../your-repo/scripts/*
    ```
    Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
-   it aside: the next step merges its content. Then install the git hooks and fetch the
-   `claude-hooks` binary the hooks run, for Linux on x86_64 or aarch64:
+   it aside: the next step merges its content. The copy overwrites a `setup.sh` at its root, so
+   rename that one first. Then install the git hooks and fetch the `claude-hooks` binary the hooks run, for
+   Linux on x86_64 or aarch64:
    ```bash
-   cd ../your-repo && bash scripts/setup.sh
+   cd ../your-repo && bash setup.sh
    ```
    It also prints the `lead` and `workers` shell functions, which start a lead session and open the
    workers' tmux session. On macOS or another platform, or when no release matches the checkout's `tools/hooks-rs`, it
@@ -193,10 +193,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
-├── scripts/
-│   └── setup.sh               # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs)
-├── tests/
-│   └── scripts/               # shell harnesses for scripts/ (bash tests/scripts/<name>.test.sh)
+├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs)
 ├── .claude/
 │   ├── README.md              # architecture deep-dive (start here)
 │   ├── settings.json          # permissions + hook wiring

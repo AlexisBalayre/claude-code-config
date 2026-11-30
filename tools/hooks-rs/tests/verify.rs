@@ -42,7 +42,7 @@ impl Repo {
             (".claude/project.env", env),
             ("a.ts", "let a\n"),
             (
-                "tests/scripts/mark.test.sh",
+                ".claude/skills/setup-agent-env/lead-tools/mark.test.sh",
                 "echo harness >>\"$STUB_CALLS\"\n",
             ),
         ]);
@@ -218,7 +218,10 @@ fn stays_red_on_a_red_lint_whose_report_cannot_be_printed() {
 #[test]
 fn names_a_failing_harness() {
     let repo = Repo::new("red-harness");
-    repo.commit(&[("tests/scripts/fail.test.sh", "exit 1\n")]);
+    repo.commit(&[(
+        ".claude/skills/setup-agent-env/lead-tools/fail.test.sh",
+        "exit 1\n",
+    )]);
     let out = repo.verify(&[]);
     assert_ne!(out.code, 0);
     assert_eq!(last_line(&out), "verify: red: check-agent-config");
@@ -293,6 +296,26 @@ fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_
             "typecheck",
             "test"
         ]
+    );
+}
+
+// The crate's tests run setup.sh, so a change to it alone can turn them red.
+#[test]
+fn runs_the_crate_gates_when_the_range_touches_setup_sh_alone() {
+    let repo = Repo::new("crate-setup");
+    repo.commit(&[("tools/hooks-rs/Cargo.toml", "[package]\n")]);
+    git(
+        &repo.dir(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    repo.commit(&[("setup.sh", "echo setup\n")]);
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        repo.calls()
+            .contains(&"locked hooks-rs: cargo test --release --locked".to_owned()),
+        "{:?}",
+        repo.calls()
     );
 }
 
