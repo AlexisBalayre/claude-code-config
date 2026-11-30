@@ -1,0 +1,297 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T14:04:22.737Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46432337422",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46432337422",
+  "actor": "AlexisBalayre",
+  "commit_sha": "39bda55069372cb22d887b43ee5a9eb39be43c19",
+  "source": "pr",
+  "pr_number": 134,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "154-164",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`main_pin` refuses `.git/commondir` but not `extensions.worktreeConfig`, and only `worktree_pin` runs that check. With the extension on, every git call under the main-checkout pin also reads `<main>/.git/config.worktree`, which the worker can write. That covers `worktree-remove` from the main checkout (its fetch, `branch -D`, `push --delete` and `worktree prune`) and `verify`, `gate-lock` and `check-agent-config` run there.",
+      "body": "**`main_pin` leaves out the `extensions.worktreeConfig` check, so git under the main-checkout pin still reads `.git/config.worktree`, a file the worker can write.**\n\nThe worker sandbox can write all of `<main>/.git` except `hooks`, `config` and `info` (`tools/hooks-rs/src/worker_launch.rs` L298-324). `main_pin` blocks one such file, `.git/commondir`, but not `.git/config.worktree`. Git reads that file for the main worktree whenever `extensions.worktreeConfig` is on, and `git sparse-checkout` turns that setting on. Only `worktree_pin` checks it:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/common.rs#L154-L177\n\n**Where it reaches:**\n- `worktree-remove` pins with `main_pin` alone (`worktree_remove.rs` L251). It then runs `git fetch --prune origin` (L270) before any per-worktree `worktree_pin` can keep a worktree, followed by `branch -D`, `push --delete` and `worktree prune`. A `core.sshCommand`, `credential.helper=!cmd` or `core.hooksPath` planted in `config.worktree` then runs in the lead's shell.\n- `pin_repository` (L225) uses the same pin when `verify`, `gate-lock` or `check-agent-config` runs from the main checkout. `verify`'s `git status` there would run a planted `core.fsmonitor`.\n\nThe main-checkout exposure is older than this PR. But the PR adds `main_pin` as the control for worker-writable files in the main `.git`, and the new `docs/workflow.md` L58 says these commands refuse \"when `extensions.worktreeConfig` is on\". Run from the main checkout, they do not.\n\n**Fix:** move the check into `main_pin`. `worktree_pin` calls `main_pin` first, so its own copy at L172-177 can then go, and the README's \"for a worktree\" qualifier with it.",
+      "suggestion": "pub fn main_pin(main: &Path) -> Result<GitEnv, String> {\n    let common = main.join(\".git\");\n    let redirect = common.join(\"commondir\");\n    if redirect.symlink_metadata().is_ok() {\n        return Err(format!(\n            \"{} exists, and git would read the config of the repository it names; remove it\",\n            redirect.display()\n        ));\n    }\n    if !worktree_config_off(&common.display().to_string()) {\n        return Err(format!(\n            \"extensions.worktreeConfig is on or unreadable in {}, so git would read config the worktree's writer controls\",\n            common.display()\n        ));\n    }\n    Ok(repository_env(&common, &common, main))\n}"
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "210-215",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The `git worktree remove` clean check is a child `git status` that git starts itself. Git sets that child's GIT_DIR to `<worktree>/.git`, the file the worker writes, so the admin-dir pin does not reach it, contrary to the new comment. A worker that swaps its `.git` file after git's own gitfile check controls the index that status reads. Status runs with `--ignore-submodules=none`, so a gitlink in that index makes it recurse into a nested repository whose config is the worker's. A `filter.<x>.clean` driver there then runs in the lead's shell. `core.fsmonitor` and `core.hooksPath` are neutralized, but filter drivers are not.",
+      "body": "**The pin does not reach git's own clean check inside `git worktree remove`, despite what the comment says.**\n\n```rust\n// No --force: git refuses a worktree with uncommitted or untracked files. Its status\n// runs inside the worktree, where the pin and the neutral config follow it.\nlet removed = git_command()\n    .envs(neutral_config())\n    .args([\"worktree\", \"remove\", &dir])\n    .status();\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/worktree_remove.rs#L210-L215\n\nThis is based on git's `builtin/worktree.c` as reviewers recall it (git's source is not in-tree, so medium confidence). `check_clean_worktree` starts `status --porcelain --ignore-submodules=none` with `GIT_DIR=<wt>/.git`, the gitfile the worker writes, and `GIT_WORK_TREE=<wt>`. Only the inherited `GIT_COMMON_DIR` and the neutral `GIT_CONFIG_*` entries survive. The admin dir `worktree_pin` checked does not.\n\n`validate_worktree` and `validate_no_submodules` run once, in the parent process, before that child starts. A live worker can win the window after them in either of two ways:\n- repoint `.git`;\n- swap its admin `index`, which is writable because the sandbox only denies `.git/hooks`, `config` and `info`.\n\nEither way, the index then holds a gitlink to a nested repository it made. Status recurses into it, and the submodule environment clears `GIT_DIR`/`GIT_COMMON_DIR`, so the nested repository's own config is read. A `filter.<x>.clean` there runs in the lead's shell. Filter driver names are arbitrary, so the neutral config cannot cover them. `worktree_remove_keeps_a_worktree_holding_a_nested_repository` (`tests/lead_pin.rs` L285) only covers a gitlink already present at check time.\n\n**Direction (not a drop-in fix):** run the clean check yourself under the worktree pin (`status --porcelain --untracked-files=normal --ignore-submodules=dirty`), then `git worktree remove --force`, which skips git's internal status. That leaves a short window in which a fresh change could be lost, which is your call to weigh. At minimum, correct the comment: what follows git's status is the main pin plus the neutral config, not the worktree pin.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "60-64",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`clean()` adds `--ignore-submodules=dirty` only inside a `.worktrees/` entry. The main checkout's `.git/index` and `.git/modules/` are worker-writable. A gitlink planted in that index can point at a repository inside the worker's tree. Plain `git status` in the main checkout then starts a child `git status` there, using the worker's config. The new docs tell the lead that git from the main checkout is the safe alternative.",
+      "body": "**The new guidance says git run from the main checkout is safe once `.git/commondir` is absent, but the main checkout's index is worker-writable too.**\n\n> Run git from the main checkout and name the branch instead, after checking that `.git/commondir` does not exist\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/docs/workflow.md#L60-L64\n\nThe worker sandbox allows writes to `<main>/.git` except `hooks`, `config` and `info` (`tools/hooks-rs/src/worker_launch.rs` L298-324), so `.git/index` and `.git/modules/` are writable.\n\n**How a worker gets a command run:**\n1. It adds a gitlink entry to the main index, say at `.worktrees/issue-N/sub`, and puts a repository it owns there.\n2. That repository's config sets `core.fsmonitor` or a filter.\n3. Plain `git status` in the main checkout, `git diff <branch>` against the working tree, or a git-aware prompt then starts a child git in `sub` with that config. The main checkout gets no neutral config.\n\nThe doc's own `git diff main...feature/issue-<N>` example compares commits only and is safe. The general advice is not.\n\nSame root, older code: `verify`'s `clean()` passes `--ignore-submodules=dirty` only in a worktree (`tools/hooks-rs/src/verify.rs` L12-18), so verify run in the main checkout is exposed the same way. That path predates this PR.\n\n**Fix direction:**\n- Say in this section that commands which read the index or working tree from the main checkout (`status`, `diff` against the working tree, prompts) are reachable too, and keep the safe example to commit-to-commit forms.\n- Optionally pass `--ignore-submodules` unconditionally in `clean()`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "117-134",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "anchor() picks the outermost `.worktrees/` window. For a real nested worktree (`<main>/.worktrees/x/.worktrees/y`, which `worktree-create` makes when run inside worktree x, since it creates `.worktrees/<name>` under `--show-toplevel`), verify, gate-lock and check-agent-config run in y now pin to x: they check, gate and stamp x, and print x as green. Before this PR, git discovery resolved y.",
+      "body": "**`anchor()` resolves a nested `.worktrees/` entry to its outer worktree, so the lead's commands run there act on a different tree.**\n\n`anchor()` returns the outermost `<holder>/.worktrees/<tree>` window whose holder has a `.git` directory:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/common.rs#L117-L134\n\nA real nested worktree can exist. Run from inside worktree x, `worktree-create` runs `git rev-parse --show-toplevel`, which gives x, then `git worktree add .worktrees/<name>` (`worktree_create.rs` L41-57, L69-71). That registers `<main>/.worktrees/x/.worktrees/y`, with a legitimate admin dir `<main>/.git/worktrees/y`.\n\nWith cwd in y, `anchor` returns `(main, x)`, and `worktree_pin` pins `GIT_DIR`/`GIT_WORK_TREE` to x:\n- **`verify`:** `--show-toplevel` gives x and verify changes into x. It refuses when x is dirty, ignores y's own dirty files, gates x's HEAD, writes the stamp to x's admin dir and prints that x is green. y is never stamped.\n- **`check-agent-config`:** reads x's files.\n- **`gate-lock`:** labels the lock with x's branch.\n\nBefore this PR, git discovery from y resolved y.\n\n**Fix options:**\n- For a nested entry, look up the innermost tree's admin dir under `<main>/.git/worktrees` with `admin_dir()`. That lookup stays under main's common dir, so a worker's planted nesting still gains nothing.\n- Or return `Err` for a nested entry, so the command refuses instead of silently switching trees.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "54-66",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "shipped() recomputes main_pin for gh and on Err silently falls back to no pin: `.envs(main_pin(&self.main).unwrap_or_default())`. A `.git/commondir` written mid-run, which a worker can do, turns the pin into a no-op for gh's git calls, where every other path refuses.",
+      "body": "**The pin silently turns off for `gh` in the state the PR refuses everywhere else.**\n\n```rust\n.envs(main_pin(&self.main).unwrap_or_default())\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/worktree_remove.rs#L54-L66\n\n`main_pin` returns `Err` only when `<main>/.git/commondir` exists, and a worker can create that file at any time (`worker_launch.rs` L298-324). `run()` already checked and pinned at L251. If the file appears later, for example during a `--merged` pass, `gh` runs its git calls with no `GIT_DIR`/`GIT_COMMON_DIR` and reads the repository config that `commondir` names. That config picks the remote `gh pr list` queries.\n\n**What it can do:** the merged-PR `headRefOid` the remote returns decides whether `drop_branch` deletes the local branch, its approved-plans line and origin's branch. That breaks the ticket's \"read git config only from the main checkout's repository, or refuse\".\n\n**What it cannot do:** run a command. gh's own git calls (`remote -v`, `config`) run nothing from config.\n\n**Where it reaches:** both callers of `shipped()`, `remove()` (L205) and the `--merged` pass (L322).\n\n**Fix:** compute the pin once in `run()`, store it in `Repo`, and pass that same value here. The env already set makes git ignore a later `commondir`, so this removes the error path and the race together.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "210",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `verify_leaves_a_nested_repository_s_config_unread` is the only test of the nested-repository case, and it asserts only that the marker is absent. Two independent defences each block the planted submodule `core.fsmonitor`.\n    - The `--ignore-submodules=dirty` flag stops `status` entering the submodule.\n    - The `core.fsmonitor=\"\"` and `core.hooksPath` entries from `neutral_config()` are passed as `GIT_CONFIG_*` env, so they reach the submodule's git child too.\n    - Mutant A: delete `args.push(\"--ignore-submodules=dirty\")`.\n    - Mutant B: delete `env.extend(neutral_config())` from `worktree_pin`.\n    - The test seems to pass under either mutant, because the other defence still holds. The worker-session tests cover `neutral_config()` only through the `main.rs` path, not through `worktree_pin`. The PR's own count of 7 of 8 failing with the pin off does not show each defence is individually pinned.",
+      "body": "**Test adequacy: deleting the neutral config from `worktree_pin` fails no test.**\n\n```rust\nlet mut env = repository_env(&admin, &common, tree);\nenv.extend(neutral_config());\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/common.rs#L209-L211\n\nValidation confirmed the mutant survives.\n- `planted_submodule` (`tests/common/mod.rs`) plants a submodule `core.fsmonitor` and stages the gitlink.\n- With `--ignore-submodules=dirty` still in `clean()` (`verify.rs` L15), status never enters `sub`, and the staged entry makes verify exit 1 before any other git call.\n- So `verify_leaves_a_nested_repository_s_config_unread` passes with `env.extend(neutral_config())` deleted.\n- The `lead_pin.rs` cases plant filters, which `neutral_config` does not cover, and the other tests reach `neutral_config` only through `main.rs`.\n\n**Missing test:** run a pinned command in a worktree whose effective config would set `core.fsmonitor` or `core.hooksPath`, and assert that the effective value under the pin is empty. One way is a pinned `git config` read, or a `TEST_CMD` that checks it.\n\nAlso extend the env check in `verify_keeps_its_repository_when_the_git_files_change_during_the_run` from `GIT_(DIR|COMMON_DIR|WORK_TREE)` to `^GIT_CONFIG_`. That pins the claim that lint and test commands do not inherit the neutral config either.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "126-131",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `!dotgit.is_dir()` branch of `anchor` returns the \"is not a directory\" Err. This is a declared new refusal. Mutant: change it to `return Ok(Some((main.into(), Some(tree.into()))))`, or delete the check. No test in `lead_pin.rs` fails. `ROUTES` has no case where the main checkout's `.git` is a file.",
+      "body": "**Test adequacy: the declared refusal for a `.worktrees/` parent whose `.git` is not a directory has no test.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/common.rs#L126-L131\n\nNo test in `tools/hooks-rs/tests/` matches \"is not a directory\". Validation found what the mutant does:\n- `verify`, `gate-lock` and `check-agent-config` would still exit 1, but on `worktree_pin`'s \"not exactly one directory\" error instead.\n- `worktree-remove` would get past `main_pin` without refusing, because a `commondir` under a file cannot be stat'ed.\n\n**Missing test, in the style of `lead_pin.rs`:**\n\n```rust\n#[test]\nfn commands_refuse_a_main_checkout_whose_git_is_a_file() {\n    for args in [&[\"verify\"][..], &[\"gate-lock\", \"true\"], &[\"worktree-remove\", \"issue-1\"]] {\n        let fixture = Fixture::new(\"dotgit-file\", \"\");\n        let elsewhere = fixture.tmp.path().join(\"elsewhere.git\");\n        fs::rename(fixture.main.join(\".git\"), &elsewhere).expect(\"move .git\");\n        write(\n            &fixture.main.join(\".git\"),\n            &format!(\"gitdir: {}\\n\", elsewhere.display()),\n        );\n        let out = fixture.hook_in(&fixture.tree, args);\n        assert_eq!(out.code, 1, \"{args:?}: {}\", out.text());\n        assert!(out.stderr.contains(\"is not a directory\"), \"{args:?}: {}\", out.text());\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "65",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `gh` stub in `lead_pin.rs` is `exit 0` or an `echo` of the tip, and it never looks at its environment. Mutant: delete `.envs(main_pin(&self.main).unwrap_or_default())`. Every test passes, because the stub cannot tell. The `unwrap_or_default` also hides an Err.",
+      "body": "**Test adequacy: no test checks that `gh` runs pinned.**\n\nThe pin lives in a static that only `git_command()` reads, so `gh` gets it only through this line:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/worktree_remove.rs#L62-L65\n\nThe `gh` stubs in `lead_pin.rs` and the existing `worktree_remove` tests never read `GIT_DIR`, so deleting the `.envs(...)` call fails nothing.\n\n**Missing test:**\n\n```rust\n#[test]\nfn worktree_remove_pins_the_repository_gh_reads() {\n    let fixture = Fixture::new(\"remove-gh-pin\", \"\");\n    let tip = git_stdout(&fixture.main, &[\"rev-parse\", \"HEAD\"]);\n    let seen = fixture.tmp.path().join(\"gh-git-dir\");\n    executable(\n        &fixture.main.join(\"../bin/gh\"),\n        &format!(\"#!/bin/sh\\nprintf '%s' \\\"$GIT_DIR\\\" >'{}'\\necho {tip}\\n\", seen.display()),\n    );\n    let out = fixture.hook_in(&fixture.main, &[\"worktree-remove\", \"issue-1\"]);\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert_eq!(\n        fs::read_to_string(&seen).expect(\"gh ran\"),\n        fixture.main.join(\".git\").display().to_string()\n    );\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "95-113",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the `(found, None)` / `_ => None` arm for two matches is not pinned. Mutant: take only `named.next()`. The `GitFile` and `AdminCommondir` routes would still pass. A planted second `worktrees/x/gitdir` naming the same tree is the case the function's comment calls \"planted\". Missing test: copy `.git/worktrees/issue-1` to `.git/worktrees/dup`, call `verify` from the tree, and expect exit 1 with \"not exactly one directory\". Note that a `worktree-remove` run keeps the worktree in this case.",
+      "body": "**Test adequacy: no test covers `admin_dir`'s refusal when two admin directories name the same tree.**\n\n```rust\nmatch (named.next(), named.next()) {\n    (found, None) => found,\n    _ => None,\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/39bda55069372cb22d887b43ee5a9eb39be43c19/tools/hooks-rs/src/common.rs#L95-L113\n\nEvery fixture in `tools/hooks-rs/tests/` has exactly one admin dir per worktree. So taking only `named.next()` passes the whole suite, even though the doc comment names the two-match case as a planted one.\n\n**Missing test:**\n1. Copy `.git/worktrees/issue-1` to `.git/worktrees/dup`.\n2. Run `verify` from the tree and assert exit 1 with \"not exactly one directory\".\n3. Run `worktree-remove issue-1` and assert that it keeps the worktree.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "12-18",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Under the main-checkout pin, `clean(false)` runs `git status` without `--ignore-submodules`, so in a repository with an initialized submodule status enters it with `GIT_DIR=<main>/.git/modules/<name>`, whose config the worker can write (only `.git/hooks`, `config` and `info` are denied); a `core.fsmonitor` or clean filter there runs in the lead's shell. The main-checkout path predates this PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "117-139",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`anchor` uses the physical cwd (`std::env::current_dir()`). If the lead `cd`s into a worktree subdirectory that the worker turned into a symlink (to `/tmp` or under `<main>/.git/`), or that the worker moved into `<main>/.git/`, the path leaves `.worktrees/` and the fallback loop pins to the worker's own `.git` directory there via `main_pin`, or finds none and runs unpinned; either way planted config runs. Needs the lead to run from a subdirectory, not the worktree root. One fix: refuse when the logical `$PWD` holds a `.worktrees/` entry but the physical cwd does not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "58",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The line says the four commands refuse \"when `extensions.worktreeConfig` is on\", but only `worktree_pin` checks it; run from the main checkout, `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` do not refuse on it. The hooks README's \"for a worktree\" wording is accurate; add \"in a worktree\" here to match (or move the check into `main_pin`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "166-168",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `worktree_pin` doc comment says it returns Err only \"when the files a worker writes name another repository\", but it also returns Err when `extensions.worktreeConfig` is on or unreadable and for a `commondir` in the main checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_pin.rs",
+      "line": "161, 255",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The refusal tests assert only the stderr prefix (`starts_with(\"claude-hooks verify: \")` and the `worktree-remove` one), which any refusal satisfies; asserting each route's own reason (e.g. `contains(\"does not point\")`) stops them passing for the wrong reason.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "119-120",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test creates a nested `<tree>/.worktrees/x/` with a `.git` inside and runs from there, so dropping `.rev()` in `anchor`'s window scan (innermost wins, picking the worker's planted directory as `main`) fails no test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "217-220",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test runs `verify`, `gate-lock` or `check-agent-config` with `AGENT_WORKER` set to show the pin and refusals are skipped in a worker session; removing the early return in `pin_repository` fails no test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_pin.rs",
+      "line": "147-170",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`commands_run_in_a_worktree_refuse_planted_git_files` runs 3 routes × 3 commands (9 fixtures, each a git init, push, worktree add and copy), but all three commands call the same `pin_repository` first; run every route for `verify` and `Route::GitFile` alone for `gate-lock` and `check-agent-config` (5 fixtures).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_pin.rs",
+      "line": "218-262",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`worktree_remove_keeps_a_worktree_whose_git_files_point_elsewhere` and `worktree_remove_refuses_a_main_checkout_with_a_commondir` loop over `from_inside` in `{false, true}`, but `worktree_remove::run` anchors then changes into `main`, so both starts follow one path; keep `from_inside = true` for one route only (about -10 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "221-229",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `pin_repository` the closure wraps the env in `Some(...)` only for the `Ok` arm to `unwrap_or_default()` it; return `GitEnv` directly, with `None => Ok((GitEnv::new(), false))`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "170-172",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`worktree_pin` discards `main_pin`'s result, rebuilds `main.join(\".git\")`, and stringifies it only to feed `worktree_config_off(&str)`; taking `&Path` there drops the conversion here and in `main.rs` (-1 to -2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "125-138",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`anchor`'s `.worktrees/` loop and its fallback loop both `symlink_metadata` the `.git` and test `is_dir`; a tiny shared probe would merge them (about -4 lines), weighed against clarity.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 9,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 9.486685499999997,
+  "duration_ms": 844147,
+  "num_turns": 25,
+  "tokens": {
+    "input": 24,
+    "output": 37009,
+    "cache_read": 712640,
+    "cache_creation": 88042,
+    "total": 837715
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 228,
+      "output": 240627,
+      "cache_read": 5290042,
+      "cache_creation": 540333,
+      "cost_usd": 8.8372514
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 64,
+      "output": 21901,
+      "cache_read": 540461,
+      "cache_creation": 150500,
+      "cost_usd": 0.6494340999999998
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 134 -- tools/hooks-rs/src"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 134 -- tools/hooks-rs/src"
+    }
+  ]
+}
