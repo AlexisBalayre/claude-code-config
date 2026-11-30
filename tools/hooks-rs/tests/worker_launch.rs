@@ -5,6 +5,7 @@ use common::{
     TmuxServer,
 };
 use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -152,8 +153,18 @@ impl Fixture {
         self.work.join("tmux.sock").display().to_string()
     }
 
-    /// The guarded paths a launch into `.worktrees/<dir>` denies: three under `.git`, the
-    /// lead's state, what the worktree's own hooks run, and the binary.
+    /// The files of the worktree admin dir `.git/worktrees/<id>` that git follows to a
+    /// repository or a worktree.
+    fn admin_files(&self, id: &str) -> [String; 2] {
+        ["commondir", "gitdir"].map(|file| format!("{}/{file}", self.admin_dir(id)))
+    }
+
+    fn admin_dir(&self, id: &str) -> String {
+        format!("{}/.git/worktrees/{id}", self.repo.display())
+    }
+
+    /// The guarded paths a launch into `.worktrees/<dir>` denies: what git reads under `.git`,
+    /// the lead's state, what the worktree's own hooks run, and the binary.
     fn guarded(&self, dir: &str) -> Vec<String> {
         let (repo, work) = (self.repo.display(), self.work.display());
         let settings = [
@@ -177,7 +188,10 @@ impl Fixture {
             "launch",
         ]
         .map(|entry| format!("{work}/{entry}"));
+        let main = cfg!(target_os = "macos").then(|| format!("{repo}/.git/commondir"));
         git.into_iter()
+            .chain(main)
+            .chain(self.admin_files(dir))
             .chain(state)
             .chain(settings)
             .chain([exe()])
@@ -296,7 +310,10 @@ fn deny_write_is_each_sibling_worktree_and_the_guarded_paths() {
     }
     let settings = fixture.settings(&["w5-1"]);
     let mut want = fixture.guarded("issue-1-own");
-    want.extend([fixture.tree("other-2"), fixture.tree("x9-issue-4-foo")]);
+    for sibling in ["other-2", "x9-issue-4-foo"] {
+        want.push(fixture.tree(sibling));
+        want.push(fixture.admin_dir(sibling));
+    }
     assert_eq!(
         strings(&settings["sandbox"]["filesystem"]["denyWrite"]),
         sorted(want)
@@ -313,6 +330,82 @@ fn what_the_own_worktrees_hooks_run_is_write_denied() {
         let path = format!("{}/.claude/{file}", fixture.tree("issue-1-own"));
         assert!(deny.contains(&path), "no {path} in {deny:?}");
     }
+}
+
+#[test]
+fn each_git_admin_file_that_redirects_discovery_is_write_denied() {
+    let fixture = Fixture::new("admin-files");
+    for dir in ["issue-1-own", "other-2"] {
+        fixture.worktree(dir);
+    }
+    let elsewhere = fixture.root.join("elsewhere").display().to_string();
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "b-out", &elsewhere],
+    );
+    let settings = fixture.settings(&["w5-1"]);
+    let sandbox = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    let edit = strings(&settings["permissions"]["deny"]);
+    let main = format!("{}/.git/commondir", fixture.repo.display());
+    // git writes in its own admin dir. Another one is denied whole: a worker denied only the
+    // files could rename the directory and rebuild it.
+    let mut paths = fixture.admin_files("issue-1-own").to_vec();
+    paths.extend(["other-2", "elsewhere"].map(|id| fixture.admin_dir(id)));
+    let own = fixture.admin_dir("issue-1-own");
+    assert!(!sandbox.contains(&own), "{sandbox:?}");
+    assert!(!edit.contains(&format!("Edit(/{own}/**)")), "{edit:?}");
+    if cfg!(target_os = "macos") {
+        paths.push(main);
+    } else {
+        // Linux binds /dev/null over a missing denied path, and git dies on an empty one.
+        assert!(!sandbox.contains(&main), "{sandbox:?}");
+        assert!(!edit.contains(&format!("Edit(/{main})")), "{edit:?}");
+    }
+    for path in paths {
+        assert!(sandbox.contains(&path), "no {path} in {sandbox:?}");
+        let rule = format!("Edit(/{path})");
+        assert!(edit.contains(&rule), "no {rule} in {edit:?}");
+    }
+}
+
+#[test]
+fn the_own_admin_dir_is_the_one_whose_gitdir_names_the_worktree_not_its_basename() {
+    let fixture = Fixture::new("admin-id");
+    // git numbers the second admin dir of a basename: the worktree's own is issue-1-own1.
+    let elsewhere = fixture.root.join("elsewhere/issue-1-own");
+    let elsewhere = elsewhere.display().to_string();
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "b-out", &elsewhere],
+    );
+    fixture.worktree("issue-1-own");
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    for file in fixture.admin_files("issue-1-own1") {
+        assert!(deny.contains(&file), "no {file} in {deny:?}");
+    }
+    let own = fixture.admin_dir("issue-1-own1");
+    assert!(!deny.contains(&own), "{deny:?}");
+    let other = fixture.admin_dir("issue-1-own");
+    assert!(deny.contains(&other), "no {other} in {deny:?}");
+}
+
+#[test]
+fn a_launch_that_cannot_list_the_admin_dirs_refuses() {
+    let fixture = Fixture::new("admin-unlisted");
+    let admins = fixture.repo.join(".git/worktrees");
+    std::fs::create_dir(&admins).expect("create .git/worktrees");
+    let mode = |mode| {
+        std::fs::set_permissions(&admins, std::fs::Permissions::from_mode(mode))
+            .expect("chmod .git/worktrees")
+    };
+    // git can still add the issue's worktree: it needs to write and search, not to list.
+    mode(0o311);
+    let out = fixture.launch(&["w5-1"]);
+    mode(0o755);
+    refused(&fixture, &out);
+    let named = format!("{}: ", admins.display());
+    assert!(out.stderr.contains(&named), "{}", out.stderr);
 }
 
 #[test]
