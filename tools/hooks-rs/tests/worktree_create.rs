@@ -76,6 +76,15 @@ fn branches_from_the_fetched_origin_trunk_not_the_stale_head() {
     );
 }
 
+// git prints a deprecation notice when it opens a graft file, and the lead's pin names one.
+#[test]
+fn prints_no_graft_file_notice() {
+    let fixture = fixture("graft-notice");
+    let out = attempt(&fixture, &["x"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.text().contains("info/grafts"), "{}", out.text());
+}
+
 #[test]
 fn new_branch_tracks_no_upstream() {
     let fixture = fixture("no-upstream");

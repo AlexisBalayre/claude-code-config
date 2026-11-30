@@ -39,7 +39,8 @@ current "$BIN" || have=$?
 ASSET="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
 if [ "$have" -ne 0 ]; then
   mkdir -p .claude/bin
-  if curl -fsSL -o "$BIN.part" "${HOOKS_RELEASE_URL:?set in .claude/project.env}/$ASSET"; then
+  URL="${HOOKS_RELEASE_URL:?set in .claude/project.env}/$ASSET"
+  if error=$(curl -fsSL -o "$BIN.part" "$URL" 2>&1); then
     chmod +x "$BIN.part"
     got=0
     current "$BIN.part" || got=$?
@@ -48,6 +49,11 @@ if [ "$have" -ne 0 ]; then
       have=$got
       echo "Fetched $ASSET into $BIN"
     fi
+  else
+    case $error in
+      *"error: 404"*) echo "no prebuilt claude-hooks for ${ASSET#claude-hooks-}, building from source" >&2 ;;
+      *) echo "$error" >&2 ;;
+    esac
   fi
   rm -f "$BIN.part"
 fi

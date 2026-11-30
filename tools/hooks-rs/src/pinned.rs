@@ -13,6 +13,8 @@ pub fn git() -> Command {
     command
         .args(["--no-replace-objects", "-c", "core.commitGraph=false"])
         .args(["-c", "core.multiPackIndex=false"])
+        // git takes the empty graft file below for one in use, and would advise against it.
+        .args(["-c", "advice.graftFileDeprecated=false"])
         // The variables reach the git processes this one starts, too.
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null");
