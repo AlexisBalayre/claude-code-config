@@ -1,0 +1,208 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T15:21:18.043Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46447022106",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46447022106",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f6bdfb030e7f45fb4ac76acc11a0e22b0f8ff0c1",
+  "source": "pr",
+  "pr_number": 134,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "166-183, 156-160",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The link-out check depends on PWD keeping the logical path. A lead Claude session whose earlier Bash call cd'd through a worker's link runs the next call with PWD set to the physical path, so anchor() accepts a .git directory or .worktrees/ the worker planted under <main>/.git/.",
+      "body": "**Concern.** The link check in `anchor_here` only fires when `PWD` still names the logical path through `.worktrees/`, and when it still resolves to the cwd:\n\n```rust\nif let Some(logical) = std::env::var_os(\"PWD\").map(PathBuf::from) {\n    if same_place(&logical, &cwd) {\n        if let Some((main, Some(_))) = anchor(&logical)? {\n```\n\nWhen the check does not fire, `anchor(&cwd)` runs on the physical directory. Its fallback loop (L156-160) trusts the first `.git` *directory* it meets, and the outermost-first `.worktrees` scan trusts any `<x>/.worktrees/<y>`. Neither asks whether the worker can write that place. `worker_launch.rs` L323-349 lets a worker write all of `<main>/.git` except `hooks`, `config` and `info`. That means it can plant `<main>/.git/x/.git/config` or `<main>/.git/x/.worktrees/w`; the PR's own test plants the latter at `lead_pin.rs` L274.\n\n**Two triggers:**\n- **PWD is physical.** The worker links `<tree>/sub -> <main>/.git/x`. The lead `cd`s into `sub`, and the shell or harness hands the next command `PWD=<main>/.git/x`. Claude Code's Bash tool persisting the cwd between calls is the likely route; that part is dependency behaviour, hence medium confidence. `same_place` holds, but `anchor(&logical)` sees no `.worktrees` component, so no link check runs.\n- **PWD is stale.** The lead `cd`s through the link while it exists, and the check would refuse there (test at `lead_pin.rs` L271). The worker then deletes or retargets `sub`. Now `same_place` is false, the check is skipped, and the code falls through. This needs nothing outside the code.\n\n**Consequence.** `anchor(&cwd)` returns `(<main>/.git/x, None)`. `main_pin` (L197-213) pins the worker's own repository and adds no `neutral_config()`, unlike `worktree_pin`. Its `commondir` and `worktreeConfig` checks read files the worker wrote. Then:\n- `verify`'s `clean()` runs `git status` with the worker's `core.fsmonitor`.\n- `worktree-remove`'s `git fetch` (L270) runs the worker's `core.sshCommand` and credential helpers, outside the sandbox.\n- With `<main>/.git/x/.worktrees/w`, `x` becomes the main checkout and `worktree_pin` validates only worker-written files.\n\n**Fix options.**\n- Refuse any directory with a `.git` path component in `anchor` (or refuse when `cwd` is under the real main checkout's `.git`), which covers both triggers.\n- Or, when PWD is stale, compare the logical and physical anchors and refuse when they disagree.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f6bdfb030e7f45fb4ac76acc11a0e22b0f8ff0c1/tools/hooks-rs/src/common.rs#L156-L183\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f6bdfb030e7f45fb4ac76acc11a0e22b0f8ff0c1/tools/hooks-rs/src/worker_launch.rs#L323-L349",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "213-216",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: dropping `.envs(neutral_config())` from the `git worktree remove` call in worktree_remove.rs passes the suite, because no test puts a relative core.fsmonitor (or hooksPath) in the real config for worktree-remove.",
+      "body": "**Concern.** The comment above the call (L210-212) says only the common dir and the neutral config hold git there. `main_pin` returns only `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE`, so `.envs(neutral_config())` is the only guard against a relative `core.fsmonitor` or `core.hooksPath` resolving to a script in the worker's tree.\n\n**Why no test catches it.**\n- The only relative-fsmonitor test, `verify_runs_no_monitor_the_real_config_resolves_inside_the_worktree` (`lead_pin.rs` L375-390), runs `verify`.\n- The `worktree-remove` tests (`lead_pin.rs` L393-494 and `tests/worktree_remove.rs`) set no `core.*` config.\n\nMutant: `git_command().args([\"worktree\",\"remove\",&dir])` without `.envs(neutral_config())`. The suite passes.\n\n**Missing test** (it may need tuning if git's remove-time status skips the monitor):\n```rust\n#[test]\nfn worktree_remove_runs_no_monitor_the_real_config_resolves_inside_the_worktree() {\n    let fixture = Fixture::new(\"remove-relative-monitor\", \"\");\n    git(&fixture.main, &[\"config\", \"core.fsmonitor\", \"./fsmonitor.sh\"]);\n    write(&fixture.main.join(\".git/info/exclude\"), \"fsmonitor.sh\\n\");\n    executable(\n        &fixture.tree.join(\"fsmonitor.sh\"),\n        &format!(\"#!/bin/sh\\ntouch '{}'\\nexit 1\\n\", fixture.marker.display()),\n    );\n    fixture.assert_plant_fires(&fixture.tree);\n    let tip = git_stdout(&fixture.main, &[\"rev-parse\", \"HEAD\"]);\n    executable(&fixture.main.join(\"../bin/gh\"), &format!(\"#!/bin/sh\\necho {tip}\\n\"));\n    let out = fixture.hook_in(&fixture.main, &[\"worktree-remove\", \"issue-1\"]);\n    assert!(!fixture.marker.exists(), \"{}\", out.text());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f6bdfb030e7f45fb4ac76acc11a0e22b0f8ff0c1/tools/hooks-rs/src/worktree_remove.rs#L210-L216",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "261-263",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: deleting the `AGENT_WORKER` early return in `pin_repository` passes the suite, since no lead_pin test sets AGENT_WORKER and checks that a worker session is not refused or pinned.",
+      "body": "**Concern.** The early return in `pin_repository` keeps a worker session's own view of git. Without it, a worker's `verify`, `gate-lock` and `check-agent-config` would be pinned and refused like the lead's.\n\n**Why no test catches it.** `pin_repository`'s callers are `verify.rs` L23, `gate_lock.rs` L130 and `check_agent_config.rs` L118. No test runs any of them with `AGENT_WORKER` set. `AGENT_WORKER` appears in tests only for other hooks: comment-pruner, convention-spot-check, quality-checks and worker-permission.\n\nMutant: delete the `if AGENT_WORKER … { return; }` block. The suite passes.\n\n**Missing test:**\n```rust\n#[test]\nfn a_worker_session_keeps_its_own_view_of_git() {\n    let fixture = Fixture::new(\"worker-view\", \"\");\n    let (file, text) = fixture.plant_file(Route::GitFile);\n    write(&file, &text);\n    let mut command = hook(\"gate-lock\");\n    command.args([\"true\"]).current_dir(&fixture.tree).env(\"AGENT_WORKER\", \"w1\");\n    let out = run(&mut command, \"\");\n    assert!(!out.stderr.contains(\"does not point\"), \"{}\", out.text());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f6bdfb030e7f45fb4ac76acc11a0e22b0f8ff0c1/tools/hooks-rs/src/common.rs#L261-L263",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "109-113",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: reverting `git_command()` to `Command::new(\"git\")` in verify's `git diff --quiet base HEAD -- tools/hooks-rs` passes the suite, since every lead_pin fixture lacks `tools/hooks-rs/Cargo.toml` and short-circuits before that call.",
+      "body": "**Concern.** `untouched` is `!Path::new(krate).join(\"Cargo.toml\").is_file() || git_command()…`. The `lead_pin.rs` fixtures hold only `f` and `.claude/project.env`, so the right-hand side never runs there. `tests/verify.rs` (L282-346) reaches it only in plain repositories, where pinned and unpinned git find the same repository.\n\nThis commit-to-commit `diff --quiet` hashes no worktree files, so it cannot run a planted monitor. The pin still decides *which repository* it reads. Unpinned, a `.git` or `commondir` the worker rewrites mid-run could redirect it, and its answer decides whether the cargo gates are skipped.\n\nMutant: `Command::new(\"git\")` in place of `git_command()` on L110. The suite passes.\n\n**Missing test.** Commit `tools/hooks-rs/Cargo.toml` in a fixture, then plant mid-run the way `verify_keeps_its_repository_when_the_git_files_change_during_the_run` does. Assert that the gates still run, or that the planted repository is never read.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f6bdfb030e7f45fb4ac76acc11a0e22b0f8ff0c1/tools/hooks-rs/src/verify.rs#L107-L113",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "169-183, 156-158",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When a symlinked .worktrees/ leads to a physical path with no .worktrees component, anchor_here drops its logical finding that cwd is a worktree, and anchor(&cwd) returns None, so the pin silently becomes empty. worker-launch refuses a worktree reached through a link, so no launched worker sits there today.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "130-138",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`verify`, `gate-lock` and `check-agent-config` now hard-fail from any `.worktrees/<name>` worktree when the main checkout's `.git` is a file, a refusal the README and docs/workflow.md never list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "163-173",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new \"no `.git`\" leftover test follows a symlinked `.worktrees/<name>` entry to a non-git directory outside the main checkout and deletes the empty subdirectories there; the old toplevel check skipped such an entry.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_pin.rs",
+      "line": "146-169",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Edge cases untested: every case runs from the worktree or checkout root, never from a subdirectory such as `tree/sub` or `main/sub`, though `anchor`'s window and nested scans depend on the path depth.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "39-44",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README says all four commands pin \"Outside a worker session\", but `worktree-remove` has no worker exemption.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "238-241",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "worktree_remove's local `refuse` closure repeats pin_repository's print-and-exit(1) arm; a shared `common::refuse(command, reason) -> !` could serve both (about net zero lines, skip if it grows the diff).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_pin.rs",
+      "line": "357-371",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The two nested-repository verify tests differ only in running from `tree` or `main`; one test looping over both would save about 4 lines, at the cost of failure isolation between the worktree_pin and main_pin paths.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "156-160",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "In a submodule of the main checkout, anchor() stops at the submodule's .git file and returns Ok(None). The lead commands then run with no pin and no refusal, and git follows that file into <main>/.git/modules/<name>, which a worker can write.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/quality_checks.rs",
+      "line": "59-81",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The lead session's own Stop hooks, board and worktree-create run unpinned git in the main checkout, so a worker-written <main>/.git/commondir points them at a repository whose core.fsmonitor or hooks run unsandboxed.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 9.0416706,
+  "duration_ms": 666688,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 26416,
+    "cache_read": 479860,
+    "cache_creation": 79723,
+    "total": 586017
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 228,
+      "output": 222184,
+      "cache_read": 5589387,
+      "cache_creation": 521199,
+      "cost_usd": 8.407633399999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 68,
+      "output": 21037,
+      "cache_read": 534037,
+      "cache_creation": 148051,
+      "cost_usd": 0.6340372000000001
+    }
+  ],
+  "permission_denials": []
+}
