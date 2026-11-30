@@ -104,18 +104,21 @@ between shows them again. A line with no newline yet waits for the next run. Whe
 longer ends a line (the inbox was cut or replaced), the whole inbox is printed.
 
 The lead's reads of commits (`board`'s verdicts and counts, the checks of `grant allow`, the
-ancestor tests of `worktree-remove`) go through an empty git directory in the state directory, with
-replace refs, grafts, the commit-graph and the multi-pack-index off, so a planted replace ref,
-graft, shallow file, commit-graph, multi-pack-index or `info/attributes` line changes none of them.
-All three stop, naming the file, when a `commondir` file points git at another repository. The
-shared object store itself is trusted: a pack or an object file rewritten or added there, an
-`objects/info/alternates` entry and a redirected object directory go unnoticed.
-[#135](https://github.com/AlexisBalayre/claude-code-config/issues/135) tracks the fix, a store of
-the lead's own filled only by fetching from origin.
+ancestor tests of `worktree-remove`) come from `store.git` in the state directory, a bare
+repository of the lead's own that no worker can write. Objects enter it only by `git fetch`, which
+names each by its content and checks it: from origin, or from the main checkout's repository for a
+commit not pushed, by its id. An object rewritten under another id, a replace ref, a graft, a
+shallow file, a commit-graph, a multi-pack-index, an `info/attributes` line or an alternate planted
+in the repository therefore changes no read. A commit that cannot be fetched whole is not read:
+`board` shows its merge as `failed`, `grant allow` refuses and `worktree-remove` keeps the branch.
+All three stop, naming the file, when a `commondir` file points git at another repository.
+`verify` and a worker's uncommitted files are not read this way:
+[#135](https://github.com/AlexisBalayre/claude-code-config/issues/135) tracks `verify`.
 
-In a partial clone, such a read fetches a missing object from the promisor remote the main
-checkout's config names, and keeps it in that directory, so each run fetches it again. Of the
-repository's config, only the remotes' `url` and `promisor` keys apply to that fetch, beside the
-user and system config: a credential helper or ssh command set in the repository alone does not.
+The first run copies the trunk's whole history into the store, from origin, even in a partial or
+shallow clone, and origin history that fails git's object checks (`fetch.fsckObjects`) is refused.
+A read of origin takes the user and system config and, from the repository's, the `url`, `proxy`
+and `uploadpack` of the remote `origin` and the `core.sshCommand`, `core.gitProxy`,
+`core.askPass`, `ssh.*`, `http.*`, `credential.*`, `protocol.*` and `url.*.insteadOf` keys.
 `board` and `grant allow` stop before they read origin when `extensions.worktreeConfig` is on or
 unreadable, as `worktree-remove` does at its start.
