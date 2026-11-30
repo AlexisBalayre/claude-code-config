@@ -463,6 +463,107 @@ fn a_planted_commondir_stops_the_board() {
     assert!(out.stderr.contains("commondir"), "{}", out.stderr);
 }
 
+/// Replace the fixture's checkout with a `--filter=blob:none` clone of its origin, and return
+/// where the full checkout went.
+fn reclone_blobless(fixture: &LeadRepo) -> std::path::PathBuf {
+    let origin = fixture.tmp.path().join("origin.git");
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    git(
+        &origin,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    let full = fixture.tmp.path().join("full");
+    std::fs::rename(&fixture.repo, &full).expect("set the full checkout aside");
+    // By URL, since a clone of a plain path ignores the filter.
+    let url = format!("file://{}", origin.display());
+    let clone = ["clone", "-q", "--filter=blob:none", &url, "repo"];
+    git(fixture.tmp.path(), &clone);
+    full
+}
+
+#[test]
+fn merges_in_a_blobless_clone_without_writing_to_its_store() {
+    let mut fixture = LeadRepo::new("board-partial");
+    let repo = fixture.repo.clone();
+    // Each side changes its own end of one file, so the merge needs the contents of both.
+    write(&repo.join("f"), "a\nb\nc\nd\ne\n");
+    git(&repo, &["commit", "-qam", "base"]);
+    git(&repo, &["checkout", "-q", "-B", "feature/issue-1"]);
+    write(&repo.join("f"), "a\nb\nc\nd\nhead\n");
+    git(&repo, &["commit", "-qam", "head"]);
+    fixture.head = git_stdout(&repo, &["rev-parse", "HEAD"]);
+    let blob = git_stdout(&repo, &["rev-parse", "HEAD:f"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    write(&repo.join("f"), "trunk\nb\nc\nd\ne\n");
+    git(&repo, &["commit", "-qam", "trunk"]);
+    git(&repo, &["push", "-q", "origin", "main", "feature/issue-1"]);
+    reclone_blobless(&fixture);
+    let list = ["rev-list", "--objects", "--missing=print", &fixture.head];
+    let missing = format!("?{blob}");
+    let before = git_stdout(&repo, &list);
+    assert!(before.contains(&missing), "{before}");
+
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let trace = fixture.tmp.path().join("trace");
+    let out = run(fixture.board_command(&[]).env("GIT_TRACE", &trace), "");
+    assert!(out.stdout.contains("| merge clean |"), "{}", out.text());
+    let after = git_stdout(&repo, &list);
+    assert!(
+        after.contains(&missing),
+        "the clone gained the blob: {after}"
+    );
+    let trace = std::fs::read_to_string(trace).expect("read git's trace");
+    assert!(trace.contains("--filter=blob:none"), "{trace}");
+    assert!(!trace.contains("maintenance run"), "{trace}");
+}
+
+#[test]
+fn asking_for_a_commit_a_blobless_clone_lacks_starts_no_lazy_fetch() {
+    let mut fixture = LeadRepo::new("board-partial-head");
+    let full = reclone_blobless(&fixture);
+    git(&full, &["checkout", "-q", "feature/issue-1"]);
+    write(&full.join("h"), "later\n");
+    git(&full, &["add", "h"]);
+    git(&full, &["commit", "-qm", "later"]);
+    git(&full, &["push", "-q", "origin", "feature/issue-1"]);
+    fixture.head = git_stdout(&full, &["rev-parse", "HEAD"]);
+
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let trace = fixture.tmp.path().join("trace");
+    let out = run(fixture.board_command(&[]).env("GIT_TRACE", &trace), "");
+    assert!(out.stdout.contains("| merge clean |"), "{}", out.text());
+    let trace = std::fs::read_to_string(trace).expect("read git's trace");
+    // Only git's own fetch of a missing object turns negotiation off.
+    assert!(!trace.contains("negotiationAlgorithm=noop"), "{trace}");
+}
+
+#[test]
+fn a_planted_worktree_config_stops_the_board_before_it_reads_origin() {
+    let fixture = conflicting_pr("board-worktree-config");
+    let sentinel = fixture.tmp.path().join("ran");
+    let repo = &fixture.repo;
+    git(
+        repo,
+        &["remote", "set-url", "origin", "ssh://host.invalid/r"],
+    );
+    git(repo, &["config", "extensions.worktreeConfig", "true"]);
+    let command = format!("touch '{}'; false", sentinel.display());
+    let planted = [
+        "config",
+        "--file",
+        ".git/config.worktree",
+        "core.sshCommand",
+    ];
+    git(repo, &[&planted[..], &[&command]].concat());
+    // Plain git runs the command, so the board has something to refuse.
+    run(git_command(repo).args(["ls-remote", "origin"]), "");
+    std::fs::remove_file(&sentinel).expect("plain git ran the planted ssh command");
+    let out = fixture.board(&[]);
+    assert!(!sentinel.exists(), "git ran the planted ssh command");
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("worktreeConfig"), "{}", out.stderr);
+}
+
 #[test]
 fn shows_merge_failed_for_a_head_no_fetch_brings() {
     let fixture = LeadRepo::new("board-missing");
@@ -553,6 +654,23 @@ fn exits_2_on_an_unknown_argument() {
     let out = LeadRepo::new("board-usage").board(&["--cost"]);
     assert_eq!(out.code, 2);
     assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+}
+
+#[test]
+fn exits_2_when_origin_has_no_trunk_branch() {
+    let fixture = LeadRepo::new("board-no-trunk");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "GIT_TRUNK=absent\n",
+    );
+    fixture.serve(&[], &clean_state());
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains("origin has no absent branch"),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
