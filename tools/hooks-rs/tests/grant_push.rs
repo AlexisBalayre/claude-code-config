@@ -448,3 +448,18 @@ fn the_fetch_of_a_moved_trunk_enters_no_submodule() {
     push.assert_granted(&out);
     assert!(!marker.exists(), "{}", out.text());
 }
+
+#[test]
+fn the_fetch_of_a_moved_trunk_starts_no_maintenance() {
+    let push = Push::new("grant-push-fetch-maintenance");
+    push.trunk_moves_elsewhere();
+    // git's own log of the commands it runs, the processes it starts among them.
+    let trace = push.fixture.tmp.path().join("trace");
+    let command = format!("git push origin {BRANCH}");
+    let mut grant = push.grant(&command, &push.head());
+    let out = run(grant.env("GIT_TRACE2", &trace), "");
+    push.assert_granted(&out);
+    let trace = std::fs::read_to_string(&trace).expect("read the trace");
+    assert!(trace.contains("--no-write-fetch-head"), "{trace}");
+    assert!(!trace.contains("maintenance run"), "{trace}");
+}
