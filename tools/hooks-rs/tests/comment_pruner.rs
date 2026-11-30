@@ -1,6 +1,8 @@
 mod common;
 
-use common::{git, hook, run, write, Output, TempDir};
+use common::{
+    executable, git, hook, planted_submodule, planted_worktree, run, write, Output, TempDir,
+};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -250,4 +252,269 @@ fn no_source_extensions_is_silent_and_seal_writes_no_memo() {
     assert_silent(&fixture.stop("{}"));
     fixture.seal();
     assert_eq!(fixture.memo(), None);
+}
+
+/// Run the hook as a worker in `tree`, pinned to the real repository's git dir.
+fn worker_stop(fixture: &Fixture, tree: &std::path::Path) -> Output {
+    run(
+        hook("comment-pruner")
+            .env("CLAUDE_PROJECT_DIR", tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    )
+}
+
+#[test]
+fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
+    let fixture = Fixture::new("planted");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(
+        out.code,
+        2,
+        "the pinned hook saw no comment: {}",
+        out.text()
+    );
+    assert!(!marker.exists(), "the hook ran the planted filter");
+}
+
+#[test]
+fn a_worker_hook_skips_while_worktree_config_is_on() {
+    let fixture = Fixture::new("worktree-config");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted filter");
+}
+
+#[test]
+fn a_worker_hook_runs_while_worktree_config_is_false() {
+    let fixture = Fixture::new("worktree-config-false");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted filter");
+}
+
+#[test]
+fn the_skip_holds_when_a_planted_commondir_breaks_the_check() {
+    let fixture = Fixture::new("broken-commondir");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let copy = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("copy");
+    write(&copy.join("config"), "[[[ not a config\n");
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = run(
+        hook("comment-pruner")
+            .current_dir(&tree)
+            .env("CLAUDE_PROJECT_DIR", &tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted filter");
+}
+
+#[test]
+fn the_skip_holds_when_the_pinned_check_fails() {
+    let fixture = Fixture::new("unreadable-flag");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "maybe"],
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted filter");
+}
+
+#[test]
+fn the_check_reads_the_pinned_dir_past_a_planted_main_commondir() {
+    let fixture = Fixture::new("pinned-check");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    let copy = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("copy");
+    write(&copy.join("config"), "[[[ not a config\n");
+    write(
+        &fixture.repo.join(".git/commondir"),
+        &format!("{}\n", copy.display()),
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = run(
+        hook("comment-pruner")
+            .current_dir(&tree)
+            .env("CLAUDE_PROJECT_DIR", &tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    );
+    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted filter");
+}
+
+#[test]
+fn the_check_ignores_a_broken_repository_at_the_hooks_cwd() {
+    let fixture = Fixture::new("broken-cwd");
+    let (tree, _) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    let elsewhere = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("elsewhere");
+    write(&elsewhere.join(".git"), "gitdir: /nonexistent\n");
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = run(
+        hook("comment-pruner")
+            .current_dir(&elsewhere)
+            .env("CLAUDE_PROJECT_DIR", &tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    );
+    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
+}
+
+#[test]
+fn the_skip_reads_the_real_config_whatever_a_planted_commondir_names() {
+    let fixture = Fixture::new("main-commondir");
+    let (tree, _) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let copy = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("copy");
+    write(
+        &fixture.repo.join(".git/commondir"),
+        &format!("{}\n", copy.display()),
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+}
+
+#[test]
+fn a_nested_repository_runs_none_of_its_git_config() {
+    let fixture = Fixture::new("submodule");
+    let marker = planted_submodule(&fixture.repo);
+    fixture.source(&format!("{COMMITTED}export const c = 3; // new note\n"));
+    let out = worker_stop(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "the hook saw no comment: {}", out.text());
+    assert!(
+        !marker.exists(),
+        "the hook ran the nested repository's fsmonitor"
+    );
+}
+
+/// Set `key` in the real repository's config to the relative `value`, write `script` and
+/// `attributes` in the worker's tree, run the pinned hook there, and assert git ran no script.
+fn assert_relative_config_runs_nothing(
+    test: &str,
+    key: &str,
+    value: &str,
+    script: &str,
+    attributes: &str,
+) {
+    let fixture = Fixture::new(test);
+    let marker = fixture.repo.join("ran");
+    git(&fixture.repo, &["config", key, value]);
+    executable(
+        &fixture.repo.join(script),
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    );
+    write(&fixture.repo.join(".gitattributes"), attributes);
+    // A file whose stat changed but not its content is what makes git rewrite the index.
+    run(
+        std::process::Command::new("touch")
+            .args(["-t", "202001010000"])
+            .arg(fixture.repo.join(".claude/project.env")),
+        "",
+    );
+    fixture.source(&format!("{COMMITTED}export const c = 3; // new note\n"));
+    let out = worker_stop(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "the hook saw no comment: {}", out.text());
+    assert!(!marker.exists(), "the hook ran the worker's {key}");
+}
+
+#[test]
+fn a_relative_hooks_path_runs_no_worker_hook() {
+    assert_relative_config_runs_nothing(
+        "hooks-path",
+        "core.hooksPath",
+        ".husky/_",
+        ".husky/_/post-index-change",
+        "",
+    );
+}
+
+#[test]
+fn a_relative_fsmonitor_runs_no_worker_script() {
+    assert_relative_config_runs_nothing(
+        "fsmonitor",
+        "core.fsmonitor",
+        "./fsmonitor.sh",
+        "fsmonitor.sh",
+        "",
+    );
+}
+
+#[test]
+fn a_diff_driver_the_worker_selects_does_not_run() {
+    assert_relative_config_runs_nothing(
+        "ext-diff",
+        "diff.plant.command",
+        "./diff.sh",
+        "diff.sh",
+        "*.ts diff=plant\n",
+    );
+}
+
+#[test]
+fn a_textconv_the_worker_selects_does_not_run() {
+    assert_relative_config_runs_nothing(
+        "textconv",
+        "diff.plant.textconv",
+        "./textconv.sh",
+        "textconv.sh",
+        "*.ts diff=plant\n",
+    );
 }

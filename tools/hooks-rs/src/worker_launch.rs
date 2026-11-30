@@ -149,6 +149,17 @@ pub fn run(args: &[String]) {
         exit(2)
     }
     let root = main.display().to_string();
+    // The hooks pin a worker's git to this repository, which they cannot do while git also reads
+    // each worktree's own config file.
+    if git(
+        &main,
+        &["config", "--local", "--bool", "extensions.worktreeConfig"],
+    )
+    .as_deref()
+        == Some("true")
+    {
+        refuse("extensions.worktreeConfig is on, so a worker could write config the hooks run; turn it off with `git config --unset extensions.worktreeConfig`")
+    }
     let config = Config::load(&main);
     let or_default = |key: &str, default: &str| {
         Some(config.get(key))
@@ -246,12 +257,37 @@ pub fn run(args: &[String]) {
     )
     .is_some_and(|found| !found.is_empty());
 
+    let exe_path = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .unwrap_or_else(|_| exit(2))
+        .display()
+        .to_string();
+    // This binary's own path, never a bare name: on PATH that could be a build inside a
+    // worktree, which a worker can rewrite. It lands in a hook's shell command and in Bash
+    // rules, which match the command as the worker types it.
+    let safe = |letter: u8| letter.is_ascii_alphanumeric() || b"._/-".contains(&letter);
+    let exe = if exe_path.bytes().all(safe) {
+        exe_path.clone()
+    } else {
+        format!("'{}'", exe_path.replace('\'', r"'\''"))
+    };
+    // The worktree's settings run its own copy, which a new worktree takes from the main
+    // checkout's, and the worker cannot refresh it: one older than this binary may not pin git
+    // to the real repository.
+    let check = |copy: &str| {
+        if !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b) {
+            refuse(&format!(
+                "{copy} is missing or not this binary; refresh it with: cp {exe} '{copy}'"
+            ))
+        }
+    };
     let start = if let Some(own) = own {
         siblings.remove(own)
     } else {
         if branch_exists {
             refuse(&format!("a {prefix}/{key} branch exists with no worktree; remove the branch or add its worktree by hand"))
         }
+        check(&format!("{root}/.claude/bin/claude-hooks"));
         if create(&config, &key).is_err() {
             refuse(&format!(
                 "creating .worktrees/{key} failed (the error is above)"
@@ -267,21 +303,17 @@ pub fn run(args: &[String]) {
     {
         refuse(&format!("{start} is missing or reached through a link"))
     }
+    if own.is_some() {
+        check(&format!("{start}/.claude/bin/claude-hooks"));
+        // The worktree's own settings name its hooks, and the scripts from before claude-hooks
+        // run git with no pin.
+        let settings =
+            std::fs::read_to_string(format!("{start}/.claude/settings.json")).unwrap_or_default();
+        if settings.contains(".claude/hooks/") || settings.contains(".claude/statusline.sh") {
+            refuse(&format!("{start}/.claude/settings.json runs the shell hooks from before claude-hooks, which do not pin git; merge the trunk into its branch first"))
+        }
+    }
 
-    let exe_path = std::env::current_exe()
-        .and_then(|exe| exe.canonicalize())
-        .unwrap_or_else(|_| exit(2))
-        .display()
-        .to_string();
-    // This binary's own path, never a bare name: on PATH that could be a build inside a
-    // worktree, which a worker can rewrite. It lands in a hook's shell command and in Bash
-    // rules, which match the command as the worker types it.
-    let safe = |letter: u8| letter.is_ascii_alphanumeric() || b"._/-".contains(&letter);
-    let exe = if exe_path.bytes().all(safe) {
-        exe_path.clone()
-    } else {
-        format!("'{}'", exe_path.replace('\'', r"'\''"))
-    };
     let git_dir = format!("{root}/.git");
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. The worker's own
@@ -298,8 +330,6 @@ pub fn run(args: &[String]) {
                 "bin",
                 "hooks",
                 "project.env",
-                // A worktree branched before `claude-hooks statusline` still runs this script.
-                "statusline.sh",
             ]
             .map(|file| format!("{start}/.claude/{file}")),
         )
@@ -418,6 +448,7 @@ pub fn run(args: &[String]) {
         .arg(format!("AGENT_WORKTREE={start}"))
         .arg(format!("AGENT_GH_REPO={repo}"))
         .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
+        .arg(format!("AGENT_GIT_COMMON_DIR={git_dir}"))
         .args(["claude", "--name", name, "--append-system-prompt-file"])
         .arg(&prompt_file)
         .args([

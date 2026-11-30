@@ -92,10 +92,13 @@ pub fn run(args: &[String]) {
     let wanted = |file: &String| {
         source.is_match(file) && exclude.as_ref().is_some_and(|re| !re.is_match(file))
     };
-    let tracked: Vec<String> = git_lines(&[&["diff", "HEAD", "--name-only"]])
-        .into_iter()
-        .filter(wanted)
-        .collect();
+    // A gitlink's nested repository is the worker's too, and its config would run when git
+    // checks it for changes.
+    let tracked: Vec<String> =
+        git_lines(&[&["diff", "HEAD", "--name-only", "--ignore-submodules"]])
+            .into_iter()
+            .filter(wanted)
+            .collect();
     let untracked: Vec<String> = git_lines(&[&["ls-files", "--others", "--exclude-standard"]])
         .into_iter()
         .filter(wanted)
@@ -106,7 +109,8 @@ pub fn run(args: &[String]) {
     let mut added = Vec::new();
     if !tracked.is_empty() {
         let diff = Command::new("git")
-            .args(["diff", "HEAD", "--unified=0", "--"])
+            .args(["diff", "HEAD", "--unified=0", "--ignore-submodules"])
+            .args(["--no-ext-diff", "--no-textconv", "--"])
             .args(&tracked)
             .stderr(Stdio::null())
             .output();

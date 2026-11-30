@@ -73,7 +73,12 @@ impl Fixture {
         write(&repo.join(".claude/worker/workers.tmux.conf"), BINDINGS);
         executable(&root.join("bin/tmux"), TMUX);
         executable(&root.join("bin/claude"), CLAUDE);
-        executable(&repo.join(".claude/bin/claude-hooks"), "#!/bin/sh\n");
+        std::fs::create_dir_all(repo.join(".claude/bin")).expect("create bin");
+        std::fs::copy(
+            env!("CARGO_BIN_EXE_claude-hooks"),
+            repo.join(".claude/bin/claude-hooks"),
+        )
+        .expect("copy the binary");
         Fixture {
             _tmp: tmp,
             root,
@@ -86,6 +91,9 @@ impl Fixture {
     fn worktree(&self, dir: &str) {
         let (branch, path) = (format!("b-{dir}"), format!(".worktrees/{dir}"));
         git(&self.repo, &["worktree", "add", "-q", "-b", &branch, &path]);
+        let copy = self.repo.join(path).join(".claude/bin/claude-hooks");
+        std::fs::create_dir_all(copy.parent().expect("a bin directory")).expect("create bin");
+        std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), copy).expect("copy the binary");
     }
 
     fn tree(&self, dir: &str) -> String {
@@ -154,7 +162,6 @@ impl Fixture {
             "bin",
             "hooks",
             "project.env",
-            "statusline.sh",
         ]
         .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
         let git = ["hooks", "config", "info"].map(|entry| format!("{repo}/.git/{entry}"));
@@ -216,6 +223,71 @@ fn a_relaunch_starts_in_the_issues_existing_worktree() {
 }
 
 #[test]
+fn a_relaunch_refuses_a_worktree_whose_binary_is_not_the_launchers() {
+    let fixture = Fixture::new("stale-binary");
+    fixture.worktree("issue-1-own");
+    let copy = format!("{}/.claude/bin/claude-hooks", fixture.tree("issue-1-own"));
+    executable(Path::new(&copy), "#!/bin/sh\n");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("refresh it with: cp"), "{}", out.stderr);
+}
+
+#[test]
+fn a_relaunch_refuses_a_worktree_with_no_binary() {
+    let fixture = Fixture::new("no-binary");
+    fixture.worktree("issue-1-own");
+    std::fs::remove_file(format!(
+        "{}/.claude/bin/claude-hooks",
+        fixture.tree("issue-1-own")
+    ))
+    .expect("remove the copy");
+    refused(&fixture, &fixture.launch(&["w5-1"]));
+}
+
+#[test]
+fn a_relaunch_refuses_a_worktree_whose_settings_still_run_the_shell_hooks() {
+    for (name, settings) in [
+        (
+            "shell-hooks",
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/comment-pruner.sh"}]}]}}"#,
+        ),
+        (
+            "shell-statusline",
+            r#"{"statusLine":{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/statusline.sh"}}"#,
+        ),
+    ] {
+        let fixture = Fixture::new(name);
+        fixture.worktree("issue-1-own");
+        write(
+            Path::new(&format!(
+                "{}/.claude/settings.json",
+                fixture.tree("issue-1-own")
+            )),
+            settings,
+        );
+        let out = fixture.launch(&["w5-1"]);
+        refused(&fixture, &out);
+        assert!(
+            out.stderr.contains("merge the trunk"),
+            "{name}: {}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn a_first_launch_refuses_before_creating_a_worktree_when_mains_binary_is_not_the_launchers() {
+    let fixture = Fixture::new("stale-main-binary");
+    let copy = fixture.repo.join(".claude/bin/claude-hooks");
+    executable(&copy, "#!/bin/sh\n");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("refresh it with: cp"), "{}", out.stderr);
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
 fn deny_write_is_each_sibling_worktree_and_the_guarded_paths() {
     let fixture = Fixture::new("deny-write");
     for dir in ["issue-1-own", "other-2", "x9-issue-4-foo"] {
@@ -236,7 +308,7 @@ fn what_the_own_worktrees_hooks_run_is_write_denied() {
     fixture.worktree("issue-1-own");
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    for file in ["bin", "hooks", "project.env", "statusline.sh"] {
+    for file in ["bin", "hooks", "project.env"] {
         let path = format!("{}/.claude/{file}", fixture.tree("issue-1-own"));
         assert!(deny.contains(&path), "no {path} in {deny:?}");
     }
@@ -480,10 +552,11 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
         tree = fixture.tree("issue-1"),
         work = fixture.work.display(),
+        repo = fixture.repo.display(),
     );
     assert_eq!(fixture.tmux_log().get(1), Some(&want));
 }
@@ -1428,4 +1501,32 @@ fn a_default_model_equal_to_the_advisor_gets_none() {
     fixture.project_env("WORKER_MODEL=opus\n");
     assert_eq!(fixture.launch(&["w5-123"]).code, 0);
     assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
+}
+
+#[test]
+fn worktree_config_on_refuses_before_any_tmux_call() {
+    let fixture = Fixture::new("worktree-config");
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(
+        out.stderr.contains("extensions.worktreeConfig is on"),
+        "{}",
+        out.text()
+    );
+    assert!(fixture.tmux_log().is_empty(), "the launch reached tmux");
+}
+
+#[test]
+fn worktree_config_false_launches() {
+    let fixture = Fixture::new("worktree-config-false");
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
 }
