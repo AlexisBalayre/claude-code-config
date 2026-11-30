@@ -1,0 +1,263 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T17:36:27.140Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46473562761",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46473562761",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8244402916ab6bde631b93b7f3f930baf05f80e0",
+  "source": "pr",
+  "pr_number": 141,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "88-97, 113",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`workers` creates the session detached before it attaches. When there is no terminal, the attach fails but the session it just made stays up. That server keeps the caller's environment, which includes `CLAUDECODE=1` when run from a Claude session. Every later `workers` attaches to it, and every later `worker-launch` starts claude inside it.",
+      "body": "**A `workers` run with no terminal leaves behind a server that has a Claude session's environment.**\n\n```rust\n    if !open {\n        // Detached, so the template loads over the user's own tmux.conf before they look.\n        let created = tmux()\n            .args([\"new-session\", \"-d\", \"-s\", \"workers\", \"-c\"])\n            .arg(&main)\n            .status();\n```\n\nThe old documented command was `tmux -S <sock> new-session -A -s workers`. tmux opens the client's terminal before it creates the session, so with no tty that command failed, made no session, and the empty server exited. `workers` runs `new-session -d` first, which starts the server with this process's environment, and only then execs `attach-session` (line 113). With no tty the attach fails and the server stays up. Your own test `a_real_server_gets_the_look_before_any_launch` relies on this: \"With no terminal the attach fails, after the session exists\".\n\nThis is now easy to hit. `.claude/skills/lead/SKILL.md` step 1 has the lead give the user `.claude/bin/claude-hooks workers`. Running that through `!` in the lead's prompt box, or letting the lead run it through Bash, means no tty and `CLAUDECODE=1` in the environment (`pre_push.rs:13` reads the same marker). After that:\n\n- **The server's global environment** carries `CLAUDECODE=1` and the lead's `CLAUDE_CODE_*` variables. Every window inherits them.\n- **`worker-launch`** starts claude through `new-window ... -- env AGENT_WORKER=... claude`. `env` only adds variables, so each worker inherits `CLAUDECODE=1`. Claude Code refuses to start nested, so the pane dies within 2 s and every launch exits 1.\n- **A later `workers` from a real terminal** sees `has-session` succeed and attaches to the same server. Nothing rebuilds it, and the manual `kill-server` that would fix it is not documented.\n- **`bind`** says \"The server runs outside any sandbox\". A server started from a lead's Bash call breaks that assumption.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8244402916ab6bde631b93b7f3f930baf05f80e0/tools/hooks-rs/src/lead.rs#L83-L116\n\nOne fix: refuse inside a Claude session before creating the session, as `pre_push.rs` does. The test fixture's `command` in `tools/hooks-rs/tests/lead.rs` then needs `.env_remove(\"CLAUDECODE\")`, because `verify` runs the tests from Claude sessions.\n\n```rust\n    if !open {\n        if std::env::var(\"CLAUDECODE\").is_ok_and(|value| value == \"1\") {\n            eprintln!(\"claude-hooks workers: run it in a terminal of your own, outside any Claude session: the server it starts hands its environment to every worker\");\n            exit(2)\n        }\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "35-51",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`--continue` or `-c` counts as a resume only when it is the first argument. If the user puts another option first, as in `lead --model opus --continue`, the code takes the fresh-session branch. The result is `claude --name lead \"/lead ...\" --model opus --continue`: claude resumes the most recent session in the main checkout, renames it to `lead`, and types `/lead` into it as a new prompt. When `lead-handoff.md` is non-empty, that prompt tells the resumed lead to \"Read <handoff> and continue the work it hands off\", so it may act on a handoff it wrote itself. Fix: search the whole `args` for `--continue`/`-c`, not just `args[0]`. Or refuse a `--continue`/`-c` found later in the list, as `worker-launch`'s `reserved()` refuses such flags. No test pins this case either.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "417-422",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker Bash deny for the new verbs only lists `Bash({exe} lead *)` and `Bash(claude-hooks lead *)`, and the same for `workers`. Three spellings get past it. A bare `claude-hooks workers` or `claude-hooks lead`, which take no arguments, may not match `X *`; the repo elsewhere writes `Bash(git status*)` for the bare form. The `lead` and `workers` shell functions that setup.sh now tells users to add reach worker shells through the shell snapshot. And the relative `.claude/bin/claude-hooks <verb>` matches neither rule; that gap predates this PR for the older verbs. The sandbox still contains such a run, so this is a guardrail gap. Fix: add `Bash({exe} {verb})`, `Bash(claude-hooks {verb})`, `Bash(lead)`, `Bash(lead *)`, `Bash(workers)` and `Bash(workers *)`, or say in the README that these forms are not covered.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "82-96",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "If two `claude-hooks workers` runs start at once (say, two terminals opened together), both can see `has-session -t =workers` fail. The loser's `new-session -d -s workers` then fails with tmux's `duplicate session: workers`, and the command exits 1 with \"tmux started no workers session\", even though the session now exists and an attach would work. One fix: when new-session fails, re-run `has-session -t =workers` and attach if it now succeeds, skipping `bind` because the winning run loads it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "33",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Step 1 of the skill tells the user to start the session with the relative `.claude/bin/claude-hooks workers`. Run from a worker's worktree, `current_exe().canonicalize()` (lead.rs:96-97) is that worktree's copy, and `bind` writes it into the unsandboxed server's status line `#(...)` and its `run-shell` key bindings until the next `worker-launch` rebinds them. That copy already runs unsandboxed as the worktree's hooks, so this adds no new risk, but it contradicts setup.sh's claim that the functions 'never run a binary a worker can write'. Point the skill at the printed `workers` function or the main checkout's absolute path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "103",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "'`.claude/bin/claude-hooks lead` starts a new lead from `lead-handoff.md` in the state directory, outside `handoffs/`, where no worker writes': 'where no worker writes' can be read as describing `handoffs/`, the one directory workers do write. The sentence is also in an agent-facing skill, while `lead` is the user's command, so an agent may try to run it. Suggested: 'The user starts a new lead with `.claude/bin/claude-hooks lead`. It reads `lead-handoff.md` in the state directory, not in `handoffs/`, so no worker can plant it.'",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "59",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `workers` row ends 'It finds the main checkout and the state directory, and refuses, as `lead` does'. It never says that `workers` takes no arguments and exits 2 on any (`lead.rs` lines 62-65). Neither row mentions the exit 2 when there is no state directory.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "153",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new setup sentence 'It also prints the `lead` and `workers` shell functions…' sits between the release-download sentence and the cargo-build fallback, which cuts the fallback off from its step. It also leaves out that setup.sh prints the functions only in the main checkout. Move it after the build sentence and add 'in the main checkout'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "42",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`metadata(&handoff).is_ok_and(|file| file.len() > 0)` is true for a directory named `lead-handoff.md`, so the prompt would tell claude to read a directory. `is_file()` plus a test with `create_dir_all(work.join(\"lead-handoff.md\"))` that expects `/lead` would close it. Unlikely in practice.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "27, 54-56",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test reaches `enter()`'s `no state directory: set AGENT_WORK` refusal (`HOME` and `AGENT_WORK` unset) or the `cannot run claude` exit 1 (a `PATH` without `claude`). Each could be pinned with a short test through the real binary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "108-110",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only `SOURCE_FAIL` exercises the `no worker status line or key bindings` warning, so no test covers `bind`'s unsafe-path refusal reaching `workers`. A test could run `workers` with `AGENT_WORK` set to a directory containing `'`, then assert the warning and exit 0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "329-356",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_real_server_gets_the_look_before_any_launch` returns silently when tmux is missing. On a CI runner without tmux, the only real-tmux check of `bind` through `workers` passes without asserting anything. The skip follows the project's existing pattern.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "281-295",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`workers_switches_the_client_inside_its_own_server` re-tests `Tmux::attach` choosing `switch-client`, which `tests/worker_tmux.rs:1208` already pins for the extracted code. Dropping it saves about 15 lines. Dropping it also lets the fake tmux stop logging `${TMUX-unset}` (lines 15-27), which removes the `unset|` prefixes, about 4 more lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "134-139, 158-171, 178-185",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Three tests re-run all four `starts()` directories, though `lead_starts_claude_in_the_main_checkout_from_anywhere_in_it` already proves `enter` resolves the main checkout from each one. Handoff, the home fallback and `--continue` do not depend on the start directory. Running those three from `fixture.repo` only saves about 8 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "188-207",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_worktrees_git_files_do_not_move_where_lead_starts` repeats the home-fallback test's handoff check. Keep the planted-gitdir `cwd` assertion and drop the `args[2]` handoff assertion and its `.agent-work` write, about 5 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "297-309, 322-327",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two cuts. In `workers_attaches_with_a_warning_when_the_template_does_not_load`, the check that the last call is the attach is redundant with `out.code == 0` plus the warning (-4 lines). `workers_takes_no_argument` tests a three-line usage guard (-6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "57-60",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "worker-fence checks a file tool's path once, before the write, so a worker that keeps swapping a link under `handoffs/` (e.g. `handoffs/x -> ../lead-handoff.md`) can race a `Write` to a new file into a LEAD_ONLY entry. This PR adds a new target to that race, the next unsandboxed lead's first prompt, but the race reaches every LEAD_ONLY entry and predates it. It is outside the documented threat model (a worker set on leaving the sandbox), and the skill treats a handoff's approvals as reports.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "69-75",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The state directory is created with the default umask, usually 0755, and `tmux -S` binds `tmux.sock` 0660. tmux's own default /tmp/tmux-UID is a 0700 directory it enforces. On a multi-user host with tmux older than 3.3 (no `server-access` uid check), a user in the same primary group could drive the unsandboxed server. The `create_dir_all` in worker_launch.rs predates this PR; `workers` now starts the server too. Fix: create the state directory with mode 0o700 in both places.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.961810600000001,
+  "duration_ms": 463875,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 21562,
+    "cache_read": 413943,
+    "cache_creation": 74913,
+    "total": 510434
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 168,
+      "output": 130573,
+      "cache_read": 3059646,
+      "cache_creation": 425285,
+      "cost_usd": 5.575225199999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 11428,
+      "cache_read": 359639,
+      "cache_creation": 94495,
+      "cost_usd": 0.3865854
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 141 -- tools/hooks-rs 2>/dev/null || git diff 97e87b2a9d0a8899a720698a1a181da23181c944..HEAD --stat"
+    }
+  ]
+}
