@@ -91,11 +91,11 @@ impl Fixture {
     /// Open the fake `workers` windows `@1`, `@2`, and so on, one a name, each recording the
     /// pane of its own number.
     fn windows(&self, names: &[&str]) {
-        let rows: String = (1..)
+        let rows: Vec<String> = (1..)
             .zip(names)
             .map(|(n, name)| format!("@{n} {n} %{n} {name}\n"))
             .collect();
-        write(&self.tmp.path().join("windows"), &rows);
+        write(&self.tmp.path().join("windows"), &rows.concat());
     }
 
     /// Record a live session of `name`, in `status` for `seconds` now.
