@@ -49,6 +49,26 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
     })
 }
 
+/// Claude Code's own directory: CLAUDE_CONFIG_DIR, else `.claude` under HOME.
+pub fn claude_dir() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude"))
+}
+
+/// 0 for a pid that can be signalled, else the errno of `kill -0`.
+#[allow(unsafe_code)]
+pub fn kill0(pid: &str) -> i32 {
+    match pid.parse::<i32>() {
+        Ok(pid) if pid > 0 && unsafe { libc::kill(pid, 0) } != 0 => std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::ESRCH),
+        Ok(pid) if pid > 0 => 0,
+        _ => libc::ESRCH,
+    }
+}
+
 /// The `KEY=value` lines of `<dir>/.claude/project.env`.
 pub struct Config(HashMap<String, String>);
 
