@@ -267,25 +267,28 @@ fn worker_stop(fixture: &Fixture, tree: &std::path::Path) -> Output {
 fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
     let fixture = Fixture::new("planted");
     let (tree, marker) = planted_worktree(&fixture.repo);
-    write(&tree.join("src/a.ts"), WITH_CODE);
-    worker_stop(&fixture, &tree);
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(
+        out.code,
+        2,
+        "the pinned hook saw no comment: {}",
+        out.text()
+    );
     assert!(!marker.exists(), "the hook ran the planted fsmonitor");
 }
 
 #[test]
-fn a_worker_hook_refuses_while_worktree_config_is_on() {
+fn a_worker_hook_skips_while_worktree_config_is_on() {
     let fixture = Fixture::new("worktree-config");
     let (tree, marker) = planted_worktree(&fixture.repo);
     git(
         &fixture.repo,
         &["config", "extensions.worktreeConfig", "true"],
     );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
     let out = worker_stop(&fixture, &tree);
-    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
-    assert!(
-        out.stderr.contains("extensions.worktreeConfig is on"),
-        "stderr: {}",
-        out.stderr
-    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
     assert!(!marker.exists(), "the hook ran the planted fsmonitor");
 }

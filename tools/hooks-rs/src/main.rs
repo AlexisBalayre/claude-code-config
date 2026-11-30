@@ -54,21 +54,24 @@ fn main() {
         .filter(|dir| !dir.is_empty() && PINNED.contains(&name))
     {
         // With this extension on, git also reads the worktree's own config.worktree, which the
-        // worker can write, and the pin cannot turn it off.
-        if common::git(
-            ".",
-            &[
-                "--git-dir",
-                &common,
-                "config",
-                "--bool",
-                "extensions.worktreeConfig",
-            ],
-        )
-        .is_some_and(|on| on == "true")
+        // worker can write and the pin cannot turn off. Only these two run git that refreshes the
+        // index, and as Stop hooks they skip rather than exit 2, which would loop the worker.
+        if ["comment-pruner", "convention-spot-check"].contains(&name)
+            && common::git(
+                ".",
+                &[
+                    "--git-dir",
+                    &common,
+                    "config",
+                    "--local",
+                    "--bool",
+                    "extensions.worktreeConfig",
+                ],
+            )
+            .is_some_and(|on| on == "true")
         {
-            eprintln!("claude-hooks {name}: extensions.worktreeConfig is on in {common}, so worker config could run here; turn it off with `git config --unset extensions.worktreeConfig`");
-            std::process::exit(2)
+            eprintln!("claude-hooks {name}: skipped, since extensions.worktreeConfig is on in {common} and worker config could run here");
+            std::process::exit(0)
         }
         std::env::set_var("GIT_COMMON_DIR", common);
     }

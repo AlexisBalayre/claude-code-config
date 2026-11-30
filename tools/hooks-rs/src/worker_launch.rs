@@ -113,6 +113,17 @@ pub fn run(args: &[String]) {
         exit(2)
     }
     let root = main.display().to_string();
+    // The hooks pin a worker's git to this repository, which they cannot do while git also reads
+    // each worktree's own config file.
+    if git(
+        &main,
+        &["config", "--local", "--bool", "extensions.worktreeConfig"],
+    )
+    .as_deref()
+        == Some("true")
+    {
+        refuse("extensions.worktreeConfig is on, so a worker could write config the hooks run; turn it off with `git config --unset extensions.worktreeConfig`")
+    }
     let config = Config::load(&main);
     let or_default = |key: &str, default: &str| {
         Some(config.get(key))

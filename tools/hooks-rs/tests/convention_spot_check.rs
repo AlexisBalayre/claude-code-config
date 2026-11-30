@@ -180,12 +180,18 @@ fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
     write(&tree.join("src/a.ts"), "forbidden_call(1);\n");
     let checks = std::fs::read_to_string(fixture.tsv()).expect("read the checks");
     write(&tree.join(".claude/spot-checks.tsv"), &checks);
-    run(
+    let out = run(
         hook("convention-spot-check")
             .env("CLAUDE_PROJECT_DIR", &tree)
             .env("AGENT_WORKER", "w5-1")
             .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
         "{}",
+    );
+    assert_eq!(
+        out.code,
+        2,
+        "the pinned hook saw no finding: {}",
+        out.text()
     );
     assert!(!marker.exists(), "the hook ran the planted fsmonitor");
 }

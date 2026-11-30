@@ -1284,3 +1284,20 @@ fn a_default_model_equal_to_the_advisor_gets_none() {
     assert_eq!(fixture.launch(&["w5-123"]).code, 0);
     assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
 }
+
+#[test]
+fn worktree_config_on_refuses_before_any_tmux_call() {
+    let fixture = Fixture::new("worktree-config");
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(
+        out.stderr.contains("extensions.worktreeConfig is on"),
+        "{}",
+        out.text()
+    );
+    assert!(fixture.tmux_log().is_empty(), "the launch reached tmux");
+}
