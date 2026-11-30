@@ -1,0 +1,189 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:32:00.903Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46427989634",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46427989634",
+  "actor": "AlexisBalayre",
+  "commit_sha": "07ba2c74b2aec27b6da3358e3f36f10fc7c09fd7",
+  "source": "pr",
+  "pr_number": 129,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "9693d85aa9de5938d7e0a986c07900c3c0fa87a4",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57-59, 66",
+      "status": "unresolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "63-67",
+      "status": "unresolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "56",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "8",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "8",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "35, 56",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "82",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57, 58, 66, 72",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new trunk-merge check only covers the branch side of the merge. The other side, `origin/<trunk>`, is a ref the worker can write, so the worker can hide commits from this diff and from the §4 and §5 diffs, and can make the lead-run verify skip the cargo gates and still report a green 'of <head>'.",
+      "body": "**Concern.** Every base the lead reads or merges is `origin/<trunk>`. That ref lives in the common `.git`, and the worker sandbox can write it. `tools/hooks-rs/src/worker_launch.rs` puts the whole `.git` in `allowWrite` (L293) and denies only `hooks`, `config` and `info` (L265-267). The worker can therefore:\n- rewrite `refs/remotes/origin/<trunk>` or `packed-refs`;\n- plant a `refs/tags/origin/<trunk>`, which a bare `origin/<trunk>` resolves to first (as `verify.rs` L33 itself notes).\n\nNo step before §8 runs `git fetch`, and a fetch would not remove a planted tag anyway.\n\n**Where the lead trusts that ref:**\n1. **§3 trunk merge (L57).** The worker points `origin/<trunk>` at its own commit X: the real trunk plus a change to a protected `.claude/` file. `git diff origin/<trunk>...<branch> -- .claude/` diffs from the merge base to `<branch>`, so X never shows. `merge origin/<trunk>` then installs X's change unsandboxed. This is the prior round's hole, now coming in from the side the new check does not read.\n2. **§4 step 1 (L66).** \"Read the whole diff up to that head\" pins the head but not the base. The worker commits A (a malicious build script or test), then a harmless B on top, and points the ref at A. The diff shows only B, and verify runs A's code.\n3. **verify itself.** `verify.rs` L37-43 takes `base = merge-base refs/remotes/origin/<trunk> HEAD`. If that ref points at HEAD, `sources` is empty (L61) and `untouched` is true (L105), so lint and all three cargo steps are dropped (L74, L108-110). L172 still prints `verify: tree … of <head> is green.`, which passes the head match in §4 step 3 (L68).\n4. **§5 audit (L72).** `git log origin/<trunk>..<branch>`, `git diff origin/<trunk>...<branch>` and `check-dashes` all skip commits below a moved ref, but the push still publishes them.\n5. **Leftover file (L58).** \"Once the trunk confirms the deletion\" checks against the same ref.\n\n**Fix direction.** Take the trunk's commit from the remote, not from the shared ref. From the main checkout, run `git ls-remote origin refs/heads/<trunk>`; its URL comes from the guarded `.git/config`. Use that SHA as the base in §3 to §5 and as the merge target. Before verify, check that `refs/remotes/origin/<trunk>` equals it and that no `refs/tags/origin/<trunk>` or `refs/heads/origin/<trunk>` exists.\n\n- https://github.com/AlexisBalayre/claude-code-config/blob/07ba2c74b2aec27b6da3358e3f36f10fc7c09fd7/.claude/skills/lead/SKILL.md#L56-L72\n- https://github.com/AlexisBalayre/claude-code-config/blob/07ba2c74b2aec27b6da3358e3f36f10fc7c09fd7/tools/hooks-rs/src/verify.rs#L37-L47\n- https://github.com/AlexisBalayre/claude-code-config/blob/07ba2c74b2aec27b6da3358e3f36f10fc7c09fd7/tools/hooks-rs/src/worker_launch.rs#L265-L293",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "60",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new gitdir/commondir check reads through a link. A worker can turn `.git/worktrees/<wt>` (or `.git/worktrees` itself) into a link to a directory under `handoffs/`. Every check then passes at check time, while git takes the common dir, and so its config, from a directory the worker controls.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "66-68",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `of <head>` match and the dependency reinstall do not make verify run the code the lead read. Verify runs the worktree's files on disk, including `build.rs`, tests, sources, `node_modules` and anything `TEST_CMD`/`TYPECHECK_CMD` run. The worker can rewrite those mid-run, unsandboxed from the lead's side, and restore them before verify's final check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "60",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`git worktree add` writes the gitdir line with the main checkout's resolved physical path. With `worktree.useRelativePaths=true` (git 2.48+) it writes a relative path instead (`gitdir: ../../.git/worktrees/<name>`). So when the main checkout is reached through a link (a linked home directory, macOS /tmp) or that option is set, the literal `gitdir: <main checkout>/.git/worktrees/<worktree>` check fails for every worker, and each status check, merge and verify goes to the user. The check fails closed, so this only costs friction. Saying `<main checkout>` means the physical path (`pwd -P`), as worker_launch.rs already does with `canonicalize()`, avoids the false refusals.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"Once the trunk confirms the deletion, delete it\": the lead deletes a repo-relative path the worker names inside the worker's worktree, and any parent directory the worker can write may be a link. A plain `rm <worktree>/<path>` follows it and deletes the file of that name in the link's target, which could be the user's. The trunk check pins the path to a real deleted repo path, so the damage is limited to a file with the same name. Say to delete it only after `realpath` of its parent stays inside the worktree, or with `git clean -f -- <path>`, which refuses a path beyond a link.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57-60",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The text now admits the worker can create `<main checkout>/.git/commondir`, but only checks for it before git runs in the worktree. Git reads that file for the main checkout too, so the reads the skill sends to the main checkout as the safe path (`git diff origin/<trunk>...<branch>`, `git rev-parse <branch>`, the `-- .claude/` diff) pick up config the worker chose. That includes `core.pager`, `diff.external` and `core.fsmonitor`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "83",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The lead is told to say that a worker \"replies and resolves by that skill's solo or lead rules\". That misstates `address-review-comments`. `.claude/skills/address-review-comments/SKILL.md` L51 reads: \"In a worker session, push per `agent-workflow` §4 and post only the replies `agent-workflow` §6 lists; ...\" L53 reads: \"In a solo or lead session, ask the user whether to commit/push. A bot thread gets no reply…\" A worker has its own rules, so there are no \"solo or lead rules\" for it. A worker that follows the instruction as written would apply the L53 rules: ask the user about pushing and post no bot-thread reply. That contradicts the same sentence's \"it pushes as its prompt says\" and the worker-session replies the skill lists. The next sentence (\"a thread reply or resolve that the skill calls for\") only makes sense if the worker does post the replies its own section lists.",
+      "refutation": "The worker paragraph of `address-review-comments` (L41, L51) points to an `agent-workflow` skill that does not exist at HEAD: Glob finds none, and `git show HEAD:.claude/skills/agent-workflow/SKILL.md` fails. A worker therefore has no rules of its own. Lead L83 deliberately points it at the only concrete reply and resolve rules, step 6's solo or lead bullets, which fixes the prior round's important. The same sentence's \"approvals come through you\" and \"it pushes as its prompt says\" already override that section's push question. The proposed wording would send the worker back to the dead reference."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Two observations against this round's fixes are recorded as nits because each repeats the root cause of a prior important now marked unresolved: the gitdir check can be bypassed through a link (prior L57-59), and files can be swapped mid-run during verify (prior L63-67). The main-checkout `.git/commondir` exposure is tagged pre-existing: it comes from worker_launch.rs, which predates this PR and gives the worker write access to `.git`. The skill cannot close it alone. qa and perf were not spawned because the change is Markdown only. simplicity and requirements do not run on an incremental round."
+    },
+    {
+      "component": "quality",
+      "description": "The reviewer reported that one `git show HEAD:` read failed with a bwrap error while it checked for the nonexistent agent-workflow skill. A Glob covered the same check, so the review lost nothing."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9992558000000002,
+  "duration_ms": 432093,
+  "num_turns": 15,
+  "tokens": {
+    "input": 16,
+    "output": 17525,
+    "cache_read": 441533,
+    "cache_creation": 67634,
+    "total": 526708
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 74,
+      "output": 73306,
+      "cache_read": 1221225,
+      "cache_creation": 191400,
+      "cost_usd": 2.8705630000000006
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 4288,
+      "cache_read": 120468,
+      "cache_creation": 29492,
+      "cost_usd": 0.12869280000000002
+    }
+  ],
+  "permission_denials": []
+}
