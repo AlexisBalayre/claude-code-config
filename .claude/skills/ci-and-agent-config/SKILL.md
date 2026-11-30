@@ -5,7 +5,7 @@ description: Checklist for a change to `.github/workflows/`, a hook in `tools/ho
 
 # CI and agent-config changes
 
-Follow-up fixes on CI, hook and shell PRs fall into three classes: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. `scripts/check-agent-config.sh` runs `bash -n` and the shell harnesses the change can affect from `scripts/verify.sh`; no CI job runs them, so that local gate is the only one. This skill covers the three classes that check cannot see. Work through each section the change touches.
+Follow-up fixes on CI, hook and shell PRs fall into three classes: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. `claude-hooks check-agent-config` runs `bash -n` and the shell harnesses the change can affect from `scripts/verify.sh`; no CI job runs them, so that local gate is the only one. This skill covers the three classes that check cannot see. Work through each section the change touches.
 
 ## 1. Test case first
 
@@ -18,9 +18,9 @@ A hook that reads a command line (`push-gate`) gets a red test case in `tools/ho
 - option forms: combined short flags (`-fu`), abbreviated long ones (`--forc`), `--opt=value` against `--opt value`;
 - text that only mentions the command: a heredoc, a commit message, an `echo` argument.
 
-`scripts/pre-push` reads git's ref lines on stdin instead: it gets a case for each of several refs in one push, a branch delete, a tag and a new branch.
+`claude-hooks pre-push` reads git's ref lines on stdin instead: it gets a case for each of several refs in one push, a branch delete, a tag and a new branch.
 
-A new harness is a `*.test.sh` under `tests/scripts/`, which the check finds by that name. Copy the fixture header of `tests/scripts/pre-push.test.sh`: one `mktemp -d` root removed on exit, `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`, and a fixed git identity, so fixture commits never reach the user's signing or hooks.
+A new harness is a `*.test.sh` under `tests/scripts/`, which the check finds by that name. Its fixture header holds: one `mktemp -d` root removed on exit, `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`, and a fixed git identity, so fixture commits never reach the user's signing or hooks.
 
 Done when every shape on the list the change can meet has a case that was red before the fix.
 
