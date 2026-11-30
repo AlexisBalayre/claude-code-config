@@ -336,6 +336,78 @@ fn the_skip_holds_when_a_planted_commondir_breaks_the_check() {
 }
 
 #[test]
+fn the_skip_holds_when_the_pinned_check_fails() {
+    let fixture = Fixture::new("unreadable-flag");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "maybe"],
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = worker_stop(&fixture, &tree);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+#[test]
+fn the_check_reads_the_pinned_dir_past_a_planted_main_commondir() {
+    let fixture = Fixture::new("pinned-check");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    let copy = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("copy");
+    write(&copy.join("config"), "[[[ not a config\n");
+    write(
+        &fixture.repo.join(".git/commondir"),
+        &format!("{}\n", copy.display()),
+    );
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = run(
+        hook("comment-pruner")
+            .current_dir(&tree)
+            .env("CLAUDE_PROJECT_DIR", &tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    );
+    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+#[test]
+fn the_check_ignores_a_broken_repository_at_the_hooks_cwd() {
+    let fixture = Fixture::new("broken-cwd");
+    let (tree, _) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "false"],
+    );
+    let elsewhere = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("elsewhere");
+    write(&elsewhere.join(".git"), "gitdir: /nonexistent\n");
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = run(
+        hook("comment-pruner")
+            .current_dir(&elsewhere)
+            .env("CLAUDE_PROJECT_DIR", &tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    );
+    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
+}
+
+#[test]
 fn the_skip_reads_the_real_config_whatever_a_planted_commondir_names() {
     let fixture = Fixture::new("main-commondir");
     let (tree, _) = planted_worktree(&fixture.repo);

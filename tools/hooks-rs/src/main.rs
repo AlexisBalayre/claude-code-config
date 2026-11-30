@@ -62,6 +62,7 @@ fn main() {
         // setup the worker broke, skips.
         if ["comment-pruner", "convention-spot-check"].contains(&name) {
             let off = std::process::Command::new("git")
+                .env("GIT_DIR", &common)
                 .args(["config", "--file", &format!("{common}/config")])
                 .args(["--bool", "extensions.worktreeConfig"])
                 .stderr(std::process::Stdio::null())
