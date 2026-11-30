@@ -1,4 +1,4 @@
-# Convention spot-checks run by .claude/hooks/convention-spot-check.sh on Stop.
+# Convention spot-checks run by claude-hooks convention-spot-check on Stop.
 # One check per line, three TAB-separated fields:
 #   <path ERE>	<forbidden content ERE (grep -E)>	<message citing the conventions doc>
 # A file changed this session whose path matches field 1 and whose content matches
