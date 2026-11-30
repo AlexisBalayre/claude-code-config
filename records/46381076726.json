@@ -1,0 +1,164 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T08:27:23.485Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46381076726",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46381076726",
+  "actor": "AlexisBalayre",
+  "commit_sha": "77a7712aed45f49b139e6eae32452227527eae4b",
+  "source": "pr",
+  "pr_number": 109,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/quality_checks.rs",
+      "line": "240-254",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `!worker.is_empty()` condition in `std::env::var_os(\"AGENT_WORKER\").is_some_and(|worker| !worker.is_empty())` is pinned by no test. The mutant `std::env::var_os(\"AGENT_WORKER\").is_some()` passes the whole suite.",
+      "body": "**Test adequacy.** The guard treats an empty `AGENT_WORKER` as \"not a worker\", so a session that has `AGENT_WORKER=` set still gets format and lint. No test pins this. The only new test sets `AGENT_WORKER=w5-1`, and every other quality-checks test leaves the variable unset (`common::hook` starts from `env_clear()`).\n\nAs a result, the mutant `std::env::var_os(\"AGENT_WORKER\").is_some()` keeps the whole suite green. Under that mutant, an empty value would silently turn off the Stop hook's quality checks in a normal session.\n\nGuard: https://github.com/AlexisBalayre/claude-code-config/blob/77a7712aed45f49b139e6eae32452227527eae4b/tools/hooks-rs/src/quality_checks.rs#L49-L53\n\nNew test: https://github.com/AlexisBalayre/claude-code-config/blob/77a7712aed45f49b139e6eae32452227527eae4b/tools/hooks-rs/tests/quality_checks.rs#L240-L254\n\nThe project already pins the empty case for the permission hook (`tools/hooks-rs/tests/worker_permission.rs:25`). `docs/conventions/testing.md` says: \"A bug fix lands with a regression test that fails without the fix.\"\n\n**Missing test.** Add it after `worker_session_runs_no_project_command_and_no_git`. It uses only the file's existing helpers, passes at HEAD and fails under the `.is_some()` mutant:\n\n```rust\n#[test]\nfn empty_agent_worker_still_lints() {\n    let fixture = Fixture::new(\"empty-worker\");\n    run(fixture.hook().env(\"AGENT_WORKER\", \"\"), &stop(&fixture.wt));\n    let log = fixture.log();\n    let want = format!(\"{} stub lint b.ts\", fixture.wt.display());\n    assert!(has_line(&log, &want), \"want {want:?} in {log:?}\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "72-112",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "The other two Stop hooks in a worker session, comment-pruner and convention-spot-check, still run git in the worker's worktree outside the sandbox. Through a .git file or a .git/worktrees/<name>/commondir the worker repoints, git loads a config the worker wrote (diff.external, a textconv driver, core.fsmonitor) and runs its command unsandboxed. This is the escape the PR's quality_checks guard and test name. `let tracked: Vec<String> = git_lines(&[&[\"diff\", \"HEAD\", \"--name-only\"]])` ... `Command::new(\"git\").args([\"diff\", \"HEAD\", \"--unified=0\", \"--\"])`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "281",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The worker's sandbox can write all of the main checkout's `.git` except `hooks`, `config` and `info`: `let mut writable = vec![format!(\"{work}/handoffs\"), git_dir.clone()];`. That includes `.git/commondir`, which git reads for any git dir to find the common dir that holds its config, and other worktrees' `.git/worktrees/<name>/commondir`. A worker that writes `.git/commondir` pointing at a config it controls would have its `core.fsmonitor` or `diff.external` run by the lead's own unsandboxed git, or by another session's hooks, in the main checkout or a sibling worktree. The PR does not touch this; the claim that git reads `commondir` in the main git dir rests on git internals, hence medium.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_checks.rs",
+      "line": "241-254",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new test's 'no project command' half is vacuous: the stub `bin/git` prints nothing, so even without the guard the hook finds no dirty files and never reaches `stub fix`/`stub lint`. The test pins 'no git'. That is enough to keep the guard above the first git call, but the test name claims more than it checks.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "10-12",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR updated AGENTS.md, CLAUDE.md, docs/workflow.md and both hook catalogs to say a worker's Stop hook skips format and lint, but missed the `project.env` key comment: `# Run by quality-checks.sh on every Stop, with the dirty source files appended as arguments.` It still says FORMAT_FIX_CMD and LINT_CMD run on every Stop, which is no longer true in a worker session. It also still names the old `quality-checks.sh` script; the hook now lives in the claude-hooks binary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "253",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The edited comment 'project.env holds the settings they read' is accurate, but 'they' is ambiguous. Its nearest antecedent is 'bin and hooks hold them'. 'the settings the hooks read' would be clearer.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_checks.rs",
+      "line": "243",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test comment 'A logging git too: in a worker's tree, git itself runs what a repointed .git file names.' partly repeats the WHY in the guard's comment at src/quality_checks.rs:49-50, and the test name already says 'no_git'. docs/conventions/core.md §Comments: a comment whose removal wouldn't confuse a future reader should not exist.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "AGENTS.md",
+      "line": "65",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker exception is stated in six places. The new AGENTS.md sentence ('A worker session's hook does neither, so a worker runs both itself') repeats the worker-prompt instruction that already reaches every worker. It is also a Claude Code worker detail in the tool-agnostic file, so it could be cut (about -1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "47",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Quality gate row's new sentence ('In a worker session it runs nothing: the worker runs both inside its sandbox, and `verify.sh` lints.') repeats what the .claude/hooks/README.md and .claude/README.md rows now say. The hooks catalog is the canonical place, so the row could drop it (about -1 sentence).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.1843231999999997,
+  "duration_ms": 250483,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 15176,
+    "cache_read": 346638,
+    "cache_creation": 78352,
+    "total": 440180
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 92,
+      "output": 52050,
+      "cache_read": 1640612,
+      "cache_creation": 248386,
+      "cost_usd": 2.8464764000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 9054,
+      "cache_read": 223243,
+      "cache_creation": 89961,
+      "cost_usd": 0.33784680000000006
+    }
+  ],
+  "permission_denials": []
+}
