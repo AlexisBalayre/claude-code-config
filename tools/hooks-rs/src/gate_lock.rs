@@ -1,6 +1,6 @@
 // kill, signal and the handler's cleanup have no safe std form.
 #![allow(unsafe_code)]
-use crate::common::git;
+use crate::common::{git, git_command, pin_repository};
 use std::ffi::CString;
 use std::fs;
 use std::io::ErrorKind;
@@ -138,7 +138,8 @@ extern "C" fn on_signal(sig: libc::c_int) {
 }
 
 pub fn run(args: &[String]) {
-    let common_dir = Command::new("git")
+    pin_repository("gate-lock");
+    let common_dir = git_command()
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .stderr(Stdio::inherit())
         .output()

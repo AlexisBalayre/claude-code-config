@@ -1,4 +1,4 @@
-use crate::common::{agent_work, git, Config};
+use crate::common::{admin_dir, agent_work, git, Config};
 use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_branches, PR_FIELDS};
 use regex_lite::Regex;
 use serde_json::Value;
@@ -127,18 +127,7 @@ fn merge(trunk: &str, rev: &str) -> String {
 /// point that at a repository whose config names a command, which git would run here,
 /// outside the worker's sandbox.
 fn uncommitted(common: &str, worktree: &str) -> Option<usize> {
-    let link = format!("{worktree}/.git");
-    let mut admin_dirs = std::fs::read_dir(format!("{common}/worktrees"))
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|dir| {
-            std::fs::read_to_string(dir.join("gitdir")).is_ok_and(|named| named.trim_end() == link)
-        });
-    // Two admin dirs naming one worktree means one was planted.
-    let (admin_dir, None) = (admin_dirs.next()?, admin_dirs.next()) else {
-        return None;
-    };
+    let admin_dir = admin_dir(Path::new(common), Path::new(worktree))?;
     // A gitlink's nested repository is the worker's too, and --ignore-submodules=dirty keeps
     // status out of it whatever the worktree's .gitmodules asks.
     let out = Command::new("git")

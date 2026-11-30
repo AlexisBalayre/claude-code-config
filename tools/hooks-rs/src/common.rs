@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
+use std::sync::OnceLock;
 
 pub fn block(message: &str) -> ! {
     eprintln!("BLOCKED: {message}");
@@ -33,9 +34,212 @@ pub fn project_dir() -> String {
         .unwrap_or_else(|| ".".into())
 }
 
+pub type GitEnv = Vec<(String, String)>;
+
+static PIN: OnceLock<GitEnv> = OnceLock::new();
+
+/// A git call under this run's pin. Only git gets it: a lint or test command must find the
+/// repositories it builds itself.
+pub fn git_command() -> Command {
+    let mut command = Command::new("git");
+    command.envs(PIN.get().cloned().unwrap_or_default());
+    command
+}
+
+pub fn pin(env: GitEnv) {
+    let _ = PIN.set(env);
+}
+
+/// Config that outranks every file: a relative hook or monitor path in the real config would
+/// resolve inside a worker's tree. It goes after the entries the user's shell exports, since
+/// later ones win. Before git 2.36 a core.fsmonitor of "false" names a hook command; an empty
+/// one is off on all.
+pub fn neutral_config() -> GitEnv {
+    let inherited: usize = std::env::var("GIT_CONFIG_COUNT")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(0);
+    let mut env = Vec::new();
+    for (i, (key, value)) in [("core.hooksPath", "/dev/null"), ("core.fsmonitor", "")]
+        .into_iter()
+        .enumerate()
+    {
+        env.push((format!("GIT_CONFIG_KEY_{}", inherited + i), key.into()));
+        env.push((format!("GIT_CONFIG_VALUE_{}", inherited + i), value.into()));
+    }
+    env.push(("GIT_CONFIG_COUNT".into(), (inherited + 2).to_string()));
+    env
+}
+
+/// Whether the repository `common` reads no per-worktree config, which a worker writes and no
+/// variable turns off. Read by path, since that config could say "false" itself. Only a clean
+/// "false" or an unset key (exit 1) counts.
+pub fn worktree_config_off(common: &str) -> bool {
+    Command::new("git")
+        .env("GIT_DIR", common)
+        .args(["config", "--file", &format!("{common}/config")])
+        .args(["--bool", "extensions.worktreeConfig"])
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|out| {
+            out.status.code() == Some(1) || (out.status.success() && out.stdout == b"false\n")
+        })
+}
+
+fn same_place(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// The one admin dir under `common` whose `gitdir` names the worktree `tree`. None when two do,
+/// since one of them was planted.
+pub fn admin_dir(common: &Path, tree: &Path) -> Option<PathBuf> {
+    let mut named = std::fs::read_dir(common.join("worktrees"))
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|dir| {
+            std::fs::read_to_string(dir.join("gitdir")).is_ok_and(|text| {
+                let link = dir.join(text.trim_end());
+                // The parent alone is resolved: the worker may have made `.git` itself a link.
+                link.file_name().is_some_and(|name| name == ".git")
+                    && link.parent().is_some_and(|parent| same_place(parent, tree))
+            })
+        });
+    match (named.next(), named.next()) {
+        (found, None) => found,
+        _ => None,
+    }
+}
+
+/// The main checkout above `dir`, with the entry of its `.worktrees/` that holds `dir` when one
+/// does. Found by path alone. None where `dir` is in neither, as in a worktree kept elsewhere.
+pub fn anchor(dir: &Path) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
+    let dirs: Vec<&Path> = dir.ancestors().collect();
+    // Outermost first: a worker can nest another `.worktrees/` inside its own worktree.
+    for window in dirs.windows(3).rev() {
+        let (tree, holder, main) = (window[0], window[1], window[2]);
+        if holder.file_name().is_none_or(|name| name != ".worktrees") {
+            continue;
+        }
+        if let Ok(dotgit) = main.join(".git").symlink_metadata() {
+            if !dotgit.is_dir() {
+                return Err(format!(
+                    "{}/.git is not a directory, so the repository of its worktrees is unknown",
+                    main.display()
+                ));
+            }
+            return Ok(Some((main.into(), Some(tree.into()))));
+        }
+    }
+    for at in dirs {
+        if let Ok(dotgit) = at.join(".git").symlink_metadata() {
+            return Ok(dotgit.is_dir().then(|| (at.into(), None)));
+        }
+    }
+    Ok(None)
+}
+
+fn repository_env(git_dir: &Path, common: &Path, tree: &Path) -> GitEnv {
+    [
+        ("GIT_DIR", git_dir),
+        ("GIT_COMMON_DIR", common),
+        ("GIT_WORK_TREE", tree),
+    ]
+    .map(|(key, path)| (key.into(), path.display().to_string()))
+    .into()
+}
+
+/// The variables that hold git to the main checkout's own repository.
+pub fn main_pin(main: &Path) -> Result<GitEnv, String> {
+    let common = main.join(".git");
+    let redirect = common.join("commondir");
+    if redirect.symlink_metadata().is_ok() {
+        return Err(format!(
+            "{} exists, and git would read the config of the repository it names; remove it",
+            redirect.display()
+        ));
+    }
+    Ok(repository_env(&common, &common, main))
+}
+
+/// The variables that hold git to `main`'s repository while it works on the worktree `tree`.
+/// Err when the files a worker writes name another repository. The variables still matter after
+/// that check, since a live worker can rewrite those files during the run.
+pub fn worktree_pin(main: &Path, tree: &Path) -> Result<GitEnv, String> {
+    main_pin(main)?;
+    let common = main.join(".git");
+    if !worktree_config_off(&common.display().to_string()) {
+        return Err(format!(
+            "extensions.worktreeConfig is on or unreadable in {}, so git would read config the worktree's writer controls",
+            common.display()
+        ));
+    }
+    let admin = admin_dir(&common, tree).ok_or_else(|| {
+        format!(
+            "not exactly one directory of {}/worktrees names {}",
+            common.display(),
+            tree.display()
+        )
+    })?;
+    let dotgit = tree.join(".git");
+    let points_back = dotgit.symlink_metadata().is_ok_and(|kind| kind.is_file())
+        && std::fs::read_to_string(&dotgit).is_ok_and(|text| {
+            text.trim_end()
+                .strip_prefix("gitdir: ")
+                .is_some_and(|named| same_place(&tree.join(named), &admin))
+        });
+    if !points_back {
+        return Err(format!(
+            "{} does not point at {}",
+            dotgit.display(),
+            admin.display()
+        ));
+    }
+    let commondir = admin.join("commondir");
+    if !std::fs::read_to_string(&commondir)
+        .is_ok_and(|text| same_place(&admin.join(text.trim_end()), &common))
+    {
+        return Err(format!(
+            "{} does not point at {}",
+            commondir.display(),
+            common.display()
+        ));
+    }
+    let mut env = repository_env(&admin, &common, tree);
+    env.extend(neutral_config());
+    Ok(env)
+}
+
+/// Pin this run's git calls to the repository the current directory's path names, or exit 1
+/// with the reason it cannot. Returns whether that directory is in a `.worktrees/` entry. A
+/// worker session keeps its own view: it runs inside the sandbox.
+pub fn pin_repository(command: &str) -> bool {
+    if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+        return false;
+    }
+    let pinned = std::env::current_dir()
+        .map_err(|error| error.to_string())
+        .and_then(|cwd| match anchor(&cwd)? {
+            Some((main, Some(tree))) => Ok((Some(worktree_pin(&main, &tree)?), true)),
+            Some((main, None)) => Ok((Some(main_pin(&main)?), false)),
+            None => Ok((None, false)),
+        });
+    match pinned {
+        Ok((env, in_worktree)) => {
+            pin(env.unwrap_or_default());
+            in_worktree
+        }
+        Err(reason) => {
+            eprintln!("claude-hooks {command}: {reason}");
+            exit(1)
+        }
+    }
+}
+
 /// Run git in `dir` and return its stdout without the trailing newline, or None when it fails.
 pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+    let out = git_command()
         .arg("-C")
         .arg(dir.as_ref())
         .args(args)
