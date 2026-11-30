@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    git, git_stdout, head_state, hook, path_with, ready_pr, review, run, with_checks, write,
-    LeadRepo,
+    git, git_command, git_stdout, head_state, hook, path_with, ready_pr, review, run, with_checks,
+    write, LeadRepo,
 };
 use serde_json::{json, Value};
 
@@ -308,8 +308,23 @@ fn assert_plant_fools_only_plain_git(fixture: &LeadRepo) {
 #[test]
 fn a_planted_replace_ref_does_not_change_the_merge_verdict() {
     let fixture = conflicting_pr("board-replace");
-    // The trunk's tip read as its parent, which the head merges onto cleanly.
-    git(&fixture.repo, &["replace", "main", "main~1"]);
+    // The trunk's tip read as a commit that changes nothing, which the head merges onto cleanly.
+    let unchanged = git_stdout(
+        &fixture.repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            "main~1^{tree}",
+            "-p",
+            "main~1",
+            "-m",
+            "unchanged",
+        ],
+    );
+    git(&fixture.repo, &["replace", "main", &unchanged]);
     assert_plant_fools_only_plain_git(&fixture);
 }
 
@@ -343,6 +358,9 @@ fn a_planted_shallow_file_does_not_change_the_merge_verdict() {
         &fixture.repo.join(".git/shallow"),
         &format!("{}\n", fixture.head),
     );
+    let merge = ["merge-tree", "--write-tree", "main", &fixture.head];
+    let plain = run(git_command(&fixture.repo).args(merge), "");
+    assert_ne!(plain.code, 0, "{}", plain.text());
     assert_board_sees_the_conflict(&fixture);
 }
 
