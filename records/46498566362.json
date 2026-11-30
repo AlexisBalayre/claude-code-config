@@ -1,0 +1,247 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T19:56:26.312Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46498566362",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46498566362",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f278e6c2d9ebc2daa32e025ce291ca4f6881f982",
+  "source": "pr",
+  "pr_number": 149,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "85-97",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`store.git` is now on the lead-only deny list, but nothing creates it before a worker launches. The tree's own comment says the Linux sandbox can leave an empty file at a missing denied path. Once that file exists, `Pinned::new` can never create the store.",
+      "body": "**A worker's sandbox can leave an empty `store.git` file, and from then on every lead command fails.**\n\nThis PR adds `\"store.git\"` to `LEAD_ONLY` (`worker_launch.rs:44`), so each worker's sandbox profile denies writes to `{work}/store.git` (`worker_launch.rs:362`, `397-401`). The store itself is only created later, by the first `Pinned::new`. `worker-launch` creates `handoffs` and `launch` before it builds the profile (`worker_launch.rs:193-197`), but it never creates `store.git`.\n\nThe tree already records how the Linux sandbox treats a missing denied path:\n- `lead.rs:41`: `// A sandbox that binds over a missing denied path can leave an empty file.` This is about `{work}/lead-handoff.md`, another `LEAD_ONLY` entry in the same directory, and `lead.rs:42` guards against it with `len() > 0`.\n- `worker_launch.rs:351-352` says the same.\n\n**How it breaks.** On a fresh state directory, or the first launch after an upgrade, a worker launch usually runs before any lead command does (the lead skill launches workers at step 2, before `board`). If a worker then runs a sandboxed command, `{work}/store.git` can become an empty regular file. After that:\n1. `store.join(\"HEAD\").is_file()` is false, so `create` runs.\n2. `std::fs::rename(&aside, store)` tries to rename a directory onto a non-directory and fails with ENOTDIR (`pinned.rs:319`).\n3. `create` returns `None`.\n\nThis repeats on every run. `board`, `grant allow`, `worker-merge` and `worktree-remove` all stop with \"could not set up the lead's store\". `worktree-remove` also adds \"set AGENT_WORK\", which points at the wrong cause. None of these messages names the file.\n\n`grants` and `requests` have the same exposure, but that predates this PR. `store.git` is the new case, and the only one that takes down all four lead commands.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f278e6c2d9ebc2daa32e025ce291ca4f6881f982/tools/hooks-rs/src/pinned.rs#L85-L97\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f278e6c2d9ebc2daa32e025ce291ca4f6881f982/tools/hooks-rs/src/pinned.rs#L304-L323\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f278e6c2d9ebc2daa32e025ce291ca4f6881f982/tools/hooks-rs/src/worker_launch.rs#L33-L45\n\n**Fix.** In `Pinned::new`, before the `HEAD` check, remove an empty regular file at `store`, the same way `lead.rs` handles this leftover:\n```rust\n// A sandbox that binds over a missing denied path can leave an empty file.\nif std::fs::symlink_metadata(&store).is_ok_and(|found| found.is_file() && found.len() == 0) {\n    let _ = std::fs::remove_file(&store);\n}\n```\nCreating `store.git` in `worker-launch` before the profile is built would also close it.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "64-65",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: dropping `fetch.fsckObjects=true` and `transfer.fsckObjects=true` from `STORE` leaves every shipped test green.",
+      "body": "**The fsck refusal has no test.** `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\nThe PR's merge-danger section and the README say that origin history failing git's object checks is now refused. No test checks this. All four forged-object tests go through `forge_object` (`tests/common/mod.rs`), which copies a valid loose object's bytes over a different id. `index-pack` then hashes them to their real id, so the wanted id never arrives and `holds()` stays false. That is caught by hashing, not by fsck. No test plants an object whose id matches its content but which is malformed, such as a commit with a bad ident line written with `hash-object --literally`.\n\nMutant the suite still passes: remove the two `fsckObjects` entries from `STORE`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f278e6c2d9ebc2daa32e025ce291ca4f6881f982/tools/hooks-rs/src/pinned.rs#L58-L67\n\nHere is a sketch for `tests/grant_push.rs`. It has not been run or compiled.\n```rust\n#[test]\nfn origin_history_that_fails_the_object_checks_is_refused() {\n    let push = Push::new(\"grant-push-fsck\");\n    let repo = &push.fixture.repo;\n    // hash-object -w --literally writes it; fsck refuses the malformed author line.\n    let raw = format!(\"tree {}\\nauthor bad\\ncommitter t <t@t> 0 +0000\\n\\nbad\\n\",\n        git_stdout(repo, &[\"rev-parse\", \"main^{tree}\"]));\n    let bad = hash_object_literally(repo, &raw);\n    git(repo, &[\"push\", \"-q\", \"-f\", \"origin\", &format!(\"{bad}:refs/heads/main\")]);\n    push.assert_refused(&push.allow(), \"fetch origin main failed\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "137",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `if id.len() < 40 || !id.bytes().all(is_ascii_hexdigit) { return false; }` guards a value that goes into a refspec, and no test sends a non-hex or short id.",
+      "body": "**The refspec id guard has no test.** `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\n`fetch` builds `+{id}:refs/lead/{id}` from its argument, and the guard is all that keeps a ref name out of the refspec. Every id that reaches `fetch`, `obtain` or `fetch_local` in the shipped tests is a full 40-character hex id. `refuses_a_push_of_a_commit_the_repository_lacks` sends forty `1`s, which pass the guard. Without the guard, an id such as `main` would become `+main:refs/lead/main`, and `holds(\"main\")` would then succeed.\n\nMutant the suite still passes: delete the guard.\n\nA separate nit on the same line: the guard also accepts hex strings longer than 40 characters, which git reads as ref names.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f278e6c2d9ebc2daa32e025ce291ca4f6881f982/tools/hooks-rs/src/pinned.rs#L134-L141\n\nHere is a sketch for `tests/grant_push.rs`:\n```rust\n#[test]\nfn refuses_a_push_whose_head_is_a_ref_name_not_an_id() {\n    let push = Push::new(\"grant-push-name-head\");\n    let command = format!(\"git push origin {BRANCH}\");\n    let out = push.allow_call(&command, \"main\", None);\n    push.assert_refused(&out, \"into the lead's store\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "80, 140",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: removing `self.pinned.fetch_local(tip) &&` at both sites changes no shipped test's outcome.",
+      "body": "**No test depends on the new `fetch_local(tip)` calls.** `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\nRemoving `self.pinned.fetch_local(tip) &&` at line 80 (`shipped`) and line 140 (`drop_branch`) flips no test:\n- **Tip is an ancestor:** the earlier `obtain(oid)` or `origin_tip` fetch has already put the tip's whole history in the store, so `is_ancestor` gives the same answer.\n- **Tip is unpushed:** this covers the forged-object, graft and tracking-ref tests. The tip is not in the store either way, `merge-base --is-ancestor` fails, and the branch is kept.\n\nEither the calls can decide a case, and that case needs a test, or they are dead and should go. If they stay, the call at line 80 sits inside the `.find(|oid| …)` closure and runs once per candidate even though `tip` does not change, so it belongs above the loop. Line 140 repeats the same copy-then-check pair.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f278e6c2d9ebc2daa32e025ce291ca4f6881f982/tools/hooks-rs/src/worktree_remove.rs#L77-L84\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f278e6c2d9ebc2daa32e025ce291ca4f6881f982/tools/hooks-rs/src/worktree_remove.rs#L136-L142",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "136-139",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The id guard lets through any hex string of 40 characters or more: `if id.len() < 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { return false; }`. Its comment says it stops the refspec from naming other refs, but git's refspec parser only takes the left side as an exact object id when its length equals the store's hash length (40 for SHA-1). Any longer hex string is treated as a ref name and matched on the sending side. In `fetch_local` that side is refs a worker can write. So a 41-character (or 64-character, in a SHA-1 store) hex id would fetch whatever the worker's `refs/heads/<x>` points at, write `refs/lead/<x>`, and make `holds(<x>)` true. Today this fails closed: no current caller produces such an id from worker-controlled data, and the store's later reads of `<x>` don't resolve, because ref name lookup never looks under `refs/lead/`. Still, the guard doesn't do what its comment claims. Checking for an exact length (`matches!(id.len(), 40 | 64)`), or better the store's own hash length, makes it hold.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "475-478",
+      "area": "perf",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "board used to copy all missing PR heads with one batched `git fetch origin <oid>...`. It now calls `pinned.obtain(head)` once per open PR, one after another: `for head in prs.iter().filter_map(|pr| pr[\"headRefOid\"].as_str()) { pinned.obtain(head); }`. Each PR head the store lacks costs its own connection to origin, plus two `git config` processes in `origin_options` and a `refuse_worktree_config` read. If origin cannot give it, a second local upload-pack runs. A first run against a store with no PR heads, or a board after many PRs were pushed, pays up to 100 connections in a row (`--limit 100`) where one used to do. The output stays correct. Copying the missing heads with one fetch (several `+id:refs/lead/id` refspecs, then `holds` for each) would bring back the old cost.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "61-68",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`const STORE: [&str; 6] = [\"gc.auto=0\", \"maintenance.auto=false\", ...]` applies to every call on a store that now lives forever. The old scratch directory was deleted after each run. Now these pile up without limit:\n- one loose ref per fetched id (`refs/lead/<id>`);\n- one small pack, or loose objects, per fetch;\n- the loose tree objects that `merge-tree --write-tree` writes on each `board` run, `grant allow` and `worker-merge` check.\n\nEach pack adds lookup cost to every later read in the store, so the lead's commands slow down over months. This affects speed only, not results.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "71, 174-202",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`REMOTE_KEYS` includes `(ssh|http|credential|protocol)\\..*`, so `origin_options` passes a local `http.<url>.extraheader=AUTHORIZATION: ...` as `-c` arguments to `ls-remote` and `fetch`. On Linux, a process's arguments are readable by every local user. The old code ran those commands inside the repository, which reads that key from the config file. Only remote URLs went on the command line, so a token embedded in a URL was already exposed before this PR.\n\nIt matters for clones whose local config holds such a header, as CI checkouts write. Exploiting it needs another user on the same host.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "109",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README says the store is one \"that no worker can write\" (also the `Pinned` doc comment at pinned.rs:70), but the same README's `worker-launch` row says the sandbox does not hold against a worker set on leaving it; \"that a worker's sandbox keeps it from writing\" matches the threat model.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README's list of repository settings that a read of origin takes is incomplete. `REMOTE_KEYS` (`pinned.rs` line 71) is `^(remote\\.origin\\.(url|proxy|proxyauthmethod|uploadpack|vcs)|core\\.(sshcommand|gitproxy|askpass)|(ssh|http|credential|protocol)\\..*|url\\..*\\.insteadof)$`. It also passes `remote.origin.proxyauthmethod` and `remote.origin.vcs`, which the README omits. The prose is true but incomplete, so it stays a nit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "157-172, 204-209",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`fetch_local` and `fetch_origin` each open with the same `refuse_worktree_config(&self.common)` guard before calling the one `fetch` they share; moving it into `fetch()` next to the id validation drops the duplicate (about -7 +3 lines), while `origin_tip` keeps its own check for `ls-remote`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "212-214",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`fetch_origin(id) || fetch_local(id)` has no test where origin lacks the id and the repository has it, so the `|| fetch_local` half can be dropped unnoticed. The new `board` test covers only `fetch_local` on a worktree head, and `shows_merge_failed_for_a_head_no_fetch_brings` covers only both sources failing. A test for it would be a `board` PR whose `headRefOid` is a local-only commit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "306-320",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The deleted unit test `two_live_runs_keep_their_own_scratch_directory` pinned two overlapping runs. Its replacement, `keeps_one_store_of_its_own_across_runs`, runs the hook twice in sequence. The comment \"two first runs cannot meet in a half-made one\" has no test, so building the store in place instead of aside and renaming would pass. A unit test in `pinned.rs` that calls `Pinned::new` twice on a fresh work directory and checks `store.git/HEAD` would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "219",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`could not copy {at} into the repository` has no test. The happy path is pinned, because the main checkout never fetched the trunk tip in this fixture, so removing `deliver` fails `merges_origin_s_trunk_with_the_session_trailer_and_pushes_nothing`. The refusal itself has no test, and nor does the no-write guarantee on a worker-planted `FETCH_HEAD` symlink.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/grant_push.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README's claim that the first run copies the whole history from origin even in a partial or shallow clone is tested only for `board` (blobless), not for `grant allow` or `worker-merge`, and the `origin_options` de-duplication and conditional-include handling have no test beyond `insteadOf`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "312-317",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The store takes git's default object format, from `GIT_DEFAULT_HASH` or `init.defaultObjectFormat`, not the repository's. If the two differ, every fetch into the store fails. The old per-run scratch repository had the same problem. The difference now is that the store persists, so a wrong store keeps failing even after the setting is fixed. Passing `--object-format=` with the repository's format (`rev-parse --show-object-format`) would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "268",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`git_run(&[\"fetch\", \"--prune\", \"--quiet\", \"origin\"])` runs a plain fetch into the shared repository, which writes FETCH_HEAD and remote-ref reflogs through any symlink a worker planted in `.git`; after this PR nothing reads those refs, so it could become `pinned.origin_tip(&trunk)` or a fetch with `--no-write-fetch-head --refmap=` like `deliver`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 8.4677927,
+  "duration_ms": 654590,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 23756,
+    "cache_read": 336330,
+    "cache_creation": 63927,
+    "total": 424027
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 216,
+      "output": 208338,
+      "cache_read": 4858883,
+      "cache_creation": 499575,
+      "cost_usd": 7.829056599999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 64,
+      "output": 20983,
+      "cache_read": 768456,
+      "cache_creation": 140773,
+      "cost_usd": 0.6387361
+    }
+  ],
+  "permission_denials": []
+}
