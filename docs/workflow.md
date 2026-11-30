@@ -51,6 +51,35 @@ This matters more with an agent in the loop:
 | Visibility | `claude-hooks statusline` | Shows the active worktree branch, context usage, and cost in the statusline. |
 | `CLAUDE.md` | repo root | States the rule in always-on context: PRs only, worktrees only, never the trunk. |
 
+## Commands in a worker's worktree
+
+A worker session can write its worktree's `.git` file, its admin directory (`.git/worktrees/<id>/`, `commondir` included) and `.git/commondir`. Each can point git at a repository the worker wrote, whose config names a command that git then runs in your shell, outside the worker's sandbox.
+
+`claude-hooks verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the main checkout by its path and name the repository to their own git calls in the environment. They refuse when `.git/commondir` exists, when `extensions.worktreeConfig` is on, from a worktree nested in a worktree, from inside a `.git` directory, or from a directory a link takes out of `.worktrees/`. The last two read the shell's `PWD` too: a `PWD` inside `.git` is refused wherever it leads, and so is one that still names a worktree when the current directory is outside the checkout. A link entered with `cd -P`, or whose physical path your shell reports, goes unseen when it leads to a repository the worker wrote outside the checkout, so run these commands from the main checkout or the worktree's root. When a worktree's git files point elsewhere, they refuse there and `worktree-remove` keeps it. The environment holds the config git reads, against a rewrite during the run too, but not the refs: git follows a `commondir` written mid-run to read and write them, which gives a worker nothing it lacks, since it can write the refs. This covers their git calls only: `verify` still runs the branch's code (lint config, tests, build scripts, harnesses) outside the sandbox, so read a diff before you verify it.
+
+One race stays open. `git worktree remove` checks for uncommitted files by running `status` through the worktree's `.git` file and admin directory, so a worker that rewrites them during the removal can have it read a nested repository's config. Close the worker's session before you remove its worktree.
+
+By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`, `show`, `add`, `commit`, `checkout`, `merge`), and so is whatever runs git there for you: a git-aware shell prompt or an editor. In the main checkout, the worker can write the index too, so `status`, a `diff` against the index or the working tree, and a prompt that runs them can reach a nested repository it planted. Compare commits by name instead, after checking that `.git/commondir` does not exist and `extensions.worktreeConfig` is off:
+
+```sh
+test ! -e .git/commondir && git diff main...feature/issue-<N>
+```
+
+When a command has to run in the worktree, such as a trunk merge its sandbox refused, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
+
+```sh
+wt="$PWD/.worktrees/issue-<N>"             # the worktree's directory, slug included
+grep -lxF "$wt/.git" .git/worktrees/*/gitdir   # exactly one line
+admin="$PWD/.git/worktrees/<id>"           # the directory of that line
+cat "$admin/HEAD"                          # ref: refs/heads/feature/issue-<N>
+cat "$admin/commondir"                     # ../..
+test ! -e .git/commondir &&
+  GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
+  git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null merge origin/main
+```
+
+A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.
+
 ## The quality check
 
 `.github/workflows/quality.yml` runs on every PR, on its head merged into the base, so a green result no longer rests on the local stamp alone. It runs `claude-hooks check-dashes` and `check-agent-config` against the PR's base, then, from `.claude/project.env`, `INSTALL_CMD`, `LINT_CMD` on the source files the PR changes, `TYPECHECK_CMD` and `TEST_CMD`; an empty one logs that it was skipped. Add your toolchain's setup steps where the workflow marks them, then require the `Quality` check in the trunk's ruleset or branch protection: until then a red run does not block a merge. Like any `pull_request` workflow it runs the PR's own copy, so review a diff to it or to `project.env`.

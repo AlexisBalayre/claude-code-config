@@ -13,6 +13,7 @@ listed here, with the check that guards it. Anything not on this list is assumed
 
 | Boundary | Untrusted side | Guarded by |
 | :------- | :------------- | :--------- |
+| A worker's worktree, read by the lead's commands | the sandboxed worker session, which writes the worktree's git files | `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` name the main repository to git or refuse (`tools/hooks-rs/src/common.rs`). The branch's own code, which `verify` runs, is not contained: [by-hand rules](../workflow.md#commands-in-a-workers-worktree) |
 | <!-- TODO(adapt): e.g. public HTTP API --> | <!-- TODO(adapt): e.g. browser / API clients --> | <!-- TODO(adapt): e.g. session middleware in `src/api/middleware/` --> |
 
 ## Authentication

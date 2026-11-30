@@ -1,5 +1,5 @@
 use crate::added_lines::git_loud;
-use crate::common::{git, Config};
+use crate::common::{git, git_command, pin_repository, Config};
 use crate::quality_checks::xargs;
 use regex_lite::Regex;
 use std::io::Write;
@@ -7,14 +7,20 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{exit, Command};
 
 // An explicit mode, since status.showUntrackedFiles=no would hide a new file
-// the gates read from disk but the commit lacks.
+// the gates read from disk but the commit lacks. Status stays out of nested repositories: a
+// worker can add one to an index, the main checkout's too, and its config names commands.
 fn clean() -> bool {
-    git(".", &["status", "--porcelain", "--untracked-files=normal"])
-        .unwrap_or_default()
-        .is_empty()
+    let args = [
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=dirty",
+    ];
+    git(".", &args).unwrap_or_default().is_empty()
 }
 
 pub fn run(_args: &[String]) {
+    pin_repository("verify");
     let top = git_loud(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|code| exit(code));
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
@@ -101,7 +107,7 @@ pub fn run(_args: &[String]) {
     // counts as a change.
     let krate = "tools/hooks-rs";
     let untouched = !std::path::Path::new(krate).join("Cargo.toml").is_file()
-        || Command::new("git")
+        || git_command()
             .args(["diff", "--quiet", &base, "HEAD", "--", krate])
             .status()
             .is_ok_and(|status| status.success());
