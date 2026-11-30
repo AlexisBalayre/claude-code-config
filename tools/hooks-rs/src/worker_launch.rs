@@ -482,7 +482,11 @@ pub fn run(args: &[String]) {
         .arg(format!("AGENT_GH_REPO={repo}"))
         .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
         .arg(format!("AGENT_GIT_COMMON_DIR={git_dir}"))
-        .args(["claude", "--name", name, "--append-system-prompt-file"])
+        .args(["claude", "--name", name])
+        // A system prompt alone starts no turn. The first message sits between two single-value
+        // options: after a variadic one such as --mcp-config, claude would read it as a value.
+        .arg(format!("Start on issue #{issue}: read it and your newest handoff if there is one, then follow your standing instructions."))
+        .arg("--append-system-prompt-file")
         .arg(&prompt_file)
         .args([
             "--strict-mcp-config",
