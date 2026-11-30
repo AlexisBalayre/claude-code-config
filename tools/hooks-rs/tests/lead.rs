@@ -347,7 +347,10 @@ fn a_real_server_gets_the_look_before_any_launch() {
         server.tmux(&["show-options", "-gv", "status-left-length"]),
         "20"
     );
-    assert!(server
-        .tmux(&["list-keys", "-T", "prefix", "j"])
-        .contains("worker-tmux menu"));
+    // The whole table: not every tmux narrows it to a key named after it.
+    let keys = server.tmux(&["list-keys", "-T", "prefix"]);
+    let bound = keys.lines().any(|line| {
+        line.split_whitespace().nth(3) == Some("j") && line.contains("worker-tmux menu")
+    });
+    assert!(bound, "{keys}");
 }
