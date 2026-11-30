@@ -72,7 +72,8 @@ fn blocks_force_push() {
 
 #[test]
 fn blocks_hard_reset() {
-    Repo::on("hard-reset", FEATURE).assert_rows(2, &["git reset --hard HEAD~1", "git reset\t--hard"]);
+    Repo::on("hard-reset", FEATURE)
+        .assert_rows(2, &["git reset --hard HEAD~1", "git reset\t--hard"]);
 }
 
 #[test]
