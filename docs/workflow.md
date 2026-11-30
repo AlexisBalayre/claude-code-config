@@ -48,7 +48,7 @@ scripts/worktree-remove.sh --merged     # the same for every worktree whose tip 
 | Push gate | `scripts/verify.sh`, `scripts/pre-push` | `verify.sh` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs`, on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches the crate. `scripts/setup.sh` installs the hooks and fetches the hooks binary built from the checkout's `tools/hooks-rs` (or builds it with cargo when no release matches; re-run it after a pull that changes the crate), which `worktree-create.sh` copies into each new worktree. |
 | First push and merge | `claude-hooks push-gate` | Asks the user before a push that can create a branch on `origin` and before a `gh` call that can merge. |
 | Context survival | `claude-hooks post-compact-state` | Re-injects the session's directory, the project checkout's branch, worktrees and open PRs after compaction. |
-| Visibility | `.claude/statusline.sh` | Shows the active worktree branch, context usage, and cost in the statusline. |
+| Visibility | `claude-hooks statusline` | Shows the active worktree branch, context usage, and cost in the statusline. |
 | `CLAUDE.md` | repo root | States the rule in always-on context: PRs only, worktrees only, never the trunk. |
 
 ## The review pipeline
@@ -82,7 +82,7 @@ gh label create "Needs Conflict Resolution" --color B60205
 
 ## Releases
 
-`.github/workflows/release.yml` releases on its own: after each merge to the trunk, `scripts/next-version.sh` reads the commit subjects since the last `vX.Y.Z` tag and the workflow tags that commit and publishes a GitHub release with generated notes and a `claude-hooks` binary per platform, built first so a release never lacks them. The PR title is the squash commit's subject, so it decides the version:
+`.github/workflows/release.yml` releases on its own: after each merge to the trunk, `claude-hooks next-version` reads the commit subjects since the last `vX.Y.Z` tag and the workflow tags that commit and publishes a GitHub release with generated notes and a `claude-hooks` binary per platform, built first so a release never lacks them. The PR title is the squash commit's subject, so it decides the version:
 
 | Since the last tag | Next version |
 | :--- | :--- |

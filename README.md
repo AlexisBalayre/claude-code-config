@@ -15,7 +15,7 @@ conventions, architecture docs, and prunes what the project can't use.
 
 ![The bundled statusline: working directory, git branch, model, effort level, session name, a context-usage bar, 5-hour and 7-day rate limits, token counts, and live session cost](assets/statusline.png)
 
-<sub>The bundled <a href=".claude/statusline.sh"><code>statusline.sh</code></a>: directory, branch (red on <code>main</code>), model, effort, session name, a context-usage bar, 5h/7d rate limits with reset countdowns, token counts, and live session cost.</sub>
+<sub>The bundled status line, <a href="tools/hooks-rs/src/statusline.rs"><code>claude-hooks statusline</code></a>: directory, branch (red on <code>main</code>), model, effort, session name, a context-usage bar, 5h/7d rate limits with reset countdowns, token counts, and live session cost.</sub>
 
 > **TL;DR** — Copy the template into your repo, run `/adapt-to-project`, and you have path-scoped
 > conventions, a quality gate on every turn, a multi-agent PR review, and a worktree-first
@@ -142,7 +142,7 @@ their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.m
    cp -R .claude AGENTS.md CLAUDE.md docs scripts tests ../your-repo/
    # optional: the CI review pipeline
    cp -R .github tools ../your-repo/
-   chmod +x ../your-repo/.claude/statusline.sh ../your-repo/scripts/*
+   chmod +x ../your-repo/scripts/*
    ```
    Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
    it aside: the next step merges its content. Then install the git hooks and fetch the
@@ -207,7 +207,6 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │   ├── project.env            # project profile read by hooks and scripts
 │   ├── spot-checks.tsv        # convention spot-checks
 │   ├── settings.local.json.example
-│   ├── statusline.sh
 │   ├── rules/  skills/  agents/  hooks/
 └── docs/
     ├── README.md              # Diátaxis index

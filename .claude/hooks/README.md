@@ -31,10 +31,11 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 
 **Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). It also holds ports
 of most of `scripts/`: `pre-commit`, `pre-push`, `added-lines`, `check-dashes`, `worktree-create`,
-`worktree-remove`, `gate-lock`, `check-agent-config` and `verify`; the git hooks and the status line
-still call the shell files. Its cases are `cargo test --release` there, and the `Hooks` workflow
-runs them with clippy on each PR that touches the crate. `scripts/verify.sh` runs the same fmt,
-clippy and test gates under the lock when the branch touches the crate.
+`worktree-remove`, `gate-lock`, `check-agent-config`, `verify` and `next-version`, plus the status
+line (`statusline`); the git hooks still call the shell files. Its cases are `cargo test --release`
+there, and the `Hooks` workflow runs them with clippy on each PR that touches the crate.
+`scripts/verify.sh` runs the same fmt, clippy and test gates under the lock when the branch touches
+the crate.
 
 The subcommands below serve worker sessions: `worker-launch` wires `worker-permission` and
 `worker-fence` into the session it starts, and the lead runs the rest.

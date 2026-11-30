@@ -1,7 +1,7 @@
 name: Release
 
 # Tags and publishes a release when a merge to the trunk warrants one:
-# scripts/next-version.sh reads the Conventional Commit subjects since the last
+# `claude-hooks next-version` reads the Conventional Commit subjects since the last
 # vX.Y.Z tag, and a range of docs, chore, test or refactor commits releases
 # nothing. No file is committed back, so the trunk stays PR-only. The release
 # carries a claude-hooks binary per platform; a PR that edits this file builds
@@ -27,7 +27,7 @@ jobs:
   version:
     name: Version
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       next: ${{ steps.next.outputs.next }}
     steps:
@@ -37,12 +37,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # In the crate, so cargo picks the toolchain rust-toolchain.toml pins.
+      - name: Build
+        working-directory: tools/hooks-rs
+        run: cargo build --locked
+
       - name: Next version
         id: next
-        # An assignment, not an echo argument: it takes the script's exit status, so -e fails
-        # the job on a script error instead of publishing nothing on a green run.
+        # An assignment, not an echo argument: it takes the command's exit status, so -e fails
+        # the job on an error instead of publishing nothing on a green run.
         run: |
-          next=$(bash scripts/next-version.sh)
+          next=$(tools/hooks-rs/target/debug/claude-hooks next-version)
           echo "next=$next" >>"$GITHUB_OUTPUT"
 
   build:
@@ -121,7 +126,10 @@ jobs:
           # A re-run of failed jobs reuses the first attempt's version, which a later release, or an
           # older run re-run since, may have moved: recount from the tags as they are now. The
           # binaries carry no version, so the recount is safe to publish.
-          next=$(bash scripts/next-version.sh)
+          # An artifact download drops the executable bit.
+          hooks="$RUNNER_TEMP/dist/claude-hooks-linux-x86_64"
+          chmod +x "$hooks"
+          next=$("$hooks" next-version)
           if [ -z "$next" ]; then
             echo "Nothing left to release for this commit: the tags moved since the build."
             exit 0

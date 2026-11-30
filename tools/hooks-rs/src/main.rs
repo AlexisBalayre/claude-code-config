@@ -10,6 +10,7 @@ mod frozen_paths;
 mod gate_lock;
 mod git_safety;
 mod grant;
+mod next_version;
 mod post_compact_state;
 mod pre_commit;
 mod pre_push;
@@ -20,6 +21,7 @@ mod ready_check;
 mod session;
 mod source_check;
 mod stamp;
+mod statusline;
 mod tool_result_size;
 mod validate_file_naming;
 mod verify;
@@ -47,6 +49,8 @@ fn main() {
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),
+        "next-version" => next_version::run(),
+        "statusline" => statusline::run(),
         "comment-pruner" => comment_pruner::run(rest),
         "convention-spot-check" => convention_spot_check::run(),
         "post-compact-state" => post_compact_state::run(),
