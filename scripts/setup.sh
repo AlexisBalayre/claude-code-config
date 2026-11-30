@@ -1,16 +1,27 @@
 #!/bin/bash
 # Install the git hooks and fetch the hooks binary: scripts/setup.sh, once per clone and after a
-# pull that changes tools/hooks-rs (every worktree shares the git hooks, and worktree-create.sh
-# copies the binary into each worktree).
-# pre-push calls added-lines.sh from beside itself, so both are copied.
+# pull that changes tools/hooks-rs (every worktree shares the git hooks, and claude-hooks
+# worktree-create copies the binary into each worktree).
+# Each git hook runs the binary of the checkout it fires in, and refuses the commit or push when
+# that checkout has none.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 HOOKS="$(git rev-parse --git-common-dir)/hooks"
 mkdir -p "$HOOKS"
-cp scripts/pre-commit scripts/pre-push scripts/added-lines.sh "$HOOKS/"
-chmod +x "$HOOKS/pre-commit" "$HOOKS/pre-push" "$HOOKS/added-lines.sh"
-echo "Installed pre-commit, pre-push and added-lines.sh into $HOOKS"
+for hook in pre-commit pre-push; do
+  cat >"$HOOKS/$hook" <<HOOK
+#!/bin/sh
+# Installed by scripts/setup.sh.
+bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
+[ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash scripts/setup.sh" >&2; exit 1; }
+exec "\$bin" $hook "\$@"
+HOOK
+  chmod +x "$HOOKS/$hook"
+done
+# An earlier setup copied the size counter beside the hooks.
+rm -f "$HOOKS/added-lines.sh"
+echo "Installed pre-commit and pre-push into $HOOKS"
 
 BIN=.claude/bin/claude-hooks
 [ -f .claude/project.env ] && . .claude/project.env

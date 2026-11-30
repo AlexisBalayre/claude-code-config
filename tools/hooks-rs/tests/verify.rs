@@ -208,6 +208,11 @@ fn stays_red_on_a_red_lint_whose_report_cannot_be_printed() {
     let out = run(repo.env(&mut shell).env("STUB_FAIL", "lint"), "");
     assert_ne!(out.code, 0);
     assert_eq!(repo.stamp(), "");
+    assert!(
+        !repo.calls().contains(&"typecheck".to_owned()),
+        "{:?}",
+        repo.calls()
+    );
 }
 
 #[test]

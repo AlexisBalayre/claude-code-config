@@ -37,7 +37,7 @@ pub fn run() {
         .unwrap_or_else(|| "main".into());
     if grep(command, r"git[[:space:]]+checkout[[:space:]]+-b\b") && on_trunk(&trunk) {
         block(&format!(
-            "do not use 'git checkout -b' on {trunk}. Use 'scripts/worktree-create.sh <name>' instead."
+            "do not use 'git checkout -b' on {trunk}. Use '.claude/bin/claude-hooks worktree-create <name>' instead."
         ));
     }
     // The trunk goes in unescaped, so GIT_TRUNK is read as a pattern.

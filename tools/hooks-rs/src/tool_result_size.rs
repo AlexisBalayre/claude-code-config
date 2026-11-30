@@ -67,7 +67,7 @@ pub fn run() {
     let n = size(tool, &payload["tool_response"]).unwrap_or(0);
     let command = payload["tool_input"]["command"].as_str().unwrap_or("");
     let bash = tool == "Bash";
-    if n <= 10000 || (n <= 20000 && !(bash && command.contains("scripts/verify.sh"))) {
+    if n <= 10000 || (n <= 20000 && !(bash && command.contains("claude-hooks verify"))) {
         return;
     }
 
@@ -77,7 +77,7 @@ pub fn run() {
                 .unwrap()
                 .replace_all(command, "\"\"");
             Regex::new(
-            r"(^|[;&|(\n])\s*((bash\s+)?([^\s;&|()]*/)?scripts/verify\.sh|(bash\s+)?([^\s;&|()]*/)?worker-git\.sh(\s|$)|git(\s+-C\s+\S+)?\s+push\b)",
+            r"(^|[;&|(\n])\s*(([^\s;&|()]*/)?claude-hooks\s+verify(\s|$)|(bash\s+)?([^\s;&|()]*/)?worker-git\.sh(\s|$)|git(\s+-C\s+\S+)?\s+push\b)",
         )
         .unwrap()
         .is_match(&unquoted)

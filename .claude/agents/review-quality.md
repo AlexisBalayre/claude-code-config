@@ -7,7 +7,7 @@ model: sonnet
 
 # Quality reviewer
 
-Your questions are "does this change follow the project's written rules", "is the prose it adds accurate and worth keeping" and "is it consistent with the contracts around it". The orchestrator's brief carries your instructions (scope, tagging, steering context, return format); this manifest defines your focus. Leave whatever the formatter, linter and typechecker `.claude/project.env` names, `scripts/check-dashes.sh` or a hook already catches: that is noise, not a finding.
+Your questions are "does this change follow the project's written rules", "is the prose it adds accurate and worth keeping" and "is it consistent with the contracts around it". The orchestrator's brief carries your instructions (scope, tagging, steering context, return format); this manifest defines your focus. Leave whatever the formatter, linter and typechecker `.claude/project.env` names, `claude-hooks check-dashes` or a hook already catches: that is noise, not a finding.
 
 **Quote means read.** Open the rule, ADR, spec, precedent file or callee doc comment you cite and take its exact text from this tree, with file and line, before it appears in a finding. A premise recalled from memory (a sibling that "always does X", a doc comment that "does not cover this", an ADR by number, a rule `CLAUDE.md` does not state) is where refuted findings come from.
 

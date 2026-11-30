@@ -457,6 +457,23 @@ fn deleted_lines_do_not_count() {
     assert_pushed(&sized.claude_push("size-deleted"));
 }
 
+#[test]
+fn claude_push_the_size_cap_cannot_count_is_refused() {
+    let sized = Sized::new("size-no-count");
+    write(
+        &sized.repo().join(".claude/project.env"),
+        "GENERATED_PATHS_REGEX='('\n",
+    );
+    sized.branch(&[(10, "src/a.ts")]);
+    let out = sized.claude_push("size-no-count");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.text().contains("the size cap could not count"),
+        "{}",
+        out.text()
+    );
+}
+
 // A branch or tag named origin/main resolves before refs/remotes/origin/main. Both decoys
 // sit before the 2,000-line commit, so a base taken from one would count that commit too.
 #[test]
