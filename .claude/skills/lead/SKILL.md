@@ -53,26 +53,28 @@ A refusal with no request id is the user's own to run: hand them the exact comma
 
 A worker cannot write parts of `.claude/`.
 
-- **Files:** the worker drafts them under `handoffs/<name>-protected/` in the state directory, which it can still rewrite. First copy the drafts, without following links (`cp -RP`), to a directory of the state directory outside `handoffs/`, and refuse a copy that holds a link. Read that copy against the files it replaces, get the user's word on it, then install that same copy into the worktree.
-- **Trunk merge:** when the worker reports that it failed on a protected path, note `git rev-parse <branch>` and read `git diff origin/<trunk>...<branch> -- .claude/`: a worker can commit a change to a file it cannot write, and your merge would install it. Take any change there that you did not copy in to the user. Then check that the worktree is at that head with a clean tree, and merge `origin/<trunk>` in it.
-- **Leftover file:** a worker's merge that completed with `warning: unable to unlink` left a file the trunk deleted. Once the trunk confirms the deletion, delete it.
+**The trunk's commit.** A worker can write the refs of the shared git directory, so `origin/<trunk>` holds only its word. In §3 to §5 and §8, `<base>` is the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout (when that commit is missing, `git fetch origin refs/heads/<trunk>`), and `<head>` is `git rev-parse refs/heads/<branch>`. Prefix every git and verify command on them with `GIT_NO_REPLACE_OBJECTS=1`: replace refs are the worker's to write too.
 
-A worker can write the git files of its worktree and some of the main checkout's, and git config found through them can run commands in your shell. Read a worker's branch from the main checkout, and run git inside its worktree only for that status check, the merge and verify, which runs git too. Before each, check that the worktree's `.git` file reads `gitdir: <main checkout>/.git/worktrees/<worktree>`, that the `commondir` file in that directory reads `../..`, and that `<main checkout>/.git/commondir` does not exist; anything else goes to the user. This narrows the risk without closing it: the worker can rewrite those files after your check.
+- **Files:** the worker drafts them under `handoffs/<name>-protected/` in the state directory, which it can still rewrite. First copy the drafts, without following links (`cp -RP`), to a directory of the state directory outside `handoffs/`, and refuse a copy that holds a link. Read that copy against the files it replaces, get the user's word on it, then install that same copy into the worktree.
+- **Trunk merge:** when the worker reports that it failed on a protected path, note `<head>` and read `git diff <base>...<head> -- .claude/`: a worker can commit a change to a file it cannot write, and your merge would install it. Take any change there that you did not copy in to the user. Then check that the worktree is at that head with a clean tree, and merge `<base>` in it.
+- **Leftover file:** a worker's merge that completed with `warning: unable to unlink` left a file the trunk deleted. Once `git ls-tree <base> -- <path>` prints nothing, delete it.
+
+A worker can write the git files of its worktree and some of the main checkout's, and git config found through them can run commands in your shell. Read a worker's branch from the main checkout, and run git inside its worktree only for that status check, the merge and verify, which runs git too. Before each, check that the worktree's `.git` file reads `gitdir: <main checkout>/.git/worktrees/<worktree>`, that the `commondir` file in that directory reads `../..`, and that `<main checkout>/.git/commondir` does not exist; anything else goes to the user. These checks narrow the risk without closing it: the worker can rewrite those files and refs after them.
 
 ## 4. Verify for a worker
 
 A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
 
-1. Note `git rev-parse <branch>`, then read the whole diff up to that head. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
-2. Ignored files are the worker's too, and no diff shows them: where the project's commands run installed dependencies, reinstall them first. In the worktree, run the main checkout's binary by its full path, with a build directory the worker cannot write: `CARGO_TARGET_DIR=<state directory>/verify-target <main checkout>/.claude/bin/claude-hooks verify`.
+1. Note `<head>`, then read the whole of `git diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
+2. Ignored files are the worker's too, and no diff shows them: where the project's commands run installed dependencies, reinstall them first. Verify takes its own base from `refs/remotes/origin/<trunk>`, and a green from a moved one can skip gates: `git for-each-ref refs/remotes/origin/<trunk> refs/tags/origin/<trunk> refs/heads/origin/<trunk>` must list only the first, at `<base>`. `git fetch origin` repairs a stale one; anything else goes to the user. Then, in the worktree, run the main checkout's binary by its full path, with a build directory the worker cannot write: `GIT_NO_REPLACE_OBJECTS=1 CARGO_TARGET_DIR=<state directory>/verify-target <main checkout>/.claude/bin/claude-hooks verify`.
 3. A green counts only when its `of <head>` is the head you noted; another head goes back to step 1. Report the green tree, or the `verify: red:` line, to the worker.
 
 ## 5. Audit before a push
 
-Read everything the push and the PR publish: `git log origin/<trunk>..<branch>`, `git diff origin/<trunk>...<branch>`, and the PR title, body or reply text. Assume the repository is public and any config the work was ported from is private.
+Read everything the push and the PR publish: `git log <base>..<head>`, `git diff <base>...<head>`, and the PR title, body or reply text. Assume the repository is public and any config the work was ported from is private.
 
 - **Leaks:** home and private paths; email addresses; tokens and keys; organisation, product and person names; ticket keys; content from handoffs, grants or requests.
-- **Dashes:** `.claude/bin/claude-hooks check-dashes origin/<trunk>...<branch>` covers the diff; read the messages and PR text for em and en dashes.
+- **Dashes:** `.claude/bin/claude-hooks check-dashes <base>...<head>` covers the diff; read the messages and PR text for em and en dashes.
 
 Done when every added line, message and PR text is read and each hit is fixed or ruled fine by the user.
 
@@ -88,7 +90,7 @@ Run `.claude/bin/claude-hooks ready-check <pr>`. On `VERDICT: PASS`, give the us
 
 ## 8. After the merge
 
-1. In the main checkout, on the trunk and clean: `git fetch origin`, then `git merge --ff-only origin/<trunk>`.
+1. In the main checkout, on the trunk and clean: read `<base>` again with `ls-remote`, since the merge moved the trunk, then `git fetch origin` and `git merge --ff-only <base>`.
 2. When the merge changed `tools/hooks-rs`: `bash scripts/setup.sh`.
 3. `worker-tmux stop <name>`, then `.claude/bin/claude-hooks worktree-remove <worktree>`. It keeps a worktree that still holds work: report why.
 4. Remove the branch's `approved-plans` line if `worktree-remove` says it kept it.
