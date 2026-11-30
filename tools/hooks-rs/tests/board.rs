@@ -368,12 +368,14 @@ fn a_planted_shallow_file_does_not_change_the_merge_verdict() {
 fn a_planted_commit_graph_does_not_change_the_merge_verdict() {
     let fixture = conflicting_pr("board-commit-graph");
     git(&fixture.repo, &["commit-graph", "write", "--reachable"]);
-    // The head read with its parent's tree, so as a commit that changes nothing.
-    let unchanged = git_stdout(&fixture.repo, &["rev-parse", "main~1^{tree}"]);
+    // The merge base read with the trunk's tree, so the trunk's side as unchanged. git takes a
+    // tree from the graph for a commit it walks to, not for the two it is asked to merge.
+    let base = git_stdout(&fixture.repo, &["merge-base", "main", &fixture.head]);
+    let trunk = git_stdout(&fixture.repo, &["rev-parse", "main^{tree}"]);
     forge_graph_tree(
         &fixture.repo.join(".git/objects/info/commit-graph"),
-        &fixture.head,
-        &unchanged,
+        &base,
+        &trunk,
     );
     assert_plant_fools_only_plain_git(&fixture);
 }
