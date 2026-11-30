@@ -148,7 +148,7 @@ fn allows_a_link_to_a_file_outside_the_memory_files() {
     let tmp = memory(
         "other-file",
         &[
-            ("MEMORY.md", "- [Log](sub/log.txt)\n"),
+            ("MEMORY.md", "- [Log](sub/log.txt) [again](sub/log.txt)\n"),
             ("sub/log.txt", "x"),
         ],
     );
@@ -411,5 +411,5 @@ fn cannot_run_without_a_checkout() {
             .current_dir(tmp.path()),
         "",
     );
-    assert_cannot_run(out, "checkout");
+    assert_cannot_run(out, "no main checkout");
 }
