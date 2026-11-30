@@ -6,6 +6,7 @@ use common::{
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 const BRANCH: &str = "feature/issue-1";
 
@@ -263,14 +264,35 @@ fn leaves_alone_an_ignored_file_the_branch_stopped_tracking() {
 #[test]
 fn runs_no_config_of_a_nested_repository_while_listing_conflicts() {
     let fixture = Fixture::new("merge-submodule");
-    let marker = planted_submodule(&fixture.tree);
+    planted_submodule(&fixture.tree);
     git(&fixture.tree, &["commit", "-qm", "gitlink"]);
     fixture.commit_in_tree("h", "worker\n");
-    // The fixture's own commits may have run it.
-    let _ = fs::remove_file(&marker);
+    // A filter, not core.fsmonitor: git hands the command's config overrides on to the nested
+    // repository, and none of them reaches a filter.
+    let sub = fixture.tree.join("sub");
+    let marker = fixture.tmp.path().join("filter-ran");
+    let script = fixture.tmp.path().join("filter.sh");
+    let body = format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display());
+    executable(&script, &body);
+    let command = script.to_str().expect("a utf-8 path");
+    git(&sub, &["config", "filter.planted.clean", command]);
+    write(&sub.join(".git/info/attributes"), "f filter=planted\n");
+    // git filters a file only when its stat differs from the index's.
+    let touch = |seconds| {
+        fs::File::options()
+            .write(true)
+            .open(sub.join("f"))
+            .and_then(|file| file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
+            .expect("date the nested file");
+    };
+    touch(946_684_800);
+    git(&fixture.tree, &["diff", "HEAD", "--name-only"]);
+    assert!(marker.exists(), "the planted filter did not run");
+    fs::remove_file(&marker).expect("reset the marker");
+    touch(978_307_200);
     let out = fixture.merge();
     assert_eq!(out.code, 1, "{}", out.text());
-    assert!(!marker.exists(), "the nested fsmonitor ran");
+    assert!(!marker.exists(), "the nested filter ran");
 }
 
 #[test]
