@@ -3,6 +3,7 @@ use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_bran
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt::{Display, Formatter};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::{exit, Command, Stdio};
@@ -169,22 +170,39 @@ fn uncommitted(common: &str, worktree: &str) -> Option<Vec<String>> {
     })
 }
 
+/// What can change a file. Ordered as an overlap row names them: PRs by number, then
+/// worktrees by name.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Unit {
+    Pr(u64),
+    Worktree(String),
+}
+
+impl Display for Unit {
+    fn fmt(&self, out: &mut Formatter) -> std::fmt::Result {
+        match self {
+            Unit::Pr(number) => write!(out, "#{number}"),
+            Unit::Worktree(name) => write!(out, "wt:{name}"),
+        }
+    }
+}
+
 /// Which open PRs and worktrees change each file.
 #[derive(Default)]
 struct Overlap {
-    files: BTreeMap<String, BTreeSet<String>>,
+    files: BTreeMap<String, BTreeSet<Unit>>,
     /// The units some of whose files could not be listed.
-    unknown: BTreeSet<String>,
+    unknown: BTreeSet<Unit>,
 }
 
 impl Overlap {
-    fn add(&mut self, unit: &str, files: Option<impl IntoIterator<Item = String>>) {
+    fn add(&mut self, unit: &Unit, files: Option<impl IntoIterator<Item = String>>) {
         let Some(files) = files else {
-            self.unknown.insert(unit.to_owned());
+            self.unknown.insert(unit.clone());
             return;
         };
         for file in files {
-            self.files.entry(file).or_default().insert(unit.to_owned());
+            self.files.entry(file).or_default().insert(unit.clone());
         }
     }
 
@@ -198,7 +216,7 @@ impl Overlap {
             .iter()
             .filter(|(_, units)| units.len() > 1)
             .map(|(file, units)| {
-                let units: Vec<&str> = units.iter().map(String::as_str).collect();
+                let units: Vec<String> = units.iter().map(Unit::to_string).collect();
                 format!("overlap: {file} | {}", units.join(", "))
             });
         unknown.chain(shared).collect()
@@ -357,7 +375,10 @@ impl Board {
                 continue;
             };
             let pr = prs.iter().find(|(of, _)| *of == branch);
-            let unit = pr.map_or_else(|| format!("wt:{name}"), |(_, number)| format!("#{number}"));
+            let unit = pr.map_or_else(
+                || Unit::Worktree(name.to_owned()),
+                |(_, number)| Unit::Pr(*number),
+            );
             let dirty = uncommitted(common, path);
             overlap.add(&unit, self.committed(head));
             overlap.add(&unit, dirty.clone());
@@ -525,7 +546,7 @@ pub fn run(args: &[String]) {
     for pr in prs {
         let number = pr["number"].as_u64().unwrap_or_default();
         let head = pr["headRefOid"].as_str().unwrap_or_default();
-        overlap.add(&format!("#{number}"), board.committed(head));
+        overlap.add(&Unit::Pr(number), board.committed(head));
         if let Some(branch) = pr["headRefName"].as_str() {
             pr_branches.push((branch, number));
         }

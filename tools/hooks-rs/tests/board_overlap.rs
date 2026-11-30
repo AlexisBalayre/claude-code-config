@@ -47,10 +47,10 @@ fn names_the_two_prs_that_change_a_file() {
     commit(&fixture.repo, "g", "two\n");
     let second = commit(&fixture.repo, "alone", "x\n");
     git(&fixture.repo, &["checkout", "-q", "main"]);
-    let mut other = ready_pr(2, &second);
+    let mut other = ready_pr(10, &second);
     other["headRefName"] = json!("feature/issue-2");
-    let rows = overlaps(&fixture, &[ready_pr(1, &fixture.head), other]);
-    assert_eq!(rows, ["overlap: g | #1, #2"]);
+    let rows = overlaps(&fixture, &[other, ready_pr(2, &fixture.head)]);
+    assert_eq!(rows, ["overlap: g | #2, #10"]);
 }
 
 #[test]
