@@ -245,6 +245,7 @@ fn the_pin_follows_the_inherited_git_config_and_empties_fsmonitor() {
         "GIT_CONFIG_KEY_0=user.name",
         "GIT_CONFIG_VALUE_0=inherited",
         "GIT_CONFIG_KEY_1=core.hooksPath",
+        "GIT_CONFIG_VALUE_1=/dev/null",
         "GIT_CONFIG_KEY_2=core.fsmonitor",
         "GIT_CONFIG_VALUE_2=",
     ] {

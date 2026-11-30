@@ -243,18 +243,33 @@ fn a_relaunch_refuses_a_worktree_with_no_binary() {
 
 #[test]
 fn a_relaunch_refuses_a_worktree_whose_settings_still_run_the_shell_hooks() {
-    let fixture = Fixture::new("shell-hooks");
-    fixture.worktree("issue-1-own");
-    write(
-        Path::new(&format!(
-            "{}/.claude/settings.json",
-            fixture.tree("issue-1-own")
-        )),
-        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/comment-pruner.sh"}]}]}}"#,
-    );
-    let out = fixture.launch(&["w5-1"]);
-    refused(&fixture, &out);
-    assert!(out.stderr.contains("merge the trunk"), "{}", out.stderr);
+    for (name, settings) in [
+        (
+            "shell-hooks",
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/comment-pruner.sh"}]}]}}"#,
+        ),
+        (
+            "shell-statusline",
+            r#"{"statusLine":{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/statusline.sh"}}"#,
+        ),
+    ] {
+        let fixture = Fixture::new(name);
+        fixture.worktree("issue-1-own");
+        write(
+            Path::new(&format!(
+                "{}/.claude/settings.json",
+                fixture.tree("issue-1-own")
+            )),
+            settings,
+        );
+        let out = fixture.launch(&["w5-1"]);
+        refused(&fixture, &out);
+        assert!(
+            out.stderr.contains("merge the trunk"),
+            "{name}: {}",
+            out.stderr
+        );
+    }
 }
 
 #[test]

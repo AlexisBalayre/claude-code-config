@@ -1,6 +1,8 @@
 mod common;
 
-use common::{age, executable, git, git_stdout, hook, run, verdict, write, Lead, TempDir, WORKER};
+use common::{
+    age, executable, git, git_stdout, hook, path_with, run, verdict, write, Lead, TempDir, WORKER,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -326,6 +328,46 @@ fn the_files_listing_runs_no_fsmonitor_command_the_checkout_names() {
     assert!(
         !marker.exists(),
         "the hook ran the checkout's fsmonitor command"
+    );
+}
+
+// Before git 2.36 a core.fsmonitor of "false" names a command, so only an empty one is off.
+#[test]
+fn the_files_listing_empties_core_fsmonitor() {
+    let lead = Lead::new("wp-id-files-fsmonitor-empty");
+    let repo = checkout(&lead);
+    let shim = TempDir::new("wp-id-files-fsmonitor-shim");
+    let real = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("find git");
+    let real = String::from_utf8(real.stdout).expect("a utf-8 path");
+    let log = shim.path().join("git.log");
+    executable(
+        &shim.path().join("git"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real.trim()
+        ),
+    );
+    let payload = json!({
+        "session_id": "s",
+        "cwd": repo,
+        "permission_mode": "default",
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash",
+        "tool_input": {"command": "bash build.sh", "description": "d"},
+    });
+    run(
+        lead.hook(WORKER).env("PATH", path_with(&[shim.path()])),
+        &payload.to_string(),
+    );
+    let seen = std::fs::read_to_string(&log).expect("the hook ran git");
+    assert!(
+        seen.lines()
+            .any(|line| line.contains(" -c core.fsmonitor= ls-files ")),
+        "{seen}"
     );
 }
 
