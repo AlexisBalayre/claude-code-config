@@ -257,6 +257,8 @@ fn a_forged_commit_object_behind_an_alternate_does_not_sign_a_commit() {
 fn a_planted_commit_graph_does_not_hide_an_unsigned_commit() {
     let push = Push::new("grant-push-commit-graph");
     push.assert_plant_does_not_hide_a_commit(|_, head| {
+        // Git parses a tip it is given from the object, so the forged commit goes under one.
+        push.signed("k");
         let repo = &push.fixture.repo;
         git(repo, &["commit-graph", "write", "--reachable"]);
         let trunk = git_stdout(repo, &["rev-parse", "main"]);
