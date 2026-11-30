@@ -1,14 +1,17 @@
 use crate::added_lines::git_loud;
-use crate::common::{agent_work, git, Config};
+use crate::common::{
+    agent_work, anchor_here, git, git_command, main_pin, neutral_config, pin, pinned, worktree_pin,
+    Config,
+};
 use crate::pinned::{self, Pinned};
 use crate::worktree_create::valid_name;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
 const USAGE: &str = "Usage: .claude/bin/claude-hooks worktree-remove <name>... | --merged";
 
 struct Repo {
-    main_toplevel: String,
+    main: PathBuf,
     prefix: String,
     trunk: String,
     /// AGENT_APPROVED_PLANS: the lead's approved-plans file, read by the push gate.
@@ -62,6 +65,7 @@ impl Repo {
                 ".[].headRefOid",
             ])
             .stderr(Stdio::inherit())
+            .envs(pinned())
             .output();
         let oids = match listed {
             Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -152,9 +156,9 @@ impl Repo {
             eprintln!("Skipped {name}: no worktree at {dir}");
             return;
         }
-        // A merged worker's open session recreates its .claude/.cc-writes/, a directory git
-        // resolves to the main checkout.
-        if git(&dir, &["rev-parse", "--show-toplevel"]).as_deref() == Some(&self.main_toplevel) {
+        // A merged worker's open session recreates its .claude/.cc-writes/, a directory with
+        // no `.git`.
+        if Path::new(&dir).join(".git").symlink_metadata().is_err() {
             remove_empty_dirs(Path::new(&dir));
             if Path::new(&dir).is_dir() {
                 eprintln!("Kept {dir}: not a registered worktree, and it holds files");
@@ -164,7 +168,22 @@ impl Repo {
             return;
         }
 
-        let Some(branch) = git(&dir, &["branch", "--show-current"]) else {
+        let env = match worktree_pin(&self.main, &self.main.join(&dir)) {
+            Ok(env) => env,
+            Err(reason) => {
+                eprintln!("Kept {dir}: {reason}");
+                return;
+            }
+        };
+        let shown = git_command()
+            .envs(env)
+            .args(["branch", "--show-current"])
+            .output();
+        let Some(branch) = shown
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+        else {
             eprintln!("Skipped {name}: {dir} is not a working worktree");
             return;
         };
@@ -184,8 +203,14 @@ impl Repo {
             eprintln!("Kept {dir}: no PR merged into the trunk shipped its tip");
             return;
         }
-        // No --force: git refuses a worktree with uncommitted or untracked files.
-        if !git_run(&["worktree", "remove", &dir]) {
+        // No --force: git refuses a worktree with uncommitted or untracked files. Its status
+        // finds the admin dir through the worktree's `.git` file again, so only the common dir
+        // and the neutral config hold it.
+        let removed = pinned::git()
+            .envs(neutral_config())
+            .args(["worktree", "remove", &dir])
+            .status();
+        if !removed.is_ok_and(|status| status.success()) {
             eprintln!("Kept {dir}");
             return;
         }
@@ -204,17 +229,25 @@ impl Repo {
 }
 
 pub fn run(args: &[String]) {
-    // The main checkout, which holds .worktrees/ and outlives any of them.
-    let common_dir = pinned::common_dir(".").unwrap_or_else(|reason| {
-        eprintln!("{reason}");
+    // The main checkout, which holds .worktrees/ and outlives any of them: by path where it
+    // can be, since from inside a worktree git would ask files the worktree's writer controls.
+    let refuse = |reason: String| -> ! {
+        eprintln!("claude-hooks worktree-remove: {reason}");
         exit(1)
-    });
-    if std::env::set_current_dir(Path::new(&common_dir).parent().unwrap_or(Path::new("/"))).is_err()
-    {
+    };
+    let main = match anchor_here().unwrap_or_else(|reason| refuse(reason)) {
+        Some((main, _)) => main,
+        // A worktree kept outside .worktrees/ is the user's own.
+        None => {
+            let common = git_loud(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                .unwrap_or_else(|code| exit(code));
+            Path::new(&common).parent().unwrap_or(Path::new("/")).into()
+        }
+    };
+    pin(main_pin(&main).unwrap_or_else(|reason| refuse(reason)));
+    if std::env::set_current_dir(&main).is_err() {
         exit(1)
     }
-    let main_toplevel =
-        git_loud(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|code| exit(code));
     let config = Config::load(".");
     let or_default = |key: &str, default: &str| {
         Some(config.get(key))
@@ -238,14 +271,14 @@ pub fn run(args: &[String]) {
         }
     }
     let pinned = agent_work(".")
-        .and_then(|work| Pinned::new(Path::new(&common_dir), &work))
+        .and_then(|work| Pinned::new(&main.join(".git"), &work))
         .unwrap_or_else(|| {
             eprintln!("could not set up the pinned git directory: set AGENT_WORK");
             exit(1)
         });
     let repo = Repo {
         pinned,
-        main_toplevel,
+        main,
         prefix: or_default("WORKTREE_BRANCH_PREFIX", "feature"),
         trunk: or_default("GIT_TRUNK", "main"),
         plans: config.get("AGENT_APPROVED_PLANS"),

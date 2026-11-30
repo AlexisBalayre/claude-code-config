@@ -1,12 +1,12 @@
-use crate::common::Config;
+use crate::common::{git_command, Config};
 use regex_lite::Regex;
-use std::process::{exit, Command, Stdio};
+use std::process::{exit, Stdio};
 
 const SKIPPED: &str = r"(^|/)migrations/|(^|/)[^/]*(\.lock|-lock\.(json|yaml))$|(^|/)(tests?|__tests__|__mocks__|__snapshots__)/|(^|/)([^/]*-)?fixtures?/|\.(test|spec|mock)\.[a-z]+$|_test\.[a-z]+$|(^|/)test_[^/]*$";
 
 /// Run git in the current directory with its stderr shown; Err holds its exit code.
 pub fn git_loud(args: &[&str]) -> Result<String, i32> {
-    let out = Command::new("git")
+    let out = git_command()
         .args(args)
         .stderr(Stdio::inherit())
         .output()

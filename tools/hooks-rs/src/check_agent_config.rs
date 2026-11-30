@@ -1,4 +1,5 @@
 use crate::added_lines::git_loud;
+use crate::common::pin_repository;
 use regex_lite::Regex;
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
@@ -114,6 +115,7 @@ fn affects(harness: &str, changed: &[&str], rules: bool) -> bool {
 pub fn run(args: &[String]) {
     let affected = args.first().is_some_and(|arg| arg == "--affected");
     let args = &args[affected as usize..];
+    pin_repository("check-agent-config");
     let top = git_loud(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|code| exit(code));
     if std::env::set_current_dir(&top).is_err() {
         exit(1);

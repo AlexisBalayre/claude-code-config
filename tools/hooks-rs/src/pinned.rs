@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// git with replace refs, grafts and the commit-graph off, for a call that needs the
-/// repository's own refs or index.
+/// git under this run's pin with replace refs, grafts and the commit-graph off, for a call that
+/// needs the repository's own refs or index.
 pub fn git() -> Command {
-    let mut command = Command::new("git");
+    let mut command = crate::common::git_command();
     command
         .args(["--no-replace-objects", "-c", "core.commitGraph=false"])
         // The variables reach the git processes this one starts, too.
