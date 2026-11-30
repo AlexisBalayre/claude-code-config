@@ -2,13 +2,17 @@ mod common;
 
 use common::{git, hook, run, write, Output, TempDir};
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
 const BROKEN: &str = "if true; then\n";
 const OK: &str = "echo ok\n";
 const LT: &str = ".claude/skills/setup-agent-env/lead-tools";
-const LEAD: &str = "echo lead >>\"$MARK\"\n";
-const RULES: &str = "echo rules >>\"$MARK\"\n";
+// A doc with `paths:`, and the symlink target its rule must have.
+const SCOPED: &str = "---\npaths:\n  - \"src/**\"\n---\n\n# Core\n";
+const UNSCOPED: &str = "# Core\n\n- a list item, outside any frontmatter\n";
+const TARGET: &str = "../../docs/conventions/core.md";
+const RULE: &str = ".claude/rules/core-conventions.md";
 // The fixture's own harness: each run appends this line to $MARK.
 const HELD: &str = "held=\n";
 
@@ -22,7 +26,7 @@ impl Repo {
             "echo \"held=${GATE_LOCK_HELD:-}${AGENT_REPO:-}${AGENT_GH_REPO:-}\" >>\"$MARK\"\n";
         repo.commit(&[
             ("README.md", "base\n"),
-            ("tests/scripts/mark.test.sh", mark),
+            (&format!("{LT}/mark.test.sh"), mark),
         ]);
         repo
     }
@@ -52,6 +56,12 @@ impl Repo {
         }
         git(&self.dir(), &["add", "-A"]);
         git(&self.dir(), &["commit", "-qm", "next"]);
+    }
+
+    fn link_rule(&self, rule: &str, target: &str) {
+        let rule = self.dir().join(rule);
+        fs::create_dir_all(rule.parent().expect("a parent directory")).expect("create parents");
+        symlink(target, rule).expect("link the rule");
     }
 
     /// A harness that appends its own name to $MARK, then runs `extra`.
@@ -117,6 +127,16 @@ fn passes_a_broken_script_the_range_leaves_unchanged() {
 }
 
 #[test]
+fn passes_a_deleted_script() {
+    let repo = Repo::new("deleted");
+    repo.commit(&[("gone.sh", OK)]);
+    fs::remove_file(repo.dir().join("gone.sh")).expect("delete the script");
+    repo.commit(&[]);
+    let out = repo.check(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
 fn reports_every_broken_script() {
     let (_repo, out) = Repo::changed("two-broken", &[], &[("a.sh", BROKEN), ("b.sh", BROKEN)]);
     assert_eq!(out.code, 1);
@@ -133,78 +153,107 @@ fn reports_every_broken_script() {
     );
 }
 
+// Each row commits one conventions doc and its rule, then a change that touches neither: drift
+// fails every run.
 #[test]
-fn checks_an_extensionless_script_by_its_shebang() {
-    let shell = "#!/usr/bin/env bash\nif true; then\n";
-    let (_repo, out) = Repo::changed("shebang", &[], &[("scripts/x", shell)]);
-    assert_eq!(out.code, 1);
-
-    let (repo, out) = Repo::changed(
-        "no-shebang",
-        &[],
-        &[("scripts/data", "name\nif true; then\n")],
-    );
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(
-        repo.mark(),
-        HELD,
-        "any file under scripts/ runs the harnesses"
-    );
-}
-
-#[test]
-fn runs_the_harnesses_for_a_change_that_can_break_them() {
-    let rows: [(&str, &str, &str); 3] = [
-        ("workflow", ".github/workflows/ci.yml", "name: ci\n"),
-        ("script", "scripts/ok.sh", OK),
-        ("stray-harness", "tools/x.test.sh", OK),
+fn fails_when_a_conventions_doc_and_its_rule_drift_apart() {
+    let unlinked = format!("{RULE} must be a symlink to {TARGET}");
+    let unwanted = format!("docs/conventions/core.md has no paths:, so {RULE} must not exist");
+    // name, the doc, the rule's symlink target, the failure.
+    let rows: [(&str, &str, Option<&str>, Option<&str>); 5] = [
+        ("linked", SCOPED, Some(TARGET), None),
+        ("no-link", SCOPED, None, Some(&unlinked)),
+        ("wrong-link", SCOPED, Some("../../README.md"), Some(&unlinked)),
+        ("no-paths", UNSCOPED, Some(TARGET), Some(&unwanted)),
+        ("no-paths-no-rule", UNSCOPED, None, None),
     ];
-    for (test, path, text) in rows {
-        let (repo, out) = Repo::changed(test, &[], &[(path, text)]);
-        assert_eq!(out.code, 0, "{path}: {}", out.stderr);
-        assert_eq!(repo.mark(), HELD, "{path}");
-        assert!(
-            out.stdout.contains("tests/scripts/mark.test.sh passed ("),
-            "{}",
-            out.stdout
-        );
+    for (name, doc, link, failure) in rows {
+        let repo = Repo::new(&format!("rules-{name}"));
+        if let Some(target) = link {
+            repo.link_rule(RULE, target);
+        }
+        repo.commit(&[("docs/conventions/core.md", doc)]);
+        repo.commit(&[("README.md", "edited\n")]);
+        for flags in [&[][..], &["--affected"]] {
+            let out = repo.check(flags);
+            match failure {
+                None => assert_eq!(out.code, 0, "{name}: {}", out.stderr),
+                Some(failure) => {
+                    assert_eq!(out.code, 1, "{name}: {}", out.stderr);
+                    assert_eq!(
+                        out.stderr,
+                        format!(
+                            "check-agent-config: {failure}\ncheck-agent-config: 1 failure(s)\n"
+                        ),
+                        "{name}"
+                    );
+                }
+            }
+        }
     }
 }
 
 #[test]
-fn runs_no_harness_for_a_change_outside_their_reach() {
+fn fails_on_a_copy_in_place_of_the_rule_symlink() {
+    let files = [("docs/conventions/core.md", SCOPED), (RULE, SCOPED)];
+    let (_repo, out) = Repo::changed("rules-copy", &[], &files);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("must be a symlink"), "{}", out.stderr);
+}
+
+#[test]
+fn fails_on_a_rule_that_names_no_conventions_doc() {
+    let repo = Repo::new("rules-orphan");
+    repo.link_rule(".claude/rules/gone-conventions.md", "../../docs/gone.md");
+    repo.commit(&[(".claude/rules/README.md", "text\n")]);
+    let out = repo.check(&[]);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains(
+            ".claude/rules/gone-conventions.md names no docs/conventions/gone.md"
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn runs_no_harness_for_a_change_outside_the_lead_tools() {
     let rows = [
         ("markdown", "docs/a.md"),
-        ("project-test", "tests/unit/test_x.py"),
+        ("workflow", ".github/workflows/ci.yml"),
+        ("script", "setup.sh"),
+        ("stray-harness", "tools/x.test.sh"),
+        ("skill", ".claude/skills/setup-agent-env/SKILL.md"),
     ];
     for (test, path) in rows {
-        let (repo, out) = Repo::changed(test, &[], &[(path, "text\n")]);
+        let (repo, out) = Repo::changed(test, &[], &[(path, OK)]);
         assert_eq!(out.code, 0, "{path}: {}", out.stderr);
         assert_eq!(repo.mark(), "", "{path}");
     }
 }
 
 #[test]
-fn runs_the_harnesses_for_a_deleted_script() {
-    let repo = Repo::new("deleted");
-    repo.commit(&[("scripts/gone.sh", OK)]);
-    fs::remove_file(repo.dir().join("scripts/gone.sh")).expect("delete the script");
-    repo.commit(&[]);
-    assert_eq!(repo.check(&[]).code, 0);
-    assert_eq!(repo.mark(), HELD);
+fn runs_the_harnesses_for_a_lead_tools_or_params_change() {
+    let readme = format!("{LT}/README.md");
+    let params = ".claude/skills/setup-agent-env/params/repo.env";
+    for (test, path) in [("lead-only", readme.as_str()), ("lead-params", params)] {
+        let (repo, out) = Repo::changed(test, &[], &[(path, "X=1\n")]);
+        assert_eq!(out.code, 0, "{path}: {}", out.stderr);
+        assert_eq!(repo.mark(), HELD, "{path}");
+    }
 }
 
 #[test]
 fn fails_on_a_failing_harness_and_prints_its_output() {
-    let fail = (
-        "tests/scripts/fail.test.sh",
-        "echo first\necho second >&2\nexit 1\n",
-    );
-    let (_repo, out) = Repo::changed("failing", &[fail], &[("scripts/ok.sh", OK)]);
+    let path = format!("{LT}/fail.test.sh");
+    let fail = (path.as_str(), "echo first\necho second >&2\nexit 1\n");
+    let trigger = format!("{LT}/README.md");
+    let (_repo, out) = Repo::changed("failing", &[fail], &[(&trigger, "text\n")]);
     assert_eq!(out.code, 1);
     let failed = out
         .stderr
-        .find("check-agent-config: tests/scripts/fail.test.sh failed (");
+        .find(&format!("check-agent-config: {path} failed ("));
     let body = &out.stderr[failed.expect("the failure line")..];
     assert!(
         body.contains("s):\n    first\n    second\n"),
@@ -231,11 +280,11 @@ fn runs_harnesses_at_once_and_prints_them_in_harness_order() {
              sleep 0.1; done; exit 1\n",
             seen(name)
         );
-        files.push((format!("tests/scripts/{name}.test.sh"), script));
+        files.push((format!("{LT}/{name}.test.sh"), script));
     }
-    files.push(("tests/scripts/z.test.sh".into(), "exit 1\n".into()));
+    files.push((format!("{LT}/z.test.sh"), "exit 1\n".into()));
     // Sorts first and finishes last, so a print in completion order puts it out of place.
-    files.push(("tests/scripts/0.test.sh".into(), "sleep 1\nexit 1\n".into()));
+    files.push((format!("{LT}/0.test.sh"), "sleep 1\nexit 1\n".into()));
     let files: Vec<(&str, &str)> = files
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
@@ -245,8 +294,9 @@ fn runs_harnesses_at_once_and_prints_them_in_harness_order() {
     assert_eq!(out.code, 1);
     let names = |text: &str, verdict: &str| -> Vec<String> {
         text.lines()
-            .filter(|line| line.starts_with("check-agent-config: tests/") && line.contains(verdict))
-            .map(|line| line.split(['/', ' ']).nth(3).unwrap_or_default().to_owned())
+            .filter(|line| line.contains(verdict))
+            .filter_map(|line| line.strip_prefix(&format!("check-agent-config: {LT}/")))
+            .map(|line| line.split(' ').next().unwrap_or_default().to_owned())
             .collect()
     };
     assert_eq!(
@@ -272,7 +322,7 @@ fn runs_harnesses_at_once_and_prints_them_in_harness_order() {
 #[test]
 fn keeps_the_gate_lock_and_the_lead_overrides_out_of_the_harnesses() {
     let repo = Repo::new("held-env");
-    repo.commit(&[("scripts/h.sh", OK)]);
+    repo.commit(&[(&format!("{LT}/h.sh"), OK)]);
     let mut command = repo.command(&[]);
     command
         .env("GATE_LOCK_HELD", "4242")
@@ -282,113 +332,49 @@ fn keeps_the_gate_lock_and_the_lead_overrides_out_of_the_harnesses() {
     assert_eq!(repo.mark(), HELD);
 }
 
-#[test]
-fn runs_the_lead_tools_harnesses_for_a_lead_tools_change_alone() {
-    let lead = (format!("{LT}/l.test.sh"), LEAD);
-    let lead = [(lead.0.as_str(), lead.1)];
-    let readme = format!("{LT}/README.md");
-
-    let (repo, out) = Repo::changed("lead-only", &lead, &[(&readme, "text\n")]);
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(repo.mark(), "lead\n");
-
-    let params = ".claude/skills/setup-agent-env/params/repo.env";
-    let (repo, _) = Repo::changed("lead-params", &lead, &[(params, "X=1\n")]);
-    assert_eq!(repo.mark(), "lead\n");
-
-    let (repo, _) = Repo::changed("lead-scripts", &lead, &[("scripts/ok.sh", OK)]);
-    assert_eq!(repo.mark(), HELD);
-
-    let both = [(readme.as_str(), "text\n"), ("scripts/ok.sh", OK)];
-    let (repo, _) = Repo::changed("lead-both", &lead, &both);
-    let mark = repo.mark();
-    let mut ran: Vec<&str> = mark.lines().collect();
-    ran.sort();
-    assert_eq!(ran, ["held=", "lead"]);
-
-    let skill = ".claude/skills/setup-agent-env/SKILL.md";
-    let (repo, out) = Repo::changed("lead-elsewhere", &lead, &[(skill, "text\n")]);
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(repo.mark(), "");
-
-    let fail = format!("{LT}/fail.test.sh");
-    let (_repo, out) = Repo::changed(
-        "lead-failing",
-        &[(&fail, "exit 1\n")],
-        &[(&readme, "text\n")],
-    );
-    assert_eq!(out.code, 1);
-}
-
-#[test]
-fn runs_the_rules_harness_for_a_conventions_change() {
-    let rules = [("tests/scripts/conventions-rules.test.sh", RULES)];
-    let (repo, out) = Repo::changed(
-        "rules-doc",
-        &rules,
-        &[("docs/conventions/core.md", "text\n")],
-    );
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(repo.mark(), "rules\n");
-
-    let both = [("scripts/ok.sh", OK), (".claude/rules/core.md", "text\n")];
-    let (repo, _) = Repo::changed("rules-full-set", &rules, &both);
-    assert_eq!(repo.mark().matches("rules\n").count(), 1, "{}", repo.mark());
-    assert!(repo.mark().contains(HELD), "{}", repo.mark());
-}
-
 // --affected, verify's run, keeps only the harnesses the range can affect.
 #[test]
 fn keeps_only_the_affected_harnesses() {
     let repo = Repo::new("affected");
-    for path in ["tests/scripts/a.test.sh", "tests/scripts/pre-push.test.sh"] {
-        repo.harness(path, "");
-    }
-    repo.harness("tests/scripts/b.test.sh", ": lib.sh");
-    repo.harness("tests/scripts/c.test.sh", "");
-    repo.harness("tests/scripts/conventions-rules.test.sh", "");
-    repo.harness(&format!("{LT}/l.test.sh"), ": lib.sh");
-    repo.harness(&format!("{LT}/m.test.sh"), "");
-    repo.commit(&[("tests/scripts/c.test.mjs", "// scripts/helper.sh\n")]);
+    repo.harness(&format!("{LT}/a.test.sh"), "");
+    repo.harness(&format!("{LT}/pre-push.test.sh"), "");
+    repo.harness(&format!("{LT}/b.test.sh"), ": lib.sh");
+    repo.harness(&format!("{LT}/c.test.sh"), "");
+    repo.commit(&[(&format!("{LT}/c.test.mjs"), "// helper.sh\n")]);
 
-    let rows: [(&str, &str, &[&str]); 10] = [
-        ("scripts/a.sh", OK, &["a.test.sh"]),
+    let every = [
+        "a.test.sh",
+        "b.test.sh",
+        "c.test.sh",
+        "held=",
+        "pre-push.test.sh",
+    ];
+    let rows: [(String, &str, &[&str]); 6] = [
+        (format!("{LT}/a.sh"), OK, &["a.test.sh"]),
         (
-            "scripts/pre-push",
+            format!("{LT}/pre-push"),
             "#!/bin/bash\necho ok\n",
             &["pre-push.test.sh"],
         ),
-        ("scripts/lib.sh", OK, &["b.test.sh"]),
-        ("scripts/helper.sh", OK, &["c.test.sh"]),
+        (format!("{LT}/lib.sh"), OK, &["b.test.sh"]),
+        (format!("{LT}/helper.sh"), OK, &["c.test.sh"]),
         (
-            "tests/scripts/b.test.sh",
-            "echo b.test.sh >>\"$MARK\"\n",
-            &["b.test.sh"],
-        ),
-        (".github/workflows/ci.yml", "name: ci\n", &[]),
-        (
-            "docs/conventions/core.md",
-            "text\n",
-            &["conventions-rules.test.sh"],
-        ),
-        (
-            ".claude/rules/core.md",
-            "text\n",
-            &["conventions-rules.test.sh"],
-        ),
-        (
-            ".claude/skills/setup-agent-env/params/repo.env",
+            ".claude/skills/setup-agent-env/params/repo.env".into(),
             "X=2\n",
-            &["l.test.sh", "m.test.sh"],
+            &every,
         ),
-        ("scripts/other.sh", OK, &[]),
+        (format!("{LT}/other.sh"), OK, &[]),
     ];
     for (path, text, want) in rows {
-        assert_eq!(repo.affected_by(path, text), want, "{path}");
+        assert_eq!(repo.affected_by(&path, text), want, "{path}");
     }
-    assert_eq!(repo.affected_by(&format!("{LT}/lib.sh"), OK), ["l.test.sh"]);
+    let harness = format!("{LT}/b.test.sh");
+    assert_eq!(
+        repo.affected_by(&harness, "echo b.test.sh >>\"$MARK\"\n"),
+        ["b.test.sh"]
+    );
 
-    repo.commit(&[("scripts/a.sh", "echo again\n")]);
+    repo.commit(&[(&format!("{LT}/a.sh"), "echo again\n")]);
     assert_eq!(repo.check(&[]).code, 0);
     assert!(
         repo.mark().contains("b.test.sh\n"),
@@ -402,14 +388,15 @@ fn keeps_only_the_affected_harnesses() {
 fn starts_the_longest_harness_first_and_records_each_time() {
     let repo = Repo::new("times");
     for name in ["a", "b", "c", "mark", "z"] {
-        repo.harness(&format!("tests/scripts/{name}.test.sh"), "sleep 2");
+        repo.harness(&format!("{LT}/{name}.test.sh"), "sleep 2");
     }
     repo.commit(&[]);
     let times = repo.dir().join(".git/check-agent-config.times");
+    let time_file = |name: &str| times.join(format!("{LT}/{name}.test.sh").replace('/', "_"));
     for (name, secs) in [("a", "2\n"), ("b", "4\n"), ("c", "3\n"), ("mark", "1\n")] {
-        write(&times.join(format!("tests_scripts_{name}.test.sh")), secs);
+        write(&time_file(name), secs);
     }
-    repo.commit(&[("scripts/ok.sh", OK)]);
+    repo.commit(&[(&format!("{LT}/ok.sh"), OK)]);
     assert_eq!(repo.check(&[]).code, 0);
     assert_eq!(
         repo.mark().lines().last(),
@@ -417,7 +404,7 @@ fn starts_the_longest_harness_first_and_records_each_time() {
         "{}",
         repo.mark()
     );
-    let recorded = fs::read_to_string(times.join("tests_scripts_z.test.sh")).unwrap_or_default();
+    let recorded = fs::read_to_string(time_file("z")).unwrap_or_default();
     assert!(recorded.trim_end().parse::<u64>().is_ok(), "{recorded:?}");
 }
 

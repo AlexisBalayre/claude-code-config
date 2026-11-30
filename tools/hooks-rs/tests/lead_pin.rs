@@ -428,7 +428,9 @@ fn verify_reads_its_own_repository_to_decide_on_the_crate_s_gates() {
         "[package]\n",
     );
     write(
-        &fixture.tree.join("tests/scripts/plant.test.sh"),
+        &fixture
+            .tree
+            .join(".claude/skills/setup-agent-env/lead-tools/plant.test.sh"),
         &format!("printf '%s' '{text}' >'{}'\n", file.display()),
     );
     git(&fixture.tree, &["add", "-A"]);

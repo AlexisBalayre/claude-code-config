@@ -44,7 +44,7 @@ fn a_changed_source_file_fails_with_the_setup_line() {
     let out = check(project.path());
     assert_eq!(out.code, 1);
     assert!(
-        out.stderr.contains("bash scripts/setup.sh"),
+        out.stderr.contains("bash setup.sh"),
         "{}",
         out.stderr
     );

@@ -11,7 +11,7 @@ pub fn run() {
         return;
     }
     eprintln!(
-        "claude-hooks: this binary was built from other sources than tools/hooks-rs, so its guards may lag this checkout: run `bash scripts/setup.sh`."
+        "claude-hooks: this binary was built from other sources than tools/hooks-rs, so its guards may lag this checkout: run `bash setup.sh`."
     );
     std::process::exit(1)
 }

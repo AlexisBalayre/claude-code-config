@@ -1,6 +1,5 @@
 use crate::added_lines::git_loud;
 use crate::common::pin_repository;
-use regex_lite::Regex;
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
 use std::path::Path;
@@ -10,7 +9,6 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 const SETUP: &str = ".claude/skills/setup-agent-env";
-const RULES: &str = "tests/scripts/conventions-rules.test.sh";
 
 /// Spawns `cmd` with stdout and stderr merged into one unlinked temp file, as `>file 2>&1` does,
 /// so a background process the command leaves behind cannot hold the reader open.
@@ -56,43 +54,30 @@ fn names_word(text: &[u8], name: &[u8]) -> bool {
         })
 }
 
-/// The regular `*.test.sh` files of `dir`, in byte order.
-fn harnesses_in(dir: &str) -> Vec<String> {
+/// The entries of `dir` whose name ends in `suffix`, dot files aside, in byte order.
+fn names_in(dir: &str, suffix: &str) -> Vec<String> {
     let mut found: Vec<String> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".test.sh") && !name.starts_with('.'))
-        .map(|name| format!("{dir}/{name}"))
-        .filter(|path| Path::new(path).is_file())
+        .filter(|name| name.ends_with(suffix) && !name.starts_with('.'))
         .collect();
     found.sort();
     found
 }
 
-// A harness X.test.sh is affected when it changed, its subject (X.sh, or an extensionless X, in
-// scripts/ for tests/scripts/, else beside it) changed, or it or a helper beside it (X.test.*)
-// names a changed file's basename as a word. Two reads go
-// through no name: every conventions doc and rule file is conventions-rules.test.sh's input, and
-// the lead-tools params reach their harnesses through lib.sh.
-fn affects(harness: &str, changed: &[&str], rules: bool) -> bool {
+// A harness X.test.sh is affected when it changed, its subject (X.sh, or an extensionless X,
+// beside it) changed, or it or a helper beside it (X.test.*) names a changed file's basename as a
+// word. One read goes through no name: the lead-tools params reach their harnesses through lib.sh.
+fn affects(harness: &str, changed: &[&str]) -> bool {
     let stem = harness.strip_suffix(".test.sh").unwrap_or(harness);
     let (dir, base) = stem.rsplit_once('/').unwrap_or((".", stem));
-    let subject = if dir == "tests/scripts" {
-        format!("scripts/{base}")
-    } else {
-        stem.to_owned()
-    };
     let direct = changed.iter().any(|file| {
         *file == harness
-            || *file == subject
-            || file.strip_suffix(".sh") == Some(&subject)
-            || (rules
-                && harness == RULES
-                && (file.starts_with("docs/conventions/") || file.starts_with(".claude/rules/")))
-            || (file.starts_with(&format!("{SETUP}/params/"))
-                && harness.starts_with(&format!("{SETUP}/lead-tools/")))
+            || *file == stem
+            || file.strip_suffix(".sh") == Some(stem)
+            || file.starts_with(&format!("{SETUP}/params/"))
     });
     direct
         || fs::read_dir(dir)
@@ -110,6 +95,43 @@ fn affects(harness: &str, changed: &[&str], rules: bool) -> bool {
                         })
                     })
             })
+}
+
+/// Whether the frontmatter lists a path: a `- ` item after line 1 and before the closing `---`.
+fn lists_paths(doc: &str) -> bool {
+    doc.lines()
+        .skip(1)
+        .take_while(|line| *line != "---")
+        .filter_map(|line| line.trim_start().strip_prefix("- "))
+        .any(|item| !item.trim_matches('"').is_empty())
+}
+
+/// How the conventions docs and their rules have drifted apart. A doc with `paths:` needs
+/// `.claude/rules/<area>-conventions.md` as a symlink to it: without one, Claude Code never
+/// injects the doc.
+fn rules_drift() -> Vec<String> {
+    let mut drift = Vec::new();
+    for name in names_in("docs/conventions", ".md") {
+        let area = name.trim_end_matches(".md");
+        let doc = format!("docs/conventions/{name}");
+        let rule = format!(".claude/rules/{area}-conventions.md");
+        let target = format!("../../{doc}");
+        if !fs::read(&doc).is_ok_and(|text| lists_paths(&String::from_utf8_lossy(&text))) {
+            if fs::symlink_metadata(&rule).is_ok() {
+                drift.push(format!("{doc} has no paths:, so {rule} must not exist"));
+            }
+        } else if !fs::read_link(&rule).is_ok_and(|link| link == Path::new(&target)) {
+            drift.push(format!("{rule} must be a symlink to {target}"));
+        }
+    }
+    for name in names_in(".claude/rules", "-conventions.md") {
+        let area = name.trim_end_matches("-conventions.md");
+        let doc = format!("docs/conventions/{area}.md");
+        if !Path::new(&doc).is_file() {
+            drift.push(format!(".claude/rules/{name} names no {doc}"));
+        }
+    }
+    drift
 }
 
 pub fn run(args: &[String]) {
@@ -132,38 +154,13 @@ pub fn run(args: &[String]) {
     let diff = git_loud(&["diff", "--name-only", "--no-renames", base, head])
         .unwrap_or_else(|code| exit(code));
     let changed: Vec<&str> = diff.lines().collect();
-    let shebang = Regex::new(r"^#!.*[/ ](ba)?sh([[:space:]]|$)").unwrap_or_else(|_| exit(2));
-    let (mut failures, mut harnesses, mut lead_tools, mut rules) = (0, false, false, false);
+    let (mut failures, mut lead_tools) = (0, false);
 
     for file in &changed {
         lead_tools |= file.starts_with(&format!("{SETUP}/lead-tools/"))
             || file.starts_with(&format!("{SETUP}/params/"));
-        rules |= file.starts_with("docs/conventions/") || file.starts_with(".claude/rules/");
-        harnesses |= ["scripts/", "tests/scripts/", ".github/workflows/"]
-            .iter()
-            .any(|dir| file.starts_with(dir));
-        let exists = Path::new(file).is_file();
-        if !file.ends_with(".sh") {
-            // An extensionless file here (a git hook) is shell when its shebang says so. A
-            // deleted one counts by name alone: nothing is left to read, and a harness may still call it.
-            if !file.starts_with("scripts/")
-                || file
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.contains('.'))
-            {
-                continue;
-            }
-            let text = fs::read(file).unwrap_or_default();
-            let first =
-                String::from_utf8_lossy(text.split(|b| *b == b'\n').next().unwrap_or_default())
-                    .into_owned();
-            if exists && !shebang.is_match(&first) {
-                continue;
-            }
-        }
-        harnesses |= file.ends_with(".test.sh");
-        if exists
+        if file.ends_with(".sh")
+            && Path::new(file).is_file()
             && !Command::new("bash")
                 .args(["-n", file])
                 .status()
@@ -174,20 +171,24 @@ pub fn run(args: &[String]) {
         }
     }
 
-    let lead_dir = format!("{SETUP}/lead-tools");
-    // tests/scripts/*.test.sh already holds the rules harness, so it joins only when the full set is off.
+    // On every run, whatever the range: it costs two directory reads.
+    for drift in rules_drift() {
+        eprintln!("check-agent-config: {drift}");
+        failures += 1;
+    }
+
     let mut list = Vec::new();
-    if harnesses {
-        list.extend(harnesses_in("tests/scripts"));
-    }
     if lead_tools {
-        list.extend(harnesses_in(&lead_dir));
-    }
-    if !harnesses && rules && Path::new(RULES).is_file() {
-        list.push(RULES.to_owned());
+        let dir = format!("{SETUP}/lead-tools");
+        list.extend(
+            names_in(&dir, ".test.sh")
+                .into_iter()
+                .map(|name| format!("{dir}/{name}"))
+                .filter(|path| Path::new(path).is_file()),
+        );
     }
     if affected {
-        list.retain(|harness| affects(harness, &changed, rules));
+        list.retain(|harness| affects(harness, &changed));
     }
 
     // Longest first, by each harness's last time in this clone (an unknown one counts as longest), so

@@ -102,7 +102,7 @@ fn main() {
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {
             eprintln!(
-                "claude-hooks: unknown command '{name}': this binary may be older than the checkout, so run `bash scripts/setup.sh`"
+                "claude-hooks: unknown command '{name}': this binary may be older than the checkout, so run `bash setup.sh`"
             );
             std::process::exit(2)
         }
