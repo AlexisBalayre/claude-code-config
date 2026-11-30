@@ -32,7 +32,7 @@ A `/approve <head>` comment is never yours to post, even on their word: it is th
 
 1. The user starts the tmux session `workers` themselves; with none, the launch prints the command to hand them.
 2. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks worker-launch <handle>-<N>`. It creates the issue's worktree when there is none.
-3. Brief it with `.claude/bin/claude-hooks worker-tmux send <name> <text>`: the issue, what the user already decided, what is ruled out, and two stops: send the plan before writing, and ask for the audit (§5) before the first push. `send` types into the worker's prompt, so approvals go by `SendMessage`.
+3. Brief it with `.claude/bin/claude-hooks worker-tmux send <name> <text>`: the issue, what the user already decided, what is ruled out, where to draft a file the sandbox will not let it write (`<state directory>/handoffs/<name>-protected/`), and two stops: send the plan before writing, and ask for the audit (§5) before the first push. `send` types into the worker's prompt, so approvals go by `SendMessage`.
 4. Take the plan to the user. On approval, add `<branch> <push url>` to `approved-plans` in the state directory, the URL as `git remote get-url --push origin` prints it, and relay the approval.
 
 Done when the worker has the approval and its branch is listed.
@@ -53,18 +53,19 @@ A refusal with no request id is the user's own to run: hand them the exact comma
 
 A worker cannot write parts of `.claude/`.
 
-- **Files:** the worker drafts them under `handoffs/<name>-protected/` in the state directory. Read each against the file it replaces, get the user's word, then copy it into the worktree.
-- **Trunk merge:** when the worker reports that it failed on a protected path, check that its tree is clean, then merge `origin/<trunk>` in its worktree.
+- **Files:** the worker drafts them under `handoffs/<name>-protected/` in the state directory, which it can still rewrite. First copy the drafts, without following links (`cp -RP`), to a directory of the state directory outside `handoffs/`, and refuse a copy that holds a link. Read that copy against the files it replaces, get the user's word on it, then install that same copy into the worktree.
+- **Trunk merge:** when the worker reports that it failed on a protected path, note `git rev-parse <branch>` and read `git diff origin/<trunk>...<branch> -- .claude/`: a worker can commit a change to a file it cannot write, and your merge would install it. Take any change there that you did not copy in to the user. Then check that the worktree is at that head with a clean tree, and merge `origin/<trunk>` in it.
+- **Leftover file:** a worker's merge that completed with `warning: unable to unlink` left a file the trunk deleted. Once the trunk confirms the deletion, delete it.
 
-A worker can write the git files of its worktree, and git config found through them can run commands in your shell. Read a worker's branch from the main checkout (`git diff origin/<trunk>...<branch>`), and run git inside its worktree only for the merge and verify.
+A worker can write the git files of its worktree and some of the main checkout's, and git config found through them can run commands in your shell. Read a worker's branch from the main checkout, and run git inside its worktree only for that status check, the merge and verify, which runs git too. Before each, check that the worktree's `.git` file reads `gitdir: <main checkout>/.git/worktrees/<worktree>`, that the `commondir` file in that directory reads `../..`, and that `<main checkout>/.git/commondir` does not exist; anything else goes to the user. This narrows the risk without closing it: the worker can rewrite those files after your check.
 
 ## 4. Verify for a worker
 
 A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
 
-1. Read the whole diff first. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
-2. In the worktree, run the main checkout's binary by its full path: `<main checkout>/.claude/bin/claude-hooks verify`.
-3. Report the green tree, or the `verify: red:` line, to the worker.
+1. Note `git rev-parse <branch>`, then read the whole diff up to that head. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
+2. Ignored files are the worker's too, and no diff shows them: where the project's commands run installed dependencies, reinstall them first. In the worktree, run the main checkout's binary by its full path, with a build directory the worker cannot write: `CARGO_TARGET_DIR=<state directory>/verify-target <main checkout>/.claude/bin/claude-hooks verify`.
+3. A green counts only when its `of <head>` is the head you noted; another head goes back to step 1. Report the green tree, or the `verify: red:` line, to the worker.
 
 ## 5. Audit before a push
 
@@ -79,7 +80,7 @@ Done when every added line, message and PR text is read and each hit is fixed or
 
 A PR opens as a draft, which CI does not review. Once it passes §5 and verify, mark it ready with `gh pr ready <pr>`; each later push starts another paid round.
 
-Tell the worker to use the `address-review-comments` skill on the open threads; the user decides each judgment call and you relay it. Rounds and what blocks: [`REVIEW.md`](../pr-ci-review/REVIEW.md). When a worker's sandbox refuses a thread reply or resolve that the skill calls for, post it yourself once the ids belong to an open thread of that PR and the text passes §5. A human reviewer's thread still needs the user's word.
+Tell the worker to use the `address-review-comments` skill on the open threads, and that in a worker its approvals come through you, it pushes as its prompt says, and it replies and resolves by that skill's solo or lead rules. The user decides each judgment call and you relay it. Rounds and what blocks: [`REVIEW.md`](../pr-ci-review/REVIEW.md). When a worker's sandbox refuses a thread reply or resolve that the skill calls for, post it yourself once the ids belong to an open thread of that PR and the text passes §5. A human reviewer's thread still needs the user's word.
 
 ## 7. Report green, then wait
 

@@ -13,6 +13,8 @@ Commit your work, `git fetch origin`, then `git merge origin/<trunk>` (`GIT_TRUN
 
 `unable to unlink old '<path>': Operation not permitted` is a sandbox refusal, not a conflict. Git may still have changed the other files while `HEAD` stayed put. With your work committed beforehand, those changes are all leftovers: `git restore .`, delete the untracked files the merge added, and confirm `git status` lists nothing. `restore` can report a file the sandbox hides from reads and still restore the rest. Then ask whoever can write the path (a worker asks its lead) to run the merge.
 
+A merge that completes with `warning: unable to unlink '<path>'` left a file the trunk deleted: never stage it, and ask the same person to delete it.
+
 ## 2. Resolve each file
 
 `git status` lists the unmerged paths. For each, read what both sides meant (`git log --merge -p -- <path>`) before editing.
