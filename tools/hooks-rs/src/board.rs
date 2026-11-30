@@ -4,7 +4,7 @@ use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_bran
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::{exit, Stdio};
 
@@ -303,16 +303,51 @@ impl Board {
     }
 }
 
+/// Print each whole inbox line past the offset `lead-inbox.read` holds, then move that offset
+/// past them.
+fn inbox(work: &Path) -> Result<(), String> {
+    let path = work.join("lead-inbox.txt");
+    let text = match std::fs::read(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let mark = work.join("lead-inbox.read");
+    // An offset that no longer ends a line means the file was cut or replaced: start over.
+    let read = std::fs::read_to_string(&mark)
+        .ok()
+        .and_then(|read| read.trim().parse::<usize>().ok())
+        .filter(|read| text.get(..*read).is_some_and(|seen| seen.ends_with(b"\n")))
+        .unwrap_or(0);
+    // A line still being written waits for its newline.
+    let Some(last) = text[read..].iter().rposition(|byte| *byte == b'\n') else {
+        return Ok(());
+    };
+    let end = read + last + 1;
+    let shown: String = String::from_utf8_lossy(&text[read..end])
+        .lines()
+        .map(|line| clean(line) + "\n")
+        .collect();
+    // Printed before the offset moves: showing a request twice beats losing it.
+    let mut out = std::io::stdout();
+    out.write_all(shown.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("stdout: {error}"))?;
+    std::fs::write(&mark, format!("{end}\n"))
+        .map_err(|error| format!("{}: {error}", mark.display()))
+}
+
 pub fn run(args: &[String]) {
     let fail = |message: String| -> ! {
         eprintln!("board: {message}");
         exit(2)
     };
-    let sent_file = match args {
-        [] => None,
-        [flag, file] if flag == "--notify" => Some(file),
+    let (sent_file, inbox_only) = match args {
+        [] => (None, false),
+        [flag, file] if flag == "--notify" => (Some(file), false),
+        [flag] if flag == "--inbox" => (None, true),
         _ => {
-            eprintln!("usage: claude-hooks board [--notify <sent-file>]");
+            eprintln!("usage: claude-hooks board [--notify <sent-file> | --inbox]");
             exit(2)
         }
     };
@@ -331,6 +366,12 @@ pub fn run(args: &[String]) {
     )
     .unwrap_or_else(|| fail("run it inside the repository".to_owned()));
     let main = Path::new(&common).parent().unwrap_or(Path::new("/"));
+    let work = || {
+        agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".to_owned()))
+    };
+    if inbox_only {
+        return inbox(&work()).unwrap_or_else(|error| fail(error));
+    }
     let trunk = Some(Config::load(main).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
@@ -365,7 +406,7 @@ pub fn run(args: &[String]) {
     let board = Board {
         pinned,
         trunk: trunk_id,
-        statuses: Statuses::read(&work.join("handoffs")),
+        statuses: Statuses::read(&work().join("handoffs")),
         waived: waived_branches(),
     };
 

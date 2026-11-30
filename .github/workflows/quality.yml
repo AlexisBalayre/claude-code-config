@@ -1,0 +1,117 @@
+name: Quality
+
+# The gates of `claude-hooks verify` on a runner, whose result no local stamp can stand in for:
+# the commands of .claude/project.env, check-dashes and check-agent-config. hooks-rs.yml holds
+# the crate's own gates.
+on:
+  # No paths filter: a required check whose workflow a filter skips stays pending.
+  pull_request:
+    # edited for a base retarget, which changes what the PR adds.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    # The ruleset requires the check by this name.
+    name: Quality
+    concurrency:
+      group: quality-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        # pipefail, which the default shell leaves off.
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # What the base holds once the PR lands. Merged here, since after a retarget the checked-out
+      # merge commit may still sit on the old base. HEAD^2 is the PR head.
+      - name: Merge the head into the base
+        env:
+          # Through env, never inline in the script: a branch name is PR text.
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          head=$(git rev-parse HEAD^2)
+          git checkout -q --detach "refs/remotes/origin/$BASE_REF"
+          git -c user.name=quality -c user.email=quality@localhost merge -q --no-ff --no-edit "$head"
+          base=$(git merge-base "refs/remotes/origin/$BASE_REF" "$head")
+          printf 'BASE=%s\nHEAD_SHA=%s\n' "$base" "$head" >>"$GITHUB_ENV"
+          echo "Merged $head into $BASE_REF at $(git rev-parse "refs/remotes/origin/$BASE_REF"); merge base $base."
+
+      # TODO(adapt): set up the toolchain your commands need beyond the runner's own.
+
+      # In the crate, so cargo picks the toolchain rust-toolchain.toml pins.
+      - name: Build claude-hooks
+        working-directory: tools/hooks-rs
+        run: cargo build --locked
+
+      - name: Dashes
+        run: |
+          tools/hooks-rs/target/debug/claude-hooks check-dashes "$BASE" "$HEAD_SHA"
+          echo "check-dashes: no added line holds an em or en dash."
+
+      - name: Agent config
+        run: |
+          tools/hooks-rs/target/debug/claude-hooks check-agent-config "$BASE" "$HEAD_SHA"
+          echo "check-agent-config: green."
+
+      - name: Install
+        run: |
+          . .claude/project.env
+          if [ -z "${INSTALL_CMD:-}" ]; then
+            echo "INSTALL_CMD is empty: skipped."
+            exit 0
+          fi
+          echo "Running: $INSTALL_CMD"
+          bash -c "$INSTALL_CMD"
+
+      # As verify runs it: on the source files the PR changes, appended as arguments.
+      - name: Lint
+        run: |
+          . .claude/project.env
+          if [ -z "${LINT_CMD:-}" ]; then
+            echo "LINT_CMD is empty: skipped."
+            exit 0
+          fi
+          read -ra extensions <<<"${SOURCE_EXTENSIONS:-}"
+          pattern=$(IFS='|'; echo "${extensions[*]}")
+          git diff -z --name-only --diff-filter=d "$BASE" "$HEAD_SHA" >"$RUNNER_TEMP/changed"
+          : >"$RUNNER_TEMP/sources"
+          if [ -n "$pattern" ]; then
+            # grep exits 1 when no file matches, and above 1 on an error.
+            grep -zE "\.($pattern)$" "$RUNNER_TEMP/changed" >"$RUNNER_TEMP/sources" || [ $? -eq 1 ]
+          fi
+          if [ ! -s "$RUNNER_TEMP/sources" ]; then
+            echo "The PR changes no source file: LINT_CMD skipped."
+            exit 0
+          fi
+          echo "Running: $LINT_CMD, on:"
+          tr '\0' '\n' <"$RUNNER_TEMP/sources"
+          xargs -0 sh -c "$LINT_CMD \"\$@\"" _ <"$RUNNER_TEMP/sources"
+
+      - name: Typecheck
+        run: |
+          . .claude/project.env
+          if [ -z "${TYPECHECK_CMD:-}" ]; then
+            echo "TYPECHECK_CMD is empty: skipped."
+            exit 0
+          fi
+          echo "Running: $TYPECHECK_CMD"
+          bash -c "$TYPECHECK_CMD"
+
+      - name: Test
+        run: |
+          . .claude/project.env
+          if [ -z "${TEST_CMD:-}" ]; then
+            echo "TEST_CMD is empty: skipped."
+            exit 0
+          fi
+          echo "Running: $TEST_CMD"
+          bash -c "$TEST_CMD"
