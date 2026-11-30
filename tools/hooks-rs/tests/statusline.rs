@@ -157,8 +157,12 @@ fn the_branch_falls_back_to_git_in_the_directory() {
     let repo = home.path().join("repo");
     std::fs::create_dir(&repo).expect("create the repo directory");
     git(&repo, &["init", "-q", "-b", "topic"]);
-    let payload = json!({"cwd": repo});
-    assert_eq!(lines(&home, &payload)[0], "~/repo ·  topic · Claude");
+    for payload in [
+        json!({"cwd": repo}),
+        json!({"cwd": repo, "worktree": {"branch": ""}}),
+    ] {
+        assert_eq!(lines(&home, &payload)[0], "~/repo ·  topic · Claude");
+    }
 }
 
 #[test]
