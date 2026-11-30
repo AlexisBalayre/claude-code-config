@@ -103,7 +103,10 @@ longer ends a line (the inbox was cut or replaced), the whole inbox is printed.
 
 The lead's reads of commits (`board`'s verdicts and counts, the checks of `grant allow`, the
 ancestor tests of `worktree-remove`) go through an empty git directory in the state directory, with
-replace refs, grafts and the commit-graph off, so a planted replace ref, graft, shallow file or
-`info/attributes` line changes none of them. All three stop, naming the file, when a `commondir`
-file points git at another repository. An object file rewritten in the shared object store goes
-unnoticed.
+replace refs, grafts, the commit-graph and the multi-pack-index off, so a planted replace ref,
+graft, shallow file, commit-graph, multi-pack-index or `info/attributes` line changes none of them.
+All three stop, naming the file, when a `commondir` file points git at another repository. The
+shared object store itself is trusted: a pack or an object file rewritten or added there, an
+`objects/info/alternates` entry and a redirected object directory go unnoticed.
+[#135](https://github.com/AlexisBalayre/claude-code-config/issues/135) tracks the fix, a store of
+the lead's own filled only by fetching from origin.
