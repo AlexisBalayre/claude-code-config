@@ -1,0 +1,251 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T17:49:21.249Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46475367414",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46475367414",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f5a473e8eb1521bd7a3140ac448999873f11b544",
+  "source": "pr",
+  "pr_number": 142,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "376",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The diff that lists conflicts after a failed merge has no --ignore-submodules, so git runs `git status` inside every populated gitlink of the worker's worktree. That nested repository's config and attributes are the worker's own, and this git runs outside the worker's sandbox. The worker can run any command as the lead.",
+      "body": "**A nested repository's config runs outside the sandbox when `worker-merge` lists conflicts.**\n\nAfter a failed merge, `worker-merge` runs an index-to-worktree diff in the worker's worktree, outside its sandbox:\n\n```rust\nlet unmerged = read(tree, env, &[\"diff\", \"--name-only\", \"-z\", \"--diff-filter=U\"])?;\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f5a473e8eb1521bd7a3140ac448999873f11b544/tools/hooks-rs/src/worker_merge.rs#L376-L376\n\n`--diff-filter` only filters what is printed. git still checks every gitlink, and for each populated one it spawns `git status` inside the nested repository (`is_submodule_modified`). That child reads the nested repo's own `.git/config` and `.gitattributes`, which the worker writes. The `core.hooksPath`/`core.fsmonitor` override in `neutral_config` travels in `GIT_CONFIG_COUNT`/`KEY`/`VALUE`, and git clears those for the submodule child, so the nested `core.fsmonitor` (or a nested clean filter) runs as the lead. This is the worker's own command, not the user's or the repository's filters or merge drivers that the PR's Merge danger accepts.\n\nHow a worker reaches it:\n1. Commit a gitlink at `sub`.\n2. Put a git directory at `<worktree>/sub/.git` whose `HEAD` is that commit. The precheck `status --ignore-submodules=dirty` (L277-283) then sees a clean tree.\n3. Edit a line the trunk changed, so the merge conflicts.\n4. The lead runs `worker-merge`, the merge fails, L376 runs, and the planted command runs.\n\nThe repo already closes this exact sink elsewhere, with the same reason: `comment_pruner.rs:95-98` and `convention_spot_check.rs:65-68` pass `--ignore-submodules`, and `board.rs:122` and `verify.rs:17` pass `--ignore-submodules=dirty`. The `planted_submodule` fixture in `tests/common/mod.rs` shows the nested fsmonitor firing on a plain `git diff --name-only`. `tests/worker_merge.rs` does not use it, so a regression test with that fixture plus a forced conflict would pin the fix.",
+      "suggestion": "    let unmerged = read(\n        tree,\n        env,\n        &[\"diff\", \"--ignore-submodules=dirty\", \"--name-only\", \"-z\", \"--diff-filter=U\"],\n    )?;"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "327-371",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The guard lists `.claude/` paths with `diff --no-renames tip head`. The merge it protects runs with rename detection on, which is git's default. Suppose the trunk renamed `x` to `.claude/<p>` since the merge base, and the worker's branch edited or rewrote `x`. The merge applies the worker's version at `.claude/<p>`. The guard only checks that `.claude/<p>` is absent on disk, which it is, so it passes. The merge then exits 0 with worker-written content under `.claude/`, written from outside the sandbox. If the trunk renamed a whole directory into `.claude/`, a file the worker added there lands at a path neither tree holds, so the guard never sees it.",
+      "body": "**A trunk rename into `.claude/` carries the worker's edits past the `.claude/` guard.**\n\nThe guard and the merge it protects see different paths. The guard diffs with `--no-renames`, but the `git merge` at L368-371 keeps git's default rename detection:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f5a473e8eb1521bd7a3140ac448999873f11b544/tools/hooks-rs/src/worker_merge.rs#L327-L371\n\n**File rename, clean merge (exit 0).** Say the trunk moves `scripts/foo.sh` to `.claude/hooks/foo.sh` after the branch's merge base, and the worker rewrites `scripts/foo.sh` on its branch. The sandbox allows that, because the path is outside `.claude/`. In the tip-to-head diff, `.claude/hooks/foo.sh` shows as `D`. `installed()` finds no entry in `head` and returns `found.is_err()`. That is true, because the sandbox keeps the worker from putting anything on disk there. So the guard passes. ort then pairs the rename with the branch's edit and merges the worker's content into `.claude/hooks/foo.sh`. Hooks and settings under the worktree's `.claude/` run outside the sandbox.\n\n**Directory rename.** Say the trunk moves `foo/` to `.claude/skills/foo/` and the worker adds `foo/new`. `merge.directoryRenames=conflict` (the default) most likely writes `.claude/skills/foo/new` and reports a conflict (exit 1). The pre-merge guard never sees that path. Once the file is on disk, the next `worker-merge` counts it as installed.\n\nThe Merge danger trusts filters, merge drivers, the object store and a waiting worker. It does not cover rename handling. No test in `tests/worker_merge.rs` covers a rename.\n\nThe fix is to turn rename detection off for the merge, so it sees the same paths as the guard. A rename then merges as a delete plus an add: the worker's edit to the old path becomes a modify/delete conflict, and the new `.claude/` path gets the trunk's bytes. A regression test: the trunk renames a file into `.claude/`, the branch edits the old path, and the new path ends up holding the trunk's bytes (or the command refuses). Confidence is medium because ort's rename behaviour could not be run here.",
+      "suggestion": "    let out = ran(tree_git(tree, env)\n        .args([\"merge\", \"--ff\", \"--no-edit\", \"--no-autostash\", \"-X\", \"no-renames\"])\n        .arg(\"--no-overwrite-ignore\")\n        .args([\"-m\", &subject, \"-m\", &trailer, &tip]));"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "182-183, 357-364",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The overwrite pre-check takes every path the trunk has and the branch lacks, including paths the branch itself deleted and the trunk never touched. An ignored file the worker regenerated at such a path makes the command refuse a merge that would succeed.",
+      "body": "**False refusal: the overwrite check also counts files the branch deleted on purpose.**\n\n`diff(\"--diff-filter=D\")` runs `git diff --name-only -z --no-renames <tip> <head>`, with no merge base. It lists every path that is in origin's trunk and not in the branch. The comment at L357 (\"a file the branch has yet to get\") and `overwritten`'s doc comment at L182-183 (\"The paths the trunk adds\") describe only one of the two cases that list holds. The other case is a file the branch deleted and the trunk has not touched since the fork. For that file, the three-way merge keeps the deletion and never writes the path.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f5a473e8eb1521bd7a3140ac448999873f11b544/tools/hooks-rs/src/worker_merge.rs#L357-L364\n\n`overwritten` flags such a path whenever something `head` does not track sits on disk there. Untracked files have already been refused by the status check, so in practice this means an ignored file. A common way to get there: the branch stops tracking a generated file (`git rm --cached Cargo.lock`, or a committed `dist/` artifact), adds it to `.gitignore`, and the next build regenerates it. From then on, every `worker-merge` on that branch exits 2 with `the merge would overwrite files git does not track: Cargo.lock`, although `git merge` would succeed and leave the file alone. The only way past it is for the lead to delete the worker's file. The README row also promises the narrower rule (\"a file the trunk adds\").\n\nThe `.claude/` guard just above (L343) refuses a branch-deleted `.claude/` file still on disk on purpose, as `refuses_a_claude_file_the_branch_deleted_that_is_still_on_disk` pins, so that case is not part of this finding.\n\nThe fix is to compute `merge-base <tip> <head>` through `pinned` and pass `overwritten` only the `D` paths that `diff --name-only -z --no-renames <base> <tip>` also lists. Those are the paths the trunk added, or modified where the branch deleted them, which are the only ones the merge can write. `--no-overwrite-ignore` stays as the backstop.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "368-371",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The `git merge` call does not pass `--no-log`. With `merge.log` set in the lead's global or repository config, git adds a shortlog paragraph after the `-m` message. The `Agent-Session` trailer is then no longer in the last paragraph, so `grant allow` (push_check) does not see it and refuses the worker's push. A conflicted merge's MERGE_MSG gets the same shortlog.",
+      "body": "**A `merge.log` config pushes the `Agent-Session` trailer out of the trailer block.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f5a473e8eb1521bd7a3140ac448999873f11b544/tools/hooks-rs/src/worker_merge.rs#L366-L371\n\nNothing in the merge's configuration neutralises `merge.log`. `tree_git` sets only `rerere.enabled` and `submodule.recurse`, `pinned::git` sets only the commit-graph, multi-pack-index and replace-objects settings, and `neutral_config` sets only `core.hooksPath` and `core.fsmonitor`. The lead's global config still applies. With `merge.log` (or `merge.summary`) true, `git merge -m ...` appends its shortlog to the message rather than replacing it:\n\n```\nMerge origin/main into feature/issue-123\n\nAgent-Session: w-123\n\n* commit '<sha>':\n  <trunk subject>\n```\n\ngit reads trailers only from the last paragraph. So `%(trailers:key=Agent-Session,...)` in `push_check.rs` (https://github.com/AlexisBalayre/claude-code-config/blob/f5a473e8eb1521bd7a3140ac448999873f11b544/tools/hooks-rs/src/push_check.rs#L47-L67) finds no trailer on the merge commit. `grant allow` then refuses the worker's push, even though `worker-merge` returned 0. On the conflict path, MERGE_MSG is built from the same buffer, so the commit the worker makes after resolving is refused too.\n\nPassing `--no-log` keeps the message exactly as the two `-m` paragraphs build it, whatever the config says.",
+      "suggestion": "    let out = ran(tree_git(tree, env)\n        .args([\"merge\", \"--ff\", \"--no-edit\", \"--no-autostash\", \"--no-log\"])\n        .arg(\"--no-overwrite-ignore\")\n        .args([\"-m\", &subject, \"-m\", &trailer, &tip]));"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "237-240",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test fails if the `overwritten` guard is removed. `keeps_an_ignored_file_the_trunk_would_overwrite` asserts only exit 2 and that the file is kept; with the guard gone, `git merge --no-overwrite-ignore` still refuses and the command exits 2 via the 'merge failed' branch, so the test cannot tell the pre-check from git's own refusal.",
+      "body": "**Nothing pins the overwrite pre-check.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f5a473e8eb1521bd7a3140ac448999873f11b544/tools/hooks-rs/tests/worker_merge.rs#L231-L241\n\nThe PR states it refuses \"a merge that would overwrite an untracked or ignored file\", and the guard at `src/worker_merge.rs` L358-364 is the only check that refuses before git touches the tree. Try the mutant `let lost: Vec<String> = vec![];`. The command then reaches `git merge ... --no-overwrite-ignore`, which aborts with no unmerged paths. The \"merge failed\" branch (L378-383) still exits 2, and `kept` still holds `mine`. The test asserts only those two things, so it stays green. No other test in `tests/` asserts the \"would overwrite files git does not track\" message.\n\n`docs/conventions/testing.md` asks for \"One reason to fail per test; name tests by the behaviour they pin down.\" Asserting the guard's message makes this test fail for the reason its name claims.",
+      "suggestion": "    let out = fixture.merge();\n    assert_eq!(out.code, 2, \"{}\", out.text());\n    assert!(\n        out.stderr.contains(\"would overwrite files git does not track: kept\"),\n        \"{}\",\n        out.stderr\n    );\n    let text = fs::read_to_string(fixture.tree.join(\"kept\")).expect(\"the ignored file\");\n    assert_eq!(text, \"mine\\n\");"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "237-276",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The branch check runs before the unfinished-operation check, so during an interactive or plain rebase (HEAD detached, `rebase-merge`/`rebase-apply` present) the lead never sees \"an operation is already in progress ... the worker finishes it first\". It gets \"HEAD of <tree> is not on a feature/issue-N branch (it names '')\" instead, which suggests the worker switched branches. The command still refuses with exit 2; only the guidance is wrong. Moving the `UNFINISHED` check above the `symbolic-ref` branch check fixes the message. It needs only `admin`, which can be derived from `env` before the branch check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "18-24",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`UNFINISHED` does not include the `sequencer/` directory. Take a multi-commit `git cherry-pick A B C` that stops at B, where the worker then resolves it with a plain `git commit`: `CHERRY_PICK_HEAD` is gone but `sequencer/` is still there. worker-merge merges the trunk in the middle of the pick, and a later `cherry-pick --continue` puts C on top of the merge. Adding \"sequencer\" to the list closes this. The trigger is rare and no data is lost.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "385-396",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "On a conflict, the exit-1 report adds an 'under .claude/, where the worker's sandbox may stop it' line, but neither the README row nor the lead skill says what the lead should do with it (both say exit 1 means conflicts for the worker to resolve). Either document that step or drop the line, which only repeats paths the 'conflicts:' list already shows (about -9 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "225-231",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `or_default` closure (`Some(config.get(key)).filter(|value| !value.is_empty()).unwrap_or_else(|| default.into())`) copies the same closure in `worker_launch.rs:171`; `worktree_create.rs:43` and `worktree_remove.rs:282` repeat the pattern. A shared `Config::get_or(key, default)` in `common.rs` would replace them (about -6 +2 here).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "143, 166-170",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `installed`, the symlink (`120000`) and directory (`040000`) kinds, the linked-parent branch and the lossy-name guard at line 143 have no test. A `.claude/` test with a committed symlink whose on-disk target differs would cover the `120000` arm.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "346",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The case-folded `.claude/` match (`.CLAUDE/…`, `.Claude/…`) is untested. A test where the branch commits `.Claude/settings.json` that the disk lacks, expecting a refusal, would pin it on Linux.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "386-396",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The conflict report's 'under .claude/, where the worker's sandbox may stop it' line is untested. A conflict on an installed `.claude/settings.json`, expecting exit 1 and that line on stdout, would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "209, 212-218, 318-319",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Three refusal paths have no test: 'origin has no main branch'; the usage error for zero or two arguments or an invalid name such as `W-1`; and an empty `AGENT_WORKER`, which must not refuse.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "103",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The hard-link refusal (`nlink() > 1`) is untested: `refuses_a_link_where_git_writes` uses only symlinks. An entry that `fs::hard_link`s `MERGE_MSG` to a file outside the repo would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "268-276",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only `MERGE_HEAD` is tested among the `UNFINISHED` names; `refuses_a_merge_in_progress` could loop over `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge` and `rebase-apply` as the link test loops.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "367-377",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The `.claude/` rule is not pinned in the 'branch deleted the file' direction, and the test name claims it is. The diff runs `tip..head` and `--diff-filter=ADMT` excludes `D`, so the deleted `.claude/settings.json` never reaches `installed`; the test's refusal comes from `overwritten` via the ignore rule, and its `contains(file)` assertion matches either message.",
+      "refutation": "`--diff-filter=ADMT` selects Added, Deleted, Modified and Type-changed paths, so it includes `D`. A `.claude/settings.json` the branch deleted reaches `installed` at src/worker_merge.rs:343-350. There `ls-tree` on `head` returns no fields, so `installed` returns `found.is_err()` (L153-155). That is false while the file is on disk, so the `.claude/` guard refuses at L351-356, before `overwritten` runs at L358. The test therefore does exercise the `.claude/` rule its name claims. The opus-tier validator traced the same path. The sonnet validator confirmed this finding on the false ADMT premise, and consolidation overrode that verdict."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "review-qa's second important rested on a false premise: it read `--diff-filter=ADMT` as excluding `D`. It also called `installed`'s `found.is_err()` branch dead, which it is not (it handles branch-deleted .claude/ paths)."
+    },
+    {
+      "component": "validator",
+      "description": "The sonnet-tier validator confirmed QA's Q2 on the same false premise (that ADMT excludes D). The opus-tier validator's trace of F1 showed the opposite, and the orchestrator checked src/worker_merge.rs:343 itself before moving Q2 to refuted_findings."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Dropped review-simplicity's nit that `--ff` is redundant: `--ff` deliberately overrides a lead-side `merge.ff=false` config, as review-correctness confirmed, so the suggested cut would change behaviour. review-perf was not spawned because no hot path is touched: the command is a lead-run CLI verb, not a per-tool-call hook."
+    }
+  ],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.540533799999998,
+  "duration_ms": 672587,
+  "num_turns": 24,
+  "tokens": {
+    "input": 26,
+    "output": 29837,
+    "cache_read": 654524,
+    "cache_creation": 76076,
+    "total": 760463
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 160,
+      "output": 156603,
+      "cache_read": 2434076,
+      "cache_creation": 418203,
+      "cost_usd": 5.938758199999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 16902,
+      "cache_read": 498871,
+      "cache_creation": 153101,
+      "cost_usd": 0.6017756000000002
+    }
+  ],
+  "permission_denials": []
+}
