@@ -1,0 +1,290 @@
+mod common;
+
+use common::{executable, git, git_command, path_with, run, write, Output, TempDir};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+// Logs the URL, its last argument, then fails or writes a binary exiting $FAKE_CURL.
+const CURL: &str = r#"#!/bin/sh
+for url; do :; done
+echo "$url" >>"$T/curl.log"
+[ "$FAKE_CURL" = fail ] && exit 22
+while [ "$1" != -o ]; do shift; done
+printf '#!/bin/sh\necho fetched\nexit %s\n' "$FAKE_CURL" >"$2"
+"#;
+
+// Fails, or leaves a current binary where cargo would: a build in the target dir, an install in
+// the root's bin.
+const CARGO: &str = r#"#!/bin/sh
+[ "$FAKE_CARGO" = ok ] || exit 101
+case $1 in
+  build) out=${CARGO_TARGET_DIR:-target}/release ;;
+  install) while [ "$1" != --root ]; do shift; done; out=$2/bin ;;
+esac
+mkdir -p "$out"
+printf '#!/bin/sh\necho built\n' >"$out/claude-hooks"
+chmod +x "$out/claude-hooks"
+"#;
+
+// Logs its arguments, and the ref lines of a push, then refuses.
+const REFUSING_HOOKS: &str = r#"#!/bin/sh
+{ echo "$@"; [ "$1" = pre-push ] && cat; } >>"$T/hooks.log"
+exit 1
+"#;
+
+/// A throwaway repository holding setup.sh and a crate dir, with a fake curl and a fake cargo on
+/// PATH, so nothing is downloaded or built.
+struct Repo(TempDir);
+
+impl Repo {
+    /// `seed` is the exit code of a binary the checkout already holds.
+    fn new(test: &str, seed: Option<u8>) -> Repo {
+        let repo = Repo(TempDir::new(test));
+        executable(&repo.path("bin/curl"), CURL);
+        executable(&repo.path("bin/cargo"), CARGO);
+        git(repo.0.path(), &["init", "-q", "repo"]);
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../setup.sh");
+        fs::copy(script, repo.path("repo/setup.sh")).expect("copy setup.sh");
+        write(
+            &repo.path("repo/.claude/project.env"),
+            "HOOKS_RELEASE_URL=https://releases.example/download\n",
+        );
+        fs::create_dir_all(repo.path("repo/tools/hooks-rs")).expect("create the crate dir");
+        // A fake binary prints its tag and exits its code for `source-check`, so a case can tell
+        // which copy setup.sh kept: 0 is built from the checkout, 1 from other sources, 2 predates
+        // the subcommand.
+        if let Some(code) = seed {
+            executable(
+                &repo.binary(),
+                &format!("#!/bin/sh\necho seeded\nexit {code}\n"),
+            );
+        }
+        repo
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.0.path().join(path)
+    }
+
+    fn binary(&self) -> PathBuf {
+        self.path("repo/.claude/bin/claude-hooks")
+    }
+
+    /// The environment the fakes read.
+    fn env<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+        command
+            .env("PATH", path_with(&[&self.path("bin")]))
+            .env("T", self.0.path())
+    }
+
+    /// Run setup.sh. `curl` is "fail" or the fetched binary's exit code, `cargo` "ok" or "fail".
+    fn command(&self, curl: &str, cargo: &str) -> Command {
+        let mut command = Command::new("bash");
+        command
+            .arg("setup.sh")
+            .current_dir(self.path("repo"))
+            .env_clear()
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("FAKE_CURL", curl)
+            .env("FAKE_CARGO", cargo);
+        self.env(&mut command);
+        command
+    }
+
+    fn setup(&self, curl: &str, cargo: &str) -> Output {
+        run(&mut self.command(curl, cargo), "")
+    }
+
+    /// The tag the installed binary prints, or None when there is no binary.
+    fn kept(&self) -> Option<String> {
+        if !self.binary().exists() {
+            return None;
+        }
+        let out = run(&mut Command::new(self.binary()), "");
+        Some(out.stdout.trim_end().to_owned())
+    }
+
+    /// A fixture git call in `dir` that runs the installed hooks.
+    fn git(&self, dir: &str, args: &[&str]) -> Output {
+        let mut command = git_command(&self.path(dir));
+        run(self.env(&mut command).args(args), "")
+    }
+
+    fn hooks_log(&self) -> String {
+        fs::read_to_string(self.path("hooks.log")).unwrap_or_default()
+    }
+}
+
+fn uname(flag: &str) -> String {
+    let out = run(Command::new("uname").arg(flag), "");
+    out.stdout.trim_end().to_owned()
+}
+
+#[test]
+fn leaves_a_binary_built_from_the_checkout_alone() {
+    let repo = Repo::new("setup-current", Some(0));
+    let out = repo.setup("fail", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!repo.path("curl.log").exists(), "{}", out.text());
+}
+
+#[test]
+fn fetches_the_release_asset_of_this_platform() {
+    let repo = Repo::new("setup-fetch", None);
+    let out = repo.setup("0", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("fetched"), "{}", out.text());
+    let asset = format!(
+        "claude-hooks-{}-{}",
+        uname("-s").to_lowercase(),
+        uname("-m")
+    );
+    assert_eq!(
+        fs::read_to_string(repo.path("curl.log")).expect("a curl call"),
+        format!("https://releases.example/download/{asset}\n")
+    );
+}
+
+#[test]
+fn keeps_the_binary_closest_to_the_checkout() {
+    // name, curl, cargo, the seeded binary, the binary left, whether it warns.
+    let rows = [
+        ("stale-replaced", "0", "fail", Some(1), "fetched", false),
+        ("unknown-replaced", "0", "fail", Some(2), "fetched", false),
+        ("stale-kept", "1", "fail", Some(1), "seeded", true),
+        ("stale-rebuilt", "1", "ok", Some(1), "built", false),
+        ("stale-release", "1", "fail", None, "fetched", true),
+        ("release-older", "2", "fail", Some(1), "seeded", true),
+    ];
+    for (name, curl, cargo, seed, kept, warns) in rows {
+        let repo = Repo::new(&format!("setup-{name}"), seed);
+        let out = repo.setup(curl, cargo);
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+        assert_eq!(repo.kept().as_deref(), Some(kept), "{name}: {}", out.text());
+        assert_eq!(
+            out.stderr.contains("other sources"),
+            warns,
+            "{name}: {}",
+            out.text()
+        );
+    }
+}
+
+#[test]
+fn installs_a_cargo_build_despite_a_shared_target_dir() {
+    let repo = Repo::new("setup-target-dir", Some(1));
+    let mut command = repo.command("1", "ok");
+    command.env("CARGO_TARGET_DIR", repo.path("shared-target"));
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("built"), "{}", out.text());
+}
+
+#[test]
+fn fails_with_the_install_line_when_it_can_neither_fetch_nor_build() {
+    let repo = Repo::new("setup-nothing", None);
+    let out = repo.setup("fail", "fail");
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("cargo install"), "{}", out.text());
+    assert_eq!(repo.kept(), None, "{}", out.text());
+}
+
+#[test]
+fn installs_hooks_that_run_the_binary_of_the_checkout_they_fire_in() {
+    let repo = Repo::new("setup-hooks", Some(0));
+    assert_eq!(repo.setup("fail", "fail").code, 0);
+    executable(&repo.binary(), REFUSING_HOOKS);
+    git(repo.0.path(), &["init", "-q", "--bare", "remote.git"]);
+    let remote = repo.path("remote.git").display().to_string();
+
+    let out = repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.hooks_log(), "pre-commit\n", "{}", out.text());
+
+    let out = repo.git(
+        "repo",
+        &["commit", "--allow-empty", "--no-verify", "-qm", "a"],
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+    let out = repo.git("repo", &["push", "-q", &remote, "HEAD:refs/heads/x"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    let log = repo.hooks_log();
+    assert!(
+        log.starts_with(&format!("pre-push {remote}")),
+        "git's arguments: {log}"
+    );
+    assert!(log.contains(" refs/heads/x "), "git's ref lines: {log}");
+
+    let linked = repo.path("linked").display().to_string();
+    let out = repo.git("repo", &["worktree", "add", "-q", &linked]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let out = repo.git("linked", &["commit", "--allow-empty", "-qm", "a"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr
+            .contains("linked/.claude/bin/claude-hooks is missing: run bash setup.sh"),
+        "{}",
+        out.text()
+    );
+}
+
+// The printed functions run the main checkout's binary from anywhere, here a path a shell must
+// quote, and a worktree prints none that would run its own.
+#[test]
+fn prints_functions_that_run_the_binary_of_the_main_checkout() {
+    let repo = Repo::new("setup-functions", None);
+    let main = repo.path("it's a repo");
+    fs::rename(repo.path("repo"), &main).expect("move the checkout");
+    executable(
+        &main.join(".claude/bin/claude-hooks"),
+        "#!/bin/sh\n[ \"$1\" = source-check ] && exit 0\necho \"main $*\"\n",
+    );
+    git(&main, &["commit", "--allow-empty", "-qm", "a"]);
+    let out = run(repo.command("fail", "fail").current_dir(&main), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let functions: Vec<&str> = out.stdout.lines().filter(|l| l.contains("() {")).collect();
+    let script = format!("{}\nlead --continue 'a b'; workers", functions.join("\n"));
+    for shell in ["bash", "zsh"] {
+        if Command::new(shell).args(["-c", ":"]).output().is_err() {
+            continue;
+        }
+        let mut command = Command::new(shell);
+        command
+            .args(["-c", &script])
+            .current_dir(repo.0.path())
+            .env_clear()
+            .env("HOME", repo.0.path());
+        let got = run(&mut command, "");
+        assert_eq!(
+            got.stdout,
+            "main lead --continue a b\nmain workers\n",
+            "{shell}: {}",
+            got.text()
+        );
+    }
+
+    let linked = repo.path("linked");
+    let path = linked.display().to_string();
+    git(&main, &["worktree", "add", "-q", &path]);
+    fs::copy(main.join("setup.sh"), linked.join("setup.sh")).expect("copy setup.sh");
+    executable(
+        &linked.join(".claude/bin/claude-hooks"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let out = run(repo.command("fail", "fail").current_dir(&linked), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.stdout.contains("() {"), "{}", out.text());
+}
+
+#[test]
+fn removes_the_size_counter_an_earlier_setup_installed() {
+    let repo = Repo::new("setup-counter", Some(0));
+    let counter = repo.path("repo/.git/hooks/added-lines.sh");
+    write(&counter, "stale\n");
+    let out = repo.setup("fail", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!counter.exists(), "{}", out.text());
+}

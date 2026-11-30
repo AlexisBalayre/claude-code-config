@@ -102,13 +102,13 @@ pub fn run(_args: &[String]) {
         exit(1);
     }
 
-    // The hooks crate's own gates, only when the branch changed it and still holds it (its manifest:
-    // a deleted crate's ignored target/ survives): they cost a release build. A diff that fails
-    // counts as a change.
+    // The hooks crate's own gates, only when the branch changed it, or setup.sh, which its tests
+    // run, and still holds it (its manifest: a deleted crate's ignored target/ survives): they cost
+    // a release build. A diff that fails counts as a change.
     let krate = "tools/hooks-rs";
     let untouched = !std::path::Path::new(krate).join("Cargo.toml").is_file()
         || git_command()
-            .args(["diff", "--quiet", &base, "HEAD", "--", krate])
+            .args(["diff", "--quiet", &base, "HEAD", "--", krate, "setup.sh"])
             .status()
             .is_ok_and(|status| status.success());
     let mut steps: Vec<String> = if untouched {

@@ -5,7 +5,7 @@ description: Checklist for a change to `.github/workflows/`, a hook in `tools/ho
 
 # CI and agent-config changes
 
-Follow-up fixes on CI, hook and shell PRs fall into three classes: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. `.claude/bin/claude-hooks verify` runs `check-agent-config`: `bash -n` and the shell harnesses the change can affect; the `Quality` workflow runs it again on every PR, on ubuntu and without `--affected`. This skill covers the three classes that check cannot see. Work through each section the change touches.
+Follow-up fixes on CI, hook and shell PRs fall into three classes: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. `.claude/bin/claude-hooks verify` runs `check-agent-config`: `bash -n` on the changed `*.sh` files, the conventions docs against their rule symlinks and, for a lead-tools change, the harnesses it can affect; the `Quality` workflow runs it again on every PR, on ubuntu and without `--affected`. This skill covers the three classes that check cannot see. Work through each section the change touches.
 
 ## 1. Test case first
 
@@ -20,7 +20,7 @@ A hook that reads a command line (`push-gate`) gets a red test case in `tools/ho
 
 `claude-hooks pre-push` reads git's ref lines on stdin instead: it gets a case for each of several refs in one push, a branch delete, a tag and a new branch.
 
-A new harness is a `*.test.sh` under `tests/scripts/`, which the check finds by that name. Its fixture header holds: one `mktemp -d` root removed on exit, `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`, and a fixed git identity, so fixture commits never reach the user's signing or hooks.
+A new test is a file in `tools/hooks-rs/tests/`, which `cargo test` finds, a shell script's too: `setup.rs` runs `setup.sh` against a fake `curl` and `cargo`. Its fixtures come from `tests/common`: a `TempDir` removed on drop, and `hook`, `git` and `git_command`, which empty the environment and turn the user's git config off. The two git helpers also set a fixed identity, so fixture commits never reach the user's signing or hooks.
 
 Done when every shape on the list the change can meet has a case that was red before the fix.
 
@@ -34,7 +34,7 @@ Workers run macOS: `/bin/bash` 3.2 and BSD tools. CI runs ubuntu: bash 5 and GNU
 - `jq` may be missing on a worker machine. A shell script that parses JSON keeps working without it.
 - Root ignores permission bits, so a case that makes a path unwritable fails in a root container.
 
-Done when every tool and builtin the change calls is on the safe side of this list, or the harness passes on macOS and in the CI job.
+Done when every tool and builtin the change calls is on the safe side of this list, or its test passes on macOS and in the CI job.
 
 ## 3. Workflows
 

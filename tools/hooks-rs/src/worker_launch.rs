@@ -66,6 +66,12 @@ fn reserved(arg: &str) -> bool {
         .is_some_and(|rest| !rest.contains('/'))
 }
 
+/// Whether the entry `dir` of `.worktrees/` is the worktree of the issue `key`: only <key> or
+/// <key>-* is, since a worktree that merely holds the key belongs to another issue.
+pub(crate) fn belongs_to(dir: &str, key: &str) -> bool {
+    !dir.contains('/') && (dir == key || dir.starts_with(&format!("{key}-")))
+}
+
 fn extend(settings: &mut Value, path: &[&str], items: Vec<String>) {
     let mut at = settings;
     for key in path {
@@ -245,12 +251,9 @@ pub fn run(args: &[String]) {
         .collect();
     siblings.sort();
     let key = format!("issue-{issue}");
-    // Only <key> or <key>-* directly under .worktrees/ is the worker's own: a worktree that
-    // merely holds the key belongs to another issue.
-    let own = siblings.iter().position(|path| {
-        let dir = &path[trees.len()..];
-        !dir.contains('/') && (dir == key || dir.starts_with(&format!("{key}-")))
-    });
+    let own = siblings
+        .iter()
+        .position(|path| belongs_to(&path[trees.len()..], &key));
     let prefix = or_default("WORKTREE_BRANCH_PREFIX", "feature");
     let heads = format!("refs/heads/{prefix}/{key}");
     let globbed = format!("{heads}-*");
@@ -415,7 +418,14 @@ pub fn run(args: &[String]) {
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
     // which every worker reads too. A worker running grant would grant its own request.
-    for verb in ["worker-launch", "worker-tmux", "grant", "lead", "workers"] {
+    for verb in [
+        "worker-launch",
+        "worker-merge",
+        "worker-tmux",
+        "grant",
+        "lead",
+        "workers",
+    ] {
         deny.extend([
             format!("Bash({exe} {verb} *)"),
             format!("Bash(claude-hooks {verb} *)"),
