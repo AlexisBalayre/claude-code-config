@@ -1,0 +1,130 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T21:26:54.919Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46515905466",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46515905466",
+  "actor": "AlexisBalayre",
+  "commit_sha": "68a6df590e22c5a8867097df4de0339450cc3bdb",
+  "source": "pr",
+  "pr_number": 150,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "qa",
+    "security"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "qa",
+    "security"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "b5900264bc384cd2d0c297168ae5c99d21963581",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/adapt-to-project/SKILL.md",
+      "line": "64-68",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "197-204",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "204",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "109-112",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "181-185",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/README.md",
+      "line": "204-206",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The security-model row says this boundary is \"Guarded by: Reading the diff and the folder's uncommitted files before loading it\". Neither documented load path gives the user that step:\n- **Local marketplace (the default setup):** it loads at every session start with no action from the user. A sandboxed session whose cwd is the main checkout can still write `plugins/`.\n- **`--plugin-dir`:** the README only says \"read its diff\". A commit diff does not show uncommitted files, and a live worker can rewrite its folder after the read.",
+      "body": "**Problem.** The new trust-boundary row names its guard:\n\n> Reading the diff and the folder's uncommitted files before loading it ([Plugins](../../.claude/README.md#6-plugins)). `check-plugins` reads commits only\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/68a6df590e22c5a8867097df4de0339450cc3bdb/docs/explanation/security-model.md#L17-L17>\n\nThe Plugins section it links to gives neither load path a step where that reading can happen.\n\n**1. The local marketplace loads without any step from the user.** §6 says:\n\n> what the main checkout's `plugins/` holds, committed or not, loads at the next session start or `/reload-plugins`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/68a6df590e22c5a8867097df4de0339450cc3bdb/.claude/README.md#L204-L206>\n\nThe install is user-scope (`claude plugin install core@claude-code-config`), so whatever sits in the main checkout's `plugins/` loads in every later session, in every project, with no point at which to read it first. A sandboxed session can write that folder:\n- The lead runs in the main checkout (`lead.rs` `enter`), and `worker_launch.rs` ~L418 expects a sandboxed lead.\n- The sandbox's write scope includes the cwd.\n- Claude Code write-protects `.claude/settings*.json`, `.claude/skills` and `.claude/hooks`, but not `plugins/`, and the PR's `.claude/settings.json` adds no deny for it.\n\nSo a sandboxed command can write `plugins/core/hooks/hooks.json`, or add `hooks`/`mcpServers` to `plugin.json`. That code then runs unsandboxed at the next session start. `check-plugins` never sees it, because nothing is committed. Reading those uncommitted files safely is not possible either: `docs/workflow.md` lists `status` and a working-tree `diff` in the main checkout among the commands a worker can subvert.\n\n**2. The `--plugin-dir` instruction misses uncommitted files and later writes.** Line 206 says \"read its diff, then start a session with `--plugin-dir <worktree>/plugins/core`\". The diff the linked `verify` rule allows is `git diff main...feature/issue-<N>`, a diff between commits. It cannot show an untracked `plugins/core/hooks/hooks.json`, which `--plugin-dir` loads from disk. The same section calls any git command run in the worktree unsafe, so no documented way exists to list those files. A worker still running can also rewrite the folder after the read; `docs/workflow.md` handles that race for `worktree-remove` (close the worker's session first) and not here.\n\nThe claims about how Claude Code loads plugins rest on its internals, so confidence is medium.\n\n**Fix direction.**\n- **Marketplace path:** install `core` from a source no session writes, such as the GitHub marketplace, which loads committed content from the plugin cache, or a separate clone no session runs in. Alternatively, state the real control: no sandboxed session may write the main checkout's `plugins/` or `.claude-plugin/`, enforced through `sandbox.filesystem.denyWrite` on those paths.\n- **`--plugin-dir`:** say to close the worker's session first, and say how to list the folder's untracked files without running git in the worktree.\n- **Security-model row:** make it name the guard that actually applies.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "206",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "'a worker writes its own worktree' understates the reach. `worker_launch.rs` ~L384 also lets a worker write the main repository's `.git`, and `docs/workflow.md` L62 says so. Worker content can therefore reach the main checkout's `plugins/`, and from there the auto-loaded marketplace, through a `checkout`, `restore` or merge the user runs there. Say 'a worker writes its worktree and the main repository's `.git`'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "204, 208",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "L204 says Claude Code 'ignores its version' for a local marketplace, but L208 (and `plugins/core/README.md` L23) require a version bump on every change, so the bump reads as pointless. Add a clause saying the version matters only to installs from the GitHub marketplace.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The orchestrator ran one Grep over `.claude-pr/.claude/README.md` to find line numbers, when it should have used `git show HEAD:`. It was a Grep, not a Read, so no rule fired and nothing from the PR's config loaded; the line numbers it returned matched `git show HEAD:` output."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7663503000000007,
+  "duration_ms": 260032,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 12328,
+    "cache_read": 518332,
+    "cache_creation": 63778,
+    "total": 594456
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 54,
+      "output": 26461,
+      "cache_read": 861533,
+      "cache_creation": 143657,
+      "cost_usd": 1.6113616000000006
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 4159,
+      "cache_read": 97327,
+      "cache_creation": 41452,
+      "cost_usd": 0.1549887
+    }
+  ],
+  "permission_denials": []
+}
