@@ -86,6 +86,12 @@ pub fn workers(args: &[String]) {
         .status()
         .is_ok_and(|status| status.success());
     if !open {
+        // The server hands its environment to every window, and the claude of a worker does not
+        // start with a Claude session's.
+        if std::env::var("CLAUDECODE").is_ok_and(|value| value == "1") {
+            eprintln!("claude-hooks workers: no workers session is open: start it in a terminal of your own, outside any Claude session");
+            exit(2)
+        }
         // Detached, so the template loads over the user's own tmux.conf before they look.
         let created = tmux()
             .args(["new-session", "-d", "-s", "workers", "-c"])

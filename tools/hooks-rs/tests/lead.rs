@@ -72,7 +72,9 @@ impl Fixture {
             .env("PATH", path_with(&[&self.root.join("bin")]))
             .env("HOME", self.root.join("home"))
             .env("AGENT_WORK", &self.work)
-            .env("FAKE", &self.root);
+            .env("FAKE", &self.root)
+            // verify runs these tests from Claude sessions, where `workers` starts no server.
+            .env_remove("CLAUDECODE");
         command
     }
 
@@ -316,6 +318,24 @@ fn workers_attaches_to_nothing_when_tmux_starts_no_session() {
     let out = run(&mut command, "");
     assert_eq!(out.code, 1, "{}", out.text());
     assert_eq!(fixture.tmux_calls(&fixture.work).len(), 2);
+}
+
+#[test]
+fn workers_starts_no_server_inside_a_claude_session() {
+    let fixture = Fixture::new("workers-nested");
+    let mut command = fixture.command(&fixture.repo, &["workers"]);
+    command.env("CLAUDECODE", "1");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains("outside any Claude session"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        fixture.tmux_calls(&fixture.work),
+        ["unset|unset|has-session -t =workers"]
+    );
 }
 
 #[test]
