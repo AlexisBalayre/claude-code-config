@@ -92,6 +92,17 @@ pub fn worktree_config_off(common: &str) -> bool {
         })
 }
 
+/// Err unless `worktree_config_off`, for a lead call that reads the config of `common`.
+pub fn refuse_worktree_config(common: &Path) -> Result<(), String> {
+    if worktree_config_off(&common.display().to_string()) {
+        return Ok(());
+    }
+    Err(format!(
+        "extensions.worktreeConfig is on or unreadable in {}, so git would read config a worker writes",
+        common.display()
+    ))
+}
+
 fn same_place(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
@@ -223,12 +234,7 @@ pub fn main_pin(main: &Path) -> Result<GitEnv, String> {
             redirect.display()
         ));
     }
-    if !worktree_config_off(&common.display().to_string()) {
-        return Err(format!(
-            "extensions.worktreeConfig is on or unreadable in {}, so git would read config a worker writes",
-            common.display()
-        ));
-    }
+    refuse_worktree_config(&common)?;
     Ok(repository_env(&common, &common, main))
 }
 

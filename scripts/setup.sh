@@ -4,6 +4,7 @@
 # worktree-create copies the binary into each worktree).
 # Each git hook runs the binary of the checkout it fires in, and refuses the commit or push when
 # that checkout has none.
+# Run in the main checkout, it ends by printing the lead and workers shell functions.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -67,3 +68,13 @@ case $have in
     ;;
   *) echo "Warning: $BIN was built from other sources than tools/hooks-rs, so its guards may lag this checkout; install cargo and re-run this script." >&2 ;;
 esac
+
+# The main checkout alone has a .git directory. Its binary finds the repository from the current
+# directory by path, so the functions never run a binary a worker can write.
+if [ -d .git ]; then
+  printf '\nTo start the lead (lead, lead --continue) and open the workers (workers) from any\n'
+  printf 'repository that uses this template, add to the startup file of your shell:\n'
+  for command in lead workers; do
+    printf '  %s() { %q %s "$@"; }\n' "$command" "$PWD/$BIN" "$command"
+  done
+fi

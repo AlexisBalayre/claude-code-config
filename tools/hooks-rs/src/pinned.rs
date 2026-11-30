@@ -56,12 +56,34 @@ pub fn common_dir(dir: &str) -> Result<String, String> {
     Ok(common.to_owned())
 }
 
+/// `-c` options naming the remotes in `common`'s config and which of them are promisors, so a
+/// read in a partial clone can fetch an object the clone lacks.
+fn remote_options(common: &Path) -> Option<Vec<String>> {
+    let out = Command::new("git")
+        .env("GIT_DIR", common)
+        .env("GIT_COMMON_DIR", common)
+        .args(["config", "--file"])
+        .arg(common.join("config"))
+        .args(["--null", "--get-regexp", r"^remote\..*\.(url|promisor)$"])
+        .output()
+        .ok()?;
+    let entries = String::from_utf8_lossy(&out.stdout);
+    Some(
+        entries
+            .split_terminator('\0')
+            .flat_map(|entry| ["-c".to_owned(), entry.replacen('\n', "=", 1)])
+            .collect(),
+    )
+}
+
 /// The repository's objects, read through an empty git directory of the lead's own, so none of
-/// the repository's refs or `info/` files apply. Removed on drop.
+/// the repository's refs or `info/` files apply. An object git writes or fetches for a read, as
+/// in a partial clone, stays in that directory. Removed on drop.
 pub struct Pinned {
     main: PathBuf,
     common: PathBuf,
     scratch: PathBuf,
+    remotes: Vec<String>,
 }
 
 impl Pinned {
@@ -78,6 +100,7 @@ impl Pinned {
             main: common.parent()?.to_owned(),
             common: common.to_owned(),
             scratch,
+            remotes: remote_options(common)?,
         };
         let made = Command::new("git")
             .args(["init", "--quiet", "--bare", "--template="])
@@ -85,15 +108,24 @@ impl Pinned {
             .env_remove("GIT_DIR")
             .status()
             .ok()?;
-        made.success().then_some(pinned)
+        if !made.success() {
+            return None;
+        }
+        // As an alternate, so no write lands in the store the workers share.
+        let shared = format!("{}\n", common.join("objects").display());
+        std::fs::write(pinned.scratch.join("objects/info/alternates"), shared).ok()?;
+        Some(pinned)
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    fn command(&self, options: &[String], args: &[&str]) -> Command {
         let mut command = git();
         command
+            // A lazy fetch would otherwise start maintenance, which can outlive the directory.
+            .args(["-c", "maintenance.auto=false"])
+            .args(options)
             .args(args)
             .env("GIT_DIR", &self.scratch)
-            .env("GIT_OBJECT_DIRECTORY", self.common.join("objects"))
+            .env_remove("GIT_OBJECT_DIRECTORY")
             .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_SHALLOW_FILE")
@@ -104,7 +136,7 @@ impl Pinned {
     /// The stdout of a git read of the objects, without the trailing newline, or None when it
     /// fails. Refs do not exist here: name each commit by its id.
     pub fn read(&self, args: &[&str]) -> Option<String> {
-        let out = self.command(args).output().ok()?;
+        let out = self.command(&self.remotes, args).output().ok()?;
         out.status.success().then(|| {
             String::from_utf8_lossy(&out.stdout)
                 .trim_end_matches('\n')
@@ -112,9 +144,13 @@ impl Pinned {
         })
     }
 
+    /// Whether the repository holds the commit `id`. No remote is named, so a partial clone
+    /// fetches nothing here: a lazy fetch of a commit brings its whole history.
     pub fn has_commit(&self, id: &str) -> bool {
-        self.read(&["cat-file", "-e", &format!("{id}^{{commit}}")])
-            .is_some()
+        let commit = format!("{id}^{{commit}}");
+        self.command(&[], &["cat-file", "-e", &commit])
+            .status()
+            .is_ok_and(|status| status.success())
     }
 
     pub fn is_ancestor(&self, commit: &str, of: &str) -> bool {
@@ -125,7 +161,7 @@ impl Pinned {
     /// Merge `rev` into `trunk` in memory.
     pub fn merge(&self, trunk: &str, rev: &str) -> Merge {
         let args = ["merge-tree", "--write-tree", "--name-only", trunk, rev];
-        let Ok(out) = self.command(&args).output() else {
+        let Ok(out) = self.command(&self.remotes, &args).output() else {
             return Merge::Failed;
         };
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -148,6 +184,9 @@ impl Pinned {
     /// The commit `origin` has on `branch`, as `ls-remote` reads it (a worker can rewrite the
     /// tracking ref), fetched when its object is missing. None when origin has no such branch.
     pub fn origin_tip(&self, branch: &str) -> Result<Option<String>, String> {
+        // Checked at each call: the extension can be turned on after a worker launched, and
+        // git then reads `config.worktree`, whose ssh command or upload-pack it would run.
+        crate::common::refuse_worktree_config(&self.common)?;
         let head = format!("refs/heads/{branch}");
         let run = |args: &[&str]| {
             git()

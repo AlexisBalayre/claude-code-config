@@ -30,7 +30,8 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 9] = [
+const LEAD_ONLY: [&str; 10] = [
+    "lead-handoff.md",
     "requests",
     "grants",
     "grants.log",
@@ -92,7 +93,7 @@ fn write_or_refuse(path: &Path, text: &str) {
 /// binary and the state directory, and load the copy into the server.
 // The server runs outside any sandbox and a `#(...)` in the file runs a shell there, so the
 // copy lands in launch/, which no worker writes.
-fn bind(main: &Path, work: &str, exe: &str, mut tmux: Command) -> Result<(), String> {
+pub fn bind(main: &Path, work: &str, exe: &str, mut tmux: Command) -> Result<(), String> {
     let safe = |letter: u8| letter.is_ascii_alphanumeric() || b"._/- ".contains(&letter);
     if let Some(path) = [exe, work].iter().find(|path| !path.bytes().all(safe)) {
         return Err(format!(
@@ -416,7 +417,7 @@ pub fn run(args: &[String]) {
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
     // which every worker reads too. A worker running grant would grant its own request.
-    for verb in ["worker-launch", "worker-merge", "worker-tmux", "grant"] {
+    for verb in ["worker-launch", "worker-merge", "worker-tmux", "grant", "lead", "workers"] {
         deny.extend([
             format!("Bash({exe} {verb} *)"),
             format!("Bash(claude-hooks {verb} *)"),

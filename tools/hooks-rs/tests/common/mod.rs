@@ -631,13 +631,17 @@ impl LeadRepo {
 
     /// Run the board with the fixture's agent-work directory.
     pub fn board(&self, args: &[&str]) -> Output {
+        run(&mut self.board_command(args), "")
+    }
+
+    pub fn board_command(&self, args: &[&str]) -> Command {
         let mut command = hook("board");
         command
             .args(args)
             .current_dir(&self.repo)
             .env("PATH", path_with(&[&self.tmp.path().join("bin")]))
             .env("AGENT_WORK", self.tmp.path().join("work"));
-        run(&mut command, "")
+        command
     }
 
     /// Run the board and return the row that starts with `label`.
