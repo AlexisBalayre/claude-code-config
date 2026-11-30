@@ -31,7 +31,8 @@ impl Fixture {
         git(&root, &["init", "-q", "-b", "main", "main"]);
         git(&main, &["config", "user.name", "t"]);
         git(&main, &["config", "user.email", "t@t"]);
-        git(&main, &["remote", "add", "origin", "../origin.git"]);
+        let url = origin.display().to_string();
+        git(&main, &["remote", "add", "origin", &url]);
         write(&main.join(".gitignore"), ".worktrees/\n");
         write(&main.join(".claude/settings.json"), "{}\n");
         write(&main.join("f"), "a\n");
