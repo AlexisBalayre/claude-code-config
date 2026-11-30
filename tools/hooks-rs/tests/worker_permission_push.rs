@@ -237,6 +237,31 @@ fn a_granted_lone_push_is_allowed_at_the_head_the_lead_saw() {
     assert_eq!(lead.bash(&repo, PUSH).behavior, "allow");
 }
 
+// The branch can move between the hook's answer and the push, so the push names the commit.
+#[test]
+fn a_granted_lone_push_sends_the_commit_the_lead_saw() {
+    let lead = Lead::new("wpp-lone-pinned");
+    let repo = lead.repo("repo", "feature/issue-12");
+    lead.origin(&repo);
+    let head = git_stdout(&repo, &["rev-parse", "HEAD"]);
+    let command = "git push -u origin feature/issue-12 2>&1";
+    let input = json!({"command": command, "description": "Push"});
+    let ask = || lead.ask_as(WORKER, &repo, "Bash", input.clone());
+    let id = ask().id().to_owned();
+    lead.allow_in(&repo, &id);
+    let verdict = ask();
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    assert_eq!(
+        verdict.input,
+        json!({
+            "command": format!(
+                "git push --no-follow-tags --recurse-submodules=no origin {head}:refs/heads/feature/issue-12"
+            ),
+            "description": "Push",
+        })
+    );
+}
+
 #[test]
 fn a_granted_lone_push_is_a_new_request_once_head_moves() {
     let lead = Lead::new("wpp-lone-moved");

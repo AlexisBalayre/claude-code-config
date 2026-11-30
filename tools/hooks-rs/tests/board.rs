@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    git, git_command, git_stdout, head_state, hook, path_with, ready_pr, review, run, with_checks,
-    write, LeadRepo,
+    git, git_command, git_stdout, head_state, hook, path_with, plant_commondir, ready_pr, review,
+    run, with_checks, write, LeadRepo,
 };
 use serde_json::{json, Value};
 
@@ -362,6 +362,61 @@ fn a_planted_shallow_file_does_not_change_the_merge_verdict() {
     let plain = run(git_command(&fixture.repo).args(merge), "");
     assert_ne!(plain.code, 0, "{}", plain.text());
     assert_board_sees_the_conflict(&fixture);
+}
+
+#[test]
+fn a_planted_commit_graph_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-commit-graph");
+    git(&fixture.repo, &["commit-graph", "write", "--reachable"]);
+    // The head read with its parent's tree, so as a commit that changes nothing.
+    let unchanged = git_stdout(&fixture.repo, &["rev-parse", "main~1^{tree}"]);
+    forge_graph_tree(
+        &fixture.repo.join(".git/objects/info/commit-graph"),
+        &fixture.head,
+        &unchanged,
+    );
+    assert_plant_fools_only_plain_git(&fixture);
+}
+
+/// Replace the tree the commit-graph file `graph` records for `commit`.
+fn forge_graph_tree(graph: &std::path::Path, commit: &str, tree: &str) {
+    let raw = |id: &str| -> Vec<u8> {
+        (0..id.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("a hex id"))
+            .collect()
+    };
+    let mut bytes = std::fs::read(graph).expect("read the commit-graph");
+    // An 8-byte header, whose seventh byte counts the chunks, then an id and offset for each.
+    let chunk = |id: &[u8]| {
+        let entry = bytes[8..]
+            .chunks(12)
+            .take(usize::from(bytes[6]))
+            .find(|entry| entry.starts_with(id))
+            .expect("the chunk");
+        u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
+    };
+    let (ids, data) = (chunk(b"OIDL"), chunk(b"CDAT"));
+    let wanted = raw(commit);
+    let position = bytes[ids..]
+        .chunks(20)
+        .position(|id| id == wanted.as_slice())
+        .expect("the commit in the graph");
+    // A commit's data is its tree's id, two parents and a date: 36 bytes.
+    let at = data + position * 36;
+    bytes[at..at + 20].copy_from_slice(&raw(tree));
+    // git writes the file read-only.
+    std::fs::remove_file(graph).expect("remove the commit-graph");
+    std::fs::write(graph, bytes).expect("write the commit-graph");
+}
+
+#[test]
+fn a_planted_commondir_stops_the_board() {
+    let fixture = conflicting_pr("board-commondir");
+    plant_commondir(&fixture.repo);
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("commondir"), "{}", out.stderr);
 }
 
 #[test]

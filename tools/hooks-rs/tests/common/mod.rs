@@ -177,10 +177,12 @@ pub fn expect_decision(gate: &mut Command, want: &str, cwd: &str, command: &str,
 /// The worker the worker-permission tests run as, on issue 12.
 pub const WORKER: &str = "w5-12";
 
-/// What the worker-permission hook decided, with the message of a deny.
+/// What the worker-permission hook decided, with the message of a deny and the input an allow
+/// puts in place of the call's own.
 pub struct Verdict {
     pub behavior: String,
     pub message: String,
+    pub input: serde_json::Value,
 }
 
 impl Verdict {
@@ -201,6 +203,7 @@ pub fn verdict(out: &Output) -> Verdict {
     Verdict {
         behavior: decision["behavior"].as_str().unwrap_or("").to_owned(),
         message: decision["message"].as_str().unwrap_or("").to_owned(),
+        input: decision["updatedInput"].clone(),
     }
 }
 
@@ -638,6 +641,26 @@ impl LeadRepo {
             .unwrap_or_else(|| panic!("no {label} row in: {}", out.text()))
             .to_owned()
     }
+}
+
+/// Point `repo`'s git directory at a copy of itself through a `commondir` file, which git
+/// follows for the config, the refs and the objects.
+pub fn plant_commondir(repo: &Path) {
+    let copy = repo
+        .parent()
+        .expect("a parent directory")
+        .join("planted.git");
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(repo.join(".git"))
+        .arg(&copy)
+        .status()
+        .expect("spawn cp");
+    assert!(copied.success(), "copy the repository");
+    write(
+        &repo.join(".git/commondir"),
+        &format!("{}\n", copy.display()),
+    );
 }
 
 /// Add a worktree `tree` beside `repo` whose admin dir's `commondir` names a copy of the

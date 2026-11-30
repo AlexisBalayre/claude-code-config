@@ -151,3 +151,20 @@ impl Drop for Pinned {
         let _ = std::fs::remove_dir_all(&self.scratch);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Pinned;
+
+    // A pid is unique in one pid namespace only, and every lead run shares the state directory.
+    #[test]
+    fn two_live_runs_keep_their_own_scratch_directory() {
+        let work = std::env::temp_dir().join(format!("pinned-test.{}", std::process::id()));
+        let common = work.join("repo/.git");
+        let first = Pinned::new(&common, &work).expect("a first scratch directory");
+        drop(Pinned::new(&common, &work).expect("a second scratch directory"));
+        assert!(first.scratch.is_dir());
+        drop(first);
+        let _ = std::fs::remove_dir_all(&work);
+    }
+}

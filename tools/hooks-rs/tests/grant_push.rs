@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, git_stdout, hook, run, write, LeadRepo, Output, WORKER};
+use common::{git, git_stdout, hook, plant_commondir, run, write, LeadRepo, Output, WORKER};
 use std::path::PathBuf;
 
 const BRANCH: &str = "feature/issue-1";
@@ -227,4 +227,11 @@ fn removes_its_scratch_git_directory() {
         .filter(|name| name.starts_with("pinned."))
         .collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn refuses_when_a_planted_commondir_names_another_repository() {
+    let push = Push::new("grant-push-commondir");
+    plant_commondir(&push.fixture.repo);
+    push.assert_refused(&push.allow(), "commondir");
 }

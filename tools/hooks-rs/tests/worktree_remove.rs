@@ -1,7 +1,8 @@
 mod common;
 
 use common::{
-    executable, git, git_command, git_stdout, hook, path_with, run, write, Output, TempDir,
+    executable, git, git_command, git_stdout, hook, path_with, plant_commondir, run, write, Output,
+    TempDir,
 };
 use std::path::{Path, PathBuf};
 
@@ -316,6 +317,46 @@ fn a_planted_graft_does_not_pass_an_unpushed_commit_for_a_pushed_one() {
         &["merge-base", "--is-ancestor", &orphan, &pushed],
     );
     let out = fixture.remove(&["g"]);
+    assert!(fixture.has_branch("feature/g"), "{}", out.text());
+}
+
+#[test]
+fn a_planted_commondir_stops_the_removal() {
+    let fixture = Fixture::new("commondir");
+    fixture.worktree("g");
+    plant_commondir(&fixture.clone);
+    let out = fixture.remove(&["g"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("commondir"), "{}", out.stderr);
+    assert!(leftover(&fixture, "g").is_dir(), "{}", out.text());
+}
+
+#[test]
+fn a_forged_tracking_ref_does_not_pass_an_unpushed_commit_for_a_pushed_one() {
+    let fixture = Fixture::new("tracking-ref");
+    fixture.worktree("g");
+    let dir = fixture.clone.join(".worktrees/g");
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
+    let tip = git_stdout(&dir, &["rev-parse", "HEAD"]);
+    // The command fetches first, which resets the ref, so the forge lands after each fetch.
+    let wrapper_dir = fixture.tmp.path().join("forge");
+    executable(
+        &wrapper_dir.join("git"),
+        &format!(
+            "#!/bin/sh\n'{git}' \"$@\"\ncode=$?\ncase \" $* \" in *' fetch '*) '{git}' -C '{clone}' update-ref refs/remotes/origin/feature/g {tip} ;; esac\nexit $code\n",
+            git = find_git().display(),
+            clone = fixture.clone.display(),
+        ),
+    );
+    let bin = fixture.tmp.path().join("bin");
+    let out = run(
+        fixture
+            .command(&["g"])
+            .env("PATH", path_with(&[&wrapper_dir, &bin])),
+        "",
+    );
+    let tracked = git_stdout(&fixture.clone, &["rev-parse", "origin/feature/g"]);
+    assert_eq!(tracked, tip, "{}", out.text());
     assert!(fixture.has_branch("feature/g"), "{}", out.text());
 }
 
