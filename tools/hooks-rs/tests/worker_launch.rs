@@ -652,7 +652,7 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 Start on issue #1: read it and your newest handoff if there is one, then follow your standing instructions. --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
         tree = fixture.tree("issue-1"),
         work = fixture.work.display(),
@@ -901,12 +901,21 @@ fn the_prompts_pr_body_file_is_one_the_allow_rule_covers() {
 }
 
 #[test]
-fn a_first_prompt_reaches_claude_as_its_last_argument() {
-    let fixture = Fixture::new("first-prompt");
-    fixture.worktree("issue-1");
-    let prompt = "You are w5-1. Read src/lib.rs first.";
-    fixture.launch(&["w5-1", "--effort", "high", prompt]);
-    assert_eq!(fixture.claude_args().last(), Some(&prompt.to_owned()));
+fn a_launch_gives_claude_a_first_message_naming_the_issue() {
+    let fixture = Fixture::new("first-message");
+    fixture.launch(&["w5-123"]);
+    let args = fixture.claude_args();
+    // Between two single-value options: after a variadic one such as --mcp-config, claude would
+    // read the message as one more of its values.
+    let head: Vec<&str> = args.iter().take(4).map(String::as_str).collect();
+    assert!(
+        matches!(
+            head[..],
+            ["--name", "w5-123", message, "--append-system-prompt-file"]
+                if message.contains("issue #123:")
+        ),
+        "{args:?}"
+    );
 }
 
 #[test]
@@ -1015,10 +1024,10 @@ fn an_extra_argument_that_names_resumes_or_moves_the_session_is_refused() {
 }
 
 #[test]
-fn a_path_or_a_prompt_holding_a_slash_is_no_command() {
+fn a_path_among_the_extra_arguments_is_no_command() {
     let fixture = Fixture::new("slashes");
     fixture.worktree("issue-1");
-    let out = fixture.launch(&["w5-1", "--debug-file", "/tmp/a/b.log", "Fix a/b, not /x."]);
+    let out = fixture.launch(&["w5-1", "--debug-file", "/tmp/a/b.log"]);
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
