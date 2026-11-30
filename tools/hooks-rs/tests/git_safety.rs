@@ -65,13 +65,14 @@ fn blocks_force_push() {
             "git push --force origin feature/x",
             "git push -f origin feature/x",
             "git push --force-with-lease origin feature/x",
+            "git commit -m \"x\" && git push --force",
         ],
     );
 }
 
 #[test]
 fn blocks_hard_reset() {
-    Repo::on("hard-reset", FEATURE).assert_rows(2, &["git reset --hard HEAD~1"]);
+    Repo::on("hard-reset", FEATURE).assert_rows(2, &["git reset --hard HEAD~1", "git reset\t--hard"]);
 }
 
 #[test]
@@ -94,6 +95,7 @@ fn blocks_push_to_trunk() {
             "git push origin HEAD:refs/heads/main",
             "git push origin :main",
             "git push origin main && echo done",
+            "git push origin main\nls",
         ],
     );
 }
@@ -122,6 +124,18 @@ fn blocks_bare_push_on_trunk() {
 #[test]
 fn allows_bare_push_off_trunk() {
     Repo::on("bare-push-feature", FEATURE).assert_rows(0, &["git push"]);
+}
+
+#[test]
+fn reads_only_the_command_of_the_payload() {
+    let repo = Repo::on("command-only", FEATURE);
+    for (command, description) in [
+        ("ls", "after git reset --hard"),
+        ("git push origin feature/x", "not to main "),
+    ] {
+        let payload = json!({"tool_input": {"command": command, "description": description}});
+        assert_eq!(repo.exit_for_input(&payload.to_string()), 0, "{command}");
+    }
 }
 
 #[test]

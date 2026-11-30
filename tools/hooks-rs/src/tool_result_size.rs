@@ -20,7 +20,7 @@ fn text(value: &Value) -> usize {
     }
 }
 
-// A shape the rule does not expect counts as 0, as the shell hook's `catch 0` does.
+// A shape the rule does not expect counts as 0.
 fn size(tool: &str, response: &Value) -> Option<usize> {
     let object = response.is_object();
     Some(match tool {

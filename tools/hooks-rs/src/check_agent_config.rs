@@ -71,17 +71,17 @@ fn harnesses_in(dir: &str) -> Vec<String> {
 }
 
 // A harness X.test.sh is affected when it changed, its subject (X.sh, or an extensionless X, in
-// scripts/ for tests/scripts/, in .claude/hooks/ for tests/hooks/, else beside it) changed, or it
-// or a helper beside it (X.test.*) names a changed file's basename as a word. Two reads go
+// scripts/ for tests/scripts/, else beside it) changed, or it or a helper beside it (X.test.*)
+// names a changed file's basename as a word. Two reads go
 // through no name: every conventions doc and rule file is conventions-rules.test.sh's input, and
 // the lead-tools params reach their harnesses through lib.sh.
 fn affects(harness: &str, changed: &[&str], rules: bool) -> bool {
     let stem = harness.strip_suffix(".test.sh").unwrap_or(harness);
     let (dir, base) = stem.rsplit_once('/').unwrap_or((".", stem));
-    let subject = match dir {
-        "tests/scripts" => format!("scripts/{base}"),
-        "tests/hooks" => format!(".claude/hooks/{base}"),
-        _ => stem.to_owned(),
+    let subject = if dir == "tests/scripts" {
+        format!("scripts/{base}")
+    } else {
+        stem.to_owned()
     };
     let direct = changed.iter().any(|file| {
         *file == harness
@@ -135,19 +135,14 @@ pub fn run(args: &[String]) {
         lead_tools |= file.starts_with(&format!("{SETUP}/lead-tools/"))
             || file.starts_with(&format!("{SETUP}/params/"));
         rules |= file.starts_with("docs/conventions/") || file.starts_with(".claude/rules/");
-        harnesses |= [
-            "scripts/",
-            "tests/scripts/",
-            "tests/hooks/",
-            ".github/workflows/",
-        ]
-        .iter()
-        .any(|dir| file.starts_with(dir));
+        harnesses |= ["scripts/", "tests/scripts/", ".github/workflows/"]
+            .iter()
+            .any(|dir| file.starts_with(dir));
         let exists = Path::new(file).is_file();
         if !file.ends_with(".sh") {
             // An extensionless file here (pre-commit, pre-push) is shell when its shebang says so. A
             // deleted one counts by name alone: nothing is left to read, and a harness may still call it.
-            if !(file.starts_with("scripts/") || file.starts_with(".claude/hooks/"))
+            if !file.starts_with("scripts/")
                 || file
                     .rsplit('/')
                     .next()
@@ -163,7 +158,7 @@ pub fn run(args: &[String]) {
                 continue;
             }
         }
-        harnesses |= file.starts_with(".claude/hooks/") || file.ends_with(".test.sh");
+        harnesses |= file.ends_with(".test.sh");
         if exists
             && !Command::new("bash")
                 .args(["-n", file])
@@ -180,7 +175,6 @@ pub fn run(args: &[String]) {
     let mut list = Vec::new();
     if harnesses {
         list.extend(harnesses_in("tests/scripts"));
-        list.extend(harnesses_in("tests/hooks"));
     }
     if lead_tools {
         list.extend(harnesses_in(&lead_dir));

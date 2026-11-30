@@ -64,10 +64,6 @@ new_repo; put scripts/data $'name\nif true; then'; commit next
 expect 0 'an extensionless file with no shell shebang' check
 expect 0 'runs the harnesses, as any file under scripts/ does' ran
 
-new_repo; put .claude/hooks/README.md text; commit next
-expect 0 'a non-shell file under .claude/hooks/' check
-expect 1 'runs no harness' ran
-
 new_repo; put .github/workflows/ci.yml 'name: ci'; commit next
 expect 0 'a workflow change' check
 expect 0 'runs the harnesses' ran
@@ -97,13 +93,9 @@ expect 0 'and print the seconds of each passing one' test "$(grep -cE 'test\.sh 
 expect 0 'in harness order' test "$(grep -oE '[a-z0-9]+\.test\.sh (passed|failed)' "$T/check" | tr '\n' ' ')" = '0.test.sh failed a.test.sh passed b.test.sh passed c.test.sh passed mark.test.sh passed z.test.sh failed '
 rm -f "$T/a" "$T/b" "$T/c"
 
-new_repo; put tests/hooks/new.test.sh 'echo hooks >>"$MARK"'; commit next
-expect 0 'a new harness under tests/hooks/' check
-expect 0 'is found and run' grep -qx hooks "$MARK"
-
-new_repo; put .claude/hooks/h.sh 'echo ok'; commit next
+new_repo; put scripts/h.sh 'echo ok'; commit next
 export GATE_LOCK_HELD=4242 AGENT_REPO=/real AGENT_GH_REPO=o/r
-expect 0 'a hook change run under a held gate lock and a lead-tools override' check
+expect 0 'a script change run under a held gate lock and a lead-tools override' check
 unset GATE_LOCK_HELD AGENT_REPO AGENT_GH_REPO
 expect 0 'keeps GATE_LOCK_HELD and the overrides out of the harnesses' grep -qx 'held=' "$MARK"
 
@@ -116,7 +108,7 @@ expect 0 'a .test.sh outside tests/' check
 expect 0 'runs the harnesses' ran
 
 new_repo; put tests/unit/test_x.py 'pass'; commit next
-expect 0 'a project test outside tests/scripts/ and tests/hooks/' check
+expect 0 'a project test outside tests/scripts/' check
 expect 1 'runs no harness' ran
 
 LT=.claude/skills/setup-agent-env/lead-tools
@@ -195,10 +187,6 @@ for doc in docs/conventions/core.md .claude/rules/core.md; do
   expect 0 "$doc" affected
   expect 0 'runs only the rules harness' only conventions-rules.test.sh
 done
-harness tests/hooks/h.test.sh; commit h
-change .claude/hooks/h.sh
-expect 0 'a hook' affected
-expect 0 'runs only its harness in tests/hooks/' only h.test.sh
 change .claude/skills/setup-agent-env/params/repo.env X=2
 expect 0 'a lead-tools param' affected
 expect 0 'runs every lead-tools harness' only l.test.sh m.test.sh

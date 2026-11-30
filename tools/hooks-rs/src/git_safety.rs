@@ -5,7 +5,7 @@ fn on_trunk(trunk: &str) -> bool {
 }
 
 pub fn run() {
-    // An unreadable payload blocks, as the shell hook does when jq fails.
+    // An unreadable payload blocks: a command the guard cannot read must not pass it.
     let payload = payload().unwrap_or_else(|| block("git-safety could not read the hook payload."));
     let command = payload["tool_input"]["command"].as_str().unwrap_or("");
     // Every rule needs one of these words; most commands hold none.
@@ -40,7 +40,7 @@ pub fn run() {
             "do not use 'git checkout -b' on {trunk}. Use 'scripts/worktree-create.sh <name>' instead."
         ));
     }
-    // The trunk goes in unescaped, as the shell hook interpolates it.
+    // The trunk goes in unescaped, so GIT_TRUNK is read as a pattern.
     let to_trunk = format!(
         r"git[[:space:]]+push([[:space:]]+[^|&;[:space:]]+)*[[:space:]]+([^|&;[:space:]]*:)?(refs/heads/)?{trunk}([[:space:]]|$|[|&;])"
     );

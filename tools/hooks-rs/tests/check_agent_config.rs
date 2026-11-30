@@ -154,10 +154,9 @@ fn checks_an_extensionless_script_by_its_shebang() {
 
 #[test]
 fn runs_the_harnesses_for_a_change_that_can_break_them() {
-    let rows: [(&str, &str, &str); 4] = [
+    let rows: [(&str, &str, &str); 3] = [
         ("workflow", ".github/workflows/ci.yml", "name: ci\n"),
         ("script", "scripts/ok.sh", OK),
-        ("hook", ".claude/hooks/h.sh", OK),
         ("stray-harness", "tools/x.test.sh", OK),
     ];
     for (test, path, text) in rows {
@@ -175,7 +174,6 @@ fn runs_the_harnesses_for_a_change_that_can_break_them() {
 #[test]
 fn runs_no_harness_for_a_change_outside_their_reach() {
     let rows = [
-        ("hooks-readme", ".claude/hooks/README.md"),
         ("markdown", "docs/a.md"),
         ("project-test", "tests/unit/test_x.py"),
     ];
@@ -194,21 +192,6 @@ fn runs_the_harnesses_for_a_deleted_script() {
     repo.commit(&[]);
     assert_eq!(repo.check(&[]).code, 0);
     assert_eq!(repo.mark(), HELD);
-}
-
-#[test]
-fn finds_a_new_harness_under_tests_hooks() {
-    let (repo, out) = Repo::changed(
-        "new-harness",
-        &[],
-        &[("tests/hooks/new.test.sh", "echo hooks >>\"$MARK\"\n")],
-    );
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(
-        repo.mark().lines().any(|line| line == "hooks"),
-        "{}",
-        repo.mark()
-    );
 }
 
 #[test]
@@ -289,7 +272,7 @@ fn runs_harnesses_at_once_and_prints_them_in_harness_order() {
 #[test]
 fn keeps_the_gate_lock_and_the_lead_overrides_out_of_the_harnesses() {
     let repo = Repo::new("held-env");
-    repo.commit(&[(".claude/hooks/h.sh", OK)]);
+    repo.commit(&[("scripts/h.sh", OK)]);
     let mut command = repo.command(&[]);
     command
         .env("GATE_LOCK_HELD", "4242")
@@ -364,12 +347,11 @@ fn keeps_only_the_affected_harnesses() {
     repo.harness("tests/scripts/b.test.sh", ": lib.sh");
     repo.harness("tests/scripts/c.test.sh", "");
     repo.harness("tests/scripts/conventions-rules.test.sh", "");
-    repo.harness("tests/hooks/h.test.sh", "");
     repo.harness(&format!("{LT}/l.test.sh"), ": lib.sh");
     repo.harness(&format!("{LT}/m.test.sh"), "");
     repo.commit(&[("tests/scripts/c.test.mjs", "// scripts/helper.sh\n")]);
 
-    let rows: [(&str, &str, &[&str]); 11] = [
+    let rows: [(&str, &str, &[&str]); 10] = [
         ("scripts/a.sh", OK, &["a.test.sh"]),
         (
             "scripts/pre-push",
@@ -394,7 +376,6 @@ fn keeps_only_the_affected_harnesses() {
             "text\n",
             &["conventions-rules.test.sh"],
         ),
-        (".claude/hooks/h.sh", OK, &["h.test.sh"]),
         (
             ".claude/skills/setup-agent-env/params/repo.env",
             "X=2\n",
