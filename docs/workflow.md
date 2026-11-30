@@ -24,17 +24,17 @@ This matters more with an agent in the loop:
 ## The loop
 
 ```
-scripts/worktree-create.sh my-feature   # .worktrees/my-feature on branch feature/my-feature
+.claude/bin/claude-hooks worktree-create my-feature   # .worktrees/my-feature on branch feature/my-feature
   └─ cd .worktrees/my-feature
        ├─ explore + plan (read 2-3 neighbours; match patterns)
        ├─ TDD: red → green → refactor       (red first)
        ├─ Stop hook gates every response     (format/lint dirty files)
        ├─ convention-checker before commit   (≥3 source files changed)
        ├─ commit (pre-commit lints staged files; lands on feature/ branch, never main)
-       ├─ bash scripts/verify.sh             (lint, typecheck, tests; stamps the tree green)
+       ├─ .claude/bin/claude-hooks verify    (lint, typecheck, tests; stamps the tree green)
        └─ open PR  →  /pr-description  →  CI review (pr-ci-review)  →  /address-review-comments
-scripts/worktree-remove.sh my-feature   # the worktree, then its branch once no work is lost
-scripts/worktree-remove.sh --merged     # the same for every worktree whose tip a merged PR shipped
+.claude/bin/claude-hooks worktree-remove my-feature   # the worktree, then its branch once no work is lost
+.claude/bin/claude-hooks worktree-remove --merged     # the same for every worktree whose tip a merged PR shipped
 ```
 
 ## What enforces it
@@ -42,10 +42,10 @@ scripts/worktree-remove.sh --merged     # the same for every worktree whose tip 
 | Mechanism | File | What it guarantees |
 | :-------- | :--- | :----------------- |
 | Branch protection | `claude-hooks git-safety` | Blocks `git checkout -b` on the trunk, blocks pushes to the trunk, blocks `git reset --hard` and `rm -rf`. |
-| Worktree creation | `scripts/worktree-create.sh` | `scripts/worktree-create.sh <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`. |
-| Worktree removal | `scripts/worktree-remove.sh` | `scripts/worktree-remove.sh <name>...` keeps a worktree with uncommitted or untracked files (ignored ones go with it), a detached HEAD, or a branch outside `<prefix>/` (`WORKTREE_BRANCH_PREFIX`). It deletes the branch once a PR merged into `GIT_TRUNK` shipped its tip, along with `origin`'s copy while that is still at the tip, or once `origin`'s copy holds every commit. `--merged` does the same for every worktree whose tip a merged PR shipped, and keeps the rest. |
-| Quality gate | `claude-hooks quality-checks` | On every `Stop`, runs `FORMAT_FIX_CMD` and `LINT_CMD` (from `.claude/project.env`) on the dirty files of the session's checkout or worktree; blocks on a lint failure. An empty key skips that check. In a worker session it runs nothing: the worker runs both inside its sandbox, and `verify.sh` lints. |
-| Push gate | `scripts/verify.sh`, `scripts/pre-push` | `verify.sh` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs`, on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches the crate. `scripts/setup.sh` installs the hooks and fetches the hooks binary built from the checkout's `tools/hooks-rs` (or builds it with cargo when no release matches; re-run it after a pull that changes the crate), which `worktree-create.sh` copies into each new worktree. |
+| Worktree creation | `claude-hooks worktree-create` | `.claude/bin/claude-hooks worktree-create <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`. |
+| Worktree removal | `claude-hooks worktree-remove` | `.claude/bin/claude-hooks worktree-remove <name>...` keeps a worktree with uncommitted or untracked files (ignored ones go with it), a detached HEAD, or a branch outside `<prefix>/` (`WORKTREE_BRANCH_PREFIX`). It deletes the branch once a PR merged into `GIT_TRUNK` shipped its tip, along with `origin`'s copy while that is still at the tip, or once `origin`'s copy holds every commit. `--merged` does the same for every worktree whose tip a merged PR shipped, and keeps the rest. |
+| Quality gate | `claude-hooks quality-checks` | On every `Stop`, runs `FORMAT_FIX_CMD` and `LINT_CMD` (from `.claude/project.env`) on the dirty files of the session's checkout or worktree; blocks on a lint failure. An empty key skips that check. In a worker session it runs nothing: the worker runs both inside its sandbox, and `verify` lints. |
+| Push gate | `claude-hooks verify`, `scripts/pre-push` | `.claude/bin/claude-hooks verify` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs`, on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches the crate. `scripts/setup.sh` installs the hooks and fetches the hooks binary built from the checkout's `tools/hooks-rs` (or builds it with cargo when no release matches; re-run it after a pull that changes the crate), which `worktree-create` copies into each new worktree. |
 | First push and merge | `claude-hooks push-gate` | Asks the user before a push that can create a branch on `origin` and before a `gh` call that can merge. |
 | Context survival | `claude-hooks post-compact-state` | Re-injects the session's directory, the project checkout's branch, worktrees and open PRs after compaction. |
 | Visibility | `claude-hooks statusline` | Shows the active worktree branch, context usage, and cost in the statusline. |
@@ -109,6 +109,6 @@ removals into one PR.*
 ## Adapting it
 
 The trunk and branch prefix are `GIT_TRUNK` (default `main`) and `WORKTREE_BRANCH_PREFIX`
-(default `feature`) in `.claude/project.env`. The worktree scripts and `claude-hooks git-safety`
-both read them from there, so the helper and the guard stay in agreement automatically. The loop
+(default `feature`) in `.claude/project.env`. The worktree commands and `claude-hooks git-safety`
+both read them from there, so the helpers and the guard stay in agreement automatically. The loop
 above assumes the defaults and an `origin` remote.

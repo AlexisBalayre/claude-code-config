@@ -4,7 +4,7 @@ node_modules/
 # Claude Code local overrides (copy settings.local.json.example to start)
 .claude/settings.local.json
 
-# Git worktrees created by scripts/worktree-create.sh
+# Git worktrees created by claude-hooks worktree-create
 .worktrees/
 
 # Build output

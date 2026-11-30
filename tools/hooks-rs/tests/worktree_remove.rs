@@ -213,6 +213,7 @@ fn unset_plans_file_still_deletes_the_branch_and_says_the_line_stayed() {
         fixture.command(&["w"]).env_remove("AGENT_APPROVED_PLANS"),
         "",
     );
+    assert!(!fixture.has_branch("feature/w"), "{}", out.text());
     assert!(
         out.text()
             .contains("Kept feature/w's line in approved-plans"),

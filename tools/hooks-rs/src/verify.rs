@@ -141,7 +141,7 @@ pub fn run(_args: &[String]) {
     }
 
     if git(".", &["rev-parse", "HEAD"]).as_deref() != Some(&head) || !clean() {
-        eprintln!("verify: HEAD or the tree changed during the run, so the gates tested something else. Run scripts/verify.sh again.");
+        eprintln!("verify: HEAD or the tree changed during the run, so the gates tested something else. Run .claude/bin/claude-hooks verify again.");
         exit(1);
     }
 

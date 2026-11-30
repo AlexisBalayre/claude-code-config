@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Hand-run cases for scripts/pre-push and scripts/verify.sh: `bash tests/scripts/pre-push.test.sh`.
-# Every push goes from a throwaway repo to a throwaway bare remote, and verify runs against a
-# stub command, so nothing here touches this checkout or its remotes.
+# Hand-run cases for scripts/pre-push: `bash tests/scripts/pre-push.test.sh`.
+# Every push goes from a throwaway repo to a throwaway bare remote, so nothing here touches
+# this checkout or its remotes.
 
 set -uo pipefail
 
@@ -161,92 +161,6 @@ git branch -q -D origin/main && git tag origin/main "$base^"
 expect 0 'nor does a tag named origin/main' claude_push size-decoy-tag
 git tag -d origin/main >/dev/null
 git checkout -q feature/z
-
-# verify stamps only a clean tree whose gates all pass, unchanged by the run.
-mkdir "$T/bin"
-cat >"$T/bin/stub" <<'EOF'
-#!/bin/bash
-echo "$1" >>"$STUB_CALLS"
-[ "$1" = "${STUB_TOUCH:-}" ] && echo x >touched
-[ "$1" = "${STUB_COMMIT:-}" ] && git commit -q --allow-empty -m mid-run
-[ "$1" != "${STUB_FAIL:-}" ]
-EOF
-chmod +x "$T/bin/stub"
-verify() { PATH="$T/bin:$PATH" bash "$SCRIPTS/verify.sh"; }
-green() { grep -q "^$(git rev-parse "HEAD^{tree}") " .git/verify-stamp; }
-commit e
-echo x >untracked
-export STUB_CALLS="$T/calls"
-expect 1 'verify on a dirty tree' verify
-expect 1 'a dirty tree runs no gate' test -e "$STUB_CALLS"
-expect 1 'a dirty tree is not stamped' green
-git config status.showUntrackedFiles no
-expect 1 'an untracked file counts whatever status.showUntrackedFiles says' verify
-git config --unset status.showUntrackedFiles
-rm untracked
-export STUB_FAIL=test
-expect 1 'verify with a red gate' verify
-expect 1 'a red gate writes no stamp' green
-unset STUB_FAIL
-export STUB_TOUCH=test
-expect 1 'verify when the tree changes mid-run' verify
-expect 1 'a changed tree is not stamped' green
-unset STUB_TOUCH
-rm touched
-export STUB_COMMIT=test
-expect 1 'verify when HEAD moves mid-run' verify
-expect 1 'a moved HEAD is not stamped' green
-unset STUB_COMMIT
-expect 0 'verify on a clean tree' verify
-expect 0 'a green run stamps the tree' green
-expect 0 'and the push passes' git push -q origin feature/z
-expect 1 'a branch that changed no source file runs no lint' grep -qx lint "$STUB_CALLS"
-
-# verify's base is refs/remotes/origin/main, whatever a branch named origin/main holds. From
-# $base the diff would hold a source file, and so run the lint.
-add 1 src/a.ts && git commit -qm source
-git update-ref refs/remotes/origin/main HEAD
-git branch origin/main "$base"
-: >"$STUB_CALLS"
-expect 0 'verify with a local origin/main branch' verify
-expect 1 'diffs from refs/remotes/origin/main, so runs no lint' grep -qx lint "$STUB_CALLS"
-git branch -q -D origin/main
-
-# A range that touches the hooks crate runs its gates under the lock, before the suites. The shim
-# stands in for the real cargo, so a gate costs no build.
-cat >"$T/bin/cargo" <<'EOF'
-#!/bin/bash
-echo "${GATE_LOCK_HELD:+locked }$(basename "$PWD"): cargo $*" >>"$STUB_CALLS"
-[ "cargo $1" != "${STUB_FAIL:-}" ]
-EOF
-chmod +x "$T/bin/cargo"
-add 1 tools/hooks-rs/src/a.rs && add 1 tools/hooks-rs/Cargo.toml && git commit -qm crate
-: >"$STUB_CALLS"
-export STUB_FAIL='cargo clippy'
-expect 1 'verify with a red crate gate' verify
-tail -1 "$T/out" >"$T/red"
-expect 0 'names the red crate gate last' grep -qxF 'verify: red: cd tools/hooks-rs && cargo clippy --release --locked --all-targets -- -D warnings' "$T/red"
-expect 1 'a red crate gate runs no later step' grep -q 'cargo test' "$STUB_CALLS"
-expect 1 'a red crate gate writes no stamp' green
-unset STUB_FAIL
-: >"$STUB_CALLS"
-expect 0 'verify on a range that touches the crate' verify
-printf '%s\n' 'locked hooks-rs: cargo fmt --check' \
-  'locked hooks-rs: cargo clippy --release --locked --all-targets -- -D warnings' \
-  'locked hooks-rs: cargo test --release --locked' typecheck test >"$T/want"
-expect 0 'runs the crate gates under the lock, then the suites' cmp "$T/want" "$STUB_CALLS"
-git update-ref refs/remotes/origin/main HEAD
-add 2 docs/a.md && git commit -qm docs
-: >"$STUB_CALLS"
-expect 0 'verify on a range that leaves the crate alone' verify
-expect 1 'runs no crate gate' grep -q 'cargo' "$STUB_CALLS"
-git update-ref refs/remotes/origin/main HEAD
-git rm -rq tools/hooks-rs && echo target/ >.gitignore && git add .gitignore
-# An earlier build's output outlives the deletion, since git ignores it.
-mkdir -p tools/hooks-rs/target && : >tools/hooks-rs/target/x && git commit -qm 'drop the crate'
-: >"$STUB_CALLS"
-expect 0 'verify on a range that deletes the crate' verify
-expect 1 'runs no gate of the deleted crate' grep -q 'cargo' "$STUB_CALLS"
 
 if [ "$failures" -eq 0 ]; then
   echo "all cases passed"

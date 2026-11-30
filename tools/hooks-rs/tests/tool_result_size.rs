@@ -70,19 +70,19 @@ fn edit_result_counts_as_empty() {
 
 #[test]
 fn bash_result_under_its_threshold_stays_silent() {
-    assert_silent("Bash", "bash scripts/verify.sh", bash_out(10000));
+    assert_silent("Bash", ".claude/bin/claude-hooks verify", bash_out(10000));
     assert_silent("Bash", "make test", bash_out(12000));
 }
 
 #[test]
 fn verify_result_warns_from_the_lower_threshold() {
     for command in [
-        "bash scripts/verify.sh",
-        "scripts/verify.sh",
-        "cd .worktrees/x && scripts/verify.sh",
-        "./scripts/verify.sh",
-        "bash /abs/path/scripts/verify.sh",
-        "cd x\nscripts/verify.sh",
+        ".claude/bin/claude-hooks verify",
+        "claude-hooks verify",
+        "cd .worktrees/x && .claude/bin/claude-hooks verify",
+        "./.claude/bin/claude-hooks verify",
+        "/abs/path/.claude/bin/claude-hooks verify",
+        "cd x\n.claude/bin/claude-hooks verify",
     ] {
         assert_warns(BARE, "Bash", command, bash_out(12000));
     }
@@ -111,26 +111,31 @@ fn gate_commands_are_told_to_stay_bare() {
 fn other_bash_commands_are_told_to_pipe() {
     for command in [
         "make test",
-        "scripts/worktree-create.sh x",
+        ".claude/bin/claude-hooks worktree-create x",
         "cat /u/work/lead-tools/worker-git.sh.bak",
         "bash /u/work/lead-tools/worker-git.sh.bak merge x",
         "grep -rn 'git push' docs",
         "echo \"git push\"",
-        "grep -rnE 'scripts/verify.sh|git push' docs",
+        "grep -rnE 'claude-hooks verify|git push' docs",
         "rg -n '(git push|worktree-create)' docs",
-        "cat $(pwd)/scripts/verify.sh",
-        "grep -rnE \"scripts/verify.sh|git push\" docs",
-        "cat ./scripts/verify.sh",
-        "head -n 80 /abs/scripts/verify.sh",
-        "git log -p -- scripts/verify.sh",
+        "cat $(pwd)/.claude/bin/claude-hooks",
+        "grep -rnE \"claude-hooks verify|git push\" docs",
+        "echo .claude/bin/claude-hooks verify",
+        "grep -n claude-hooks verify.rs",
+        "git log -p -- tools/hooks-rs/src/verify.rs",
     ] {
         assert_warns(PIPE, "Bash", command, bash_out(25000));
     }
 }
 
 #[test]
-fn reading_the_verify_script_is_told_to_pipe() {
-    assert_warns(PIPE, "Bash", "cat scripts/verify.sh", bash_out(12000));
+fn command_only_naming_verify_is_told_to_pipe_from_the_lower_threshold() {
+    assert_warns(
+        PIPE,
+        "Bash",
+        "grep -rn 'claude-hooks verify' docs",
+        bash_out(12000),
+    );
 }
 
 #[test]

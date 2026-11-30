@@ -72,7 +72,7 @@ pub fn run(args: &[String]) {
     }
 
     let Some(name) = args.first().filter(|name| !name.is_empty()) else {
-        eprintln!("Usage: scripts/worktree-create.sh <name>");
+        eprintln!("Usage: .claude/bin/claude-hooks worktree-create <name>");
         exit(1)
     };
     if !valid_name(name) {

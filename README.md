@@ -129,9 +129,9 @@ reviews it; land workflow changes first, then review the rest normally.
 ## The worktree-first workflow
 
 The spine of this setup: **never work on `main`, one git worktree per task.** The `git-safety`
-hook blocks `checkout -b`/pushes on `main`, `scripts/worktree-create.sh <name>` spins up an isolated
-checkout under `.worktrees/`, the quality hook gates every response, and subagents can run in
-their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.md)**.
+hook blocks `checkout -b`/pushes on `main`, `.claude/bin/claude-hooks worktree-create <name>` spins
+up an isolated checkout under `.worktrees/`, the quality hook gates every response, and subagents can
+run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.md)**.
 
 ## Quickstart
 
@@ -152,7 +152,7 @@ their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.m
    ```
    On another platform, or when no release matches the checkout's `tools/hooks-rs`, it builds the
    binary with cargo, or prints the `cargo build` line when cargo is missing.
-2. **Adapt it.** In a worktree of your repo (`scripts/worktree-create.sh adapt-claude-config`), run
+2. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
    `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
    every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule
    loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
@@ -172,7 +172,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 
 | To change... | Edit |
 | :----------- | :--- |
-| Commands the quality gate, pre-commit, verify and worktree scripts run | `.claude/project.env` |
+| Commands the quality gate, pre-commit, verify and worktree-create run | `.claude/project.env` |
 | Coding rules for an area | `docs/conventions/<area>.md` (loaded by `.claude/rules/<area>-conventions.md`) |
 | Cheap structural checks on every turn | `.claude/spot-checks.tsv` |
 | What every agent knows up front | `AGENTS.md` (Claude-only notes in `CLAUDE.md`) |
@@ -192,13 +192,9 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │       └── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── scripts/
-│   ├── worktree-create.sh     # scripts/worktree-create.sh <name>
-│   ├── worktree-remove.sh     # scripts/worktree-remove.sh <name>... | --merged (worktree, then branch once safe)
 │   ├── setup.sh               # installs the git hooks below and fetches .claude/bin/claude-hooks (once per clone, again after a pull that changes tools/hooks-rs)
 │   ├── pre-commit             # lints the staged files, blocks local-only paths
-│   ├── verify.sh              # lint, typecheck and tests on the committed tree; stamps it green
-│   ├── pre-push               # refuses a push without a green stamp or above the PR size cap
-│   └── gate-lock.sh           # one heavy command at a time across worktrees
+│   └── pre-push               # refuses a push without a green stamp or above the PR size cap
 ├── tests/
 │   └── scripts/               # shell harnesses for scripts/ (bash tests/scripts/<name>.test.sh)
 ├── .claude/

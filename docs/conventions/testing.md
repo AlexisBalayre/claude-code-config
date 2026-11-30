@@ -24,7 +24,7 @@ paths:
 
 ## Framework and commands
 
-<!-- TODO(adapt): test framework, how to run unit / integration suites (TEST_CMD in .claude/project.env runs in scripts/verify.sh), timeouts, coverage targets. -->
+<!-- TODO(adapt): test framework, how to run unit / integration suites (TEST_CMD in .claude/project.env runs in .claude/bin/claude-hooks verify), timeouts, coverage targets. -->
 
 ## Layout
 

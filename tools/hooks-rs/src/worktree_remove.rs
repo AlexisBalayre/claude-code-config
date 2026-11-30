@@ -4,7 +4,7 @@ use crate::worktree_create::valid_name;
 use std::path::Path;
 use std::process::{exit, Command, Stdio};
 
-const USAGE: &str = "Usage: scripts/worktree-remove.sh <name>... | --merged";
+const USAGE: &str = "Usage: .claude/bin/claude-hooks worktree-remove <name>... | --merged";
 
 struct Repo {
     main_toplevel: String,
