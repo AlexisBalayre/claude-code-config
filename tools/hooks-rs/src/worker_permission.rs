@@ -719,7 +719,7 @@ pub fn run() {
             cwd,
             &[
                 "-c",
-                "core.fsmonitor=false",
+                "core.fsmonitor=",
                 "ls-files",
                 "-z",
                 "--cached",
