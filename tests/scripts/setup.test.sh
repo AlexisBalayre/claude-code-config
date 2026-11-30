@@ -154,6 +154,31 @@ if git -C "$T/linked" commit --allow-empty -qm a >"$T/out" 2>&1 ||
   fail "a checkout without the binary did not refuse the commit with the setup hint"
 fi
 
+# The printed functions run the main checkout's binary from anywhere, here a path a shell must
+# quote, and a worktree prints none that would run its own.
+mv "$T/repo" "$T/it's a repo"
+main="$T/it's a repo"
+printf '#!/bin/sh\n[ "$1" = source-check ] && exit 0\necho "main $*"\n' >"$main/.claude/bin/claude-hooks"
+(cd "$main" && bash scripts/setup.sh) >"$T/out" 2>&1
+functions=$(grep '() {' "$T/out")
+for shell in bash zsh; do
+  command -v "$shell" >/dev/null || continue
+  got=$(cd "$T" && "$shell" -c "$functions
+lead --continue 'a b'; workers" 2>&1)
+  if [ "$got" != 'main lead --continue a b
+main workers' ]; then
+    fail "the printed functions, run by $shell, gave: $got"
+  fi
+done
+mv "$main" "$T/repo"
+in_repo worktree repair "$T/linked"
+mkdir -p "$T/linked/scripts" "$T/linked/.claude/bin"
+cp "$SCRIPTS/setup.sh" "$T/linked/scripts/"
+fake_binary linked 0 "$T/linked/.claude/bin/claude-hooks"
+if ! (cd "$T/linked" && bash scripts/setup.sh) >"$T/out" 2>&1 || grep -q '() {' "$T/out"; then
+  fail "setup.sh in a worktree printed functions, or failed"
+fi
+
 echo stale >"$T/repo/.git/hooks/added-lines.sh"
 (cd "$T/repo" && bash scripts/setup.sh) >"$T/out" 2>&1
 if [ -e "$T/repo/.git/hooks/added-lines.sh" ]; then

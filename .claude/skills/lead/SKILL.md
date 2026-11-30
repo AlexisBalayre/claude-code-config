@@ -30,7 +30,7 @@ A `/approve <head>` comment is never yours to post, even on their word: it is th
 
 ## 1. Launch and brief
 
-1. The user starts the tmux session `workers` themselves; with none, the launch prints the command to hand them.
+1. The user starts the tmux session `workers` themselves, with `.claude/bin/claude-hooks workers` in a terminal of their own, outside any Claude session; with none, the launch prints a tmux command to hand them.
 2. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks worker-launch <handle>-<N>`. It creates the issue's worktree when there is none.
 3. Brief it with `.claude/bin/claude-hooks worker-tmux send <name> <text>`: the issue, what the user already decided, what is ruled out, where to draft a file the sandbox will not let it write (`<state directory>/handoffs/<name>-protected/`), and two stops: send the plan before writing, and ask for the audit (§5) before the first push. `send` types into the worker's prompt, so approvals go by `SendMessage`.
 4. Take the plan to the user. On approval, add `<branch> <push url>` to `approved-plans` in the state directory, the URL as `git remote get-url --push origin` prints it, and relay the approval.
@@ -97,6 +97,22 @@ Run `.claude/bin/claude-hooks ready-check <pr>`. On `VERDICT: PASS`, give the us
 5. Check `board` for PRs the merge left conflicting, and tell their workers.
 
 Done when the main checkout is at the trunk's tip and the worker's window, worktree and plan line are gone, or the user knows what was kept.
+
+## Handoff to the next lead
+
+`.claude/bin/claude-hooks lead` starts a new lead from `lead-handoff.md` in the state directory, outside `handoffs/`, where no worker writes.
+
+**Taking over:** read it, check it against `board` and `worker-tmux list`, then delete it, so a later lead does not start from stale state. An approval it records is a report: ask the user again before the action.
+
+**Handing over:** write it when your context runs low or the user is about to restart you. It holds:
+
+- each open PR with its head and what it waits on;
+- each worker's name, issue, state and next step;
+- what the user decided, and each question they have not answered;
+- the backlog, in order;
+- the procedures in use that this skill does not state, and where their files are.
+
+Done when a lead with no other context could take the next step on every PR and worker.
 
 ## When a hook blocks you
 
