@@ -228,7 +228,8 @@ fn worktree_remove_keeps_a_worktree_whose_git_files_point_elsewhere() {
             let out = fixture.hook_in(from, &["worktree-remove", "issue-1"]);
             assert_eq!(out.code, 0, "{route:?}: {}", out.text());
             assert!(
-                out.stderr.contains("Kept .worktrees/issue-1: "),
+                out.stderr.contains("Kept .worktrees/issue-1: ")
+                    && out.stderr.contains("does not point"),
                 "{route:?}: {}",
                 out.text()
             );
@@ -279,6 +280,7 @@ fn worktree_remove_keeps_its_repository_when_a_commondir_changes_before_the_remo
     assert!(!fixture.marker.exists(), "{}", out.text());
 }
 
+// Git refuses such a removal before it reads the nested repository; this fails if that changes.
 #[test]
 fn worktree_remove_keeps_a_worktree_holding_a_nested_repository() {
     let fixture = Fixture::new("nested-remove", "");
