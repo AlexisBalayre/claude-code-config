@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, find_git, git, git_stdout, hook, path_with, plant_commondir, run, write, LeadRepo,
-    Output, WORKER,
+    executable, find_git, git, git_command, git_stdout, hook, path_with, plant_commondir, run,
+    write, LeadRepo, Output, WORKER,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -50,6 +50,18 @@ impl Push {
         git(repo, &["add", path]);
         git(repo, &["commit", "-qm", "trunk"]);
         git(repo, &["push", "-q", "origin", "main"]);
+    }
+
+    /// Move the trunk from another clone, `other`, so the check has to fetch its new tip.
+    /// Returns that clone and the tip.
+    fn trunk_moves_elsewhere(&self) -> (PathBuf, String) {
+        let tmp = self.fixture.tmp.path();
+        git(tmp, &["clone", "-q", "origin.git", "other"]);
+        let other = tmp.join("other");
+        git(&other, &["commit", "-q", "--allow-empty", "-m", "trunk"]);
+        git(&other, &["push", "-q", "origin", "main"]);
+        let tip = git_stdout(&other, &["rev-parse", "HEAD"]);
+        (other, tip)
     }
 
     fn state(&self, file: &str) -> PathBuf {
@@ -374,13 +386,7 @@ fn a_commondir_planted_mid_run_does_not_redirect_the_remote_read() {
 fn the_fetch_of_a_moved_trunk_writes_through_no_planted_symlink() {
     let push = Push::new("grant-push-fetch-writes");
     let (repo, tmp) = (&push.fixture.repo, push.fixture.tmp.path());
-    // The trunk moves from another clone, so the check has to fetch its new tip.
-    git(tmp, &["clone", "-q", "origin.git", "other"]);
-    let other = tmp.join("other");
-    git(&other, &["commit", "-q", "--allow-empty", "-m", "trunk"]);
-    git(&other, &["tag", "v1"]);
-    git(&other, &["push", "-q", "origin", "main", "v1"]);
-    git(repo, &["config", "remote.origin.tagOpt", "--tags"]);
+    push.trunk_moves_elsewhere();
     // Files of the lead's, outside the repository.
     let planted = ["FETCH_HEAD", "logs/refs/remotes/origin/main"].map(|name| {
         let sentinel = tmp.join(name.replace('/', "-"));
@@ -398,5 +404,77 @@ fn the_fetch_of_a_moved_trunk_writes_through_no_planted_symlink() {
         let text = std::fs::read_to_string(&sentinel).expect("read the sentinel");
         assert_eq!(text, "keep\n", "{}: {}", sentinel.display(), out.text());
     }
+}
+
+#[test]
+fn the_fetch_of_a_moved_trunk_brings_no_tag() {
+    let push = Push::new("grant-push-fetch-tags");
+    let repo = &push.fixture.repo;
+    let (other, _) = push.trunk_moves_elsewhere();
+    git(&other, &["tag", "v1"]);
+    git(&other, &["push", "-q", "origin", "v1"]);
+    git(repo, &["config", "remote.origin.tagOpt", "--tags"]);
+    let out = push.allow();
+    push.assert_granted(&out);
     assert_eq!(git_stdout(repo, &["tag"]), "", "{}", out.text());
+}
+
+#[test]
+fn the_fetch_of_a_moved_trunk_enters_no_submodule() {
+    let push = Push::new("grant-push-fetch-submodule");
+    let (repo, tmp) = (&push.fixture.repo, push.fixture.tmp.path());
+    // A nested repository whose own config names the command a fetch in it runs.
+    let sub = repo.join("sub");
+    git(repo, &["init", "-q", "sub"]);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "sub"]);
+    git(repo, &["add", "sub"]);
+    let (script, marker) = (tmp.join("sub-upload-pack"), tmp.join("sub-fetched"));
+    executable(
+        &script,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    );
+    let origin = tmp.join("origin.git").display().to_string();
+    git(&sub, &["remote", "add", "origin", &origin]);
+    let script = script.display().to_string();
+    git(&sub, &["config", "remote.origin.uploadpack", &script]);
+    git(repo, &["config", "fetch.recurseSubmodules", "true"]);
+    // It fails in the nested repository, after it ran the command.
+    let plain = ["fetch", "--quiet", "origin"];
+    run(git_command(repo).args(plain), "");
+    assert!(marker.exists(), "a plain fetch did not enter the submodule");
+    std::fs::remove_file(&marker).expect("reset the marker");
+    push.trunk_moves_elsewhere();
+    let out = push.allow();
+    push.assert_granted(&out);
+    assert!(!marker.exists(), "{}", out.text());
+}
+
+#[test]
+fn the_fetch_of_a_moved_trunk_starts_no_maintenance() {
+    let push = Push::new("grant-push-fetch-maintenance");
+    push.trunk_moves_elsewhere();
+    // git's own log of the commands it runs, the processes it starts among them.
+    let trace = push.fixture.tmp.path().join("trace");
+    let command = format!("git push origin {BRANCH}");
+    let mut grant = push.grant(&command, &push.head());
+    let out = run(grant.env("GIT_TRACE2", &trace), "");
+    push.assert_granted(&out);
+    let trace = std::fs::read_to_string(&trace).expect("read the trace");
+    assert!(trace.contains("--no-write-fetch-head"), "{trace}");
+    assert!(!trace.contains("maintenance run"), "{trace}");
+}
+
+#[test]
+fn the_fetch_of_a_moved_trunk_brings_its_objects_without_refs() {
+    let push = Push::new("grant-push-fetch-objects");
+    let repo = &push.fixture.repo;
+    let tracked = ["rev-parse", "refs/remotes/origin/main"];
+    let old = git_stdout(repo, &tracked);
+    let (_, tip) = push.trunk_moves_elsewhere();
+    let held = || run(git_command(repo).args(["cat-file", "-e", &tip]), "").code == 0;
+    assert!(!held(), "the repository already holds {tip}");
+    let out = push.allow();
+    push.assert_granted(&out);
+    assert!(held(), "{}", out.text());
+    assert_eq!(git_stdout(repo, &tracked), old, "{}", out.text());
 }
