@@ -241,6 +241,28 @@ impl Pinned {
             .is_ok_and(|status| status.success())
     }
 
+    pub fn store(&self) -> &Path {
+        &self.store
+    }
+
+    /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there.
+    pub fn checkout(&self, dir: &Path, id: &str) -> bool {
+        self.remove_checkout(dir);
+        self.command()
+            .args(["worktree", "add", "--quiet", "--detach"])
+            .arg(dir)
+            .arg(id)
+            .stderr(Stdio::inherit())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    pub fn remove_checkout(&self, dir: &Path) {
+        // What stays behind makes the next checkout fail, which says so.
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = self.command().args(["worktree", "prune"]).status();
+    }
+
     pub fn is_ancestor(&self, commit: &str, of: &str) -> bool {
         self.read(&["merge-base", "--is-ancestor", commit, of])
             .is_some()
