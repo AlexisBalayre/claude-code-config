@@ -1,0 +1,287 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T19:57:54.666Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46498821080",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46498821080",
+  "actor": "AlexisBalayre",
+  "commit_sha": "eea64a7562f98ab008d539cc73cec95fa3ec8b1e",
+  "source": "pr",
+  "pr_number": 150,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/check_agent_config.rs",
+      "line": "182-185",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`check-agent-config` now runs `check_plugins::problems(base, head)`. That reads the tree of `head`, but it checks it against `SHIPPED`, `NEVER` and the key allowlists, which are compiled into whichever binary is running. Every other check in `check-agent-config` reads the checkout instead. So whenever the binary and `head` come from different commits, the check fails a correct branch, in both directions.",
+      "body": "**Problem.** `problems()` checks the tree at `head` against policy lists (`SHIPPED`, `NEVER`, `MANIFEST_KEYS`, `ENTRY_KEYS`) that are compiled into whichever binary is running ([check_plugins.rs#L13-L21](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/tools/hooks-rs/src/check_plugins.rs#L13-L21)). The new call site:\n\n```rust\nfor problem in check_plugins::problems(base, head).unwrap_or_else(|code| exit(code)) {\n```\n[check_agent_config.rs#L182-L185](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/tools/hooks-rs/src/check_agent_config.rs#L182-L185)\n\nThis breaks in two places:\n1. **Local `verify` and the pre-push stamp.** `verify.rs` L83-88 runs `check-agent-config` through `current_exe()`. That binary is the worktree's `.claude/bin/claude-hooks`, which `worktree_create.rs` L59-61 copies from the main checkout, so it was built from trunk. Take a branch that adds a skill and its `SHIPPED` entry, as the doc comment says to. It gets `... is not in the shipped list` and stays red, and pre-push refuses it, until someone rebuilds the binary by hand.\n2. **CI \"Agent config\" step.** This step passes `HEAD_SHA=HEAD^2`, the unmerged PR head, while the binary is built from the merged tree ([quality.yml#L60-L63](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/.github/workflows/quality.yml#L60-L63)). If trunk drops a `SHIPPED` entry or a link target, every open PR based before that goes red, even though its merged tree is fine. A red here also skips Lint, Typecheck and Test.\n\nIn CI the call also duplicates the dedicated \"Plugin versions\" step, but with the weaker merge-base comparison. That step already checks the merged tree with the merged binary. The comment at quality.yml L65-66 and `docs/workflow.md` describe only the base-tip run.\n\n**Fix options:** read the shipped and never lists from a tracked file at `head`. Or drop this call and have `verify` run `check-plugins` with the freshly built crate.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "81-101, 147-152",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`check_plugins::problems` treats every tracked file under `plugins/` as a Claude Code plugin in any repo the template runs in. `check-agent-config` now calls it on every run, so a project with its own root `plugins/` directory (Nuxt's conventional `plugins/`, Fastify autoload) gets `check-agent-config`, `verify` and the Quality job red on every change, and has no config switch to turn the check off.",
+      "body": "**Problem.** `problems()` treats every path under `plugins/` as a Claude Code plugin, in whatever repository it runs in ([check_plugins.rs#L81-L101](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/tools/hooks-rs/src/check_plugins.rs#L81-L101)):\n\n```rust\nlet Some(inside) = path.strip_prefix(\"plugins/\") else { continue; };\nlet Some((plugin, file)) = inside.split_once('/') else {\n    found.push(format!(\"{path} belongs to no plugin\"));\n```\n\nEvery folder found there must also be listed in the marketplace and carry a manifest ([#L147-L152](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/tools/hooks-rs/src/check_plugins.rs#L147-L152)).\n\nThis repo is a template. In a Nuxt or Fastify project, `plugins/` is a framework directory. A file like `plugins/auth.ts` gets \"belongs to no plugin\". A file like `plugins/auth/index.ts` gets \"outside what a plugin may hold\", \"not listed in .claude-plugin/marketplace.json\" and \"plugin.json is missing\". Nothing in `project.env` turns the check off.\n\n**Everywhere this reaches:**\n- `check_agent_config.rs` L182-185 runs the check on every invocation. So `verify` (verify.rs L83-88) never stamps the tree, pre-push refuses every push, and the Quality \"Agent config\" step fails.\n- `adapt-to-project` §8.3 requires `check-agent-config HEAD HEAD` to pass. It now fails right after adoption.\n- The standalone \"Plugin versions\" step fails the same way.\n- \"Plugin manifests\" runs `plugin validate --strict` on the project's own `plugins/*/`.\n\n**Fix:** gate the check on the repo actually publishing plugins. One way is a `project.env` key naming the plugin root, where empty turns it off. Another is to skip when `.claude-plugin/marketplace.json` is absent. Either way, `adapt-to-project` should say what adopters do with `plugins/core` and the marketplace.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/skills/pr-description/SKILL.md",
+      "line": "115",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Moving these files into a plugin installed from upstream cuts them off from the adopting project. Their `TODO(adapt)` slots can no longer be filled, and `address-review-comments` now reads upstream's REVIEW.md instead of the project's own.",
+      "body": "**Problem.** Before this PR, each adopting project owned and adapted this content. Now every adopter gets it from a plugin installed from this repo. README L143 copies `.claude AGENTS.md CLAUDE.md docs setup.sh` and never `plugins/`. L157-166 then installs `core` from `AlexisBalayre/claude-code-config`. As a result, `/adapt-to-project`'s `TODO(adapt):` grep never sees these files, and if it does see a copied `plugins/core`, filling it edits a copy no session loads.\n\n**Consequences:**\n1. **PR scopes.** [pr-description/SKILL.md#L115](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/plugins/core/skills/pr-description/SKILL.md#L115) ships `Common scopes in this repo: <!-- TODO(adapt) ... -->`, and nothing per project can fill it. The plugin README says projects steer it through `project.env` and `docs/`, but no key or doc holds the scopes.\n2. **Migration-reviewer paths.** The schema and migration paths in [migration-reviewer.md#L10](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/plugins/core/agents/migration-reviewer.md#L10) can't be filled either. The adapt-to-project prune row for this agent was deleted, so a project without a database can't drop it except by disabling all of `core`.\n3. **Review rules.** [address-review-comments/REVIEW.md](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/plugins/core/skills/address-review-comments/REVIEW.md) is a symlink to `../../../../.claude/skills/pr-ci-review/REVIEW.md`, and SKILL.md now reads it instead of the project's `.claude/skills/pr-ci-review/REVIEW.md`. In an adopter's install it resolves to upstream's rules at the plugin's version, or to nothing. The responder can then apply round and readiness rules that the project's own reviewer does not.\n4. **Version check and pruning.** If an adopter edits a copied `plugins/core/`, their `verify` demands a version bump for a plugin nobody installs from there. If they delete `plugins/` but keep the marketplace, every run reports \"lists core, which has no folder\".\n\n**Fix options:** move the scopes and the schema paths into something the project owns (a `project.env` key or a `docs/` section), and have `address-review-comments` read the project's REVIEW.md by path. Or say in README and adapt-to-project that these slots are fixed, and have the prune step cover `plugins/` and `.claude-plugin/`.",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "65-72",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The check compares against the base tip only at the time the run happens. A push to the base re-runs nothing, so the case named in the declared Scope still merges green.",
+      "body": "**Problem.** The Scope line justifies comparing against the base tip with the case of two PRs that raise `core` to the same version. But the workflow only triggers on `pull_request: [opened, synchronize, reopened, edited]` ([quality.yml#L8-L10](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/.github/workflows/quality.yml#L8-L10)). A push to the base branch triggers none of these.\n\n**Scenario:**\n1. PRs A and B both raise `core` from 1.0.0 to 1.1.0, and both pass against the 1.0.0 tip.\n2. A merges.\n3. B's green check still stands. B merges cleanly, because both PRs made the same edit to the version line.\n4. Users already on 1.1.0 never receive B's change.\n\nNothing in the repo adds a merge queue (`merge_group`) or requires branches to be up to date. [docs/workflow.md#L85](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/docs/workflow.md#L85) only says to require the `Quality` check. So the comment at L65-66 promises more than the step delivers.\n\n**Fix options:**\n- Document that the trunk ruleset must require branches to be up to date, or use a merge queue with a `merge_group` trigger.\n- Or reword the comment to say the base tip is read only when the run happens.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "51, 54, 64-65, 72, 153-157, 177-178",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: three branches of `check-plugins` have no test that would fail if they broke: a marketplace entry with no plugin folder (L153-157), a git failure or wrong argument count exiting non-zero (L51, L54, L64-65, L72), and the first introduction of a plugin whose base has no manifest (L177-178).",
+      "body": "Each mutant below keeps every test in `tools/hooks-rs/tests/check_plugins.rs` green. The validator confirmed this.\n\n- **Listed plugin with no folder** ([L153-L157](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/tools/hooks-rs/src/check_plugins.rs#L153-L157)). Mutant: delete the `for name in &listed` loop. `Repo::new` always writes `plugins/core` next to its entry, so no test notices.\n- **Git failure and usage errors** (L51, L54, L64-65, L72). Mutant: `unwrap_or_else(|_| exit(0))`. An unresolvable base would then pass the CI gate silently. Every test passes revisions that resolve, and `asks_for_both_revisions` hits `check_agent_config`'s own usage check first.\n- **First introduction** ([L177-L178](https://github.com/AlexisBalayre/claude-code-config/blob/eea64a7562f98ab008d539cc73cec95fa3ec8b1e/tools/hooks-rs/src/check_plugins.rs#L177-L178)). `passes_a_new_plugin_and_a_change_outside_it` runs with base equal to head, so `touched` is false. No test has a base that lacks the manifest.\n\nTests that would close these gaps:\n\n```rust\n#[test]\nfn refuses_a_listed_plugin_with_no_folder() {\n    let repo = Repo::new(\"plugins-no-folder\");\n    repo.write(\n        MARKETPLACE,\n        r#\"{\"plugins\": [{\"name\": \"core\", \"source\": \"./plugins/core\"}, {\"name\": \"ghost\", \"source\": \"./plugins/ghost\"}]}\"#,\n    );\n    repo.fails_with(\"lists ghost, which has no folder\");\n}\n\n#[test]\nfn an_unresolvable_revision_fails_loudly() {\n    let repo = Repo::new(\"plugins-bad-rev\");\n    let out = repo.check(\"no-such-revision\");\n    assert_ne!(out.code, 0, \"{}\", out.text());\n}\n\n#[test]\nfn wrong_argument_count_is_a_usage_error() {\n    let repo = Repo::new(\"plugins-usage\");\n    let out = run(hook(\"check-plugins\").current_dir(repo.dir()), \"\");\n    assert_eq!(out.code, 1, \"{}\", out.text());\n}\n```\n\nFor the first introduction: commit a base without the plugin, then add the marketplace, the manifest and a skill, and assert the check passes against that base.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "98-117",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The symlink machinery (the mode-120000 branch, `resolve()`, the `links` list and its clause in `touched`) serves a single link, `address-review-comments/REVIEW.md`; if one shared REVIEW.md is not worth the complexity, ship a copy and refuse symlinks outright (about -55 production, -20 test lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "35-46, 186-207",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`marketplace()` checks the keys of each plugin entry but not the marketplace's top-level keys, so a `metadata.pluginRoot` could make Claude Code resolve `./plugins/<name>` from a folder the scan never read (how Claude Code combines pluginRoot with a `./` source is unverified).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "103-119",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "NEVER is matched only against component-defining file names, never against symlink targets, so a link beside a shipped skill pointing into a private skill (e.g. `../../../../.claude/skills/fix-wiz/WIZ.md`) would ship its content; not reachable today since no NEVER skill is tracked here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "13-21",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`NEVER` adds no protection over the `SHIPPED` allowlist: any name outside SHIPPED already fails, so NEVER only fires when a private name is added to SHIPPED in a visible diff of this same file (about -15 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "MANIFEST_KEYS/ENTRY_KEYS/unknown_keys",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The manifest and entry key allowlists (about 20 lines) may duplicate what `claude plugin validate --strict` in the new CI step already rejects; keep them only if --strict does not refuse unknown keys.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "194-197",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `is not JSON with a plugins list` branch is untested; add a `(MARKETPLACE, r#\"{\"plugins\": \"x\"}\"#, \"is not JSON with a plugins list\")` row to `refuses_what_may_not_ship`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Smaller untested cases: malformed versions such as \"1.2\" or \"1.2.3.4\", an agent whose frontmatter name differs from its file name, the `{plugin}/` qualifier in SHIPPED matching, and a clean tree passing through `check-agent-config`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "66, 79",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`// path to mode` and `// plugin to the files its symlinks point at` only restate the binding's type, which core.md §Comments forbids; delete them or rename the bindings (e.g. `mode_by_path`, `linked_files`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "3-4",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The headline still says \"7 skills, 12 subagents, 7 deterministic hooks\" and omits the `core` plugin, while the table this PR rewrote below it gives different counts.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/README.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The intro still says the template ships only the skills bound to its own machinery, but the same file now has a `core` plugin section with three general-purpose skills.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/spot-checks.tsv",
+      "line": "6",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The header comment still sends judgement calls to \"the convention-checker agent\" by its bare name; the plugin agent now answers only to `core:convention-checker`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "36",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"Descriptions of all 13 agents\" holds only when the `core` plugin is installed; say 9 local agents plus 4 from `core`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/README.md",
+      "line": "6",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "This file and README.md L233 install with `claude plugin install core --marketplace AlexisBalayre/claude-code-config`, while `.claude/README.md` §6 and this file's Updates section use `marketplace add` plus `install core@claude-code-config`; pick one form.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "307",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "This file and `.claude/skills/README.md` L30-32 invoke `/pr-description` and `/address-review-comments` by bare name; if Claude Code namespaces plugin skills as `/core:<skill>` (as the agents now are), those invocations are stale.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/skills/address-review-comments/SKILL.md",
+      "line": "31, 51, 53",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The skill cites `agent-workflow` §1, §4 and §6, which no file defines; now that the skill ships to other projects, drop those pointers or ship the section they rely on.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new-skill and new-agent recipes in \"Adding New Extensions\" describe only `.claude/skills` and `.claude/agents`, with no pointer to the `SHIPPED` list in `check_plugins.rs` for a plugin component.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.9589212,
+  "duration_ms": 621649,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 30977,
+    "cache_read": 384192,
+    "cache_creation": 77342,
+    "total": 492525
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 210,
+      "output": 120586,
+      "cache_read": 3923472,
+      "cache_creation": 404622,
+      "cost_usd": 5.4523904
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 18471,
+      "cache_read": 424998,
+      "cache_creation": 111690,
+      "cost_usd": 0.5065308000000001
+    }
+  ],
+  "permission_denials": []
+}
