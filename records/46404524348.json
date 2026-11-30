@@ -1,0 +1,121 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T11:08:29.283Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46404524348",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46404524348",
+  "actor": "AlexisBalayre",
+  "commit_sha": "362f310f857f3c14d7a9fb73a1df09316b0ad692",
+  "source": "pr",
+  "pr_number": 113,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "dc4a8ad09ba4cb547dd4123f9c912cce7c278ac5",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "235-261",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "56",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "353-382, 384-408",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: this test also passes with the `.env(\"GIT_DIR\", &common)` line removed.",
+      "body": "**Test adequacy: no test in this delta fails when its only source change, `.env(\"GIT_DIR\", &common)` in `main.rs` L65, is reverted.** `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\n- **`the_check_reads_the_pinned_dir_past_a_planted_main_commondir` (L353-382):** `main.rs` L56 already exports `GIT_COMMON_DIR` to the child `git`. With that variable set, git takes the common dir from the env and never reads a `commondir` file. So the planted `<main>/.git/commondir` goes unread with or without `GIT_DIR`. Without the line, git runs from `tree`, discovers `tree/.git` and reads `main/.git/config` (`false`). The hook runs and exits 2 either way.\n- **`the_check_ignores_a_broken_repository_at_the_hooks_cwd` (L384-408):** `git config` sets up the repository gently (`RUN_SETUP_GENTLY`). A `.git` file naming `gitdir: /nonexistent` yields `GIT_DIR_INVALID_GITFILE`, which git treats as \"not a repository\" when `nongit_ok` is set; it does not die. `--file` needs no repository, so the call still prints `false` and the test's `code == 2` holds without the line.\n\nTwo fixes would close this:\n- Make one of these tests observe the pin directly. For example, put a `git` shim first on `PATH` that exits 128 for a `--file` call unless `$GIT_DIR` equals `$AGENT_GIT_COMMON_DIR`, and exec the real git otherwise.\n- Or find the setup where git without `GIT_DIR` actually reads a different answer. If none exists, the line may not be needed at all.\n\nThis rests on a static trace of git's `setup.c` (2.38 and later); the tests were not run.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/362f310f857f3c14d7a9fb73a1df09316b0ad692/tools/hooks-rs/tests/comment_pruner.rs#L353-L408>\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/362f310f857f3c14d7a9fb73a1df09316b0ad692/tools/hooks-rs/src/main.rs#L64-L73>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "57-65",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The WHY comment above the worktreeConfig check explains why the config is read by path, but not why `GIT_DIR` is pinned on top of `--file`. A reader will probably think the variable is redundant and delete it. Add the reason, e.g. \"GIT_DIR keeps git from discovering a repository at the hook's cwd, which the worker may have broken.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "372-379, 399-406",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The two new tests `the_check_reads_the_pinned_dir_past_a_planted_main_commondir` and `the_check_ignores_a_broken_repository_at_the_hooks_cwd` both hand-roll the `run(hook(\"comment-pruner\")...env(\"AGENT_GIT_COMMON_DIR\", ...), \"{}\")` chain. `worker_stop` (L256) builds the same chain and differs only by `.current_dir`. Give `worker_stop` a cwd argument, or add a `worker_stop_in` that `worker_stop` calls.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "338-351",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_skip_holds_when_the_pinned_check_fails` passes with or without this delta: `--bool` on `maybe` exits 128 whatever `GIT_DIR` is. It covers the fail-closed branch, not the new `GIT_DIR` line, so don't count it as the delta's regression test.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6519017999999999,
+  "duration_ms": 211713,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 12909,
+    "cache_read": 349014,
+    "cache_creation": 60456,
+    "total": 422395
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 42,
+      "output": 26252,
+      "cache_read": 513562,
+      "cache_creation": 98705,
+      "cost_usd": 1.3028134
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 14272,
+      "cache_read": 103839,
+      "cache_creation": 78373,
+      "cost_usd": 0.3490884
+    }
+  ],
+  "permission_denials": []
+}
