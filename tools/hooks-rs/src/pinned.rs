@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// git with replace refs, grafts and the commit-graph off, for a call that needs the
 /// repository's own refs or index.
@@ -26,24 +27,53 @@ pub enum Merge {
     Failed,
 }
 
+/// The common git directory of the repository `dir` is in, or why it cannot be used: git follows
+/// a `commondir` file there to another repository, whose config, refs and objects stand in.
+pub fn common_dir(dir: &str) -> Result<String, String> {
+    let outside = "run it inside the repository";
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ];
+    let paths = crate::common::git(dir, &args).ok_or(outside)?;
+    let (own, common) = paths.split_once('\n').ok_or(outside)?;
+    // Only a linked worktree's own git directory, under the common one, names another.
+    let worktrees = Path::new(common).join("worktrees");
+    let linked = Path::new(own).parent() == Some(worktrees.as_path());
+    let moved = own != common && !linked;
+    let file = Path::new(if moved { own } else { common }).join("commondir");
+    if moved || file.exists() {
+        return Err(format!(
+            "{} points git at another repository: remove it",
+            file.display()
+        ));
+    }
+    Ok(common.to_owned())
+}
+
 /// The repository's objects, read through an empty git directory of the lead's own, so none of
 /// the repository's refs or `info/` files apply. Removed on drop.
 pub struct Pinned {
     main: PathBuf,
+    common: PathBuf,
     scratch: PathBuf,
-    objects: PathBuf,
 }
 
 impl Pinned {
     /// `common` is the main checkout's git directory. The scratch directory goes under `work`,
     /// the lead's state directory, since a worker can write the temporary directories.
     pub fn new(common: &Path, work: &Path) -> Option<Pinned> {
-        let scratch = work.join(format!("pinned.{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
+        // The time too: a pid is unique in one pid namespace only.
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        let name = format!("pinned.{}.{}", std::process::id(), time.as_nanos());
+        let scratch = work.join(name);
         std::fs::create_dir_all(work).ok()?;
+        std::fs::create_dir(&scratch).ok()?;
         let pinned = Pinned {
             main: common.parent()?.to_owned(),
-            objects: common.join("objects"),
+            common: common.to_owned(),
             scratch,
         };
         let made = Command::new("git")
@@ -60,7 +90,7 @@ impl Pinned {
         command
             .args(args)
             .env("GIT_DIR", &self.scratch)
-            .env("GIT_OBJECT_DIRECTORY", &self.objects)
+            .env("GIT_OBJECT_DIRECTORY", self.common.join("objects"))
             .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_SHALLOW_FILE")
@@ -121,6 +151,9 @@ impl Pinned {
                 .arg("-C")
                 .arg(&self.main)
                 .args(args)
+                // Named outright, so a `commondir` planted since `common_dir` ran is not read.
+                .env("GIT_DIR", &self.common)
+                .env("GIT_COMMON_DIR", &self.common)
                 .stderr(Stdio::null())
                 .output()
                 .ok()

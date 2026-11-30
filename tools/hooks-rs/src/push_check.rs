@@ -1,7 +1,7 @@
 //! What a refused push must carry before the lead's grant lets it through.
 
-use crate::common::{git, project_dir, Config};
-use crate::pinned::{Merge, Pinned};
+use crate::common::{project_dir, Config};
+use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::sha7;
 use regex_lite::Regex;
 use std::path::Path;
@@ -24,11 +24,7 @@ pub fn check(
     {
         return Err("run it from the main checkout, not inside .worktrees/".to_owned());
     }
-    let common = git(
-        project_dir(),
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .ok_or("run it inside the repository")?;
+    let common = pinned::common_dir(&project_dir())?;
     let common = Path::new(&common);
     let main = common.parent().ok_or("the git directory has no checkout")?;
     let config = Config::load(main);

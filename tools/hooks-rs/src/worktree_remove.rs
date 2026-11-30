@@ -205,8 +205,10 @@ impl Repo {
 
 pub fn run(args: &[String]) {
     // The main checkout, which holds .worktrees/ and outlives any of them.
-    let common_dir = git_loud(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .unwrap_or_else(|code| exit(code));
+    let common_dir = pinned::common_dir(".").unwrap_or_else(|reason| {
+        eprintln!("{reason}");
+        exit(1)
+    });
     if std::env::set_current_dir(Path::new(&common_dir).parent().unwrap_or(Path::new("/"))).is_err()
     {
         exit(1)

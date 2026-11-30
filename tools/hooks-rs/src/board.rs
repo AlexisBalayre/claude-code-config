@@ -360,11 +360,7 @@ pub fn run(args: &[String]) {
     {
         fail("run it from the main checkout, not inside .worktrees/".to_owned());
     }
-    let common = git(
-        ".",
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .unwrap_or_else(|| fail("run it inside the repository".to_owned()));
+    let common = pinned::common_dir(".").unwrap_or_else(|reason| fail(reason));
     let main = Path::new(&common).parent().unwrap_or(Path::new("/"));
     let work = || {
         agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".to_owned()))

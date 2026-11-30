@@ -794,6 +794,14 @@ pub fn run() {
             fresh(&used) && std::fs::read_to_string(&used).is_ok_and(|to| to.trim_end() == worker);
         let _ = std::fs::remove_file(&used);
         if granted {
+            // The branch can move before git reads it, so the push names the commit the lead saw.
+            if let Some((remote, branch)) = lone_push {
+                let mut pinned = input.clone();
+                let flags = "--no-follow-tags --recurse-submodules=no";
+                pinned["command"] =
+                    format!("git push {flags} {remote} {head}:refs/heads/{branch}").into();
+                decide(json!({"behavior": "allow", "updatedInput": pinned}));
+            }
             allow();
         }
     }
