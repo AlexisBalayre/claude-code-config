@@ -52,6 +52,18 @@ impl Push {
         git(repo, &["push", "-q", "origin", "main"]);
     }
 
+    /// Move the trunk from another clone, `other`, so the check has to fetch its new tip.
+    /// Returns that clone and the tip.
+    fn trunk_moves_elsewhere(&self) -> (PathBuf, String) {
+        let tmp = self.fixture.tmp.path();
+        git(tmp, &["clone", "-q", "origin.git", "other"]);
+        let other = tmp.join("other");
+        git(&other, &["commit", "-q", "--allow-empty", "-m", "trunk"]);
+        git(&other, &["push", "-q", "origin", "main"]);
+        let tip = git_stdout(&other, &["rev-parse", "HEAD"]);
+        (other, tip)
+    }
+
     fn state(&self, file: &str) -> PathBuf {
         self.fixture.tmp.path().join("work").join(file)
     }
@@ -374,13 +386,7 @@ fn a_commondir_planted_mid_run_does_not_redirect_the_remote_read() {
 fn the_fetch_of_a_moved_trunk_writes_through_no_planted_symlink() {
     let push = Push::new("grant-push-fetch-writes");
     let (repo, tmp) = (&push.fixture.repo, push.fixture.tmp.path());
-    // The trunk moves from another clone, so the check has to fetch its new tip.
-    git(tmp, &["clone", "-q", "origin.git", "other"]);
-    let other = tmp.join("other");
-    git(&other, &["commit", "-q", "--allow-empty", "-m", "trunk"]);
-    git(&other, &["tag", "v1"]);
-    git(&other, &["push", "-q", "origin", "main", "v1"]);
-    git(repo, &["config", "remote.origin.tagOpt", "--tags"]);
+    push.trunk_moves_elsewhere();
     // Files of the lead's, outside the repository.
     let planted = ["FETCH_HEAD", "logs/refs/remotes/origin/main"].map(|name| {
         let sentinel = tmp.join(name.replace('/', "-"));
@@ -398,5 +404,17 @@ fn the_fetch_of_a_moved_trunk_writes_through_no_planted_symlink() {
         let text = std::fs::read_to_string(&sentinel).expect("read the sentinel");
         assert_eq!(text, "keep\n", "{}: {}", sentinel.display(), out.text());
     }
+}
+
+#[test]
+fn the_fetch_of_a_moved_trunk_brings_no_tag() {
+    let push = Push::new("grant-push-fetch-tags");
+    let repo = &push.fixture.repo;
+    let (other, _) = push.trunk_moves_elsewhere();
+    git(&other, &["tag", "v1"]);
+    git(&other, &["push", "-q", "origin", "v1"]);
+    git(repo, &["config", "remote.origin.tagOpt", "--tags"]);
+    let out = push.allow();
+    push.assert_granted(&out);
     assert_eq!(git_stdout(repo, &["tag"]), "", "{}", out.text());
 }
