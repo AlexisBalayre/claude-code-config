@@ -1,0 +1,111 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T10:27:02.768Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46398926594",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46398926594",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b52661abe338cd73e4dcdb32f840ea1843f91131",
+  "source": "pr",
+  "pr_number": 113,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "59adad5ad8ad2e3d94bc09af9d496aff1d4c3d77",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "59-76",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "95, 108-109",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/convention_spot_check.rs",
+      "line": "176-197",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "59-71",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "61-77",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The skip check now runs `git config --file <common>/config` from the hook's cwd with neither `--git-dir` nor the `GIT_COMMON_DIR` pin. So git finds the repository itself, starting from the worker's `.git` file and following the `commondir` in the worker's admin dir, both of which the worker can write. `common::git` maps any non-zero exit to `None`, and `None` means \"don't skip\". If the worker makes that lookup fatal, the check fails open. The pin then goes on, and the hook's later git calls ignore the planted `commondir`. They read the real common config (worktreeConfig on) and the worker's `config.worktree`, so its `core.fsmonitor` runs. The old `--git-dir <common>` form never read the admin dir, so this delta newly exposes the path.",
+      "body": "**The worktreeConfig skip fails open, and the worker controls whether it fails.**\n\n```rust\nif [\"comment-pruner\", \"convention-spot-check\"].contains(&name)\n    && common::git(\n        \".\",\n        &[\"config\", \"--file\", &format!(\"{common}/config\"), \"--bool\", \"extensions.worktreeConfig\"],\n    )\n    .is_some_and(|on| on == \"true\")\n{ ... exit(0) }\nstd::env::set_var(\"GIT_COMMON_DIR\", common);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b52661abe338cd73e4dcdb32f840ea1843f91131/tools/hooks-rs/src/main.rs#L61-L77\n\nReading the flag by path fixes last round's redirect: a planted `commondir` can no longer make the check read a copy that says \"off\". The problem now is how the check handles an error.\n\n- The command runs from `.` with no `--git-dir` and no `GIT_COMMON_DIR`. `git config` sets up the repository gently before it looks at `--file`, so it first finds the repository through the worktree's `.git` file and the admin dir's `commondir`. The worker can write both: the guarded deny in `worker_launch.rs` covers only `hooks`, `config` and `info`.\n- `common::git` (`common.rs` L37-50) returns `None` on any non-zero exit, and `.is_some_and(...)` reads `None` as \"don't skip\".\n\nThe sequence, with `extensions.worktreeConfig` on in the lead's `.git/config` (the lead can turn it on after launch, e.g. with `git sparse-checkout`):\n1. The worker writes `core.fsmonitor = <script>` to `.git/worktrees/<wt>/config.worktree`. It also points `commondir` at a directory that holds `objects/`, `refs/` and a config that won't parse, or makes `commondir` empty. A worktree `.git` file pointing at a directory the worker made, containing `HEAD`, an empty `commondir` and `config.worktree`, works too.\n2. During setup, the unpinned check dies (\"bad config line\" / \"failed to read\"), exits 128, and does not skip.\n3. L77 sets `GIT_COMMON_DIR`. git then ignores the `commondir` file, so `git diff HEAD --name-only --ignore-submodules` (`comment_pruner.rs` L98, `convention_spot_check.rs` L68) finds the repository. It reads the real config (worktreeConfig on), loads `config.worktree`, and runs the fsmonitor outside the sandbox.\n\nThis skip exists only for these two hooks, and an error turns it off exactly when it is needed. The validator noted that the old `--git-dir` form could fail open the same way, through `<main>/.git/commondir`. Either way the fail-open is in this PR's new check.\n\n**Fix:** do both of these:\n- Run the check under the same pin as the git calls it guards. Move `std::env::set_var(\"GIT_COMMON_DIR\", common)` above the `if`, or pass `GIT_DIR`/`GIT_COMMON_DIR` to that one command. A lookup that kills the check then kills the later calls as well.\n- Make the check fail closed. Run the hook only on a clean `false` or an unset key (exit 1), and skip on any other result.\n\nA test that plants an unparseable config behind the admin dir's `commondir` (or an empty `commondir`) and asserts the hook skipped would catch this.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "112",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the nested-repository test probably does not fail if `--ignore-submodules` is dropped from the `--unified=0` call alone.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.525026,
+  "duration_ms": 385591,
+  "num_turns": 15,
+  "tokens": {
+    "input": 18,
+    "output": 15327,
+    "cache_read": 445725,
+    "cache_creation": 64518,
+    "total": 525588
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 56,
+      "output": 58820,
+      "cache_read": 823490,
+      "cache_creation": 171022,
+      "cost_usd": 2.389986
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 3577,
+      "cache_read": 28475,
+      "cache_creation": 38561,
+      "cost_usd": 0.13504
+    }
+  ],
+  "permission_denials": []
+}
