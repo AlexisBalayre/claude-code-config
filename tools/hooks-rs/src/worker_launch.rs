@@ -1,15 +1,22 @@
 use crate::added_lines::git_loud;
 use crate::common::{agent_work, git, Config};
 use crate::worker_permission::issue_of;
+use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, valid_name};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::Duration;
 
-const USAGE: &str = "usage: claude-hooks worker-launch <handle>-<N> [claude args...]";
+const USAGE: &str = "usage: claude-hooks worker-launch [--queue] <handle>-<N> [claude args...]";
 
 const SESSION: &str = "workers";
+
+// In the state directory: one launch a line, oldest first, as a JSON array of the worker's name
+// and its claude arguments.
+const QUEUE: &str = "launch-queue.txt";
 
 // Options that would name the session, resume or join another one (whose name could be the
 // lead's), or start it outside the worktree its sandbox profile is built for.
@@ -114,7 +121,195 @@ pub fn bind(main: &Path, work: &str, exe: &str, mut tmux: Command) -> Result<(),
     }
 }
 
+/// The main checkout, made the current directory. It holds `.worktrees/` and the worker
+/// templates, and its path is physical, as git records each worktree's.
+fn main_checkout() -> PathBuf {
+    let common = git_loud(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .unwrap_or_else(|_| exit(2));
+    let main = Path::new(&common)
+        .parent()
+        .and_then(|main| main.canonicalize().ok())
+        .unwrap_or_else(|| exit(2));
+    if std::env::set_current_dir(&main).is_err() {
+        exit(2)
+    }
+    main
+}
+
+/// The worktrees git lists under `trees`, the main checkout's `.worktrees/`.
+fn worktrees(main: &Path, trees: &str) -> Vec<String> {
+    let listing = git(main, &["worktree", "list", "--porcelain"]).unwrap_or_else(|| exit(2));
+    listing
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .filter(|path| path.starts_with(trees))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `WORKER_CAP`, the most workers --queue and launch-tick let run; None when it sets no cap.
+fn cap(config: &Config) -> Result<Option<usize>, String> {
+    let value = config.get("WORKER_CAP");
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value
+        .parse()
+        .map(Some)
+        .map_err(|_| format!("WORKER_CAP must be a number or empty (got '{value}')"))
+}
+
+/// The queue file, locked until dropped.
+// A tick's rewrite would drop a line appended between its read and its write, and two launches
+// counting at once could both take the last slot.
+fn lock_queue(path: &Path) -> Result<File, String> {
+    let file = File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    #[allow(unsafe_code)]
+    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0;
+    if !locked {
+        return Err(format!("cannot lock {}", path.display()));
+    }
+    Ok(file)
+}
+
+fn queued(path: &Path) -> Result<Vec<Vec<String>>, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    (text.lines().enumerate())
+        .map(|(row, line)| {
+            serde_json::from_str::<Vec<String>>(line)
+                .ok()
+                // The tick passes the first string to worker-launch, where an option such as
+                // --queue would wait on the lock the tick holds.
+                .filter(|launch| launch.first().is_some_and(|name| issue_of(name).is_some()))
+                .ok_or_else(|| {
+                    format!(
+                        "{}: line {} is no queued launch, a JSON array of strings that starts with a worker name",
+                        path.display(),
+                        row + 1
+                    )
+                })
+        })
+        .collect()
+}
+
+// In place: the lock is on this file, which a rename over it would replace.
+fn write_queue(path: &Path, launches: &[Vec<String>]) -> Result<(), String> {
+    let text: String = launches
+        .iter()
+        .map(|launch| format!("{}\n", json!(launch)))
+        .collect();
+    std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Return the locked queue when `launch` may start now, else append it and return None.
+fn hold_or_append(
+    work: &Path,
+    cap: Option<usize>,
+    launch: &[String],
+) -> Result<Option<File>, String> {
+    let path = work.join(QUEUE);
+    let held = lock_queue(&path)?;
+    let mut waiting = queued(&path)?;
+    let name = &launch[0];
+    if waiting.iter().any(|other| &other[0] == name) {
+        return Err(format!("{name} is already queued"));
+    }
+    if let Some(cap) = cap {
+        let tmux = Tmux {
+            socket: work.join("tmux.sock"),
+        };
+        let running = tmux.running().ok_or("tmux could not list the workers")?;
+        if running >= cap {
+            waiting.push(launch.to_vec());
+            write_queue(&path, &waiting)?;
+            println!(
+                "{name}: queued, as {running} workers run and the cap is {cap}; launch-tick starts it"
+            );
+            return Ok(None);
+        }
+    }
+    Ok(Some(held))
+}
+
+/// Start the queued launches, oldest first, while fewer workers run than `WORKER_CAP`.
+pub fn tick(args: &[String]) {
+    fn refuse(message: &str) -> ! {
+        eprintln!("launch-tick: {message}");
+        exit(2)
+    }
+    if !args.is_empty() {
+        refuse("usage: claude-hooks launch-tick")
+    }
+    let main = main_checkout();
+    let cap = cap(&Config::load(&main)).unwrap_or_else(|error| refuse(&error));
+    let work = agent_work(".").unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
+    if let Err(error) = std::fs::create_dir_all(&work) {
+        refuse(&format!("{}: {error}", work.display()))
+    }
+    let path = work.join(QUEUE);
+    let _held = lock_queue(&path).unwrap_or_else(|error| refuse(&error));
+    let mut waiting = queued(&path).unwrap_or_else(|error| refuse(&error));
+    if waiting.is_empty() {
+        println!("launch-tick: nothing queued");
+        return;
+    }
+    let tmux = Tmux {
+        socket: work.join("tmux.sock"),
+    };
+    let exe = std::env::current_exe().unwrap_or_else(|_| exit(2));
+    let trees = format!("{}/.worktrees/", main.display());
+    let (mut next, mut failed) = (0, false);
+    while next < waiting.len() {
+        let running = tmux
+            .running()
+            .unwrap_or_else(|| refuse("no tmux session workers (tmux's own error is above)"));
+        if let Some(cap) = cap.filter(|&cap| running >= cap) {
+            let left = waiting.len();
+            println!("launch-tick: {running} workers run and the cap is {cap}; {left} queued");
+            break;
+        }
+        let launch = &waiting[next];
+        let name = &launch[0];
+        let key = format!("issue-{}", issue_of(name).unwrap_or_else(|| exit(2)));
+        // Checked here: worker-launch would create a missing worktree again, and one removed
+        // after its issue closed would get a new worker.
+        let there = worktrees(&main, &trees)
+            .iter()
+            .any(|path| belongs_to(&path[trees.len()..], &key) && Path::new(path).is_dir());
+        if there {
+            // A process of its own: a refusal in `run` exits, and every direct check runs again.
+            let started = Command::new(&exe)
+                .arg("worker-launch")
+                .args(launch)
+                .status()
+                .is_ok_and(|status| status.success());
+            if !started {
+                eprintln!("launch-tick: {name}: stays queued, as its launch failed (above)");
+                failed = true;
+                next += 1;
+                continue;
+            }
+        } else {
+            eprintln!("launch-tick: {name}: dropped, its issue has no worktree");
+            failed = true;
+        }
+        waiting.remove(next);
+        // After each one, so a tick cut short does not start a launch twice.
+        write_queue(&path, &waiting).unwrap_or_else(|error| refuse(&error));
+    }
+    if failed {
+        exit(1)
+    }
+}
+
 pub fn run(args: &[String]) {
+    let queue = args.first().is_some_and(|arg| arg == "--queue");
+    let args = &args[usize::from(queue)..];
     let Some((name, extra)) = args.split_first() else {
         eprintln!("{USAGE}");
         exit(2)
@@ -145,17 +340,7 @@ pub fn run(args: &[String]) {
             refuse("set AGENT_LEAD to the lead session's name, made of letters, digits, '.', '_' and '-': AGENT_LEAD=<name> claude-hooks worker-launch <handle>-<N>")
         });
 
-    // The main checkout holds `.worktrees/` and the worker templates. Physical, as git records
-    // each worktree's path.
-    let common = git_loud(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .unwrap_or_else(|_| exit(2));
-    let main = Path::new(&common)
-        .parent()
-        .and_then(|main| main.canonicalize().ok())
-        .unwrap_or_else(|| exit(2));
-    if std::env::set_current_dir(&main).is_err() {
-        exit(2)
-    }
+    let main = main_checkout();
     let root = main.display().to_string();
     // The hooks pin a worker's git to this repository, which they cannot do while git also reads
     // each worktree's own config file.
@@ -169,6 +354,12 @@ pub fn run(args: &[String]) {
         refuse("extensions.worktreeConfig is on, so a worker could write config the hooks run; turn it off with `git config --unset extensions.worktreeConfig`")
     }
     let config = Config::load(&main);
+    // Before anything is created, and only for --queue: a direct launch has no cap.
+    let cap = if queue {
+        cap(&config).unwrap_or_else(|error| refuse(&error))
+    } else {
+        None
+    };
     let or_default = |key: &str, default: &str| {
         Some(config.get(key))
             .filter(|value| !value.is_empty())
@@ -241,13 +432,7 @@ pub fn run(args: &[String]) {
         .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
 
     let trees = format!("{root}/.worktrees/");
-    let listing = git(&main, &["worktree", "list", "--porcelain"]).unwrap_or_else(|| exit(2));
-    let mut siblings: Vec<String> = listing
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .filter(|path| path.starts_with(&trees))
-        .map(str::to_owned)
-        .collect();
+    let mut siblings = worktrees(&main, &trees);
     siblings.sort();
     let key = format!("issue-{issue}");
     let own = siblings
@@ -318,6 +503,16 @@ pub fn run(args: &[String]) {
             refuse(&format!("{start}/.claude/settings.json runs the shell hooks from before claude-hooks, which do not pin git; merge the trunk into its branch first"))
         }
     }
+
+    // Held until this process ends, so no tick and no other --queue takes the same slot.
+    let _held = if queue {
+        match hold_or_append(Path::new(&work), cap, args).unwrap_or_else(|error| refuse(&error)) {
+            Some(held) => Some(held),
+            None => return,
+        }
+    } else {
+        None
+    };
 
     let git_dir = format!("{root}/.git");
     // git follows `commondir`, in the git dir or a worktree's admin dir, and the admin dir's
@@ -424,6 +619,7 @@ pub fn run(args: &[String]) {
         "grant",
         "lead",
         "workers",
+        "launch-tick",
     ] {
         deny.extend([
             format!("Bash({exe} {verb} *)"),
