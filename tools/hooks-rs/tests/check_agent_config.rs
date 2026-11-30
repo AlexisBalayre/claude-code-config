@@ -11,6 +11,7 @@ const LT: &str = ".claude/skills/setup-agent-env/lead-tools";
 // A doc with `paths:`, and the symlink target its rule must have.
 const SCOPED: &str = "---\npaths:\n  - \"src/**\"\n---\n\n# Core\n";
 const UNSCOPED: &str = "# Core\n\n- a list item, outside any frontmatter\n";
+const BODY_LIST: &str = "---\nname: core\n---\n\n# Core\n\n- a list item\n";
 const TARGET: &str = "../../docs/conventions/core.md";
 const RULE: &str = ".claude/rules/core-conventions.md";
 // The fixture's own harness: each run appends this line to $MARK.
@@ -160,7 +161,7 @@ fn fails_when_a_conventions_doc_and_its_rule_drift_apart() {
     let unlinked = format!("{RULE} must be a symlink to {TARGET}");
     let unwanted = format!("docs/conventions/core.md has no paths:, so {RULE} must not exist");
     // name, the doc, the rule's symlink target, the failure.
-    let rows: [(&str, &str, Option<&str>, Option<&str>); 5] = [
+    let rows: [(&str, &str, Option<&str>, Option<&str>); 7] = [
         ("linked", SCOPED, Some(TARGET), None),
         ("no-link", SCOPED, None, Some(&unlinked)),
         (
@@ -171,6 +172,8 @@ fn fails_when_a_conventions_doc_and_its_rule_drift_apart() {
         ),
         ("no-paths", UNSCOPED, Some(TARGET), Some(&unwanted)),
         ("no-paths-no-rule", UNSCOPED, None, None),
+        ("body-list", BODY_LIST, Some(TARGET), Some(&unwanted)),
+        ("body-list-no-rule", BODY_LIST, None, None),
     ];
     for (name, doc, link, failure) in rows {
         let repo = Repo::new(&format!("rules-{name}"));
