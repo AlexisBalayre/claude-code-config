@@ -180,6 +180,14 @@ pub fn anchor_here() -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
             }
         }
     }
+    // A worker writes most of .git, and a shell that names a repository there by its physical
+    // path shows no link.
+    if cwd.iter().any(|name| name == ".git") {
+        return Err(format!(
+            "{} is inside a .git directory, where a worker can build a repository; run from outside it",
+            cwd.display()
+        ));
+    }
     anchor(&cwd)
 }
 

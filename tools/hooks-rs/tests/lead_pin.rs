@@ -304,6 +304,85 @@ fn commands_refuse_a_directory_a_link_takes_out_of_the_worktrees() {
 }
 
 #[test]
+fn commands_refuse_a_repository_inside_a_git_directory() {
+    let commands: [&[&str]; 4] = [
+        &["verify"],
+        &["gate-lock", "true"],
+        &["check-agent-config", "HEAD", "HEAD"],
+        &["worktree-remove", "issue-1"],
+    ];
+    for args in commands {
+        for inside in ["main/.git/x", "main/.git/x/.worktrees/w"] {
+            // A shell that names the physical directory, and one left on a link since deleted.
+            for stale in [false, true] {
+                let fixture = Fixture::new("inside-git", "");
+                let planted = fixture.main.with_file_name(inside);
+                fs::create_dir_all(&planted).expect("create the directory");
+                fs::rename(&fixture.copy, planted.join(".git")).expect("move the copy");
+                write(&planted.join("f"), "a\n");
+                fixture.assert_plant_fires(&planted);
+                let pwd = if stale {
+                    fixture.tree.join("gone")
+                } else {
+                    planted.clone()
+                };
+                let mut command = hook(args[0]);
+                command
+                    .args(&args[1..])
+                    .current_dir(&planted)
+                    .env("PWD", pwd);
+                let out = run(&mut command, "");
+                let case = format!("{args:?} {inside} stale={stale}: {}", out.text());
+                assert_eq!(out.code, 1, "{case}");
+                assert!(out.stderr.contains("inside a .git directory"), "{case}");
+                assert!(!fixture.marker.exists(), "{case}");
+                assert!(fixture.tree.is_dir(), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_worker_session_keeps_its_own_view_of_git() {
+    let fixture = Fixture::new("worker-view", "");
+    fixture.plant(Route::GitFile);
+    let mut command = hook("gate-lock");
+    command
+        .arg("true")
+        .current_dir(&fixture.tree)
+        .env("AGENT_WORKER", "w-1");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+// The branch changes the crate, and a harness points the worktree at the older copy before
+// verify asks whether it did.
+#[test]
+fn verify_reads_its_own_repository_to_decide_on_the_crate_s_gates() {
+    let fixture = Fixture::new("crate-diff", "");
+    let (file, text) = fixture.plant_file(Route::GitFile);
+    write(
+        &fixture.tree.join("tools/hooks-rs/Cargo.toml"),
+        "[package]\n",
+    );
+    write(
+        &fixture.tree.join("tests/scripts/plant.test.sh"),
+        &format!("printf '%s' '{text}' >'{}'\n", file.display()),
+    );
+    git(&fixture.tree, &["add", "-A"]);
+    git(&fixture.tree, &["commit", "-qm", "crate"]);
+    let out = fixture.hook_in(&fixture.tree, &["verify"]);
+    // The gates were due: their gate-lock starts, and refuses the repointed worktree.
+    assert!(
+        out.stderr.contains("claude-hooks gate-lock: "),
+        "{}",
+        out.text()
+    );
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(!fixture.stamp().exists(), "{}", out.text());
+}
+
+#[test]
 fn verify_accepts_a_pwd_that_takes_it_out_of_no_worktree() {
     let fixture = Fixture::new("plain-pwd", "");
     write(&fixture.main.join(".git/info/exclude"), ".worktrees/\n");
@@ -387,6 +466,24 @@ fn verify_runs_no_monitor_the_real_config_resolves_inside_the_worktree() {
     let out = fixture.hook_in(&fixture.tree, &["verify"]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(!fixture.marker.exists(), "{}", out.text());
+}
+
+#[test]
+fn worktree_remove_runs_no_monitor_the_real_config_resolves_inside_the_worktree() {
+    let fixture = Fixture::new("remove-relative-monitor", "");
+    git(
+        &fixture.main,
+        &["config", "core.fsmonitor", "./fsmonitor.sh"],
+    );
+    write(&fixture.main.join(".git/info/exclude"), "fsmonitor.sh\n");
+    executable(
+        &fixture.tree.join("fsmonitor.sh"),
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", fixture.marker.display()),
+    );
+    fixture.assert_plant_fires(&fixture.tree);
+    let out = fixture.hook_in(&fixture.main, &["worktree-remove", "issue-1"]);
+    assert!(!fixture.marker.exists(), "{}", out.text());
+    assert!(!fixture.tree.exists(), "{}", out.text());
 }
 
 #[test]
