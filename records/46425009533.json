@@ -1,0 +1,231 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:16:18.716Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46425009533",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46425009533",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9693d85aa9de5938d7e0a986c07900c3c0fa87a4",
+  "source": "pr",
+  "pr_number": 129,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57-59, 66",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "git config the worker can redirect runs on every merge and verify the lead does in its worktree",
+      "body": "**Concern.** The lead runs git outside any sandbox in a worktree where the worker controls how git finds its git dir.\n\n**What the worker can write.** `tools/hooks-rs/src/worker_launch.rs` (~L265, L293) gives the worker sandbox write on the main checkout's whole `.git` and denies only `.git/hooks`, `.git/config` and `.git/info`. So the worker can still write:\n- the worktree's own `.git` file (`gitdir: ...`);\n- `.git/worktrees/<worktree>/commondir`;\n- a `config.worktree`.\n\nAny of these can point git at a config the worker wrote, for example one setting `core.fsmonitor=<cmd>` or `core.hooksPath=<dir>`.\n\n**Where the lead triggers it:**\n- **L57 \"check that its tree is clean\":** the natural `git status` runs `core.fsmonitor`. It is also a third git call in the worktree, which contradicts L59's \"only for the merge and verify\".\n- **L57 the trunk merge:** `git merge` refreshes the index, which runs fsmonitor, and runs merge hooks from `core.hooksPath`.\n- **L66 verify:** `verify.rs:12` runs `git status --porcelain` in the worktree (through a plain `git -C`, `common.rs:37`) before any gate.\n\nReading the diff first (L65) shows none of this, because these files sit outside the tree. `board.rs:126-128,336-337` already guards against exactly this by pinning `GIT_DIR`/`GIT_COMMON_DIR`. L59 names the hazard but then permits the very calls that trigger it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/skills/lead/SKILL.md#L57-L59",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "63-67",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "verify runs the worktree's current HEAD and its ignored files, not the diff the lead read",
+      "body": "**Concern.** Nothing in §4 ties what verify runs to what the lead read. There are two gaps.\n\n1. **Head.** The lead reads `<branch>` from the main checkout. Verify then runs whatever HEAD the worktree holds at that moment (`tools/hooks-rs/src/verify.rs:31`). The worker can commit, or move `.git/worktrees/<wt>/HEAD`, between the read and the run, and the skill never has the lead check that the verified head is the head it read.\n2. **Ignored files.** `clean()` (`verify.rs:12`) uses `--untracked-files=normal`, which leaves ignored paths out. `verify.rs:111-125` runs cargo, `TYPECHECK_CMD` and `TEST_CMD` unsandboxed, over worker-writable ignored trees such as `target/` and `node_modules/` that no diff shows. Whether cargo reuses a swapped artifact depends on its freshness check, which could not be tested in this run, hence medium confidence.\n\n**Fix.** Note the head with `git rev-parse <branch>` before reading the diff. Report green only when verify's `of <head>` matches it. Run with a build directory only the lead writes, for example `CARGO_TARGET_DIR` outside the worktree.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/skills/lead/SKILL.md#L63-L67",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "56",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "protected drafts are copied from a folder the worker can still write after the user approves them",
+      "body": "**Concern.** `handoffs/` stays worker-writable: `tools/hooks-rs/src/worker_launch.rs:289` allows `Edit` there and `:293` adds it to `allowWrite`. Between the lead's read, the user's approval and the copy, the worker can change the draft or replace it with a link.\n\nThe copy lands on the paths the sandbox protects because they run outside it (`worker_launch.rs:271-275`):\n- `.claude/settings.json`, whose hooks run unsandboxed;\n- `.claude/project.env`, whose `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD` the lead's verify runs (`verify.rs`).\n\nSo the user approves one file and the lead installs another. A link also turns the copy into a read of any file the lead can read, placed where the worker can push it.\n\n**Fix.** Snapshot each regular-file draft outside `handoffs/` first, then review, approve and install that snapshot.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/skills/lead/SKILL.md#L56-L56",
+      "suggestion": "- **Files:** the worker drafts them under `handoffs/<name>-protected/` in the state directory, which it can still rewrite. First copy each draft that is a regular file, not a link, to a directory of the state directory outside `handoffs/`. Read that copy against the file it replaces, get the user's word on it, then copy that same copy into the worktree."
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "the trunk merge can write the worker's own commits to a protected file, unread",
+      "body": "**Concern.** The worker cannot write a protected file on disk, but it can commit changes to one.\n- **How:** the worktree's index and `.git/objects` are writable, since `worker_launch.rs` denies only `hooks`, `config` and `info`. `git update-index --cacheinfo` followed by `--assume-unchanged` or `--skip-worktree` commits a new blob for, say, `settings.json` and keeps `git status` clean.\n- **Why the lead's check misses it:** §3's only precondition for the merge is \"check that its tree is clean\", so that check passes.\n- **What the merge does:** the lead runs this merge exactly when the trunk changed a protected path. The three-way result, worker lines included, is then written to that file outside the sandbox, and the next unsandboxed hook or verify runs it.\n\nThe change would show in `git diff origin/<trunk>...<branch>`, but §3 does not require that read before merging; §4 and §5 come later. How git treats assume-unchanged entries during a merge comes from knowledge of git and was not run here, so confidence is medium.\n\n**Fix.** Before the merge, read `git diff origin/<trunk>...<branch> -- .claude/` from the main checkout, and send any branch change to a protected path to the user.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/skills/lead/SKILL.md#L57-L57",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "8",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The commit-before-merging condition only appears after the merge has already failed, too late to meet. A worker that merged with uncommitted edits either loses them to `git restore .` or commits the merge leftovers as its own work.",
+      "body": "**Concern.** The trunk step says to run `git fetch origin`, then `git merge origin/<trunk>`, and nothing before that says to commit first. \"With your work committed first\" appears only in the recovery sentence, which the worker reads after the merge has failed.\n\nGit does not refuse a merge just because the tree is dirty. It refuses only when the merge would touch the files that hold local edits. A worker with uncommitted work can therefore reach this failure, and then has two options:\n- **Run `git restore .` as written.** That resets every tracked file to the index and wipes the worker's edits along with the leftovers. The worker's own new files also cannot be told apart from \"the untracked files the merge added\".\n- **Commit now to meet \"committed first\".** That records the partial trunk content as the worker's own work. Lead §3 then sees a clean tree and merges on top of it.\n\n`.claude/skills/resolve-merge-conflicts/SKILL.md` L12 has the right order (\"Commit your work, `git fetch origin`, then `git merge`\"). That skill loads only on a conflict, though, and this prompt line is what every worker reads for a routine trunk merge.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/worker/worker-prompt.md#L8-L8",
+      "suggestion": "- **The trunk:** commit your work, then bring the trunk in with `git fetch origin`, then `git merge origin/<trunk>`. The sandbox protects part of `.claude/`: when a merge fails on a write there, HEAD has not moved but git may have changed other files. Run `git restore .`, delete the untracked files the merge added, then tell the lead, who runs that merge in your worktree."
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "8",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "When the trunk deletes a file under a protected path, git only warns, finishes the merge, and leaves the file behind as untracked. Neither this line nor the new skill's error string covers that outcome.",
+      "body": "**Concern.** Both texts cover only a merge that *fails*. When the trunk modifies or adds a protected file, the merge does fail (`unable to unlink old` / `unable to create file`). When the trunk deletes one, git's removal path only prints a warning (`warning: unable to unlink '<path>'`, with no \"old\"). The merge completes, HEAD moves, and the file stays in the worktree as an untracked file. This rests on knowledge of git's source, which is not readable here, hence medium confidence.\n\nPaths where this can happen are listed in `tools/hooks-rs/src/worker_launch.rs:265-282`: `.claude/hooks`, `bin`, `statusline.sh`.\n\nWhat follows:\n1. Nothing has \"failed\", so none of the triggers fire: this line (\"when a merge fails on a write there\"), the skill's `unable to unlink old` string (`.claude/skills/resolve-merge-conflicts/SKILL.md` L14) and lead §3's \"reports that it failed on a protected path\" (`.claude/skills/lead/SKILL.md` L57).\n2. The worker cannot delete the file, and `verify` refuses the dirty tree: `verify.rs:12` counts untracked files.\n3. A worker that clears the tree with `git add -A` and a commit puts the file the trunk deleted back into its PR.\n\n**Fix.** Name the warning case and route the deletion to the lead, for example: \"When a merge completes with `warning: unable to unlink` on a path there, never stage it, and ask the lead to delete it.\"\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/worker/worker-prompt.md#L8-L8",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "35, 56",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Lead §3 assumes the worker drafts protected `.claude/` files under `handoffs/<name>-protected/`. Neither the worker prompt nor the lead's brief in §1 step 3 ever tells the worker this.",
+      "body": "**Concern.** §3 (L56) relies on a worker habit that nothing creates.\n- **The worker prompt:** `.claude/worker/worker-prompt.md` at HEAD names `handoffs/` only for the status file, as a write boundary and for `@WORKER@-pr.md`. The words \"protected\" and `-protected/` appear nowhere in it, and `worker_fence.rs:63` says only that \"a change elsewhere is the lead's to make\".\n- **The brief:** §1 step 3 (L35) lists the issue, the decisions, the exclusions and two stops, and omits this path.\n\nA worker whose issue touches a sandbox-protected path hits a write refusal with no request id. The worker prompt sends those to the user, while the directory §3 tells the lead to read never exists.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/skills/lead/SKILL.md#L35-L35",
+      "suggestion": "3. Brief it with `.claude/bin/claude-hooks worker-tmux send <name> <text>`: the issue, what the user already decided, what is ruled out, where to draft a file the sandbox will not let it write (`<state directory>/handoffs/<name>-protected/`, at the path it replaces), and two stops: send the plan before writing, and ask for the audit (§5) before the first push. `send` types into the worker's prompt, so approvals go by `SendMessage`."
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "82",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Lead §6 makes `address-review-comments` the worker's review procedure. That skill's worker branch defers entirely to an `agent-workflow` skill that has never existed in this repo, so in a worker it calls for no specific reply or resolve.",
+      "body": "**Concern.** §6 hands every review round to `address-review-comments`. It defines the lead's standing exception as posting \"a thread reply or resolve that the skill calls for\". In a worker, that skill specifies nothing:\n- `.claude/skills/address-review-comments/SKILL.md` L41 routes approvals through \"`agent-workflow` §1\".\n- L51 says to \"post only the replies `agent-workflow` §6 lists; that section also says which threads you resolve\".\n\nNo `agent-workflow` skill exists. Glob finds nothing, and `git log -S agent-workflow` shows only the commit that added the reference. The worker prompt states no reply or resolve rules either.\n\nA worker following §6 therefore either improvises, for example replying to bot threads, which REVIEW.md forbids, or resolves nothing. If it resolves nothing, `ready-check` fails on unresolved threads and §7 stalls. Before this PR nothing sent a worker into that branch; §6 is the new caller.\n\n**Fix.** Point `address-review-comments` L41/L51 at the worker prompt and lead §6, or state the worker's reply and resolve rules here.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9693d85aa9de5938d7e0a986c07900c3c0fa87a4/.claude/skills/lead/SKILL.md#L82-L82",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/resolve-merge-conflicts/SKILL.md",
+      "line": "14",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The skill names a single error string as the sign of a sandbox refusal, but the sandbox can produce others. On Linux the sandbox is bubblewrap, which makes protected paths read-only, so the error usually ends `Read-only file system`; the `Operation not permitted` text is macOS. A trunk that adds a protected file fails with `unable to create file '<path>'` instead. A worker matching the literal string can miss those cases and treat the failure as a conflict. Suggested wording: \"A merge error on a path under `.claude/` (`unable to unlink old`, `unable to create file`, ending `Operation not permitted` or `Read-only file system`) is a sandbox refusal, not a conflict.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/resolve-merge-conflicts/SKILL.md",
+      "line": "33",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The skill never says to stage (`git add`) the resolved files. Its section 2 is done only when no path is unmerged, which takes `git add`, and section 3 formats only after that. So formatter changes stay unstaged: `git commit --no-edit` commits the unformatted version, `verify` then refuses the dirty tree, and `git rebase --continue` refuses with unstaged changes. Both are recoverable. Suggested wording: \"Format and lint the files you resolved, `git add` them, then commit (...)\". Related: `git log --merge` at line 18 works during a rebase or cherry-pick only on git 2.45 or later; older git, such as Apple's 2.39, stops with `--merge without MERGE_HEAD`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "93",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`worktree-remove` prunes whatever file `AGENT_APPROVED_PLANS` names in the lead's own environment, which the project settings do not set. If the user's settings point it at another file, `worktree-remove` prunes that file silently and prints no \"Kept ... line\" message. The state-directory line then stays, and a relaunch of the same issue could push without a fresh approval. \"Remove the line once the branch is deleted\" (or running `worktree-remove` with `AGENT_APPROVED_PLANS=<state dir>/approved-plans`) does not depend on that message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "48",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A request expires 30 minutes after it is recorded, whether or not the user has answered. If the user takes longer, `grant allow` refuses with \"past the 30 minute window\" (`grant.rs` L7, L47-L48). The worker then has to retry the call to re-record it under the same id before `allow` can succeed. The step gives no order for this and relies on the tool's error text.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "81",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker writes the reply text, and the lead posts it from its own shell. §5 only screens for leaks and dashes. The skill does not say how to pass the text, so an inline `--body`/`-f body=\"...\"` can carry the worker's `$(...)` or backticks, which the lead's shell then expands. The worker prompt already sends PR bodies through a file for this reason. Passing the reply the same way (`-F body=@<file>` from a copy only the lead writes) closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "127",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The line reads \"This repo ships **7 skills**, the ones bound to its own machinery\". With `lead` and `resolve-merge-conflicts` added, the head has 9. The PR adds the catalog rows and the tree entry but leaves the count alone, so update it in this file, which the PR already edits.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "3",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The tagline reads \"path-scoped rules, 7 skills, 12 subagents…\". It is the same stale count, now 9 at the head.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Dropped one quality nit (lead SKILL.md L98-100 'When a hook blocks you' restates AGENTS.md §Precedence): issue #124's Done list explicitly requires the skill to cover 'what to do when a hook blocks', so the finding contradicts the ticket. simplicity and qa were not spawned: the change is Markdown only, with no code or test-coverable source."
+    },
+    {
+      "component": "security",
+      "description": "docs/explanation/security-model.md is still the unfilled TODO(adapt) template, so the worker/lead trust boundary is written down nowhere; the security findings rest on tools/hooks-rs/src/worker_launch.rs, verify.rs and .claude/hooks/README.md. Claims about git and cargo internals (assume-unchanged merges, cargo freshness, unlink_or_warn) could not be checked in a static run and are capped at medium."
+    }
+  ],
+  "comments_posted_actual": 8,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.501118900000002,
+  "duration_ms": 541038,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 20002,
+    "cache_read": 284501,
+    "cache_creation": 60626,
+    "total": 365141
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 146,
+      "output": 108627,
+      "cache_read": 2682816,
+      "cache_creation": 277502,
+      "cost_usd": 4.2790752
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 6297,
+      "cache_read": 204487,
+      "cache_creation": 55434,
+      "cost_usd": 0.22204369999999995
+    }
+  ],
+  "permission_denials": []
+}
