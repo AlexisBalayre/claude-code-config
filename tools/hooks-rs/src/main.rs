@@ -29,6 +29,7 @@ mod validate_file_naming;
 mod verify;
 mod worker_fence;
 mod worker_launch;
+mod worker_merge;
 mod worker_permission;
 mod worker_tmux;
 mod worktree_create;
@@ -97,6 +98,7 @@ fn main() {
         "worker-fence" => worker_fence::run(),
         "worker-permission" => worker_permission::run(),
         "worker-launch" => worker_launch::run(rest),
+        "worker-merge" => worker_merge::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         "source-check" => source_check::run(),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
