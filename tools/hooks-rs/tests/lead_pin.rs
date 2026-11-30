@@ -258,22 +258,62 @@ fn verify_refuses_a_worktree_nested_in_a_worktree() {
 }
 
 #[test]
-fn verify_refuses_a_directory_a_link_takes_out_of_its_worktree() {
-    let fixture = Fixture::new("linked-cwd", "");
-    let elsewhere = fixture.tmp.path().join("elsewhere");
-    fs::create_dir(&elsewhere).expect("create the directory");
-    fs::rename(&fixture.copy, elsewhere.join(".git")).expect("move the copy");
-    write(&elsewhere.join("f"), "a\n");
-    fixture.assert_plant_fires(&elsewhere);
-    let link = fixture.tree.join("sub");
-    std::os::unix::fs::symlink(&elsewhere, &link).expect("link the directory");
-    // PWD is the shell's logical directory, which still names the worktree.
-    let mut command = hook("verify");
-    command.current_dir(&link).env("PWD", &link);
-    let out = run(&mut command, "");
-    assert_eq!(out.code, 1, "{}", out.text());
-    assert!(out.stderr.contains("through a link"), "{}", out.text());
-    assert!(!fixture.marker.exists(), "{}", out.text());
+fn verify_accepts_a_plain_directory_under_a_worktree_s_worktrees() {
+    let fixture = Fixture::new("plain-dir", "");
+    let scratch = fixture.tree.join(".worktrees/scratch");
+    fs::create_dir_all(&scratch).expect("create the directory");
+    let out = fixture.hook_in(&scratch, &["verify"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.stderr.contains("is nested"), "{}", out.text());
+}
+
+#[test]
+fn commands_refuse_a_directory_a_link_takes_out_of_the_worktrees() {
+    for args in [&["verify"][..], &["worktree-remove", "issue-1"]] {
+        // A worker can write under `.git`, and name a directory there `.worktrees`.
+        for out_to in ["elsewhere", "main/.git/x/.worktrees/w"] {
+            let fixture = Fixture::new("linked-cwd", "");
+            let elsewhere = fixture.main.with_file_name(out_to);
+            fs::create_dir_all(&elsewhere).expect("create the directory");
+            fs::rename(&fixture.copy, elsewhere.join(".git")).expect("move the copy");
+            write(&elsewhere.join("f"), "a\n");
+            fixture.assert_plant_fires(&elsewhere);
+            let link = fixture.tree.join("sub");
+            std::os::unix::fs::symlink(&elsewhere, &link).expect("link the directory");
+            // PWD is the shell's logical directory, which still names the worktree.
+            let mut command = hook(args[0]);
+            command
+                .args(&args[1..])
+                .current_dir(&link)
+                .env("PWD", &link);
+            let out = run(&mut command, "");
+            assert_eq!(out.code, 1, "{args:?} {out_to}: {}", out.text());
+            assert!(
+                out.stderr.contains("through a link"),
+                "{args:?} {out_to}: {}",
+                out.text()
+            );
+            assert!(
+                !fixture.marker.exists(),
+                "{args:?} {out_to}: {}",
+                out.text()
+            );
+            assert!(fixture.tree.is_dir(), "{args:?} {out_to}: {}", out.text());
+        }
+    }
+}
+
+#[test]
+fn verify_accepts_a_pwd_that_takes_it_out_of_no_worktree() {
+    let fixture = Fixture::new("plain-pwd", "");
+    write(&fixture.main.join(".git/info/exclude"), ".worktrees/\n");
+    // The worktree's own path, then the same path left over in a shell now in the main checkout.
+    for dir in [&fixture.tree, &fixture.main] {
+        let mut command = hook("verify");
+        command.current_dir(dir).env("PWD", &fixture.tree);
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{dir:?}: {}", out.text());
+    }
 }
 
 #[test]

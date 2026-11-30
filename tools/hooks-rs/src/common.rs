@@ -161,19 +161,23 @@ pub fn anchor(dir: &Path) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> 
     Ok(None)
 }
 
-/// `anchor` of the current directory. Err too when a link leads from a `.worktrees/` path to a
-/// directory outside one, whose repository the link's writer chose.
+/// `anchor` of the current directory. Err too when a link leads from a worktree to a directory
+/// outside its main checkout's `.worktrees/`, whose repository the link's writer chose.
 pub fn anchor_here() -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let listed = |dir: &Path| dir.iter().any(|name| name == ".worktrees");
     // The shell's PWD keeps the links the path went through; a stale one names another place.
     if let Some(logical) = std::env::var_os("PWD").map(PathBuf::from) {
-        if listed(&logical) && !listed(&cwd) && same_place(&logical, &cwd) {
-            return Err(format!(
-                "{} reaches {} through a link out of .worktrees/",
-                logical.display(),
-                cwd.display()
-            ));
+        if same_place(&logical, &cwd) {
+            if let Some((main, Some(_))) = anchor(&logical)? {
+                let holder = main.join(".worktrees").canonicalize();
+                if !holder.is_ok_and(|holder| cwd.starts_with(holder)) {
+                    return Err(format!(
+                        "{} reaches {} through a link out of .worktrees/",
+                        logical.display(),
+                        cwd.display()
+                    ));
+                }
+            }
         }
     }
     anchor(&cwd)
