@@ -372,7 +372,6 @@ fn merge(
             .ok_or("could not compare the trunk with the merge base")?;
     }
     let changed: HashSet<&str> = paths(&changed).collect();
-    // The diff runs from the trunk to the branch, so "D" is a file the branch lacks.
     let lacking = diff("--diff-filter=D")?;
     let written = paths(&lacking).filter(|path| changed.contains(path));
     let lost = overwritten(pinned, tree, &head, written);
