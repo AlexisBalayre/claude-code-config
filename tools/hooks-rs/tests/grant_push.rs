@@ -1,7 +1,11 @@
 mod common;
 
-use common::{git, git_stdout, hook, plant_commondir, run, write, LeadRepo, Output, WORKER};
+use common::{
+    executable, find_git, git, git_stdout, hook, path_with, plant_commondir, run, write, LeadRepo,
+    Output, WORKER,
+};
 use std::path::PathBuf;
+use std::process::Command;
 
 const BRANCH: &str = "feature/issue-1";
 
@@ -56,8 +60,8 @@ impl Push {
         git_stdout(&self.fixture.repo, &["rev-parse", BRANCH])
     }
 
-    /// Record a request for `command` at `head` and run `grant allow` on it.
-    fn allow_call(&self, command: &str, head: &str, allow_list: Option<&str>) -> Output {
+    /// Record a request for `command` at `head` and return the `grant allow` call on it.
+    fn grant(&self, command: &str, head: &str) -> Command {
         let id = "a".repeat(64);
         let mut record = serde_json::json!({
             "id": id,
@@ -78,6 +82,11 @@ impl Push {
             .args(["allow", &id])
             .current_dir(&self.fixture.repo)
             .env("AGENT_WORK", self.state(""));
+        grant
+    }
+
+    fn allow_call(&self, command: &str, head: &str, allow_list: Option<&str>) -> Output {
+        let mut grant = self.grant(command, head);
         if let Some(list) = allow_list {
             let file = self.fixture.tmp.path().join("allowed");
             write(&file, list);
@@ -307,4 +316,46 @@ fn refuses_when_a_planted_commondir_names_another_repository() {
     let push = Push::new("grant-push-commondir");
     plant_commondir(&push.fixture.repo);
     push.assert_refused(&push.allow(), "commondir");
+}
+
+#[test]
+fn a_commondir_planted_mid_run_does_not_redirect_the_remote_read() {
+    let push = Push::new("grant-push-late-commondir");
+    let repo = &push.fixture.repo;
+    let parent = repo.parent().expect("a parent directory");
+    // A second origin whose trunk has not moved, so the branch merges onto it cleanly.
+    let other = parent.join("other.git").display().to_string();
+    git(parent, &["init", "-q", "--bare", "-b", "main", "other.git"]);
+    git(repo, &["push", "-q", &other, "main"]);
+    let old = git_stdout(repo, &["rev-parse", "main"]);
+    push.trunk_moves("g");
+    // The copy whose config names it, set aside until the scratch directory is made: planted
+    // any earlier, the check at the start would stop the run.
+    plant_commondir(repo);
+    let (commondir, staged) = (repo.join(".git/commondir"), parent.join("staged-commondir"));
+    std::fs::rename(&commondir, &staged).expect("set the commondir file aside");
+    let config = parent.join("planted.git/config").display().to_string();
+    git(
+        repo,
+        &["config", "-f", &config, "remote.origin.url", &other],
+    );
+    let wrapper_dir = parent.join("plant");
+    executable(
+        &wrapper_dir.join("git"),
+        &format!(
+            "#!/bin/sh\n'{git}' \"$@\"\ncode=$?\ncase \" $* \" in *' init '*) mv '{staged}' '{commondir}' ;; esac\nexit $code\n",
+            git = find_git().display(),
+            staged = staged.display(),
+            commondir = commondir.display(),
+        ),
+    );
+    let command = format!("git push origin {BRANCH}");
+    let out = run(
+        push.grant(&command, &push.head())
+            .env("PATH", path_with(&[&wrapper_dir])),
+        "",
+    );
+    let listed = git_stdout(repo, &["ls-remote", "origin", "main"]);
+    assert!(listed.starts_with(&old), "{}", out.text());
+    push.assert_refused(&out, "it conflicts with origin/main on g");
 }

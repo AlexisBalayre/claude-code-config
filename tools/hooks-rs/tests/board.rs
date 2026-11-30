@@ -380,36 +380,78 @@ fn a_planted_commit_graph_does_not_change_the_merge_verdict() {
     assert_plant_fools_only_plain_git(&fixture);
 }
 
+/// The bytes of a hex object id.
+fn raw_id(id: &str) -> Vec<u8> {
+    (0..id.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("a hex id"))
+        .collect()
+}
+
+/// The offset of chunk `id` in a commit-graph or multi-pack-index file, whose seventh byte
+/// counts the chunks and whose table at `table` holds an id and an offset for each.
+fn chunk(bytes: &[u8], table: usize, id: &[u8]) -> usize {
+    let entry = bytes[table..]
+        .chunks(12)
+        .take(usize::from(bytes[6]))
+        .find(|entry| entry.starts_with(id))
+        .expect("the chunk");
+    u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
+}
+
+/// The index of `id` in the list of object ids at `ids`.
+fn position(bytes: &[u8], ids: usize, id: &str) -> usize {
+    let wanted = raw_id(id);
+    bytes[ids..]
+        .chunks(20)
+        .position(|found| found == wanted.as_slice())
+        .expect("the object in the list")
+}
+
+/// Rewrite a file git leaves read-only.
+fn overwrite(file: &std::path::Path, bytes: Vec<u8>) {
+    std::fs::remove_file(file).expect("remove the file");
+    std::fs::write(file, bytes).expect("write the file");
+}
+
 /// Replace the tree the commit-graph file `graph` records for `commit`.
 fn forge_graph_tree(graph: &std::path::Path, commit: &str, tree: &str) {
-    let raw = |id: &str| -> Vec<u8> {
-        (0..id.len())
-            .step_by(2)
-            .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("a hex id"))
-            .collect()
-    };
     let mut bytes = std::fs::read(graph).expect("read the commit-graph");
-    // An 8-byte header, whose seventh byte counts the chunks, then an id and offset for each.
-    let chunk = |id: &[u8]| {
-        let entry = bytes[8..]
-            .chunks(12)
-            .take(usize::from(bytes[6]))
-            .find(|entry| entry.starts_with(id))
-            .expect("the chunk");
-        u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
-    };
-    let (ids, data) = (chunk(b"OIDL"), chunk(b"CDAT"));
-    let wanted = raw(commit);
-    let position = bytes[ids..]
-        .chunks(20)
-        .position(|id| id == wanted.as_slice())
-        .expect("the commit in the graph");
+    // The chunk table follows an 8-byte header.
+    let (ids, data) = (chunk(&bytes, 8, b"OIDL"), chunk(&bytes, 8, b"CDAT"));
     // A commit's data is its tree's id, two parents and a date: 36 bytes.
-    let at = data + position * 36;
-    bytes[at..at + 20].copy_from_slice(&raw(tree));
-    // git writes the file read-only.
-    std::fs::remove_file(graph).expect("remove the commit-graph");
-    std::fs::write(graph, bytes).expect("write the commit-graph");
+    let at = data + position(&bytes, ids, commit) * 36;
+    bytes[at..at + 20].copy_from_slice(&raw_id(tree));
+    overwrite(graph, bytes);
+}
+
+/// Point the multi-pack-index `index`'s entry for `object` at the packed data of `other`.
+fn forge_midx_entry(index: &std::path::Path, object: &str, other: &str) {
+    let mut bytes = std::fs::read(index).expect("read the multi-pack-index");
+    // The chunk table follows a 12-byte header.
+    let (ids, offsets) = (chunk(&bytes, 12, b"OIDL"), chunk(&bytes, 12, b"OOFF"));
+    // An object's entry is its pack's number and its offset there: 8 bytes.
+    let from = offsets + position(&bytes, ids, other) * 8;
+    let to = offsets + position(&bytes, ids, object) * 8;
+    bytes.copy_within(from..from + 8, to);
+    overwrite(index, bytes);
+}
+
+#[test]
+fn a_planted_multi_pack_index_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-midx");
+    git(&fixture.repo, &["repack", "-adfq"]);
+    git(&fixture.repo, &["multi-pack-index", "write"]);
+    // The merge base's tree read as the trunk's, so the trunk's side as unchanged.
+    let base = git_stdout(&fixture.repo, &["merge-base", "main", &fixture.head]);
+    let base = git_stdout(&fixture.repo, &["rev-parse", &format!("{base}^{{tree}}")]);
+    let trunk = git_stdout(&fixture.repo, &["rev-parse", "main^{tree}"]);
+    forge_midx_entry(
+        &fixture.repo.join(".git/objects/pack/multi-pack-index"),
+        &base,
+        &trunk,
+    );
+    assert_plant_fools_only_plain_git(&fixture);
 }
 
 #[test]

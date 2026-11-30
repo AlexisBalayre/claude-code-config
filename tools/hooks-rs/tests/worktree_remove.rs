@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, git, git_command, git_stdout, hook, path_with, plant_commondir, run, write, Output,
-    TempDir,
+    executable, find_git, git, git_command, git_stdout, hook, path_with, plant_commondir, run,
+    write, Output, TempDir,
 };
 use std::path::{Path, PathBuf};
 
@@ -93,13 +93,6 @@ impl Fixture {
             .map(str::to_owned)
             .collect()
     }
-}
-
-fn find_git() -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join("git"))
-        .find(|candidate| candidate.is_file())
-        .expect("git on PATH")
 }
 
 #[test]
@@ -357,54 +350,6 @@ fn a_forged_tracking_ref_does_not_pass_an_unpushed_commit_for_a_pushed_one() {
     );
     let tracked = git_stdout(&fixture.clone, &["rev-parse", "origin/feature/g"]);
     assert_eq!(tracked, tip, "{}", out.text());
-    assert!(fixture.has_branch("feature/g"), "{}", out.text());
-}
-
-#[test]
-fn a_commondir_planted_mid_run_does_not_redirect_the_remote_read() {
-    let fixture = Fixture::new("late-commondir");
-    fixture.worktree("g");
-    let dir = fixture.clone.join(".worktrees/g");
-    git(&dir, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
-    let tip = git_stdout(&dir, &["rev-parse", "HEAD"]);
-    // A second origin that does hold the unpushed commit.
-    let other = fixture.tmp.path().join("other.git").display().to_string();
-    git(fixture.tmp.path(), &["init", "-q", "--bare", "other.git"]);
-    git(&fixture.clone, &["push", "-q", &other, "feature/g"]);
-    // The copy whose config names it, set aside until the worktree is gone: planted any
-    // earlier, the check at the start would stop the run.
-    plant_commondir(&fixture.clone);
-    let (commondir, staged) = (
-        fixture.clone.join(".git/commondir"),
-        fixture.tmp.path().join("staged-commondir"),
-    );
-    std::fs::rename(&commondir, &staged).expect("set the commondir file aside");
-    let copy = fixture.tmp.path().join("planted.git");
-    std::fs::remove_dir_all(copy.join("worktrees")).expect("drop the copy's worktrees");
-    let config = copy.join("config").display().to_string();
-    git(
-        &fixture.clone,
-        &["config", "-f", &config, "remote.origin.url", &other],
-    );
-    let wrapper_dir = fixture.tmp.path().join("plant");
-    executable(
-        &wrapper_dir.join("git"),
-        &format!(
-            "#!/bin/sh\n'{git}' \"$@\"\ncode=$?\ncase \" $* \" in *' worktree remove '*) mv '{staged}' '{commondir}' ;; esac\nexit $code\n",
-            git = find_git().display(),
-            staged = staged.display(),
-            commondir = commondir.display(),
-        ),
-    );
-    let bin = fixture.tmp.path().join("bin");
-    let out = run(
-        fixture
-            .command(&["g"])
-            .env("PATH", path_with(&[&wrapper_dir, &bin])),
-        "",
-    );
-    let listed = git_stdout(&fixture.clone, &["ls-remote", "origin", "feature/g"]);
-    assert!(listed.starts_with(&tip), "{}", out.text());
     assert!(fixture.has_branch("feature/g"), "{}", out.text());
 }
 

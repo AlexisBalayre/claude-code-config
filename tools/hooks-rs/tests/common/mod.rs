@@ -135,6 +135,14 @@ pub fn executable(path: &Path, text: &str) {
         .expect("mark the script executable");
 }
 
+/// The git on PATH, for a wrapper script that runs it.
+pub fn find_git() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git on PATH")
+}
+
 /// Put `dirs` ahead of the inherited PATH, first one searched first.
 pub fn path_with(dirs: &[&Path]) -> std::ffi::OsString {
     let inherited = std::env::var_os("PATH").unwrap_or_default();

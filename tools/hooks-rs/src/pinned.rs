@@ -1,17 +1,20 @@
-//! The lead's git on a repository its workers can write: a replace ref, a graft, a shallow
-//! file, a commit-graph or an `info/attributes` line planted there must not change what the
-//! lead reads.
+//! The lead's git on a repository its workers can write. Replace refs, grafts, the
+//! commit-graph and the multi-pack-index are turned off, and `Pinned` also reads no shallow
+//! file or `info/attributes` line. The shared object store itself is trusted: a pack or an
+//! object file rewritten or added there, an `alternates` entry and a redirected object
+//! directory go unnoticed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// git under this run's pin with replace refs, grafts and the commit-graph off, for a call that
-/// needs the repository's own refs or index.
+/// git under this run's pin with replace refs, grafts, the commit-graph and the
+/// multi-pack-index off, for a call that needs the repository's own refs or index.
 pub fn git() -> Command {
     let mut command = crate::common::git_command();
     command
         .args(["--no-replace-objects", "-c", "core.commitGraph=false"])
+        .args(["-c", "core.multiPackIndex=false"])
         // The variables reach the git processes this one starts, too.
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null");
