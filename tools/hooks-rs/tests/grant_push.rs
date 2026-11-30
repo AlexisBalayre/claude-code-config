@@ -380,7 +380,10 @@ fn refuses_a_head_that_is_a_ref_name_not_an_id() {
     // Hex too, and longer than an id, so git reads it as a branch name.
     let hex = "a".repeat(41);
     git(&push.fixture.repo, &["branch", &hex, BRANCH]);
-    for head in ["main", &hex] {
+    // The length of an id, but not hex.
+    let name = "z".repeat(40);
+    git(&push.fixture.repo, &["branch", &name, BRANCH]);
+    for head in ["main", &hex, &name] {
         let out = push.allow_call(&command, head, None);
         push.assert_refused(&out, "into the lead's store");
     }
@@ -411,6 +414,13 @@ fn refuses_origin_history_that_fails_the_object_checks() {
     let trunk = format!("{bad}:refs/heads/main");
     git(repo, &["push", "-q", "origin", &trunk]);
     push.assert_refused(&push.allow(), "fetch origin main failed");
+}
+
+#[test]
+fn a_store_directory_without_a_head_is_made_again() {
+    let push = Push::new("grant-push-half-store");
+    std::fs::create_dir_all(push.state("store.git")).expect("a half-made store");
+    push.assert_granted(&push.allow());
 }
 
 #[test]
