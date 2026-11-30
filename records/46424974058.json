@@ -1,0 +1,148 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:10:18.548Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46424974058",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46424974058",
+  "actor": "AlexisBalayre",
+  "commit_sha": "226919d9c3837b947e03cc4b30c0d77b2611418d",
+  "source": "pr",
+  "pr_number": 128,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "333-338",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The check that the inbox was cut or replaced only asks whether the old offset still ends a line: `.filter(|read| text.get(..*read).is_some_and(|seen| seen.ends_with(b\"\\n\")))`. If the inbox is cut or replaced and new lines then grow it past the old offset with a line boundary exactly there, the lines before the offset are never printed, though the README says `--inbox` prints every line no earlier run printed. Only a manual edit can trigger this: the one writer, `worker_permission.rs:817-822`, opens the file append-only and nothing in the tree truncates it. Even then a boundary must land on the exact byte, odds of roughly one over the average line length, since `GRANT? <worker> <id> <call>` lines run up to about 300 characters. The lost line does not lose the request, because the deny message at `worker_permission.rs:826` tells the worker to send the request id to the lead directly. So this is a weak heuristic, not a reachable break, and the README states its rule accurately (\"When that offset no longer ends a line ... the whole inbox is printed\"). A cheap way to close it: store the last printed line next to the offset in `lead-inbox.read` and require `text[..read]` to end with that line before trusting the offset.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board_inbox.rs",
+      "line": "42-53",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `prints_nothing_without_an_inbox_and_reads_no_github` only proves no `gh` call, via `gh/calls`. The docs and intent also claim `--inbox` calls no origin, i.e. no `git fetch`. The mutant is to move the inbox early-return in `run` (board.rs ~L386-L391) to after the `git fetch origin` block. The fixture's origin is a reachable local bare repo, so the fetch succeeds and `gh/calls` stays empty if the `gh` calls come later, so the suite still passes. A test that closes the gap is below. It removes the remote so any fetch fails and the exit code would become 2.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "332-337",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a `lead-inbox.read` that holds garbage or is empty (`.ok().and_then(parse).unwrap_or(0)`), nor a non-UTF-8 or CRLF line (`.lines()` plus `from_utf8_lossy`). I traced each of these to correct behavior: the whole inbox is reprinted, `\\r` is stripped, and U+FFFD is printed. Because they are untraced-as-defects, they are missing tests, not bugs. The garbage-mark case is the only one with a real revert risk, a change to `.unwrap()` or to `?`. A test: write `work/lead-inbox.read` as `junk`, run `--inbox`, and assert the whole inbox is printed and the exit code is 0. Related untested paths: `--inbox` combined with extra args (`[\"--inbox\", \"--notify\", \"x\"]`) exits 2 with the usage message, and an inbox that is a directory exits 2 with a path-prefixed error.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "81-86",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README says control characters are dropped, but `clean` in `tools/hooks-rs/src/ready_check.rs` lines 406-411 keeps tabs. It runs `.filter(|c| c == &'\\t' || !c.is_control())`, and it also turns a newline into a space. So \"control characters dropped\" is slightly too broad. \"Control characters other than tab dropped\" would be accurate. Nothing in the paragraph says the tab exception matters to the reader, so this is incomplete prose, not misleading.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "325-331",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `match` on `std::fs::read` with an `ErrorKind::NotFound` arm, plus the `ErrorKind` import, can become `let text = std::fs::read(&path).unwrap_or_default();`. That is -6 +1 lines, and the `use` line drops back to `std::io::Write`. `Statuses::read` in the same file reads `handoffs` files with `.unwrap_or_default()`, so this matches the sibling pattern. An empty text already falls through to the `rposition` check, which returns `Ok(())` with nothing printed. The cost is that a permission error on `lead-inbox.txt` is no longer reported. The lead can only read the inbox for nothing to show, which is the same outcome as an empty inbox. If the maintainers want that error surfaced, keep the match; core.md exempts real I/O seams.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "348-352",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The explicit `write_all`, `flush` and `map_err(\"stdout: ...\")` chain can become `print!(\"{shown}\");`, which is -4 +1 lines. Every other printing path in `run` uses `println!`. A failed write panics before the offset file is written, so the ordering the comment protects ('showing a request twice beats losing it') still holds. `shown` always ends in a newline, so stdout is line-flushed and the write error surfaces at the `print!` call. The cost is a panic with exit 101 instead of the tidy exit 2 on a broken pipe. Keep the chain only if a clean exit code on stdout failure is wanted.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "333-338",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The only check for a cut or replaced inbox is whether the stored offset still falls on a newline. If the inbox is cut or replaced, then grows past the old offset before the next `--inbox` run, and the byte at offset-1 happens to be a `\\n`, every new line before the offset is skipped silently. The README promises the whole inbox is printed in that case.",
+      "refutation": "The mechanism is real, but the README (`git show HEAD:.claude/hooks/README.md`) only promises a reprint \"When that offset no longer ends a line\", and the code does exactly that. Nothing in the tree cuts or replaces lead-inbox.txt: the only writer (worker_permission.rs:816-822) appends, workers cannot write it (LEAD_ONLY), and no skill, doc or script rotates it. A denied worker is also told to send the request id to the lead directly (worker_permission.rs:826). Kept as a nit with no reachable trigger."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "requirements",
+      "description": "Not spawned. The PR body says \"Refs #123\", which is not a closing keyword, and closingIssuesReferences is empty, so the review read no ticket. Linking #123 with closes/fixes/resolves would let requirements check the Done list against it."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1085453,
+  "duration_ms": 187902,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 13228,
+    "cache_read": 261901,
+    "cache_creation": 47992,
+    "total": 323133
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 78,
+      "output": 35513,
+      "cache_read": 799128,
+      "cache_creation": 166276,
+      "cost_usd": 1.8457536
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 7310,
+      "cache_read": 150422,
+      "cache_creation": 69839,
+      "cost_usd": 0.26279169999999996
+    }
+  ],
+  "permission_denials": []
+}
