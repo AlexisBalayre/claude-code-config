@@ -226,6 +226,11 @@ fn refuses_what_may_not_ship() {
         ),
         (
             MARKETPLACE,
+            r#"{"metadata": {"pluginRoot": "./elsewhere"}, "plugins": [{"name": "core", "source": "./plugins/core"}]}"#,
+            "the key metadata is not allowed",
+        ),
+        (
+            MARKETPLACE,
             r#"{"plugins": []}"#,
             "plugins/core is not listed",
         ),
@@ -240,6 +245,19 @@ fn refuses_what_may_not_ship() {
             repo.fails_with(problem);
         }
     }
+}
+
+#[test]
+fn refuses_a_link_into_a_private_skill() {
+    let repo = Repo::new("plugins-link-never");
+    repo.write(".claude/skills/fix-wiz/WIZ.md", "private\n");
+    fs::remove_file(repo.dir().join(LINK)).expect("unlink the rules");
+    symlink(
+        "../../../../.claude/skills/fix-wiz/WIZ.md",
+        repo.dir().join(LINK),
+    )
+    .expect("link into the private skill");
+    repo.fails_with("fix-wiz must never ship in a plugin");
 }
 
 #[test]
