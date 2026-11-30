@@ -201,7 +201,9 @@ claude plugin marketplace add <path to the main checkout>
 claude plugin install core@claude-code-config
 ```
 
-A local marketplace is read in place, so a merge reaches the next session with no update. To try a worktree's edit, start a session with `--plugin-dir <worktree>/plugins/core`.
+Claude Code reads a plugin of a local marketplace in place, not from its plugin cache, and ignores its version: what the main checkout's `plugins/` holds, committed or not, loads at the next session start or `/reload-plugins`. A merge reaches it once that checkout is up to date.
+
+To try a worktree's edit, read its diff, then start a session with `--plugin-dir <worktree>/plugins/core`. A plugin can carry hooks and MCP servers, which run outside the sandbox, and a worker writes its own worktree: the rule is the one for [`verify`](../docs/workflow.md#commands-in-a-workers-worktree). `check-plugins` refuses such files in a commit, which does not guard a load from disk.
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 
