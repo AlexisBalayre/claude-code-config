@@ -3,7 +3,7 @@
 Everyday skills and review agents of the claude-code-config template.
 
 ```bash
-claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config
+claude plugin install core --marketplace AlexisBalayre/claude-code-config
 ```
 
 | Component | Use |

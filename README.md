@@ -162,7 +162,7 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    Re-run it whenever the project grows a new area.
    Then install the `core` plugin, which holds the PR skills and the proactive review agents:
    ```bash
-   claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config
+   claude plugin install core --marketplace AlexisBalayre/claude-code-config
    ```
 3. **Opt into your tools.** Copy `.claude/settings.local.json.example` to
    `.claude/settings.local.json` (gitignored) and add your personal permissions / MCP servers.
