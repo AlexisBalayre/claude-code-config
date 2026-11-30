@@ -158,7 +158,6 @@ impl Fixture {
             "bin",
             "hooks",
             "project.env",
-            "statusline.sh",
         ]
         .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
         let git = ["hooks", "config", "info"].map(|entry| format!("{repo}/.git/{entry}"));
@@ -243,6 +242,19 @@ fn a_relaunch_refuses_a_worktree_with_no_binary() {
 }
 
 #[test]
+fn a_relaunch_refuses_a_worktree_whose_settings_still_run_the_shell_hooks() {
+    let fixture = Fixture::new("shell-hooks");
+    fixture.worktree("issue-1-own");
+    write(
+        Path::new(&format!("{}/.claude/settings.json", fixture.tree("issue-1-own"))),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/comment-pruner.sh"}]}]}}"#,
+    );
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("merge the trunk"), "{}", out.stderr);
+}
+
+#[test]
 fn a_first_launch_refuses_before_creating_a_worktree_when_mains_binary_is_not_the_launchers() {
     let fixture = Fixture::new("stale-main-binary");
     let copy = fixture.repo.join(".claude/bin/claude-hooks");
@@ -274,7 +286,7 @@ fn what_the_own_worktrees_hooks_run_is_write_denied() {
     fixture.worktree("issue-1-own");
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    for file in ["bin", "hooks", "project.env", "statusline.sh"] {
+    for file in ["bin", "hooks", "project.env"] {
         let path = format!("{}/.claude/{file}", fixture.tree("issue-1-own"));
         assert!(deny.contains(&path), "no {path} in {deny:?}");
     }

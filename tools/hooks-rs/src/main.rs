@@ -55,16 +55,21 @@ fn main() {
     {
         std::env::set_var("GIT_COMMON_DIR", &common);
         // A relative path in the pinned config resolves inside the worker's tree, where the
-        // worker can put a script there. Command-line config outranks every file.
-        for (key, value) in [
-            ("GIT_CONFIG_COUNT", "2"),
-            ("GIT_CONFIG_KEY_0", "core.hooksPath"),
-            ("GIT_CONFIG_VALUE_0", "/dev/null"),
-            ("GIT_CONFIG_KEY_1", "core.fsmonitor"),
-            ("GIT_CONFIG_VALUE_1", "false"),
-        ] {
-            std::env::set_var(key, value);
+        // worker can put a script there. Command-line config outranks every file, and the pin
+        // goes after the entries the user's shell exports, since later ones win. Before git
+        // 2.36 a core.fsmonitor of "false" names a hook command; an empty one is off on all.
+        let inherited: usize = std::env::var("GIT_CONFIG_COUNT")
+            .ok()
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(0);
+        for (i, (key, value)) in [("core.hooksPath", "/dev/null"), ("core.fsmonitor", "")]
+            .into_iter()
+            .enumerate()
+        {
+            std::env::set_var(format!("GIT_CONFIG_KEY_{}", inherited + i), key);
+            std::env::set_var(format!("GIT_CONFIG_VALUE_{}", inherited + i), value);
         }
+        std::env::set_var("GIT_CONFIG_COUNT", (inherited + 2).to_string());
         // With this extension on, git also reads the worktree's own config.worktree, which the
         // worker can write and the pin cannot turn off. Only these two run git that refreshes the
         // index, and as Stop hooks they skip rather than exit 2, which would loop the worker.

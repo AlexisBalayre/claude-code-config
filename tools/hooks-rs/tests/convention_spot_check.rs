@@ -1,6 +1,9 @@
 mod common;
 
-use common::{git, hook, planted_submodule, planted_worktree, run, write, Output, TempDir};
+use common::{
+    executable, git, hook, path_with, planted_submodule, planted_worktree, run, write, Output,
+    TempDir,
+};
 use std::path::{Path, PathBuf};
 
 const MESSAGE: &str = "src must not call forbidden_call (core.md)";
@@ -205,6 +208,48 @@ fn worker_spot_check(fixture: &Fixture, tree: &Path) -> Output {
             .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
         "{}",
     )
+}
+
+#[test]
+fn the_pin_follows_the_inherited_git_config_and_empties_fsmonitor() {
+    let fixture = Fixture::new("inherited-config");
+    write(&fixture.repo.join("src/a.ts"), "forbidden_call(1);\n");
+    let real = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("find git");
+    let real = String::from_utf8(real.stdout).expect("a utf-8 path");
+    let (bin, log) = (fixture.repo.join("../bin"), fixture.repo.join("../git.log"));
+    executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\nenv | grep '^GIT_CONFIG_' >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real.trim()
+        ),
+    );
+    run(
+        hook("convention-spot-check")
+            .env("CLAUDE_PROJECT_DIR", &fixture.repo)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git"))
+            .env("PATH", path_with(&[&bin]))
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "user.name")
+            .env("GIT_CONFIG_VALUE_0", "inherited"),
+        "{}",
+    );
+    let seen = std::fs::read_to_string(&log).expect("the hook ran git");
+    for line in [
+        "GIT_CONFIG_COUNT=3",
+        "GIT_CONFIG_KEY_0=user.name",
+        "GIT_CONFIG_VALUE_0=inherited",
+        "GIT_CONFIG_KEY_1=core.hooksPath",
+        "GIT_CONFIG_KEY_2=core.fsmonitor",
+        "GIT_CONFIG_VALUE_2=",
+    ] {
+        assert!(seen.lines().any(|seen| seen == line), "no {line} in {seen}");
+    }
 }
 
 #[test]

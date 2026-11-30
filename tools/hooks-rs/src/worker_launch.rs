@@ -279,7 +279,14 @@ pub fn run(args: &[String]) {
         refuse(&format!("{start} is missing or reached through a link"))
     }
     if own.is_some() {
-        check(&format!("{start}/.claude/bin/claude-hooks"))
+        check(&format!("{start}/.claude/bin/claude-hooks"));
+        // The worktree's own settings name its hooks, and the scripts from before claude-hooks
+        // run git with no pin.
+        let settings =
+            std::fs::read_to_string(format!("{start}/.claude/settings.json")).unwrap_or_default();
+        if settings.contains(".claude/hooks/") || settings.contains(".claude/statusline.sh") {
+            refuse(&format!("{start}/.claude/settings.json runs the shell hooks from before claude-hooks, which do not pin git; merge the trunk into its branch first"))
+        }
     }
 
     let git_dir = format!("{root}/.git");
@@ -298,8 +305,6 @@ pub fn run(args: &[String]) {
                 "bin",
                 "hooks",
                 "project.env",
-                // A worktree branched before `claude-hooks statusline` still runs this script.
-                "statusline.sh",
             ]
             .map(|file| format!("{start}/.claude/{file}")),
         )
