@@ -1,0 +1,197 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T20:41:29.565Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46506707746",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46506707746",
+  "actor": "AlexisBalayre",
+  "commit_sha": "85773d91560ff8e4e08a7a24bcd0f6ac322fc287",
+  "source": "pr",
+  "pr_number": 149,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "142",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: dropping the `is_ascii_hexdigit` half of the id guard in `fetch` passes the suite; the guard test only uses a 4-character name and a 41-character name, so both stop at the length check.",
+      "body": "**Test adequacy:** no test reaches the hex half of the id guard this fix adds.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/85773d91560ff8e4e08a7a24bcd0f6ac322fc287/tools/hooks-rs/src/pinned.rs#L141-L144\n\n```rust\n// An id goes into a refspec, where other text could name other refs.\nif id.len() != 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {\n```\n\nWith the guard cut down to `if id.len() != 40 { return false; }`, a branch whose name is 40 non-hex characters gets through:\n- `+<name>:refs/lead/<name>` fetches that branch by name from the checkout's repository, which workers write.\n- `holds` then resolves `refs/lead/<name>^{commit}`, so `fetch_local` returns true for a name rather than for an id the store has checked.\n\nThat is exactly what the comment says the guard prevents.\n\n`refuses_a_head_that_is_a_ref_name_not_an_id` ([grant_push.rs#L377-L387](https://github.com/AlexisBalayre/claude-code-config/blob/85773d91560ff8e4e08a7a24bcd0f6ac322fc287/tools/hooks-rs/tests/grant_push.rs#L377-L387)) only tries `main` (4 characters) and `\"a\".repeat(41)`. Both are refused by the length check, so the hex check never decides the result. No other test passes a 40-character non-hex id. `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\nTo cover it, add a 40-character non-hex branch to the heads that test tries:\n\n```rust\nlet name = \"z\".repeat(40);\ngit(&push.fixture.repo, &[\"branch\", &name, BRANCH]);\nfor head in [\"main\", &hex, &name] {\n    let out = push.allow_call(&command, head, None);\n    push.assert_refused(&out, \"into the lead's store\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "94",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `if !store.join(\"HEAD\").is_file()` could be `!store.exists()` and the suite would still pass, since no test leaves a store directory without HEAD.",
+      "body": "**Test adequacy:** no test covers the line that decides whether the lead rebuilds a broken store.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/85773d91560ff8e4e08a7a24bcd0f6ac322fc287/tools/hooks-rs/src/pinned.rs#L89-L96\n\n```rust\nif !store.join(\"HEAD\").is_file() {\n    create(&work, &store)?;\n}\n```\n\nSuppose the check is changed to `!store.exists()`:\n- `an_empty_file_left_at_the_store_does_not_stop_the_lead` still passes. It plants an empty file, which is removed first, so `exists()` is false and `create` runs as before.\n- `keeps_one_store_of_its_own_across_runs` reuses a complete store, so it passes too.\n\nThe only state where the two checks differ is a `store.git` directory with no `HEAD`:\n- The current code calls `create`, and `rename` onto an empty directory repairs the store.\n- The mutant skips `create` and leaves the broken store in place.\n\n`create` builds the store aside and renames it, so the code itself never leaves this state. It can only come from outside: a sandbox bind that leaves an empty directory (the comment at L89 describes an empty file), or a manual or partial removal. `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\nA test that pins the behaviour, in `tools/hooks-rs/tests/grant_push.rs`:\n\n```rust\n#[test]\nfn a_store_directory_without_a_head_is_made_again() {\n    let push = Push::new(\"grant-push-half-store\");\n    std::fs::create_dir_all(push.state(\"store.git\")).expect(\"a half-made store\");\n    push.assert_granted(&push.allow());\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "89-96",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Deleting the empty `store.git` file a worker's sandbox left there also removes that worker's write-deny on the path. On Linux 3.18 and later, unlinking a mountpoint lazily detaches the bind in other namespaces. The store `create` then makes is writable by any worker launched before it existed, but only when the state directory is in a worker's write roots (a non-default `AGENT_WORK` or `WORKER_ALLOWED_WRITES`). Creating `store.git` in worker-launch, next to `handoffs`, would avoid leaving the file at all.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "89-96, 323-327",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "If a worker's sandbox recreates the empty `store.git` file in the gap between `remove_file` and `rename` (that gap is `git init`), the rename fails with ENOTDIR, `create` returns None, and the lead command fails with \"could not set up the lead's store\" until it is retried.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "71, 116, 148-158",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When `fetch.fsckObjects` rejects an object, the reason never reaches the user: `command()` sends git's stderr to null, so a trunk with a historic fsck error shows only \"fetch origin main failed\" in board, grant allow and worker-merge. A `fetch.fsck.skipList` or `fetch.fsck.<msg-id>` set in the repository's own config is also ignored, because `REMOTE_KEYS` does not carry it; only a global setting helps.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "73",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `Pinned` doc comment still says the store is one \"which no worker can write\", but the README's `worker-launch` row says the sandbox does not hold against a worker set on leaving it. The accurate claim is narrower: every worker's sandbox and file fence deny `store.git`.",
+      "body": null,
+      "suggestion": "/// A bare repository of the lead's own, which every worker's sandbox and file fence deny. Objects enter it by"
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "107-109",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Still present at head: the README calls `store.git` 'a bare repository of the lead's own that no worker can write', and `pinned.rs:73` says the same. The `worker-launch` row says the sandbox does not stop 'a worker set on leaving it' (a worktree hook runs outside it), so 'no worker's sandbox can write' is the accurate claim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "108-125",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "README never says worker-merge now writes origin's trunk tip into the shared repository (`Pinned::deliver`), yet the row says the merge 'reads the shared object store and trusts it' and the store paragraph says only that objects enter store.git.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "108-125",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "README lists the repository config a read of origin takes as the remote's `url`, `proxy` and `uploadpack`, but `REMOTE_KEYS` in pinned.rs (line 148 in the diff) also passes `proxyauthmethod` and `vcs`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "140",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test shows that worker-merge's checks (ancestor test, merge-tree, frozen-path diff) read the store and not the shared store; the only new test is a missing-blob refusal, and the deliver failure branch is also untested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "345-367",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The worktree `HEAD` that board parses from `git worktree list --porcelain` reaches `git diff` as a separate argument. The new 40-hex guard in `Pinned::fetch` rejects it, but board throws that result away. A worker that plants a `.git/worktrees/<x>/gitdir` holding a newline can turn `head` into `--output=<path>` and truncate a file of the lead's choosing.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "requirements",
+      "description": "requirements did not run: the PR body only says 'Refs #135', which is not a closing keyword, and closingIssuesReferences is empty, so no ticket was read under the closing-issue rule. The PR's own Done list says it is PR A of three for #135."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 8.6922354,
+  "duration_ms": 656690,
+  "num_turns": 20,
+  "tokens": {
+    "input": 24,
+    "output": 19657,
+    "cache_read": 607145,
+    "cache_creation": 76063,
+    "total": 702889
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 230,
+      "output": 204678,
+      "cache_read": 5764633,
+      "cache_creation": 526162,
+      "cost_usd": 8.106405599999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 18850,
+      "cache_read": 564758,
+      "cache_creation": 136300,
+      "cost_usd": 0.5858298000000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cat > $TMPDIR/x 2>/dev/null; echo ok"
+    }
+  ]
+}
