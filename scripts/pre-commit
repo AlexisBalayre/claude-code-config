@@ -3,7 +3,7 @@
 # Installed by scripts/setup.sh into <git-common-dir>/hooks.
 #
 # Lints the staged source files with LINT_CMD from .claude/project.env (skipped
-# when empty). Typecheck and tests run in scripts/verify.sh, which scripts/pre-push
+# when empty). Typecheck and tests run in `claude-hooks verify`, which scripts/pre-push
 # requires before a push, so a commit never waits on the gate lock.
 
 set -e

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pre-push hook: block a branch push whose tree has no green scripts/verify.sh
+# Pre-push hook: block a branch push whose tree has no green `claude-hooks verify`
 # stamp, and a Claude Code branch push adding too many production lines over
 # the trunk (scripts/added-lines.sh holds the count and the cap).
 # Installed by scripts/setup.sh into <git-common-dir>/hooks.
@@ -8,7 +8,7 @@ env="$(git rev-parse --show-toplevel)/.claude/project.env"
 [ -f "$env" ] && . "$env"
 trunk="${GIT_TRUNK:-main}"
 
-# scripts/verify.sh stamps a tree green in the pushing worktree's git dir.
+# `claude-hooks verify` stamps a tree green in the pushing worktree's git dir.
 # A delete pushes no tree, and a tag push (a release) runs no gates.
 stamp="$(git rev-parse --git-dir)/verify-stamp"
 counter="$(dirname "$0")/added-lines.sh"
@@ -20,9 +20,9 @@ while read local_ref local_sha remote_ref remote_sha; do
   tree=$(git rev-parse "$local_sha^{tree}")
   if ! grep -q "^$tree " "$stamp" 2>/dev/null; then
     echo ""
-    echo "🚫 BLOCKED: no green scripts/verify.sh run for $local_sha (tree $tree)."
+    echo "🚫 BLOCKED: no green verify run for $local_sha (tree $tree)."
     echo ""
-    echo "Run 'bash scripts/verify.sh' on a clean checkout of that commit, then push again."
+    echo "Run '.claude/bin/claude-hooks verify' on a clean checkout of that commit, then push again."
     echo ""
     exit 1
   fi

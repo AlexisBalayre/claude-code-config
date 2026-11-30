@@ -10,7 +10,7 @@
 # without it, so a harness that reaches a changed file only through another file still runs there.
 # It reads the files on disk, so run it from a checkout of <head>.
 #   scripts/check-agent-config.sh HEAD^1 HEAD                    ->  a PR merge commit's diff (CI)
-#   scripts/check-agent-config.sh --affected <merge-base> HEAD   ->  scripts/verify.sh
+#   scripts/check-agent-config.sh --affected <merge-base> HEAD   ->  claude-hooks verify
 set -euo pipefail
 
 affected=false

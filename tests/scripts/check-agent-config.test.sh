@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hand-run cases for check-agent-config.sh: `bash tests/scripts/check-agent-config.test.sh`
-# (scripts/verify.sh also runs it, as one of the harnesses the script finds).
+# (`claude-hooks verify` also runs it, as one of the harnesses the script finds).
 # Each case commits a change in a throwaway repo whose own harness,
 # tests/scripts/mark.test.sh, appends a line to $MARK each time it runs.
 
