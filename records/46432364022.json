@@ -1,0 +1,188 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:55:49.672Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46432364022",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46432364022",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1e7a3dab19eeaf7c539e75283d8db1438b8d1306",
+  "source": "pr",
+  "pr_number": 133,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "153-163, 382",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The board now runs `git status` in every worktree, including those on an open PR's branch, which it used to skip. The call does not pass `--no-optional-locks`. `git status` then takes the worktree's `index.lock` while it collects status, and `--untracked-files=all` makes that collection, and so the lock, last longer. A worker that runs `git add` or `git commit` in that window fails with `index.lock: File exists`.",
+      "body": "**The lead's board can make a worker's `git commit` fail.**\n\n`uncommitted()` runs `git status` with `GIT_DIR=<common>/worktrees/<name>`, the worktree's own admin dir, so it uses the same index file as the worker. By default `git status` takes an *optional* lock. In `cmd_status` it holds `<admin_dir>/index.lock` through `wt_status_collect`, then writes the refreshed index back. While the board holds that lock, a `git add`, `git commit` or `git checkout` in the worker's session fails at once with `fatal: Unable to create '.../index.lock': File exists.`\n\nThis PR widens that window in two ways:\n- **More worktrees.** `worktree_rows` now calls `uncommitted(common, path)` at line 382, before the `if pr.is_some() { continue; }` check. So status now runs on worktrees whose branch has an open PR. Those are the busiest ones, where a worker commits fixes for review findings. The base skipped them with `if pr_branches.contains(&branch) { continue; }` before `uncommitted` ran.\n- **Longer hold.** `--untracked-files=all` walks every untracked directory while the lock is held.\n\nNothing in `tools/hooks-rs/src` sets `GIT_OPTIONAL_LOCKS`. The board only reads status and never needs to write that index back, so pass `--no-optional-locks` (git 2.15+) before the subcommand:\n\n```rust\n.args([\"--no-optional-locks\", \"-c\", \"core.fsmonitor=\", \"status\", \"--porcelain\", \"-z\"])\n```\n\nThis also covers the no-PR worktrees, which the board already ran status on before this PR.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1e7a3dab19eeaf7c539e75283d8db1438b8d1306/tools/hooks-rs/src/board.rs#L153-L163\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1e7a3dab19eeaf7c539e75283d8db1438b8d1306/tools/hooks-rs/src/board.rs#L382-L385",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board_overlap.rs",
+      "line": "1-128",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: dropping `--no-renames` from either git call leaves the suite green.",
+      "body": "**Test adequacy: nothing tests the claim that \"a rename counts under both paths\".**\n\nThe PR body promises that a rename counts under both paths. Two flags in `src/board.rs` implement it, and no test fails if either one is removed:\n- **`committed()`** runs `git diff --name-only --no-renames -z` ([L342-L350](https://github.com/AlexisBalayre/claude-code-config/blob/1e7a3dab19eeaf7c539e75283d8db1438b8d1306/tools/hooks-rs/src/board.rs#L342-L350)). Without the flag, rename detection (on by default) lists only the new path, so the old path stops counting.\n- **`uncommitted()`** runs `git status --porcelain -z --no-renames` ([L153-L156](https://github.com/AlexisBalayre/claude-code-config/blob/1e7a3dab19eeaf7c539e75283d8db1438b8d1306/tools/hooks-rs/src/board.rs#L153-L156)). Without the flag, a staged rename is emitted as `R  new\\0old`. `entry.get(3..)` then cuts the first three characters off the bare old-path entry.\n\nEvery test in `board_overlap.rs` only adds or modifies files, or leaves untracked ones. None uses `git mv`, a delete-plus-add, or a rename. The only `git mv` under `tools/hooks-rs/tests` is in `pre_push.rs`, which tests a different hook.\n\nSuggested test, adapted to the `LeadRepo` fixture (it assumes a tracked file `f`):\n\n```rust\n#[test]\nfn counts_a_rename_under_both_paths() {\n    let fixture = LeadRepo::new(\"overlap-rename\");\n    let moved = add_worktree(&fixture, \"issue-2\");\n    git(&moved, &[\"mv\", \"f\", \"renamed\"]);\n    git(&moved, &[\"commit\", \"-qm\", \"rename\"]);\n    write(&add_worktree(&fixture, \"issue-3\").join(\"f\"), \"three\\n\");\n    write(&add_worktree(&fixture, \"issue-4\").join(\"renamed\"), \"four\\n\");\n    assert_eq!(\n        overlaps(&fixture, &[]),\n        [\"overlap: f | wt:issue-2, wt:issue-3\", \"overlap: renamed | wt:issue-2, wt:issue-4\"]\n    );\n}\n```\n\nThat test covers the committed path. A second version that stages the `git mv` without committing it covers the status path.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "340-341",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `committed` doc comment says a squash-merged branch \"claims none of them\", but once a later trunk commit edits one of those files, `git diff <trunk> <rev>` lists it again and the leftover worktree claims it; the README this PR adds states that limit (\"until the trunk changes that file again\"), so the comment should too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "348",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Committed files are always measured against the trunk, never a PR's own base, so a PR or worktree stacked on another open PR's branch claims all the parent's files too and the board prints an overlap row for every one of them, which can flood the section and hide real overlaps; diff against `baseRefName`, or note the behavior in the README.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "83-84",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README says a worktree on an open PR's branch counts as that PR \"with its unpushed commits and uncommitted files\", but `Board::committed(head)` diffs the worktree HEAD against the trunk whether pushed or not; \"with its commits and uncommitted files\" matches the code.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "352",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `worktree_rows` doc comment's \"a list of `(branch, number)`\" only re-spells the `prs: &[(&str, u64)]` parameter type, which `docs/conventions/core.md` §Comments rules out (\"Never paraphrase the symbol name or a parameter's type\"); keep the second sentence, drop the type spelling.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "360-384",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`git worktree list --porcelain` is parsed without `-z`, so a worker that plants a newline in its worktree admin dir's `gitdir` can forge a `branch`/`HEAD` line; before this PR that only hid its row, but now it also files the worker's paths under another PR's number in the overlap rows. Using `--porcelain -z` (git 2.36+, the floor the fsmonitor comment already cites) closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "382-392",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`overlap.add(&unit, dirty.clone());` clones the whole `Vec<String>` of uncommitted paths only so the count can be read afterwards at line 392 (`dirty.map(|files| files.len().to_string())`). Compute the count first, `let count = dirty.as_ref().map(Vec::len);`, then move `dirty` into `add` and use `count` in the row. Delta: -0 +0, but it drops the clone.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "199",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`add(&mut self, unit: &Unit, files: Option<impl IntoIterator<Item = String>>)` is generic over exactly two argument types, `BTreeSet<String>` from `committed` and `Vec<String>` from `uncommitted`. Making `uncommitted` collect into a `BTreeSet<String>` lets `add` take `Option<BTreeSet<String>>` with no generic. `len()` still gives the count, because git lists each path once with `--no-renames`. Delta: -0 +0, but it removes the generic, which has no second shape.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "547-548",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new loop in `run` re-extracts `number` and `head` from each PR with the same two lines that open `pr_row` (lines 235-236): `pr[\"number\"].as_u64().unwrap_or_default()` and `pr[\"headRefOid\"].as_str().unwrap_or_default()`. This is a second copy of the same extraction. A small accessor, or having the overlap loop reuse `pr_branches` entries that already carry the number, would remove the duplicate. Delta: -2 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board_overlap.rs",
+      "line": "106-111",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`says_which_pr_s_files_it_could_not_read` covers only a PR with an absent head; the worktree `unknown for wt:<name>` path (`uncommitted()` returning `None`, e.g. a swapped `.git` link as in `tests/board.rs:337`) and the ordering of unknown rows before shared rows are untested.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "requirements",
+      "description": "requirements was not spawned: the PR body only says `Refs #123` (not a closing keyword) and closingIssuesReferences is empty, so no ticket was read under §3, although the body carries a `## Done` list the area could have checked."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9723091000000004,
+  "duration_ms": 326104,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 17527,
+    "cache_read": 342585,
+    "cache_creation": 52194,
+    "total": 412322
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 82,
+      "output": 66285,
+      "cache_read": 1041329,
+      "cache_creation": 186726,
+      "cost_usd": 2.6245058000000006
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 9869,
+      "cache_read": 207938,
+      "cache_creation": 91299,
+      "cost_usd": 0.3478033
+    }
+  ],
+  "permission_denials": []
+}
