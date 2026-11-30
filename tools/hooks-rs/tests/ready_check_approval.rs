@@ -1,9 +1,10 @@
 mod common;
 
-use common::{with_checks, ReadyCheck};
+use common::{with_checks, ReadyCheck, PR_HEAD};
 use serde_json::{json, Value};
 
 const PENDING: &str = "PENDING (retargeted; awaiting review)";
+const OLD: &str = "0123456789abcdef0123456789abcdef01234567";
 const BY_ADA: &str = "; passed by a human approval, the /approve comment of ada on the head";
 
 /// One PR comment, as `HEAD_STATE` lists it.
@@ -17,7 +18,7 @@ fn comment(body: &str, kind: &str, association: &str, login: &str) -> Value {
 
 /// The owner's approval of the head.
 fn approval() -> Value {
-    comment("/approve abcdef1", "User", "OWNER", "ada")
+    comment(&format!("/approve {PR_HEAD}"), "User", "OWNER", "ada")
 }
 
 /// A PR with no bot review, a pending `claude-review` status on its head and these comments.
@@ -35,7 +36,9 @@ fn assert_refused(fixture: ReadyCheck, reason: &str) {
     );
     assert_eq!(
         fixture.rows("review"),
-        ["FAIL review: the review bot has posted no review"]
+        [format!(
+            "FAIL review: the review bot has posted no review; to pass on your own verdict, comment: /approve {PR_HEAD}"
+        )]
     );
     assert_eq!(
         fixture.rows("importants"),
@@ -112,10 +115,10 @@ fn passes_a_head_with_no_status_on_an_approval_of_it() {
 #[test]
 fn takes_an_approval_from_a_member_or_collaborator_with_space_around_it() {
     for association in ["MEMBER", "COLLABORATOR"] {
-        let body = "/approve abcdef1\r\n";
+        let body = format!("/approve {PR_HEAD}\r\n");
         let fixture = pending_with(
             "rc-approved-roles",
-            json!([comment(body, "User", association, "ada")]),
+            json!([comment(&body, "User", association, "ada")]),
         );
         assert_eq!(
             fixture.rows("claude-review"),
@@ -125,17 +128,38 @@ fn takes_an_approval_from_a_member_or_collaborator_with_space_around_it() {
 }
 
 #[test]
+fn takes_a_later_approval_of_the_head_after_a_refused_one() {
+    let old = comment(&format!("/approve {OLD}"), "User", "OWNER", "ada");
+    let fixture = pending_with("rc-approved-again", json!([old, approval()]));
+    assert_eq!(
+        fixture.rows("claude-review"),
+        [format!("PASS claude-review: {PENDING}{BY_ADA}")]
+    );
+}
+
+#[test]
 fn fails_an_approval_of_an_earlier_commit() {
-    let old = comment("/approve 0123456", "User", "OWNER", "ada");
+    let old = comment(&format!("/approve {OLD}"), "User", "OWNER", "ada");
     assert_refused(
         pending_with("rc-approved-old", json!([old])),
-        "ada approved 0123456, not the head abcdef1",
+        &format!("ada approved {OLD}, not the head {PR_HEAD}"),
+    );
+}
+
+#[test]
+fn fails_an_approval_of_another_commit_sharing_the_heads_first_characters() {
+    let twin = format!("{}3", &PR_HEAD[..39]);
+    let forged = comment(&format!("/approve {twin}"), "User", "OWNER", "ada");
+    assert_refused(
+        pending_with("rc-approved-twin", json!([forged])),
+        &format!("ada approved {twin}, not the head {PR_HEAD}"),
     );
 }
 
 #[test]
 fn fails_an_approval_by_a_bot() {
-    let bot = comment("/approve abcdef1", "Bot", "COLLABORATOR", "robot");
+    let body = format!("/approve {PR_HEAD}");
+    let bot = comment(&body, "Bot", "COLLABORATOR", "robot");
     assert_refused(
         pending_with("rc-approved-bot", json!([bot])),
         "the /approve by robot is not a human's",
@@ -144,7 +168,8 @@ fn fails_an_approval_by_a_bot() {
 
 #[test]
 fn fails_an_approval_by_an_outsider() {
-    let outsider = comment("/approve abcdef1", "User", "CONTRIBUTOR", "eve");
+    let body = format!("/approve {PR_HEAD}");
+    let outsider = comment(&body, "User", "CONTRIBUTOR", "eve");
     assert_refused(
         pending_with("rc-approved-outsider", json!([outsider])),
         "eve is no owner, member or collaborator (CONTRIBUTOR)",
@@ -152,16 +177,20 @@ fn fails_an_approval_by_an_outsider() {
 }
 
 #[test]
-fn reads_no_approval_from_a_comment_that_says_more_than_the_command() {
+fn reads_no_approval_from_a_comment_that_is_not_the_command_with_a_full_id() {
     for body in [
-        "/approve",
-        "/approve abcdef12",
-        "Comment /approve abcdef1",
-        "/approve abcdef1 once CI is green",
+        "/approve".to_owned(),
+        format!("/approve {}", &PR_HEAD[..7]),
+        format!("/approve {}", &PR_HEAD[..39]),
+        format!("/approve {PR_HEAD}0"),
+        format!("/approve {}", PR_HEAD.to_uppercase()),
+        format!("/approve {}g", &PR_HEAD[..39]),
+        format!("Comment /approve {PR_HEAD}"),
+        format!("/approve {PR_HEAD} once CI is green"),
     ] {
         let fixture = pending_with(
             "rc-approved-prose",
-            json!([comment(body, "User", "OWNER", "ada")]),
+            json!([comment(&body, "User", "OWNER", "ada")]),
         );
         assert_eq!(
             fixture.rows("claude-review"),

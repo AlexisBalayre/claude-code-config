@@ -45,18 +45,18 @@ fn level(pass: bool) -> &'static str {
     }
 }
 
-/// The login behind a comment that is `/approve <sha7 of head>`, a human's verdict on the head.
+/// The login behind a comment that is `/approve <head>`, a human's verdict on the head.
 /// A comment rather than an approving review, which GitHub refuses the PR's own author. Err says
 /// why each other such comment does not count.
 fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
     let mut refused = Vec::new();
     for comment in comments["nodes"].as_array().into_iter().flatten() {
         let body = comment["body"].as_str().unwrap_or_default().trim();
+        // The whole id: whoever controls the branch can forge a commit sharing a short prefix.
         // Only a bare commit id is echoed back: anyone can comment on a public PR.
-        let Some(sha) = body
-            .strip_prefix("/approve ")
-            .filter(|sha| sha.len() == 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
-        else {
+        let Some(sha) = body.strip_prefix("/approve ").filter(|sha| {
+            sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }) else {
             continue;
         };
         let login = comment["author"]["login"].as_str().unwrap_or_default();
@@ -67,8 +67,7 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
             refused.push(format!(
                 "{login} is no owner, member or collaborator ({association})"
             ));
-        } else if sha != sha7(head) {
-            let head = sha7(head);
+        } else if sha != head {
             refused.push(format!("{login} approved {sha}, not the head {head}"));
         } else {
             return Ok(login.to_owned());
@@ -239,7 +238,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         .collect();
     rounds.sort_by(|a, b| a.0.cmp(&b.0));
     let newest = rounds.last().cloned();
-    let (on_head, detail) = match &newest {
+    let (on_head, mut detail) = match &newest {
         None => (false, "the review bot has posted no review".to_owned()),
         Some((at, oid)) if *oid == head => (true, format!("reviewed at {at}, on the head commit")),
         Some((_, oid)) => (
@@ -251,6 +250,9 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
             ),
         ),
     };
+    if !on_head && !reviewed && by_human.is_none() {
+        detail += &format!("; to pass on your own verdict, comment: /approve {head}");
+    }
     rows.push(judge("review", on_head, detail));
 
     // The count comes from the status, not from a review body. The poster computes it from
