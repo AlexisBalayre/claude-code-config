@@ -75,11 +75,7 @@ impl Repo {
             }
         };
         oids.split_whitespace()
-            .find(|oid| {
-                self.pinned.obtain(oid)
-                    && self.pinned.fetch_local(tip)
-                    && self.pinned.is_ancestor(tip, oid)
-            })
+            .find(|oid| self.pinned.obtain(oid) && self.pinned.is_ancestor(tip, oid))
             .map(str::to_owned)
     }
 
@@ -136,9 +132,7 @@ impl Repo {
             } else if remote_tip.is_some() {
                 eprintln!("Kept origin/{branch}: it moved past the merged tip");
             }
-        } else if remote_tip.is_some_and(|remote| {
-            self.pinned.fetch_local(tip) && self.pinned.is_ancestor(tip, &remote)
-        }) {
+        } else if remote_tip.is_some_and(|remote| self.pinned.is_ancestor(tip, &remote)) {
             delete_branch(branch);
             self.unlist_plan(branch);
         } else {

@@ -86,6 +86,11 @@ impl Pinned {
         // Absolute, since git runs in the main checkout, where a relative remote URL starts.
         let work = std::path::absolute(work).ok()?;
         let store = work.join("store.git");
+        // A sandbox that binds over a missing denied path can leave an empty file.
+        let leftover = |file: std::fs::Metadata| file.is_file() && file.len() == 0;
+        if store.symlink_metadata().is_ok_and(leftover) {
+            let _ = std::fs::remove_file(&store);
+        }
         if !store.join("HEAD").is_file() {
             create(&work, &store)?;
         }
@@ -134,7 +139,7 @@ impl Pinned {
     /// whether the store then holds it.
     fn fetch(&self, options: &[String], source: &[&str], id: &str) -> bool {
         // An id goes into a refspec, where other text could name other refs.
-        if id.len() < 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if id.len() != 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return false;
         }
         if self.holds(id) {
