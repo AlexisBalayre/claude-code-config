@@ -1,0 +1,130 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:53:36.826Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46431583472",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46431583472",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f5b0793ce027f650b4963af75984736984590eb0",
+  "source": "pr",
+  "pr_number": 129,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "07ba2c74b2aec27b6da3358e3f36f10fc7c09fd7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57, 58, 66, 72",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "57-59, 66",
+      "status": "unresolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "63-67",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "56",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Pinning <base> and <head> to SHAs only helps if the object store behind those SHAs can be trusted. It can't: the worker can write all of the shared .git except hooks/, config and info/, which includes objects/, objects/pack/ and objects/info/commit-graph. Git does not recheck a commit, tree or blob against its name on ordinary reads. So a planted commit-graph entry, or a planted pack/loose object, can give <base> a fake parent or tree. That moves the merge-base, or hides paths from the diffs the lead reviews (§3, §4, §5), from `git ls-tree` and from verify's own merge-base and its hooks-rs check, which then skips the cargo gates while printing a matching green. The same planting can also change what §8's ff-only checkout writes to the main checkout before setup.sh runs. GIT_NO_REPLACE_OBJECTS and the for-each-ref check do not cover any of this.",
+      "body": "**The pinned SHA can only be trusted as far as the object store it is read from, and the worker can write that store.**\n\n`worker_launch.rs` makes the whole shared git directory writable (L293: `let mut writable = vec![format!(\"{work}/handoffs\"), git_dir.clone()];`) and denies only `hooks`, `config` and `info` (L265-L268). That leaves `objects/`, `objects/pack/` and `objects/info/commit-graph` writable. `objects/info` is not `.git/info`, and the worker needs to write objects to commit at all. GitHub's checks rehash objects; ordinary git reads do not, and rev walks take parents and root trees from the commit-graph. `GIT_NO_REPLACE_OBJECTS=1` and the new `for-each-ref` check cover refs only. So every ref can be honest while the worker still decides what `<base>` means locally:\n\n- **§3 trunk merge (L59).** Use a planted commit-graph entry that makes `<head>` an ancestor of `<base>`, or adds a worker commit as `<base>`'s parent. The merge-base then moves, and `git diff <base>...<head> -- .claude/` hides the change. `git merge <base>` installs it, a protected `.claude/project.env` for example, and the next verify loads that file (`Config::load(\".\")`, verify.rs L25) and runs its commands outside the sandbox.\n- **§3 leftover file (L60).** `git ls-tree <base> -- <path>` reads the same store.\n- **§4 (L68-L69).** The `for-each-ref` check passes, because the ref really is at `<base>`. But verify's `merge-base refs/remotes/origin/<trunk> HEAD` (verify.rs L37-L47) and its `git diff --quiet <base> HEAD -- tools/hooks-rs` (L103-L107) walk the planted graph or trees, so the cargo gates are skipped and the line still prints `of <head>`. That is the gate skip this commit set out to close.\n- **§5 audit (L74-L77).** `git log`, `git diff` and `check-dashes <base>...<head>` can hide what the push publishes.\n- **§8 (L93).** If an object is already present under the new trunk's id, `git fetch origin` does not download it again, so `git merge --ff-only <base>` writes the planted content before step 2's `bash scripts/setup.sh` builds the lead's `claude-hooks`. This one needs a race, since the worker is stopped only at step 3.\n\nThe concession at L62 covers files and refs rewritten *after* a check. This defeats the check at the moment it runs. One way to close it: do the reads in a clone the lead owns, fetching `<head>` into it (a fetch rehashes what it receives). Another: run `git fsck` with the commit-graph disabled, and run every command with `core.commitGraph=false`, before trusting the store.\n\nThe git-internals points (commit-graph lookup, no rehash on reads, pack order) rest on pinned git knowledge, not in-tree code, hence medium confidence.\n\n- https://github.com/AlexisBalayre/claude-code-config/blob/f5b0793ce027f650b4963af75984736984590eb0/.claude/skills/lead/SKILL.md#L56-L60\n- https://github.com/AlexisBalayre/claude-code-config/blob/f5b0793ce027f650b4963af75984736984590eb0/tools/hooks-rs/src/worker_launch.rs#L260-L293\n- https://github.com/AlexisBalayre/claude-code-config/blob/f5b0793ce027f650b4963af75984736984590eb0/tools/hooks-rs/src/verify.rs#L37-L47",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "93",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "§8 step 1 does not check where `git merge --ff-only <base>` left HEAD. The main checkout's local `refs/heads/<trunk>` is also a ref the worker can write. A worker could move it to its own commit on top of the new `<base>`, with a tree matching the checked-out files so the tree stays clean. The ff-only merge would then just report 'Already up to date' and leave HEAD on the worker's commit, with the merged change (for example a `tools/hooks-rs` fix that step 2's setup.sh should build) not installed. Fix: after the merge, check that `git rev-parse HEAD` prints `<base>`, and send anything else to the user.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "69",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "§4 step 2 says `git fetch origin` repairs a stale `refs/remotes/origin/<trunk>`, but the step does not say to re-read `<base>` or re-run the `for-each-ref` check afterwards. The fetch moves the ref to the remote's current tip (default `+refs/heads/*:refs/remotes/origin/*` refspec). If the trunk moved since `<base>` was read, which happens whenever another worker's PR merges, the ref no longer equals `<base>`. The lead then either escalates a harmless state to the user or runs verify without the check holding. Fix: after the fetch, read `<base>` again with ls-remote and re-run the check, going back to step 1 when `<base>` changed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "56, 91",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The definition says `<base>` and `<head>` apply \"In §3 to §5 and §8\". That scope is wrong for `<head>`. §8 never uses `<head>`, while §7 does: \"`gh pr merge <pr> --squash --match-head-commit <head>`\". A reader following the stated scope would not know that §7's `<head>` must be a SHA read the same way, or that it is \"the head you reported\". Suggested wording: \"In §3 to §5, §7 and §8, `<base>` is …\", or say that §7 uses the head reported in §4.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "security and correctness raised the same object-store/commit-graph forgery at L56 independently. It is merged into one security important, and the body keeps the paths both reviewers named. The reviewers' suggested replacement texts differed and rest on git internals that could not be tested statically (whether fsck covers a forged commit-graph), so no suggestion is posted. prior_importants also carries forward the two importants the prior record left unresolved (link bypass of the gitdir check, mid-run swaps during verify). The head still concedes both at L62. qa and perf were not spawned because the change is Markdown only. simplicity and requirements do not run on an incremental round."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.580658400000001,
+  "duration_ms": 453416,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 11774,
+    "cache_read": 303644,
+    "cache_creation": 57386,
+    "total": 372816
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 76,
+      "output": 65133,
+      "cache_read": 1034157,
+      "cache_creation": 161313,
+      "cost_usd": 2.4885184000000007
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 2034,
+      "cache_read": 32180,
+      "cache_creation": 27428,
+      "cost_usd": 0.09214
+    }
+  ],
+  "permission_denials": []
+}
