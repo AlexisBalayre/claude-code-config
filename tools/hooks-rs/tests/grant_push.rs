@@ -463,3 +463,18 @@ fn the_fetch_of_a_moved_trunk_starts_no_maintenance() {
     assert!(trace.contains("--no-write-fetch-head"), "{trace}");
     assert!(!trace.contains("maintenance run"), "{trace}");
 }
+
+#[test]
+fn the_fetch_of_a_moved_trunk_brings_its_objects_without_refs() {
+    let push = Push::new("grant-push-fetch-objects");
+    let repo = &push.fixture.repo;
+    let tracked = ["rev-parse", "refs/remotes/origin/main"];
+    let old = git_stdout(repo, &tracked);
+    let (_, tip) = push.trunk_moves_elsewhere();
+    let held = || run(git_command(repo).args(["cat-file", "-e", &tip]), "").code == 0;
+    assert!(!held(), "the repository already holds {tip}");
+    let out = push.allow();
+    push.assert_granted(&out);
+    assert!(held(), "{}", out.text());
+    assert_eq!(git_stdout(repo, &tracked), old, "{}", out.text());
+}
