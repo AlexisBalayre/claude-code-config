@@ -30,6 +30,6 @@ Done when `git status` shows no unmerged path and `git grep -nE '^(<<<<<<<|>>>>>
 
 ## 3. Verify
 
-Format and lint the files you resolved, commit (`git commit --no-edit` for a merge, `git rebase --continue` for a rebase), then run `.claude/bin/claude-hooks verify`: a clean resolution can still break the build. A worker whose branch touches `tools/hooks-rs` asks its lead to run it.
+Format and lint the files you resolved, commit (`git commit --no-edit` for a merge, `git rebase --continue` for a rebase), then run `.claude/bin/claude-hooks verify`: a clean resolution can still break the build. A worker whose branch touches `tools/hooks-rs` or `setup.sh` asks its lead to run it.
 
 Done when verify is green on the commit that holds the resolution. A red is part of the conflict: fix it and verify again.

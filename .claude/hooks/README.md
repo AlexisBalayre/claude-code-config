@@ -3,7 +3,7 @@
 Hooks are deterministic subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, wired
 in [`settings.json`](../settings.json) and run on lifecycle events: zero LLM cost, zero context, no
 hallucination. You never invoke them; they fire automatically. Exit code `2` blocks the operation,
-`0` allows it. `scripts/setup.sh` fetches the binary built from the checkout's sources and `claude-hooks worktree-create` copies it into
+`0` allows it. `setup.sh` fetches the binary built from the checkout's sources and `claude-hooks worktree-create` copies it into
 each new worktree. Every `PreToolUse` hook is registered with `onFailure: block`, so a missing or
 crashed binary blocks the tool call instead of letting it through; the `Stop`, `PostToolUse` and
 `SessionStart` hooks fail open.
@@ -24,18 +24,18 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 | `protect-generated` | `PreToolUse(Edit\|Write)` | Blocks edits to paths matching `GENERATED_PATHS_REGEX` (regenerate from the source instead). |
 | `validate-file-naming` | `PreToolUse(Write)` | Blocks new files under `FILE_NAMING_SCOPE_REGEX` whose name doesn't match `FILE_NAMING_REGEX`, showing `FILE_NAMING_HINT`. Overwrites of existing files and paths outside `$CLAUDE_PROJECT_DIR` pass, so legacy names and sibling repos are not held to the pattern. |
 | `post-compact-state` | `SessionStart(compact)` | After compaction, re-injects live state read fresh: the session's directory, the project checkout's branch, the other worktrees (path and branch), the open PRs and whether the CI review covers their head. It never runs `git status`, which would run commands another session can plant in git config. |
-| `source-check` | `SessionStart` | Warns when the binary was built from other sources than the checkout's `tools/hooks-rs` (its build embeds a hash of the crate's manifests, build script and `src/**/*.rs`), so its guards may lag the checkout: run `bash scripts/setup.sh`, which fetches the matching release or builds it with cargo. Silent when the crate is absent. |
+| `source-check` | `SessionStart` | Warns when the binary was built from other sources than the checkout's `tools/hooks-rs` (its build embeds a hash of the crate's manifests, build script and `src/**/*.rs`), so its guards may lag the checkout: run `bash setup.sh`, which fetches the matching release or builds it with cargo. Silent when the crate is absent. |
 
 **Configure / disable:** edit the entry under `hooks` in `settings.json`. To add a hook, see
 [`.claude/README.md`](../README.md) ("New hook").
 
 **Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). The git hooks
-`scripts/setup.sh` installs run its `pre-commit` and `pre-push`, and it also serves `added-lines`,
+`setup.sh` installs run its `pre-commit` and `pre-push`, and it also serves `added-lines`,
 `check-dashes`, `check-agent-config`, `worktree-create`, `worktree-remove`, `gate-lock`, `verify`,
 `next-version` and the status line (`statusline`). Its cases are `cargo test --release` there, and
-the `Hooks` workflow runs them with clippy on each PR that touches the crate.
+the `Hooks` workflow runs them with clippy on each PR that touches the crate or `setup.sh`.
 `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the
-branch touches the crate.
+branch touches the crate or `setup.sh`.
 Outside a worker session, `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the
 main checkout by its path and name its repository to their git calls, since a worker can write its
 worktree's git files. They refuse when `.git/commondir` exists, when `extensions.worktreeConfig` is
