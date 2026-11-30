@@ -1,0 +1,223 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T15:14:42.233Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46446130812",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46446130812",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a2f95b7140d6c07fd444564c1b8c468ed7668634",
+  "source": "pr",
+  "pr_number": 131,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "47-56",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the trailer check's reason for using `Pinned` (replace refs, grafts, shallow file and commit-graph can't change which commits count as new or what their trailers say) has no test in grant_push.rs; replacing the pinned `log` with plain `git log` in the repository passes every grant_push test.",
+      "body": "**Test adequacy.** `push_check::check` reads the new commits and their `Agent-Session` trailers through `pinned.read(&log)`. That read is what stops a worker from hiding an unsigned commit, or faking a trailer, with a planted `refs/replace/*` ref, `info/grafts`, `shallow` file or forged commit-graph.\n\nThe planted-replace, graft, shallow and commit-graph tests exist only for `board` (`tests/board.rs`, `tests/board_overlap.rs`) and `worktree-remove` (`tests/worktree_remove.rs`). `tests/grant_push.rs`, `tests/grant.rs` and the `worker_permission*` tests plant none of them. The commondir test is refused earlier, at `pinned::common_dir`, so it never reaches the log.\n\n**Mutant that passes the suite:** build the log with plain `git log` run in the repository instead of `pinned.read`. Every grant test still passes, `refuses_a_new_commit_without_the_trailer` included, because no fixture plants anything the log would read.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a2f95b7140d6c07fd444564c1b8c468ed7668634/tools/hooks-rs/src/push_check.rs#L47-L56\n\n**Suggested test** (in `tests/grant_push.rs`): commit an unsigned commit, build a signed twin with the same tree and parent through `git commit-tree -m \"i\\n\\nAgent-Session: <worker>\"`, run `git replace <unsigned> <twin>`, then assert that `grant allow` is refused with the trailer reason. A graft variant and a commit-graph variant would follow the `board.rs` tests.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "84-94",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the frozen-path check diffs the trunk tip against the merged tree so it ignores what the trunk changed itself; no test puts a frozen path on the trunk side, so diffing the trunk tip against `head` instead passes the whole suite.",
+      "body": "**Test adequacy.** The frozen-path check runs `diff-tree <trunk_tip> <tree>`, where `<tree>` is the merged tree from `merge-tree`. That way a frozen path the trunk changed on its own does not count against the worker's push. This filtering is the only reason the merged tree is used here, and no test exercises it.\n\nWhat the fixtures do:\n- In `tests/grant_push.rs`, `trunk_moves` is only ever called with `h` or `g`, and neither matches `^frozen/`.\n- `refuses_a_changed_frozen_path` and `allows_a_frozen_path_the_allow_list_names_for_the_branch` touch a frozen path on the branch side only, and never move the trunk.\n- The `worker_permission_push` grant tests set no `FROZEN_PATHS_REGEX`, so `check` returns before the diff.\n\n**Mutant that passes the suite:** `diff-tree ... <trunk_tip> <head>`. Once the trunk has moved on a frozen path the branch lacks, this mutant would wrongly refuse every push, and no test would fail.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a2f95b7140d6c07fd444564c1b8c468ed7668634/tools/hooks-rs/src/push_check.rs#L84-L94\n\n**Suggested test** (in `tests/grant_push.rs`):\n```rust\n#[test]\nfn allows_a_push_when_only_the_trunk_changed_a_frozen_path() {\n    let push = Push::new(\"grant-push-frozen-trunk\");\n    push.trunk_moves(\"frozen/t\");\n    push.assert_granted(&push.allow());\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "95-109",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The frozen-path check refuses every frozen change when AGENT_FROZEN_ALLOW is unset in the lead's shell, while the frozen-paths hook turns off in that case; the refusal message does not say the variable is unset.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "88-98",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The scratch git directory drops the repository's real `shallow` file and is created with the default object format. So a lead checkout that is a genuine shallow clone, or a SHA-256 repository, can now get `merge failed` / `?` on board rows and a refused `grant allow` (\"could not list the new commits\" / \"merge ... could not run\"), where the old in-repo reads worked.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "172-177",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the fetch fallback in `origin_tip` (origin's tip commit missing locally) is never reached; every grant_push fixture pushes from the checkout under test, so the tip is always local, and dropping the `fetch` still passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "17-24",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the guard that refuses to run from inside `.worktrees/` has no test in grant_push.rs; removing it passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "78-83",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: an invalid FROZEN_PATHS_REGEX returns an error (a refusal), but no test sets one, so turning it into a pass-through goes unnoticed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_push.rs",
+      "line": "242-263",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Real flow: the pinned-push test asserts the rewritten command text but never runs it, so a rewrite that git rejects (for example the flag order or the `refs/heads/` form) would pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "46-48",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The lead skill's Grants steps do not say that `grant allow` can now refuse a push with a reason and keep the request.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_push.rs",
+      "line": "230-238",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_granted_lone_push_is_allowed_at_the_head_the_lead_saw` now checks only part of what the new `a_granted_lone_push_sends_the_commit_the_lead_saw` checks: same setup (`lead.origin`, `allow_in`), same grant-then-retry path, and the new test asserts `behavior == \"allow\"` plus the rewritten `updatedInput`. Delete the older test (-9).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "206-215",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`common_dir` only checks for a `commondir` file. When `worktree-remove` runs from a linked worktree, the git directory comes from files a worker can write, so the check can hand back a repository the worker built.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "188",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`git worktree remove` without `--force` starts `git status --porcelain --ignore-submodules=none` in the worker's tree. That status goes into any populated gitlink, whose `.git/config` the worker writes, so its `core.fsmonitor` runs as the lead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "49-58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`worktree-create`, which `worker-launch` also uses through `create`, never calls `pinned::common_dir`. A `.git/commondir` planted in the main checkout points `git fetch` and `git worktree add` at a repository the worker controls, and its `hooks/post-checkout` runs as the lead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "49-58",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "worktree-create (and worker-launch through `create`) still starts a new worker's branch from the tracking ref `refs/remotes/origin/<trunk>`, which any worker can rewrite in the shared `.git` between the fetch and `git worktree add`. The PR moves board and worktree-remove to `ls-remote` for exactly this reason.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer had only docs/conventions/core.md in context, not testing.md or the ADRs, and did not open board.rs or any test file, so the changed test files were not audited against the testing conventions."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.699467799999998,
+  "duration_ms": 514600,
+  "num_turns": 19,
+  "tokens": {
+    "input": 22,
+    "output": 20682,
+    "cache_read": 562060,
+    "cache_creation": 72817,
+    "total": 655581
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 238,
+      "output": 177346,
+      "cache_read": 4450346,
+      "cache_creation": 533160,
+      "cost_usd": 7.322192199999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 12268,
+      "cache_read": 341806,
+      "cache_creation": 88134,
+      "cost_usd": 0.37727560000000004
+    }
+  ],
+  "permission_denials": []
+}
