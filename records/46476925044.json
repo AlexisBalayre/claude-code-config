@@ -1,0 +1,85 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T17:48:31.465Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46476925044",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46476925044",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2c340a999b2166924218f9d9f20daacc05816216",
+  "source": "pr",
+  "pr_number": 141,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "8244402916ab6bde631b93b7f3f930baf05f80e0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "88-97, 113",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "91-94",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `CLAUDECODE` guard in `workers()` is caught if it is removed or moved after `new-session`, but two of its edges go untested. Loosening the check to `std::env::var(\"CLAUDECODE\").is_ok()` would pass, because no test sets `CLAUDECODE` to anything but `1`. Hoisting the guard out of `if !open` would also pass, because nothing pins that `workers` still attaches or switches to an open session with `CLAUDECODE=1`. Two tests would close the gap: an open session plus `CLAUDECODE=1` expecting `has-session` then `attach-session` with exit 0, and `CLAUDECODE` set to `0` or empty expecting exit 0.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0347220999999998,
+  "duration_ms": 113225,
+  "num_turns": 13,
+  "tokens": {
+    "input": 16,
+    "output": 6266,
+    "cache_read": 401259,
+    "cache_creation": 47628,
+    "total": 455169
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 42,
+      "output": 12408,
+      "cache_read": 669305,
+      "cache_creation": 78937,
+      "cost_usd": 0.9197580000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 2951,
+      "cache_read": 35351,
+      "cache_creation": 32758,
+      "cost_usd": 0.1149641
+    }
+  ],
+  "permission_denials": []
+}
