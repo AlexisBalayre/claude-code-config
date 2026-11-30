@@ -5,7 +5,7 @@ description: Checklist for a change to `.github/workflows/`, a hook in `tools/ho
 
 # CI and agent-config changes
 
-Follow-up fixes on CI, hook and shell PRs fall into three classes: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. `.claude/bin/claude-hooks verify` runs `check-agent-config`: `bash -n` and the shell harnesses the change can affect; no CI job runs them, so that local gate is the only one. This skill covers the three classes that check cannot see. Work through each section the change touches.
+Follow-up fixes on CI, hook and shell PRs fall into three classes: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. `.claude/bin/claude-hooks verify` runs `check-agent-config`: `bash -n` and the shell harnesses the change can affect; the `Quality` workflow runs it again on every PR, on ubuntu and without `--affected`. This skill covers the three classes that check cannot see. Work through each section the change touches.
 
 ## 1. Test case first
 

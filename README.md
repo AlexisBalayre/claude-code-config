@@ -172,7 +172,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 
 | To change... | Edit |
 | :----------- | :--- |
-| Commands the quality gate, pre-commit, verify and worktree-create run | `.claude/project.env` |
+| Commands the quality gate, pre-commit, verify, worktree-create and the `Quality` workflow run | `.claude/project.env` |
 | Coding rules for an area | `docs/conventions/<area>.md` (loaded by `.claude/rules/<area>-conventions.md`) |
 | Cheap structural checks on every turn | `.claude/spot-checks.tsv` |
 | What every agent knows up front | `AGENTS.md` (Claude-only notes in `CLAUDE.md`) |
@@ -189,7 +189,8 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 ├── .github/
 │   ├── CODEOWNERS             # default reviewer for every path
 │   └── workflows/
-│       └── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
+│       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
+│       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── scripts/
 │   └── setup.sh               # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs)
