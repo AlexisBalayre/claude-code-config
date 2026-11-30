@@ -1,0 +1,106 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T14:14:15.096Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46436028693",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46436028693",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f68bd1920c2223e41e58b452f9ce37fdedf2b96f",
+  "source": "pr",
+  "pr_number": 132,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "4e0606ac7f046c86bc08cfc8ba7e2daadc5bc6af",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "297-310",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "313-319",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Denying each other admin dir whole also denies that worktree's `HEAD.lock` and `logs/HEAD`. `git reflog expire --all`, which `git gc --auto` / `maintenance run --auto` runs after a commit or fetch once a threshold is crossed, locks every worktree's HEAD, so auto gc in a worker fails quietly into `gc.log` and is then skipped for a day. The Merge danger section covers this class of failure in general; consider setting `gc.auto=0` for workers or naming gc in the README limits.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "359-363",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The loop asserts only `Edit(/{path})` for the admin dirs denied whole, never `Edit(/{path}/**)`, which is the rule that covers files inside the directory for the Edit tool. A change that emitted only the bare rule would still pass; assert both shapes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "307-312",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The own-dir detection is tested only with absolute, already-canonical `gitdir` paths. No test covers a relative `gitdir` (`worktree.useRelativePaths`) or a stale sibling whose `gitdir` target is gone, which should be denied whole.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.59205,
+  "duration_ms": 178833,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 8332,
+    "cache_read": 272994,
+    "cache_creation": 50528,
+    "total": 331866
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 32,
+      "output": 26967,
+      "cache_read": 411608,
+      "cache_creation": 113670,
+      "cost_usd": 1.3417236000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 4654,
+      "cache_read": 76584,
+      "cache_creation": 78440,
+      "cost_usd": 0.2503264
+    }
+  ],
+  "permission_denials": []
+}
