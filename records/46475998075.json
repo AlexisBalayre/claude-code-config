@@ -1,0 +1,171 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T17:46:24.318Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46475998075",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46475998075",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fd5e8545e26e815439961bfa45f926b7fc3253fa",
+  "source": "pr",
+  "pr_number": 143,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/check_agent_config.rs",
+      "line": "106",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test fails if `.take_while(|line| *line != \"---\")` is dropped from `lists_paths`, so the frontmatter-only `paths:` fix (fd5e854) is unpinned for a doc that has frontmatter plus body bullets.",
+      "body": "**Test adequacy:** no test fails if the `take_while` that stops `lists_paths` at the closing `---` is deleted.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/fd5e8545e26e815439961bfa45f926b7fc3253fa/tools/hooks-rs/src/check_agent_config.rs#L102-L109\n\n```rust\nlines.next() == Some(\"---\")\n    && lines\n        .take_while(|line| *line != \"---\")\n        .filter_map(|line| line.trim_start().strip_prefix(\"- \"))\n```\n\nOnly two doc fixtures exist in `tools/hooks-rs/tests/check_agent_config.rs`, and neither reaches this line:\n\n- `UNSCOPED` (`\"# Core\\n\\n- a list item, outside any frontmatter\\n\"`) has no opening `---`, so the `Some(\"---\")` test returns false before `take_while` runs.\n- `SCOPED` has no body bullets.\n\nNo other test (`lead_pin.rs`, `verify.rs`) writes a conventions doc, and none runs against the real `docs/conventions/core.md`.\n\n**What breaks:** drop that line, and a doc like `---\\ndescription: x\\n---\\n\\n- bullet\\n` counts as scoped. `check-agent-config` then demands a rule symlink for it, and the suite still passes. That is the behavior commit fd5e854 says it fixed: only the frontmatter counts.\n\n**Fix:** add rows to `fails_when_a_conventions_doc_and_its_rule_drift_apart` for a doc that has frontmatter without `paths:`, followed by body bullets:\n\n```rust\nconst FRONTMATTER_ONLY: &str = \"---\\ndescription: x\\n---\\n\\n- a list item, after the frontmatter\\n\";\n// in rows:\n(\"frontmatter-no-paths\", FRONTMATTER_ONLY, Some(TARGET), Some(&unwanted)),\n(\"frontmatter-no-paths-no-rule\", FRONTMATTER_ONLY, None, None),\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_agent_config.rs",
+      "line": "102-109",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`lists_paths` only stops at a closing `---`, so a doc whose opening `---` is never closed has every body list item counted as a path, contrary to the frontmatter-only rule; the deleted awk harness behaved the same way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_agent_config.rs",
+      "line": "102-109",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "lists_paths only counts block-style `- item` lines, so a doc with flow-style `paths: [\"src/**\"]` and a correct symlink fails with \"has no paths:, so .claude/rules/<area>-conventions.md must not exist\"; following that message deletes the symlink Claude Code needs (same as the old awk harness, but this port now runs on every check-agent-config run): `.filter_map(|line| line.trim_start().strip_prefix(\"- \"))`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_agent_config.rs",
+      "line": "108",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Edge case with no test: `lists_paths` counts any `- ` item in the frontmatter, not only items under `paths:`, so a doc whose frontmatter has another list key and no `paths:` is treated as scoped. This matches the old awk, so it is not a regression.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/rules/README.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new sentence says `check-agent-config HEAD HEAD` 'fails when a doc with `paths:` has no symlink, or a rule names no doc'. `rules_drift` in tools/hooks-rs/src/check_agent_config.rs (~L120-123) also fails when a doc has no `paths:` but a rule symlink still exists ('has no paths:, so ... must not exist'). The sentence is true but omits that third case, so a reader could skip that check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_agent_config.rs",
+      "line": "207",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "fails_on_a_copy_in_place_of_the_rule_symlink tests the same `must be a symlink to` branch as the `no-link` and `wrong-link` rows of the table test above it; fold it in as one more row (about -7 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "153",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Moving setup.sh from scripts/ to the root drops it out of the never-skipped list `/^(\\.github|\\.claude|scripts)\\/|...`, so a maintainer-set GENERATED_PATHS_REGEX that matched `setup.sh` (unlikely) could now hide the script that writes the git hooks and fetches the binary from the CI reviewers; the `scripts` entry is now dead, and `^setup\\.sh$` belongs in its place.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "40-49",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "setup.sh downloads an executable from `${HOOKS_RELEASE_URL}/$ASSET` (releases/latest) with no checksum or signature check, then runs it (`\"$1\" source-check`) before deciding to keep it, so a rejected download still gets executed; the PR only moved this code and exposes it to no new caller.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer did not read the non-Rust part of the PR diff (setup.sh, the workflow, the docs): `gh pr diff` was too large for one read and was saved to a file. It reviewed only the tools/hooks-rs diffs, and did not read tests/common/mod.rs."
+    },
+    {
+      "component": "platform",
+      "description": "Several reviewers had a git call fail once in the sandbox with `bwrap: Can't get type of source .../.git/config.worktree.lock`. Each retry or fallback succeeded, so no coverage was lost."
+    },
+    {
+      "component": "perf",
+      "description": "review-perf was not spawned. The change is agent-config tooling (check-agent-config, verify, setup.sh) that runs once per verify or CI call, and no hot path applies."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.3701286999999995,
+  "duration_ms": 290112,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 19466,
+    "cache_read": 421743,
+    "cache_creation": 62835,
+    "total": 504062
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 176,
+      "output": 63211,
+      "cache_read": 3645452,
+      "cache_creation": 322469,
+      "cost_usd": 3.7948643999999994
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 66,
+      "output": 13798,
+      "cache_read": 604723,
+      "cache_creation": 150672,
+      "cost_usd": 0.5752643
+    }
+  ],
+  "permission_denials": []
+}
