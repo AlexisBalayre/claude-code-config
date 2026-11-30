@@ -211,6 +211,34 @@ impl Pinned {
         self.fetch_origin(id) || self.fetch_local(id)
     }
 
+    /// Copy the commit `id`, which the store holds, into the repository its workers write, for a
+    /// git that runs there.
+    pub fn deliver(&self, id: &str) -> bool {
+        if crate::common::refuse_worktree_config(&self.common).is_err() {
+            return false;
+        }
+        // For the objects alone: FETCH_HEAD, a ref or its reflog would be written through a
+        // symlink a worker put there, into any file the lead can write.
+        git()
+            .arg("-C")
+            .arg(&self.main)
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+            .args(["fetch", "--quiet", "--no-write-fetch-head", "--refmap="])
+            .args([
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-auto-maintenance",
+            ])
+            .arg(&self.store)
+            .arg(format!("refs/lead/{id}"))
+            // Named outright, so a `commondir` planted since `common_dir` ran is not read.
+            .env("GIT_DIR", &self.common)
+            .env("GIT_COMMON_DIR", &self.common)
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
     pub fn is_ancestor(&self, commit: &str, of: &str) -> bool {
         self.read(&["merge-base", "--is-ancestor", commit, of])
             .is_some()
