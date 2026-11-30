@@ -1,0 +1,238 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:33:06.645Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46427893584",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46427893584",
+  "actor": "AlexisBalayre",
+  "commit_sha": "978c92ef9ec1014df896150fffacbaf12c9602e8",
+  "source": "pr",
+  "pr_number": 130,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_state.rs",
+      "line": "17",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`sessions()` always reads `$HOME/.claude/sessions`. The existing reader of the same registry honours `CLAUDE_CONFIG_DIR`, so a user who sets it gets no workers from `list`, `jump`, `menu`, `next` or `badge`.",
+      "body": "**The new subcommands ignore `CLAUDE_CONFIG_DIR`.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/worker_state.rs#L15-L19\n\n```rust\nlet Ok(files) = std::fs::read_dir(home.join(\".claude/sessions\")) else {\n```\n\nThe caller passes only `HOME` (https://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/worker_tmux.rs#L250-L252).\n\n`statusline.rs` already reads the same `sessions/<pid>.json` registry, and it uses `$CLAUDE_CONFIG_DIR` when that is set and non-empty, else `$HOME/.claude` (https://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/statusline.rs#L80-L85). `tests/statusline.rs` tests that override.\n\n`worker-launch` starts claude through `env AGENT_WORKER=... claude`, which strips nothing, so each worker inherits the tmux server's environment. When the user exports `CLAUDE_CONFIG_DIR`, the workers' session files land in `$CLAUDE_CONFIG_DIR/sessions`, and `sessions.get(name)?` misses every window. All of these then fail without an error:\n- `badge`: no badges in the status line or the `w` tree.\n- `list`: prints nothing.\n- `jump`: exits 1 with \"no worker window starts with\".\n- `menu`: shows \"no worker window\".\n- `next`: shows \"no worker is waiting or idle\".\n\nResolve the directory the same way `statusline.rs` does.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "309-326",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`jump` treats an exact worker name as a prefix too, so a worker whose name is a prefix of another live worker's name (`w5-12` next to `w5-120`) can never be jumped to: every prefix that reaches it is ambiguous and exits 1.",
+      "body": "**`jump` cannot reach a worker whose name is a prefix of another worker's name.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/worker_tmux.rs#L309-L326\n\n```rust\n.filter(|worker| worker.name.starts_with(prefix))\n...\nlet [one] = matching[..] else { ... exit(1) };\n```\n\nWorker names are `<handle>-<N>`, so a single handle working issues 12 and 120, or 1 and 10, is a realistic set. With `w5-12` and `w5-120` both live, every prefix that matches `w5-12`, including its full name, also matches `w5-120`. Every `jump` to it exits 1, and only `menu` can still reach that worker.\n\nThe ticket wants an ambiguous prefix to exit 1, but an exact name is not ambiguous. `worker-launch` refuses to open a second window with a name already in use, so an exact match is always unique. No test covers this case: `jump_with_several_matches_or_none_exits_1_and_lists_them` tries only `w5`, which really is ambiguous. Add a test like `jump_prefers_an_exact_name_over_a_longer_one_it_prefixes`. The README's `worker-tmux` row describes the same matching rule and needs the same update.",
+      "suggestion": "        let matching: Vec<&Worker> = match workers.iter().find(|worker| worker.name == prefix) {\n            Some(exact) => vec![exact],\n            None => workers\n                .iter()\n                .filter(|worker| worker.name.starts_with(prefix))\n                .collect(),\n        };"
+    },
+    {
+      "file": ".claude/worker/workers.tmux.conf",
+      "line": "12",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The `#(... worker-tmux badge ...)` call in the choose-tree `-F` format is a `#()` job that runs asynchronously. Outside the status line, tmux doesn't redraw when the job finishes. So `prefix w` shows empty badges the first time, and on later openings shows whatever the previous opening's job printed.",
+      "body": "**`prefix w` likely shows blank or stale badges.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/.claude/worker/workers.tmux.conf#L12\n\n```\nbind-key w choose-tree -Zw -F \"...#(env AGENT_WORK='@AGENT_WORK@' '@CLAUDE_HOOKS@' worker-tmux badge '#{window_id}')...\"\n```\n\nThis rests on how tmux behaves, which can't be checked in-tree, so confidence is medium:\n- A `#()` job runs in the background. Until it finishes, the format shows the job's cached output, or an empty string the first time.\n- Only status-line expansions ask for a redraw when their job finishes. Choose-tree builds its rows when the tree opens.\n\nSo the first `prefix w` lists every worker window with no badge, and later openings show the previous opening's output, which may be minutes old. A worker that has since moved to `waiting` still shows its old word. If the tree's expansion has no per-window context, the cache may even be shared between rows. The status-line badges (lines 7-8) are fine, because `status-interval 5` re-expands and redraws them.\n\nNo test checks what choose-tree draws: `a_real_tmux_takes_the_status_line_and_the_prefix_keys` only checks that `w` is bound to a command that contains `worker-tmux badge`. Either check this in the pending live run, drop the badge from the tree, or document that the tree's badges lag.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "88-94",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the unsafe-path guard in `bind` is tested only with a `'` in AGENT_WORK; dropping `exe` from the checked list, or adding `#`, `$`, `\"`, `;` or a newline to the safe set, passes the suite.",
+      "body": "**The path guard that keeps shell and format characters out of the conf is barely pinned.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/worker_launch.rs#L88-L94\n\n```rust\nif let Some(path) = [exe, work].iter().find(|path| !path.bytes().all(safe)) {\n```\n\nThe `unsafe-path` case in `bindings_that_cannot_load_warn_and_the_launch_succeeds` only sets `AGENT_WORK` to `wo'rk`. Two mutants would pass the suite:\n- `[work].iter()` instead of `[exe, work]`. `a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it` does run from an unsafe binary path, but it never asserts that `source-file` is skipped.\n- A wider safe set such as `b\"._/- #$\"`, since `'` is the only character tried.\n\nThis guard is what stops a path from breaking out of the single-quoted shell word inside a `#(...)` job that the unsandboxed tmux server runs. Loop the unsafe case over `'`, `#`, `$`, `\"`, `;`, `` ` ``, `\\` and `%`. Also assert that no `source-file` happens in the unsafe-binary test.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "132-143",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the control-character filter in Worker::row (list and jump output) is pinned by no test; deleting it passes the suite.",
+      "body": "**Nothing pins `list`'s and `jump`'s terminal-escape filter.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/worker_tmux.rs#L132-L143\n\n```rust\n// The session file's text goes to a terminal.\nrow.chars().filter(|c| !c.is_control()).collect()\n```\n\nEvery `list` and `jump` fixture uses a clean cwd (`home.join(\"wt\")` or `/elsewhere`) and a plain name. The only control-character fixtures are in the `read` and `send` tests. Deleting the filter leaves every assertion true.\n\nThe home-collapse guard `rest.is_empty() || rest.starts_with('/')` is not pinned either: with HOME `/h/a` and cwd `/h/ab`, a regression would print `~b`. Add a `list` test with a cwd that holds `\\u{1b}[2J` and a cwd of `<home>b/wt`. Assert there is no ESC in the output and that the second path prints in full.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1277-1321",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The real flow launcher -> filled conf -> tmux runs `worker-tmux badge` is not exercised: the real-tmux test only greps `show-options` text, and the space-path test only checks the file text.",
+      "body": "**No test makes a real tmux run the filled badge command.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/tests/worker_launch.rs#L1277-L1321\n\nThe current coverage:\n- `a_real_tmux_takes_the_status_line_and_the_prefix_keys` only checks `show-options` text and `list-keys` lines.\n- `a_state_directory_with_a_space_still_gets_the_bindings` uses the fake tmux and checks only that the file contains `AGENT_WORK='…'`.\n- The real-server tests in `tests/worker_tmux.rs` call `worker-tmux badge` directly, never through the launcher's conf.\n\nThe status line runs `#(env AGENT_WORK='…' '…' worker-tmux badge '#{window_id}')`. A quoting break there, especially with a state directory that has a space, would leave the status line empty with no error (the badge exits 2 under `#()`), and the suite would still pass. That's the PR's first Done item, which is still pending.\n\nIn the real test, use a state directory with a space, record a session file for the launched window, and have tmux expand the window-status format, or shell-run the extracted command. Assert that it prints the badge.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_state.rs",
+      "line": "1-52",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Fold the single-caller module worker_state.rs into worker_tmux.rs next to `Tmux::workers`, its only caller: about -55 +47 (one file, one `mod` line, one `use` line and four `pub`s go).",
+      "body": "**`worker_state.rs` is a new file with one caller.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/worker_state.rs#L1-L52\n\nThe only code that uses `sessions()` and `Session` is `Tmux::workers` in `worker_tmux.rs` (https://github.com/AlexisBalayre/claude-code-config/blob/978c92ef9ec1014df896150fffacbaf12c9602e8/tools/hooks-rs/src/worker_tmux.rs#L250-L252). The only other reference is `mod worker_state;` in `main.rs`. The PR body itself says the new code has \"no other user\".\n\n`docs/conventions/core.md` §Altitude: \"No new file, helper, wrapper, param, option, interface, or generic with a single caller, unless a second caller exists today or a convention in this folder prescribes the construct\" and \"a module too thin to justify its file gets folded into its caller.\"\n\nMove `Session` and `sessions` into `worker_tmux.rs` as private items, then drop the `mod` line, the `use` line and the four `pub`s. `kill0` stays in `common.rs` as declared in Scope. Behaviour is unchanged.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "379-389",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`next` (prefix `a`) can pick the window the user is already on, so with two waiting or idle workers, pressing `a` on the top-ranked one does nothing and never reaches the second.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_state.rs",
+      "line": "30-47",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "All session files are keyed by `name` and the newest wins. The README says the recorded pane must run the session, but nothing checks that, so a same-named claude elsewhere on the machine supplies the window's state and cwd. I tagged it nit because I found no way it happens with how sessions are named today.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_state.rs",
+      "line": "39-47",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With neither `statusUpdatedAt` nor `updatedAt`, `since` becomes `u64::MAX`. That file always beats a timestamped file of the same name in newest-wins (`kept.since < session.since`), and `age()` shows `0s` for it instead of an unknown time.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "529-534",
+      "area": "perf",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Each badge run (N windows, every 5 s) re-scans and parses all ~/.claude/sessions/*.json and lists all windows, so a tick costs N x (M file reads + 2 tmux calls + 1 pane capture), and stale files from crashed sessions add to M until something removes them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_state.rs",
+      "line": "36-39",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "statusUpdatedAt preferred over updatedAt, and a session with neither (since = u64::MAX) sorting last in `next`, are untested; swapping the two keys passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "97-104",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Worker::age's seconds and days branches, and a menu entry with the `waiting` word, have no assertion; only 5m and 2h are pinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "106-112",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Fixture::dialog` has one caller (`next_picks_a_waiting_worker_over_one_idle_for_longer`, line 1032); inline its `write` there: -7 +4.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "96-103",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`State::colour` has one caller, the `badge` arm (line 531); write its match inline there: about -9 +6.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Commit ee7013ac says \"Closes #120\" while the PR body says \"Refs #120\" and the first Done item (live check of the status line and keys) is still unchecked; if that commit message lands on main, GitHub closes the issue before the live check.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 7,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.331386199999998,
+  "duration_ms": 515937,
+  "num_turns": 22,
+  "tokens": {
+    "input": 24,
+    "output": 26684,
+    "cache_read": 608395,
+    "cache_creation": 75697,
+    "total": 710800
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 186,
+      "output": 128177,
+      "cache_read": 3124637,
+      "cache_creation": 435464,
+      "cost_usd": 5.593622399999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 72,
+      "output": 21848,
+      "cache_read": 761698,
+      "cache_creation": 177188,
+      "cost_usd": 0.7377638
+    }
+  ],
+  "permission_denials": []
+}
