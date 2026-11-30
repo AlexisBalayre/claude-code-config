@@ -12,7 +12,8 @@ pub(crate) const PR_FIELDS: &str =
 // with another's verdict.
 const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObjectID!){\
 repository(owner:$owner,name:$name){\
-pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}\
+pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} \
+latestOpinionatedReviews(first:100,writersOnly:true){nodes{state commit{oid} author{__typename login}}}}\
 object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}\
 statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
@@ -42,6 +43,26 @@ fn level(pass: bool) -> &'static str {
     } else {
         "FAIL"
     }
+}
+
+/// The login of a human whose standing approval is on `head`, from `latestOpinionatedReviews`;
+/// Err says why each other approval listed does not count.
+fn head_approval(reviews: &Value, head: &str) -> Result<String, Vec<String>> {
+    let mut refused = Vec::new();
+    let listed = reviews["nodes"].as_array().into_iter().flatten();
+    for review in listed.filter(|review| review["state"] == "APPROVED") {
+        let login = review["author"]["login"].as_str().unwrap_or_default();
+        let oid = review["commit"]["oid"].as_str().unwrap_or_default();
+        if review["author"]["__typename"] != "User" {
+            refused.push(format!("the approval by {login} is not a human's"));
+        } else if oid != head {
+            let (approved, head) = (sha7(oid), sha7(head));
+            refused.push(format!("{login} approved {approved}, not the head {head}"));
+        } else {
+            return Ok(login.to_owned());
+        }
+    }
+    Err(refused)
 }
 
 /// One PR's verdict: a `(level, check, detail)` per printed line, and the counts behind them.
@@ -167,11 +188,25 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     let status = &state["object"]["status"]["context"];
     let description = text(&status["description"]);
     let reviewed = status["state"] == "SUCCESS";
-    let detail = match status["state"].as_str() {
+    let mut detail = match status["state"].as_str() {
         Some(state) => format!("{state} ({description})"),
         None => "no status on the head".to_owned(),
     };
-    rows.push((level(reviewed), "claude-review", detail));
+    let mut passed = reviewed;
+    if !reviewed {
+        match head_approval(&state["pullRequest"]["latestOpinionatedReviews"], &head) {
+            Ok(login) => {
+                passed = true;
+                detail += &format!("; passed by a human approval of the head from {login}");
+            }
+            Err(refused) => {
+                for reason in refused {
+                    detail += &format!("; {reason}");
+                }
+            }
+        }
+    }
+    rows.push((level(passed), "claude-review", detail));
 
     // An inline comment the poster had to send on its own shows up as a review too, with an
     // empty body, so a round is a bot review whose body opens with the poster's heading.

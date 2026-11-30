@@ -80,7 +80,7 @@ fn asks_for_a_hundred_threads_and_their_total() {
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
         calls.contains(
-            "pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}}}"
+            "pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} "
         ),
         "{calls}"
     );
