@@ -58,7 +58,8 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 │   ├── adapt-to-project/                                         # setup (run once per project)
 │   ├── pr-description/   pr-ci-review/                           # PR & review
 │   ├── address-review-comments/   review-retro/
-│   └── writing-for-agents/   ci-and-agent-config/                # agent config
+│   ├── writing-for-agents/   ci-and-agent-config/                # agent config
+│   └── lead/   resolve-merge-conflicts/                          # worker sessions & git
 │
 ├── agents/                # Custom subagents for specialized tasks
 │   ├── convention-checker.md      migration-reviewer.md          # proactive
