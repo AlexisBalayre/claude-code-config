@@ -148,8 +148,15 @@ impl Fixture {
         self.work.join("tmux.sock").display().to_string()
     }
 
-    /// The guarded paths a launch into `.worktrees/<dir>` denies: three under `.git`, the
-    /// lead's state, what the worktree's own hooks run, and the binary.
+    /// The files of the worktree admin dir `.git/worktrees/<id>` that git follows to a
+    /// repository or a worktree.
+    fn admin_files(&self, id: &str) -> [String; 2] {
+        let repo = self.repo.display();
+        ["commondir", "gitdir"].map(|file| format!("{repo}/.git/worktrees/{id}/{file}"))
+    }
+
+    /// The guarded paths a launch into `.worktrees/<dir>` denies: what git reads under `.git`,
+    /// the lead's state, what the worktree's own hooks run, and the binary.
     fn guarded(&self, dir: &str) -> Vec<String> {
         let (repo, work) = (self.repo.display(), self.work.display());
         let settings = [
@@ -172,7 +179,10 @@ impl Fixture {
             "launch",
         ]
         .map(|entry| format!("{work}/{entry}"));
+        let main = cfg!(target_os = "macos").then(|| format!("{repo}/.git/commondir"));
         git.into_iter()
+            .chain(main)
+            .chain(self.admin_files(dir))
             .chain(state)
             .chain(settings)
             .chain([exe()])
@@ -291,7 +301,10 @@ fn deny_write_is_each_sibling_worktree_and_the_guarded_paths() {
     }
     let settings = fixture.settings(&["w5-1"]);
     let mut want = fixture.guarded("issue-1-own");
-    want.extend([fixture.tree("other-2"), fixture.tree("x9-issue-4-foo")]);
+    for sibling in ["other-2", "x9-issue-4-foo"] {
+        want.push(fixture.tree(sibling));
+        want.extend(fixture.admin_files(sibling));
+    }
     assert_eq!(
         strings(&settings["sandbox"]["filesystem"]["denyWrite"]),
         sorted(want)
@@ -307,6 +320,39 @@ fn what_the_own_worktrees_hooks_run_is_write_denied() {
     for file in ["bin", "hooks", "project.env"] {
         let path = format!("{}/.claude/{file}", fixture.tree("issue-1-own"));
         assert!(deny.contains(&path), "no {path} in {deny:?}");
+    }
+}
+
+#[test]
+fn each_git_admin_file_that_redirects_discovery_is_write_denied() {
+    let fixture = Fixture::new("admin-files");
+    for dir in ["issue-1-own", "other-2"] {
+        fixture.worktree(dir);
+    }
+    let elsewhere = fixture.root.join("elsewhere").display().to_string();
+    git(
+        &fixture.repo,
+        &["worktree", "add", "-q", "-b", "b-out", &elsewhere],
+    );
+    let settings = fixture.settings(&["w5-1"]);
+    let sandbox = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    let edit = strings(&settings["permissions"]["deny"]);
+    let main = format!("{}/.git/commondir", fixture.repo.display());
+    let mut files: Vec<String> = ["issue-1-own", "other-2", "elsewhere"]
+        .iter()
+        .flat_map(|id| fixture.admin_files(id))
+        .collect();
+    if cfg!(target_os = "macos") {
+        files.push(main);
+    } else {
+        // Linux binds /dev/null over a missing denied path, and git dies on an empty one.
+        assert!(!sandbox.contains(&main), "{sandbox:?}");
+        assert!(!edit.contains(&format!("Edit(/{main})")), "{edit:?}");
+    }
+    for path in files {
+        assert!(sandbox.contains(&path), "no {path} in {sandbox:?}");
+        let rule = format!("Edit(/{path})");
+        assert!(edit.contains(&rule), "no {rule} in {edit:?}");
     }
 }
 
