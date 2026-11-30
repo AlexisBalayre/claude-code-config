@@ -1,0 +1,162 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:13:50.039Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46425321780",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46425321780",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a152632543aeddd006f6970f26c919bdaf5a1f71",
+  "source": "pr",
+  "pr_number": 127,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "49",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "After a base retarget, the job can test a stale merge commit (old base plus head), and its green result then stands for the new base with nothing to correct it.",
+      "body": "**After a retarget, every gate that reads the working tree can run on a stale merge commit, and its green result stays in place.**\n\nThe step's own comment (L46-47) says: \"after a retarget, GitHub may not have rebuilt the merge commit yet\". The workflow handles this by re-deriving only `BASE` from `refs/remotes/origin/$BASE_REF`. But `actions/checkout` (L30) still checks out `GITHUB_SHA`, which is the event's merge commit, and on a stale merge that commit's `HEAD^1` is the **old** base. So every step that reads the working tree judges the stale tree:\n\n- **Install, Typecheck and Test** (L62-115): `. .claude/project.env`, then `bash -c \"$CMD\"`, on the stale tree.\n- **Lint** (L73-96): the file *list* comes from `$BASE..HEAD^2`, but the linter reads the stale tree's *contents*.\n- **Agent config** (L57-60): `check_agent_config.rs` runs `bash -n` and the `tests/scripts` harnesses from disk.\n\nOnly `check-dashes`, which is a pure diff, is unaffected. This also contradicts the checkout comment at L29 (\"what the trunk holds once the PR lands\").\n\n**How it happens here.** This repo retargets stacked PRs (`.github/workflows/claude-review-base-change.yml`) and merges by squash only. When a parent squash-merges, its child is retargeted to `main`. The stale merge is then \"old parent tip + child\", and `main` does not contain it. Nothing corrects the result afterwards:\n\n- `claude-review-base-change.yml` resets only the `claude-review` status.\n- GitHub fires no event when it later rebuilds `refs/pull/N/merge`.\n- A re-run reuses the same event SHA.\n\nSo a green `Quality` stands until the next push. `pr-size.yml` shares the pattern, but it only counts `base..HEAD^2`. This workflow is the first where the stale tree decides the result.\n\n**Fix.** Fail loudly when the merge commit's first parent is not in the new base's history:\n\n- On normal runs the base only moves forward, so `HEAD^1` is always an ancestor and the guard never fires.\n- In the squash-merged-parent retarget it fires, and \"push again\" is the right advice, since a push builds a fresh merge commit.\n- One gap remains: a retarget from a branch that is already an ancestor of the new base still passes the guard. That tree is only behind, like any run once the base moves on.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a152632543aeddd006f6970f26c919bdaf5a1f71/.github/workflows/quality.yml#L42-L51",
+      "suggestion": "          if ! git merge-base --is-ancestor HEAD^1 \"refs/remotes/origin/$BASE_REF\"; then\n            echo \"::error::The merge commit predates the base $BASE_REF (a retarget GitHub has not rebuilt yet); push again to test the new merge.\"\n            exit 1\n          fi\n          base=$(git merge-base \"refs/remotes/origin/$BASE_REF\" HEAD^2)"
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "9-21",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`edited` also fires on every title or body edit, so each edit cancels the in-flight synchronize run (this PR's rollup shows a CANCELLED Quality at 13:07:07 next to a skipped 'Mark a retargeted head pending' run from the same edit) and re-runs the full suite; filtering it with a job `if` or an early-exit step would be worse (a skipped required check passes, and an early exit would turn the cancelled run into a false success), so the cost is the price of the trigger, and the trigger comment could say so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "62-115",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The Install, Lint, Typecheck and Test steps repeat the same source-project.env / skip-if-empty / echo / `bash -c` block four times; one step that sources project.env once and calls a small `gate NAME \"$CMD\" [files...]` function keeps the skip logs, order and failure propagation for about -54 +24 lines, at the cost of separate step names in the Actions UI.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "74-89",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The Lint step's `$RUNNER_TEMP/changed` and `$RUNNER_TEMP/sources` files, the `: >` truncation and the `|| [ $? -eq 1 ]` guard could collapse into one `list=$(git -c core.quotepath=off diff --name-only ... | grep -E ... || true)` plus a `[ -n \"$list\" ]` skip, keeping `xargs` for verify's batching (about -12 +5).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "53-60",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The success echoes in the Dashes and Agent config steps (`check-dashes: no added line...`, `check-agent-config: green.`) restate what the step's green check already shows and can go (-2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "3",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The header says this runs 'the gates of `claude-hooks verify`' including check-dashes, but verify does not run check-dashes. Only pre-commit does (tools/hooks-rs/src/pre_commit.rs:34). The grep for 'dashes' in verify.rs found no match. Reword to 'the gates of verify and pre-commit'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "56",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc says a PR can weaken the `Quality` check only through its copy of `quality.yml` or `project.env`, but the job also builds and runs the PR's own `tools/hooks-rs`, which decides whether `check-dashes` and `check-agent-config` pass; name the crate too (\"runs the PR's own copy of the workflow, `project.env` and `tools/hooks-rs`, so review a diff to any of them\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "12-14, 20-21, 27",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comments in `.claude/project.env` list where each command runs (lines 12-14 for LINT_CMD, 20-21 for TYPECHECK_CMD, 27 for INSTALL_CMD). They do not mention the `Quality` workflow, which now runs LINT_CMD, TYPECHECK_CMD, TEST_CMD and INSTALL_CMD. The README table row was updated for the same fact, so these comments are now incomplete.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "55-68",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "verify lists changed files with `git diff --name-only` without `-z`, so core.quotePath quotes non-ASCII names (`\"caf\\303\\251.py\"`); they never match the `\\.(ext)$` regex and verify skips linting them, while Quality's `-z` selection lints them. That is a 'passes verify, fails Quality' divergence.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6004036999999993,
+  "duration_ms": 276461,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 13378,
+    "cache_read": 328182,
+    "cache_creation": 48886,
+    "total": 390460
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 108,
+      "output": 53168,
+      "cache_read": 1417505,
+      "cache_creation": 184672,
+      "cost_usd": 2.4173109999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 7406,
+      "cache_read": 198732,
+      "cache_creation": 35643,
+      "cost_usd": 0.18309270000000002
+    }
+  ],
+  "permission_denials": []
+}
