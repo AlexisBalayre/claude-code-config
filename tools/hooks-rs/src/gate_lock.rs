@@ -1,6 +1,6 @@
 // kill, signal and the handler's cleanup have no safe std form.
 #![allow(unsafe_code)]
-use crate::common::{git, git_command, pin_repository};
+use crate::common::{git, git_command, kill0, pin_repository};
 use std::ffi::CString;
 use std::fs;
 use std::io::ErrorKind;
@@ -45,17 +45,6 @@ fn read(path: &str) -> Option<String> {
             .trim_end_matches('\n')
             .to_owned(),
     )
-}
-
-/// 0 for a pid that can be signalled, else the errno of `kill -0`.
-fn kill0(pid: &str) -> i32 {
-    match pid.parse::<i32>() {
-        Ok(pid) if pid > 0 && unsafe { libc::kill(pid, 0) } != 0 => std::io::Error::last_os_error()
-            .raw_os_error()
-            .unwrap_or(libc::ESRCH),
-        Ok(pid) if pid > 0 => 0,
-        _ => libc::ESRCH,
-    }
 }
 
 // A sandboxed waiter may not signal a holder outside its own sandbox, so kill fails with EPERM

@@ -32,6 +32,13 @@ This template ships only the skills bound to its own machinery: the project prof
 | `writing-for-agents` | Create or edit a skill, an agent, `AGENTS.md`, or `CLAUDE.md` well: context pointers, information hierarchy, leading words, invocation mechanics, and this repo's house rules. | Auto or `/writing-for-agents` |
 | `ci-and-agent-config` | Editing `.github/workflows/`, a hook in `tools/hooks-rs`, `.claude/settings.json` or a shell script: the parser cases, the macOS against ubuntu gotchas and the live-run rule. | Auto or `/ci-and-agent-config` |
 
+## Worker sessions and git
+
+| Skill | When to use | Invoke |
+| :---- | :---------- | :----- |
+| `lead` | Run a session that leads worker sessions: authority, launching and briefing, grants, verify for a worker, the pre-push audit, review threads, reporting green and the post-merge steps. | Manual only (`/lead`) |
+| `resolve-merge-conflicts` | A merge, pull, rebase or cherry-pick stopped on a conflict, or a PR conflicts with its base. | Auto or `/resolve-merge-conflicts` |
+
 ## Companion plugin
 
 Planning, TDD, debugging, grilling, domain modeling, research, prototyping and handoff skills are not vendored here. Install [mattpocock/skills](https://github.com/mattpocock/skills), which ships them as a self-updating plugin:
