@@ -60,12 +60,6 @@ jobs:
           tools/hooks-rs/target/debug/claude-hooks check-agent-config "$BASE" HEAD^2
           echo "check-agent-config: green."
 
-      # TEMPORARY probe: sets the commands in the runner's checkout for one live run.
-      - name: Probe
-        run: |
-          printf '%s\n' 'INSTALL_CMD="echo probe-install-ran"' 'LINT_CMD="echo probe-lint-ran on:"' \
-            'TYPECHECK_CMD="echo probe-typecheck-ran"' 'TEST_CMD="echo probe-test-ran"' >>.claude/project.env
-
       - name: Install
         run: |
           . .claude/project.env
