@@ -1,0 +1,282 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T14:01:30.214Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46432422309",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46432422309",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5cc514165e4fd198839cd2c729f464225d085be0",
+  "source": "pr",
+  "pr_number": 131,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "789-799",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`grant allow` checks the commit the request records, but the retry that uses the grant is allowed with no change to the command, so a sandboxed background job can move the branch ref between the hook's `rev-parse HEAD` and the push, and the push sends commits that were never checked.",
+      "body": "**The commit that gets pushed is not tied to the commit `grant allow` checked.**\n\n`push_check::check` (called from [`grant.rs` L66-77](https://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/grant.rs#L66-L77)) checks `record[\"head\"]`. When the worker retries, `worker-permission` recomputes the id from `rev-parse HEAD`, finds the grant and allows the call unchanged:\n\n```rust\nif std::fs::rename(&grant, &used).is_ok() {\n    let granted =\n        fresh(&used) && std::fs::read_to_string(&used).is_ok_and(|to| to.trim_end() == worker);\n    let _ = std::fs::remove_file(&used);\n    if granted {\n        allow();\n    }\n}\n```\n\nClaude Code then runs `git push origin <branch>` exactly as typed, and git reads `refs/heads/<branch>` again after the hook has exited. A worker can win that race:\n- `.claude/worker/worker-settings.json` has `autoAllowBashIfSandboxed: true`.\n- The launcher leaves the main `.git` writable, refs included (`worker_launch.rs` denies only `hooks`, `config` and `info`).\n- The state directory denies writes but not reads, so a background loop can watch for `grants/<id>` to be renamed and then run `git update-ref refs/heads/<branch> <unchecked>`.\n\nThe push then carries commits with no trailer, with conflicts, or with frozen-path changes. This is the refused lone push that the PR says it checks, so the declared Limits do not cover it.\n\nPossible fix: for a lone push, allow with `updatedInput` pinning the sha, for example `git push --no-follow-tags --recurse-submodules=no <remote> <head>:refs/heads/<branch>`. Whether Claude Code applies `updatedInput` on a PermissionRequest decision is not verified here.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/worker_permission.rs#L789-L799",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "117-130",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The worker sandbox can write the main checkout's `.git` except `hooks`, `config` and `info`. So a worker can create `.git/commondir` pointing at a repository it owns, and git then reads the lead's config, refs and objects from there. That repository's `remote.origin.url` decides what `origin_tip`'s `ls-remote` reports, so `worktree-remove` can drop a branch whose work was never pushed and `board` can show a forged clean merge.",
+      "body": "**A planted `.git/commondir` defeats the pinned reads and `ls-remote`.**\n\nThe PR's guarantee is that origin's tips come from `ls-remote`, not from tracking refs a worker can rewrite. That holds only while the config that names `origin` is out of the worker's reach. `worker_launch.rs` (L298-339) puts the whole git dir in the worker's `allowWrite` and denies only `hooks`, `config` and `info`, so `.git/commondir` is writable. As far as I know, git reads `<gitdir>/commondir` for any git dir, the main one included, and takes config, refs and objects from the path it names. That point is medium confidence, since it was not run here.\n\nEvery read this PR pins follows that file:\n- `board.rs` L363-367 and `worktree_remove.rs` L208 resolve `--git-common-dir` to the planted repository. `Pinned::new` takes `objects` and `main` from it (`pinned.rs` L45-46).\n- `origin_tip` runs `git -C main ls-remote origin` / `fetch origin` ([L117-130](https://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/pinned.rs#L117-L130)), so the URL and the tips it reports are the worker's.\n- `worktree_remove::drop_branch` (L118) can then pass `is_ancestor` and delete unpushed work ([worktree_remove.rs L208-243](https://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/worktree_remove.rs#L208-L243)).\n- `board`'s trunk id becomes forgeable ([board.rs L363-385](https://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/board.rs#L363-L385)), and so does `push_check`'s.\n\nThe redirect itself predates this PR, but this is the route around the new guarantee (\"a worker can rewrite the tracking ref\"), and the declared Limits name only an object file forged in place.\n\nPossible fix:\n- Set `GIT_COMMON_DIR` explicitly to the real git dir (`rev-parse --absolute-git-dir` from the main checkout) on the setup and `origin_tip` calls.\n- Refuse to run when `<main>/.git/commondir` exists.\n- Add `.git/commondir` to the launcher's write deny as a backstop.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "40-56",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The scratch directory is named only by PID, and a stale one is deleted first. When two lead runs share a PID (each sandboxed command gets its own PID namespace), one run deletes the other's live scratch git dir, so the other's reads fail mid-run.",
+      "body": "**Concurrent lead runs can delete each other's scratch git dir.**\n\n```rust\nlet scratch = work.join(format!(\"pinned.{}\", std::process::id()));\nlet _ = std::fs::remove_dir_all(&scratch);\n```\n\n`Drop` deletes the same path again on exit. A PID is unique only inside one PID namespace, and the state directory (`AGENT_WORK`) is shared by `board`, `grant allow` (through `push_check`) and `worktree-remove`. The lead can run `claude-hooks` sandboxed: the README says \"A sandboxed lead reaches tmux through excludedCommands\", and `claude-hooks` is not excluded. If the sandbox gives each command its own PID namespace (likely with bubblewrap's `--unshare-pid`, not verified here), two overlapping runs get the same PID. A `board --notify` loop running while the lead runs `grant allow` is enough.\n\nThe failure is closed, but every result is wrong:\n- the grant is refused with a false reason (\"the repository has no commit …\", \"fetch origin main failed\");\n- `board` shows `merge failed` or `?`;\n- `worktree-remove` keeps a shipped branch.\n\nFix: give the directory a name no other live run can hold (PID plus a timestamp or random suffix), create it with `create_dir` rather than clearing it first, and keep the cleanup to the directory this run created.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/pinned.rs#L40-L56",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "49-69",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The scratch repo is a plain `git init --bare` with none of the main repo's `extensions.partialClone` / promisor setup. In a blobless or treeless clone, a missing blob or tree is a hard error rather than a lazy fetch. So `board` shows \"merge failed\" and `grant` refuses every push whose merge needs a missing blob.",
+      "body": "**The pinned reads break in partial clones.**\n\n`Pinned` borrows the main repo's object store (`GIT_OBJECT_DIRECTORY`) but takes its config from a fresh `git init --bare --template=` scratch repo ([L49-69](https://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/pinned.rs#L49-L69)). That config has no `extensions.partialClone` and no promisor remote. As far as I know, git fetches a missing object lazily only when the repository's own config marks a promisor, so in the scratch repo a missing object is a hard error (medium confidence).\n\nBefore this PR, `merge-tree` ran in the main repo and fetched lazily. Now:\n- In a blobless clone (`--filter=blob:none`), any path changed on both sides whose blob was never fetched makes `Pinned::merge` return `Merge::Failed`.\n- In a treeless clone, every merge fails, and so does `push_check`'s `diff-tree` read.\n\nEffect:\n- `board` shows `merge failed` on both clean and conflicting rows ([board.rs L143-149](https://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/board.rs#L143-L149)).\n- `grant allow` refuses a valid push with \"the merge onto origin/<trunk> could not run\" ([push_check.rs L73-79](https://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/push_check.rs#L73-L79)).\n\nFix options:\n- carry the promisor settings into the scratch repo;\n- fetch the needed objects in the main repo first;\n- at minimum, report a partial clone instead of a merge failure.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "10-18",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test plants a commit-graph, so removing `-c core.commitGraph=false` leaves the whole suite green.",
+      "body": "**The commit-graph switch is untested.**\n\n`Pinned::command` runs git with `GIT_OBJECT_DIRECTORY=<main>/objects`. git reads `objects/info/commit-graph` from there, so a worker-planted graph would reach the pinned reads without `core.commitGraph=false`. The doc comment promises this protection, and issue #121 lists it.\n\nA Grep for `commit-graph|commitGraph` over `tools/hooks-rs` matches only `pinned.rs`. `tests/board.rs` (L285-365) plants replace refs, grafts, attributes and shallow files, but no commit-graph. The mutant `.args([\"--no-replace-objects\"])`, without the `-c` pair, passes every test.\n\nSuggested test, in `tests/board.rs` next to the shallow test: `a_planted_commit_graph_does_not_change_the_merge_verdict`.\n1. Use `conflicting_pr`.\n2. Run `git commit-graph write --reachable`.\n3. Forge the head's parent entry in `.git/objects/info/commit-graph`.\n4. Assert, as `assert_plant_fools_only_plain_git` does, that plain git is fooled and `board` still sees the conflict.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/pinned.rs#L10-L18",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "118-137",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `drop_branch` now takes origin's tip from `ls-remote` instead of `refs/remotes/origin/<branch>`, but no test forges that ref.",
+      "body": "**No test forges the tracking ref that `drop_branch` stopped trusting.**\n\n`drop_branch` now reads the remote tip through `self.pinned.origin_tip(branch)` (`ls-remote`). In `tests/worktree_remove.rs`, every origin write is a real `git push`, which also updates the tracking ref, so the tracking ref always equals what `ls-remote` returns. Nothing in the file runs `update-ref` or writes `refs/remotes`.\n\nReverting to `rev-parse refs/remotes/origin/{branch}` passes every test, including `a_planted_graft_does_not_pass_an_unpushed_commit_for_a_pushed_one`, which plants a graft rather than the ref.\n\nSuggested test:\n\n```rust\n#[test]\nfn a_rewound_tracking_ref_does_not_pass_an_unpushed_commit_for_a_pushed_one() {\n    let fixture = Fixture::new(\"tracking-ref\");\n    fixture.worktree(\"g\");\n    let dir = fixture.clone.join(\".worktrees/g\");\n    git(&dir, &[\"commit\", \"-q\", \"--allow-empty\", \"-m\", \"unpushed\"]);\n    let tip = git_stdout(&dir, &[\"rev-parse\", \"HEAD\"]);\n    git(&fixture.clone, &[\"update-ref\", \"refs/remotes/origin/feature/g\", &tip]);\n    let out = fixture.remove(&[\"g\"]);\n    assert!(fixture.has_branch(\"feature/g\"), \"{}\", out.text());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5cc514165e4fd198839cd2c729f464225d085be0/tools/hooks-rs/src/worktree_remove.rs#L118-L137",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "51-71",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker prompt (L8) has the lead run a failed trunk merge in the worker's worktree, but nothing tells the lead that merge commit needs `Agent-Session: <worker>`; without it the worker's next granted push is refused and only a history rewrite recovers. The Merge danger section names the rule, but no lead-facing doc carries it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "379-390, 453, 461",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Pinned` cleans up only in `Drop`, but `board` (`fail` after `Pinned::new`) and `worktree-remove` (`exit` in `tip_of`, `delete_branch`, `unlist_plan`, `worktree prune`) leave through `process::exit`, which skips destructors, so `pinned.<pid>` scratch repos pile up in the state directory, e.g. one per `board --notify` run while offline.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "381-385",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`.ok().flatten()` discards `origin_tip`'s error, so an ls-remote failure, a failed fetch and \"origin has no <trunk> branch\" (e.g. a wrong `GIT_TRUNK`) all print the same \"fetch origin <trunk> failed\", where `push_check` reports them separately.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "93-113",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`merge-tree` now runs in an empty bare scratch GIT_DIR, so it no longer sees the checkout's `.gitattributes` merge drivers (e.g. `merge=union`) or the main repo's `merge.*` config; a project relying on them gets `merge conflicts` on board and refused grants for merges git would resolve. This repo has no `.gitattributes`, and the README only claims to drop `info/attributes`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "15-16",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`GIT_GRAFT_FILE=/dev/null` opens successfully, so git may print its \"Support for <GIT_DIR>/info/grafts is deprecated\" hint on the inherited stderr of `worktree add` and worktree-remove's `git_run` calls; a path that cannot exist (e.g. `/dev/null/grafts`) gives the same no-grafts result without the hint.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "99-108",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With `AGENT_FROZEN_ALLOW` unset the frozen-paths hook turns itself off, but the push check then refuses every frozen-path change with \"no AGENT_FROZEN_ALLOW line for <branch>\"; that is the opposite of \"as in the frozen-paths hook\", and the message should say the variable is unset.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "50",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: reverting the `pinned::git()` call sites that run against the real repository (`worktree_create.rs` L50, worktree-remove's `git_run`, board's `uncommitted`) to `Command::new(\"git\")` passes the suite, since the replace and graft plants only exercise `Pinned`'s scratch dir.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "238-243",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: no test covers the new \"could not set up the pinned git directory: set AGENT_WORK\" exit of `worktree remove`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "21, 41, 63, 78, 87",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: `tests/grant_push.rs` never hits several `push_check` branches: run from inside `.worktrees/` (L21), origin without the trunk (L41), several `Agent-Session` values on one commit (L63), `Merge::Failed` (L78), and an invalid `FROZEN_PATHS_REGEX` (L87).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "19-37",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `.worktrees` cwd check, the `--git-common-dir` call and the `GIT_TRUNK` fallback here are copied word for word from `board.rs` L354-377; fold them into one opener in `pinned.rs` (about -12 +4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "82-90",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`is_ancestor` is a thin wrapper around `read(...).is_some()`; inline it if it has a single caller (-4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "49-58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`worktree add` still starts from `refs/remotes/origin/{trunk}`, which a worker can rewrite right after the preceding `fetch`, so the next worktree can start on a worker's commit; resolving the trunk id with `ls-remote`, as board and worktree-remove now do, would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "698-706",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Only the auto-allow branch checks `remapped(cwd)` / `push_url(cwd)`; on the grant route a worker's git config (`remote.origin.push`, `pushurl`, `push.followTags`, `push.recurseSubmodules`) can change where a granted push lands or what it carries, which `push_check`'s origin/branch assumptions do not see.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "The reviewer reported that its `gh pr diff` call with path arguments was denied (expected: gh pr diff takes no path filter), and it did not fall back to `git diff <merge_base>..HEAD -- <path>`. So it did not read the board.rs, grant.rs or worktree_remove.rs diffs, and its coverage of those files was partial."
+    },
+    {
+      "component": "quality",
+      "description": "The reviewer did not read the board.rs, main.rs, worker_permission.rs or worktree_create.rs diffs, the tests, or docs/adr/*. Its prose audit covered the README, the worker prompt, pinned.rs, push_check.rs, and the grant.rs and worktree_remove.rs diffs."
+    }
+  ],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.3584672,
+  "duration_ms": 642135,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 27208,
+    "cache_read": 430693,
+    "cache_creation": 72905,
+    "total": 530824
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 202,
+      "output": 182042,
+      "cache_read": 4029643,
+      "cache_creation": 454042,
+      "cost_usd": 6.9365016
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 13686,
+      "cache_read": 335986,
+      "cache_creation": 100558,
+      "cost_usd": 0.4219656
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 131 -- tools/hooks-rs/src/board.rs tools/hooks-rs/src/worktree_remove.rs tools/hooks-rs/src/grant.rs"
+    }
+  ]
+}
