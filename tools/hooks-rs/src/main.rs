@@ -38,8 +38,8 @@ fn main() {
     let rest = args.get(1..).unwrap_or(&[]);
     // These hooks run outside a worker's sandbox, while the worker can rewrite its worktree's
     // `.git` file and its admin dir's `commondir`: a repository found through them could hold a
-    // core.fsmonitor or diff driver that git would run here. push-gate keeps the worker's view,
-    // since it checks the config the worker's own push will use and runs nothing from it.
+    // core.fsmonitor, hook or diff driver that git would run here. push-gate keeps the worker's
+    // view, since it checks the config the worker's own push will use and runs nothing from it.
     const PINNED: [&str; 7] = [
         "comment-pruner",
         "convention-spot-check",
@@ -54,6 +54,17 @@ fn main() {
         .filter(|dir| !dir.is_empty() && PINNED.contains(&name))
     {
         std::env::set_var("GIT_COMMON_DIR", &common);
+        // A relative path in the pinned config resolves inside the worker's tree, where the
+        // worker can put a script there. Command-line config outranks every file.
+        for (key, value) in [
+            ("GIT_CONFIG_COUNT", "2"),
+            ("GIT_CONFIG_KEY_0", "core.hooksPath"),
+            ("GIT_CONFIG_VALUE_0", "/dev/null"),
+            ("GIT_CONFIG_KEY_1", "core.fsmonitor"),
+            ("GIT_CONFIG_VALUE_1", "false"),
+        ] {
+            std::env::set_var(key, value);
+        }
         // With this extension on, git also reads the worktree's own config.worktree, which the
         // worker can write and the pin cannot turn off. Only these two run git that refreshes the
         // index, and as Stop hooks they skip rather than exit 2, which would loop the worker.

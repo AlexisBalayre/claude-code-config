@@ -1,6 +1,8 @@
 mod common;
 
-use common::{git, hook, planted_submodule, planted_worktree, run, write, Output, TempDir};
+use common::{
+    executable, git, hook, planted_submodule, planted_worktree, run, write, Output, TempDir,
+};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -275,7 +277,7 @@ fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
         "the pinned hook saw no comment: {}",
         out.text()
     );
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 #[test]
@@ -290,7 +292,7 @@ fn a_worker_hook_skips_while_worktree_config_is_on() {
     let out = worker_stop(&fixture, &tree);
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 #[test]
@@ -304,7 +306,7 @@ fn a_worker_hook_runs_while_worktree_config_is_false() {
     write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
     let out = worker_stop(&fixture, &tree);
     assert_eq!(out.code, 2, "stderr: {}", out.stderr);
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 #[test]
@@ -332,7 +334,7 @@ fn the_skip_holds_when_a_planted_commondir_breaks_the_check() {
     );
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 #[test]
@@ -347,7 +349,7 @@ fn the_skip_holds_when_the_pinned_check_fails() {
     let out = worker_stop(&fixture, &tree);
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 #[test]
@@ -378,7 +380,7 @@ fn the_check_reads_the_pinned_dir_past_a_planted_main_commondir() {
         "{}",
     );
     assert_eq!(out.code, 2, "stderr: {}", out.stderr);
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 #[test]
@@ -440,5 +442,79 @@ fn a_nested_repository_runs_none_of_its_git_config() {
     assert!(
         !marker.exists(),
         "the hook ran the nested repository's fsmonitor"
+    );
+}
+
+/// Set `key` in the real repository's config to the relative `value`, write `script` and
+/// `attributes` in the worker's tree, run the pinned hook there, and assert git ran no script.
+fn assert_relative_config_runs_nothing(
+    test: &str,
+    key: &str,
+    value: &str,
+    script: &str,
+    attributes: &str,
+) {
+    let fixture = Fixture::new(test);
+    let marker = fixture.repo.join("ran");
+    git(&fixture.repo, &["config", key, value]);
+    executable(
+        &fixture.repo.join(script),
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    );
+    write(&fixture.repo.join(".gitattributes"), attributes);
+    // A file whose stat changed but not its content is what makes git rewrite the index.
+    run(
+        std::process::Command::new("touch")
+            .args(["-t", "202001010000"])
+            .arg(fixture.repo.join(".claude/project.env")),
+        "",
+    );
+    fixture.source(&format!("{COMMITTED}export const c = 3; // new note\n"));
+    let out = worker_stop(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "the hook saw no comment: {}", out.text());
+    assert!(!marker.exists(), "the hook ran the worker's {key}");
+}
+
+#[test]
+fn a_relative_hooks_path_runs_no_worker_hook() {
+    assert_relative_config_runs_nothing(
+        "hooks-path",
+        "core.hooksPath",
+        ".husky/_",
+        ".husky/_/post-index-change",
+        "",
+    );
+}
+
+#[test]
+fn a_relative_fsmonitor_runs_no_worker_script() {
+    assert_relative_config_runs_nothing(
+        "fsmonitor",
+        "core.fsmonitor",
+        "./fsmonitor.sh",
+        "fsmonitor.sh",
+        "",
+    );
+}
+
+#[test]
+fn a_diff_driver_the_worker_selects_does_not_run() {
+    assert_relative_config_runs_nothing(
+        "ext-diff",
+        "diff.plant.command",
+        "./diff.sh",
+        "diff.sh",
+        "*.ts diff=plant\n",
+    );
+}
+
+#[test]
+fn a_textconv_the_worker_selects_does_not_run() {
+    assert_relative_config_runs_nothing(
+        "textconv",
+        "diff.plant.textconv",
+        "./textconv.sh",
+        "textconv.sh",
+        "*.ts diff=plant\n",
     );
 }

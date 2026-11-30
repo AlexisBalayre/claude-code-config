@@ -69,7 +69,12 @@ impl Fixture {
         write(&repo.join(".claude/worker/worker-prompt.md"), PROMPT);
         executable(&root.join("bin/tmux"), TMUX);
         executable(&root.join("bin/claude"), CLAUDE);
-        executable(&repo.join(".claude/bin/claude-hooks"), "#!/bin/sh\n");
+        std::fs::create_dir_all(repo.join(".claude/bin")).expect("create bin");
+        std::fs::copy(
+            env!("CARGO_BIN_EXE_claude-hooks"),
+            repo.join(".claude/bin/claude-hooks"),
+        )
+        .expect("copy the binary");
         Fixture {
             _tmp: tmp,
             root,
@@ -82,6 +87,9 @@ impl Fixture {
     fn worktree(&self, dir: &str) {
         let (branch, path) = (format!("b-{dir}"), format!(".worktrees/{dir}"));
         git(&self.repo, &["worktree", "add", "-q", "-b", &branch, &path]);
+        let copy = self.repo.join(path).join(".claude/bin/claude-hooks");
+        std::fs::create_dir_all(copy.parent().expect("a bin directory")).expect("create bin");
+        std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), copy).expect("copy the binary");
     }
 
     fn tree(&self, dir: &str) -> String {
@@ -209,6 +217,29 @@ fn a_relaunch_starts_in_the_issues_existing_worktree() {
     let out = fixture.launch(&["w5-1"]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.started_in(), fixture.tree("issue-1-own"));
+}
+
+#[test]
+fn a_relaunch_refuses_a_worktree_whose_binary_is_not_the_launchers() {
+    let fixture = Fixture::new("stale-binary");
+    fixture.worktree("issue-1-own");
+    let copy = format!("{}/.claude/bin/claude-hooks", fixture.tree("issue-1-own"));
+    executable(Path::new(&copy), "#!/bin/sh\n");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("refresh it with: cp"), "{}", out.stderr);
+}
+
+#[test]
+fn a_relaunch_refuses_a_worktree_with_no_binary() {
+    let fixture = Fixture::new("no-binary");
+    fixture.worktree("issue-1-own");
+    std::fs::remove_file(format!(
+        "{}/.claude/bin/claude-hooks",
+        fixture.tree("issue-1-own")
+    ))
+    .expect("remove the copy");
+    refused(&fixture, &fixture.launch(&["w5-1"]));
 }
 
 #[test]

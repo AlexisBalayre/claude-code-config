@@ -193,7 +193,7 @@ fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
         "the pinned hook saw no finding: {}",
         out.text()
     );
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 /// Run the hook as a worker in `tree`, pinned to the real repository's git dir.
@@ -221,7 +221,7 @@ fn a_worker_hook_skips_while_worktree_config_is_on() {
     let out = worker_spot_check(&fixture, &tree);
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
-    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+    assert!(!marker.exists(), "the hook ran the planted filter");
 }
 
 #[test]

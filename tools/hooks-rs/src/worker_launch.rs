@@ -268,6 +268,16 @@ pub fn run(args: &[String]) {
     } else {
         format!("'{}'", exe_path.replace('\'', r"'\''"))
     };
+    // The worktree's settings run its own copy, made when the worktree was, and the worker
+    // cannot refresh it: one older than this binary may not pin git to the real repository.
+    let copy = format!("{start}/.claude/bin/claude-hooks");
+    if own.is_some()
+        && !matches!((std::fs::read(&copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)
+    {
+        refuse(&format!(
+            "{copy} is missing or not this binary; refresh it with: cp {exe} '{copy}'"
+        ))
+    }
     let git_dir = format!("{root}/.git");
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. The worker's own

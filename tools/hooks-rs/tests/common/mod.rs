@@ -622,8 +622,9 @@ impl LeadRepo {
 }
 
 /// Add a worktree `tree` beside `repo` whose admin dir's `commondir` names a copy of the
-/// repository that runs a core.fsmonitor script, as a worker can, and return the worktree and
-/// the file the script creates each time git runs it.
+/// repository whose clean filter runs a script on every file the worktree's `.gitattributes`
+/// selects, as a worker can plant, and return the worktree and the file the script creates each
+/// time git runs it.
 pub fn planted_worktree(repo: &Path) -> (PathBuf, PathBuf) {
     let parent = repo.parent().expect("a parent directory");
     let (tree, copy, marker) = (parent.join("tree"), parent.join("copy"), parent.join("ran"));
@@ -643,10 +644,10 @@ pub fn planted_worktree(repo: &Path) -> (PathBuf, PathBuf) {
         .status()
         .expect("spawn cp");
     assert!(copied.success(), "copy the repository");
-    let script = parent.join("fsmonitor.sh");
+    let script = parent.join("filter.sh");
     executable(
         &script,
-        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        &format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
     );
     git(
         repo,
@@ -654,17 +655,18 @@ pub fn planted_worktree(repo: &Path) -> (PathBuf, PathBuf) {
             "config",
             "--file",
             copy.join("config").to_str().expect("a utf-8 path"),
-            "core.fsmonitor",
+            "filter.plant.clean",
             script.to_str().expect("a utf-8 path"),
         ],
     );
+    write(&tree.join(".gitattributes"), "* filter=plant\n");
     write(
         &repo.join(".git/worktrees/tree/commondir"),
         &format!("{}\n", copy.display()),
     );
     // Prove the plant fires before a test relies on its absence.
-    run(git_command(&tree).arg("status"), "");
-    assert!(marker.exists(), "the planted fsmonitor did not run");
+    run(git_command(&tree).args(["hash-object", "src/a.ts"]), "");
+    assert!(marker.exists(), "the planted filter did not run");
     std::fs::remove_file(&marker).expect("reset the marker");
     (tree, marker)
 }

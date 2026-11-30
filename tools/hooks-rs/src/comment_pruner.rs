@@ -109,7 +109,8 @@ pub fn run(args: &[String]) {
     let mut added = Vec::new();
     if !tracked.is_empty() {
         let diff = Command::new("git")
-            .args(["diff", "HEAD", "--unified=0", "--ignore-submodules", "--"])
+            .args(["diff", "HEAD", "--unified=0", "--ignore-submodules"])
+            .args(["--no-ext-diff", "--no-textconv", "--"])
             .args(&tracked)
             .stderr(Stdio::null())
             .output();
