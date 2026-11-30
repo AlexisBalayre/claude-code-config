@@ -5,11 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Logs the URL, its last argument, then fails or writes a binary exiting $FAKE_CURL.
+// Logs the URL, its last argument, then fails as curl does or writes a binary exiting $FAKE_CURL.
 const CURL: &str = r#"#!/bin/sh
 for url; do :; done
 echo "$url" >>"$T/curl.log"
-[ "$FAKE_CURL" = fail ] && exit 22
+case $FAKE_CURL in
+  404) echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
+  fail) echo 'curl: (6) Could not resolve host: releases.example' >&2; exit 6 ;;
+esac
 while [ "$1" != -o ]; do shift; done
 printf '#!/bin/sh\necho fetched\nexit %s\n' "$FAKE_CURL" >"$2"
 "#;
@@ -78,7 +81,8 @@ impl Repo {
             .env("T", self.0.path())
     }
 
-    /// Run setup.sh. `curl` is "fail" or the fetched binary's exit code, `cargo` "ok" or "fail".
+    /// Run setup.sh. `curl` is "404", "fail" or the fetched binary's exit code, `cargo` "ok" or
+    /// "fail".
     fn command(&self, curl: &str, cargo: &str) -> Command {
         let mut command = Command::new("bash");
         command
@@ -122,6 +126,11 @@ fn uname(flag: &str) -> String {
     out.stdout.trim_end().to_owned()
 }
 
+/// This platform as release assets name it.
+fn platform() -> String {
+    format!("{}-{}", uname("-s").to_lowercase(), uname("-m"))
+}
+
 #[test]
 fn leaves_a_binary_built_from_the_checkout_alone() {
     let repo = Repo::new("setup-current", Some(0));
@@ -136,15 +145,38 @@ fn fetches_the_release_asset_of_this_platform() {
     let out = repo.setup("0", "fail");
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(repo.kept().as_deref(), Some("fetched"), "{}", out.text());
-    let asset = format!(
-        "claude-hooks-{}-{}",
-        uname("-s").to_lowercase(),
-        uname("-m")
-    );
+    let asset = format!("claude-hooks-{}", platform());
     assert_eq!(
         fs::read_to_string(repo.path("curl.log")).expect("a curl call"),
         format!("https://releases.example/download/{asset}\n")
     );
+}
+
+#[test]
+fn says_it_builds_from_source_when_the_platform_has_no_release_asset() {
+    let repo = Repo::new("setup-no-asset", None);
+    let out = repo.setup("404", "ok");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("built"), "{}", out.text());
+    let line = format!(
+        "no prebuilt claude-hooks for {}, building from source\n",
+        platform()
+    );
+    assert!(out.text().contains(&line), "{}", out.text());
+    assert!(!out.text().contains("curl:"), "{}", out.text());
+}
+
+#[test]
+fn shows_curl_s_error_when_the_fetch_fails_otherwise() {
+    let repo = Repo::new("setup-curl-error", None);
+    let out = repo.setup("fail", "ok");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("Could not resolve host"),
+        "{}",
+        out.text()
+    );
+    assert!(!out.text().contains("no prebuilt"), "{}", out.text());
 }
 
 #[test]
