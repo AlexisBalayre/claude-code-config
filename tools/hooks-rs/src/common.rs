@@ -165,18 +165,25 @@ pub fn anchor(dir: &Path) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> 
 /// outside its main checkout's `.worktrees/`, whose repository the link's writer chose.
 pub fn anchor_here() -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    // The shell's PWD keeps the links the path went through; a stale one names another place.
+    // The shell's PWD keeps the links the path went through.
     if let Some(logical) = std::env::var_os("PWD").map(PathBuf::from) {
-        if same_place(&logical, &cwd) {
-            if let Some((main, Some(_))) = anchor(&logical)? {
-                let holder = main.join(".worktrees").canonicalize();
-                if !holder.is_ok_and(|holder| cwd.starts_with(holder)) {
-                    return Err(format!(
-                        "{} reaches {} through a link out of .worktrees/",
-                        logical.display(),
-                        cwd.display()
-                    ));
-                }
+        if let Some((main, Some(_))) = anchor(&logical)? {
+            // A PWD that no longer names cwd may be a link since deleted, or just left over by
+            // a caller that moved elsewhere in the checkout.
+            let holder = if same_place(&logical, &cwd) {
+                main.join(".worktrees")
+            } else {
+                main
+            };
+            if !holder
+                .canonicalize()
+                .is_ok_and(|holder| cwd.starts_with(holder))
+            {
+                return Err(format!(
+                    "{} reaches {} through a link out of .worktrees/",
+                    logical.display(),
+                    cwd.display()
+                ));
             }
         }
     }

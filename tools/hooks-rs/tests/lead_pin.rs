@@ -343,6 +343,33 @@ fn commands_refuse_a_repository_inside_a_git_directory() {
 }
 
 #[test]
+fn commands_refuse_a_directory_outside_the_checkout_left_on_a_deleted_link() {
+    for args in [&["verify"][..], &["worktree-remove", "issue-1"]] {
+        let fixture = Fixture::new("deleted-link", "");
+        let elsewhere = fixture.main.with_file_name("elsewhere");
+        fs::create_dir(&elsewhere).expect("create the directory");
+        fs::rename(&fixture.copy, elsewhere.join(".git")).expect("move the copy");
+        write(&elsewhere.join("f"), "a\n");
+        fixture.assert_plant_fires(&elsewhere);
+        // PWD still names the link the shell went through, which no longer exists.
+        let mut command = hook(args[0]);
+        command
+            .args(&args[1..])
+            .current_dir(&elsewhere)
+            .env("PWD", fixture.tree.join("gone"));
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 1, "{args:?}: {}", out.text());
+        assert!(
+            out.stderr.contains("through a link"),
+            "{args:?}: {}",
+            out.text()
+        );
+        assert!(!fixture.marker.exists(), "{args:?}: {}", out.text());
+        assert!(fixture.tree.is_dir(), "{args:?}: {}", out.text());
+    }
+}
+
+#[test]
 fn a_worker_session_keeps_its_own_view_of_git() {
     let fixture = Fixture::new("worker-view", "");
     fixture.plant(Route::GitFile);
