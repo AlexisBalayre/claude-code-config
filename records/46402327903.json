@@ -1,0 +1,147 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T10:48:28.176Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46402327903",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46402327903",
+  "actor": "AlexisBalayre",
+  "commit_sha": "87912699dd1976ece47b3b03ba15cec0852b90d7",
+  "source": "pr",
+  "pr_number": 125,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "scripts/verify.sh",
+      "line": "43",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`\"$here/../.claude/bin/claude-hooks\" check-agent-config --affected \"$base\" HEAD` runs the binary that setup.sh fetched or worktree-create.sh copied, not the branch's own code. So a branch that changes affects() or harnesses_in() in check_agent_config.rs (as this PR does) is verified with the old harness-selection rules, where the old `bash \"$here/check-agent-config.sh\"` ran the branch's own copy. The crate's cargo test still covers the new logic, so this is coverage drift, not a break. A missing binary also fails closed with only a bare \"No such file or directory\" and `verify: red: check-agent-config`, without the \"run bash scripts/setup.sh\" hint the hooks print.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_agent_config.rs",
+      "line": "145-146",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new comment `// An extensionless file here (a git hook) is shell when its shebang says so` points at files that no longer exist: after this PR no git hook lives under scripts/ (the hooks are heredoc text inside scripts/setup.sh, written into .git/hooks). The rule is still correct; drop the parenthetical or call it something like \"(a hook-style script)\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/verify.sh",
+      "line": "43",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Only tests/scripts/gate-lock.test.sh runs scripts/verify.sh, and nothing asserts the new check-agent-config call directly. A wrong subcommand name would fail the `verify: red: check-agent-config` case, but dropping `--affected` would pass, since the fixture tolerates every harness running. The harness also needs the real checkout's .claude/bin/claude-hooks: without it, every verify case fails with a misleading red check-agent-config. Add a case that touches one script with a matching .test.sh and asserts only that harness ran.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "1",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The deleted tests/scripts/pre-push.test.sh held the only cases for scripts/verify.sh, which still runs and still stamps the tree. tests/verify.rs tests the Rust verify port instead, so the shell script's dirty-tree, mid-run-change, origin/main-decoy, crate-gate and deleted-crate behaviors are now unpinned. The PR body declares this trade-off. A cheap follow-up is one smoke case in gate-lock.test.sh for the dirty-tree refusal (`verify: commit or drop your changes first`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "6, 32-35",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two per-project settings of the old shell pre-commit are now compiled into the binary. BLOCKED_PATHS=\"docs/plans/ docs/scratch/\" (commented \"customize for your repo\") is now a const in a binary fetched from HOOKS_RELEASE_URL. The dash check used to run only while scripts/check-dashes.sh existed; check_dashes::run now always runs. A template adopter who edited the blocked paths or dropped the dash rule loses that once setup.sh installs the binary hooks, and no project.env key replaces either setting.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/setup.sh",
+      "line": "22-23",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`rm -f \"$HOOKS/added-lines.sh\"` and its setup.test.sh case (lines 157-161) only clean up after an old install. Once this PR lands nothing runs that file, so a leftover copy just sits unused in .git/hooks. core.md §Altitude says \"Delete when replacing. No shims\". The cut is -2 lines in setup.sh and -6 in setup.test.sh; keep it if cleaning old clones is a real goal.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Dropped one important from the correctness depth-lens instance (scripts/setup.sh 12-23): an old shell pre-commit copy left in the shared hooks dir silently skips the dash check once scripts/check-dashes.sh is deleted. The PR body's Merge danger section already declares this (\"until then the old pre-commit silently skips the dash check\"), so it was dropped as declared scope rather than validated. Its sub-path, a worktree on an older branch rerunning its own setup.sh and reinstalling the shell hooks, has the same root cause."
+    },
+    {
+      "component": "perf",
+      "description": "review-perf was not spawned: its manifest lists no hot path, and the change is git hooks, CI and test scripts."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.0215959,
+  "duration_ms": 386780,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 19081,
+    "cache_read": 325399,
+    "cache_creation": 65875,
+    "total": 410369
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 210,
+      "output": 84375,
+      "cache_read": 4446511,
+      "cache_creation": 359831,
+      "cost_usd": 4.574422200000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 11870,
+      "cache_read": 485837,
+      "cache_creation": 111924,
+      "cost_usd": 0.4471737
+    }
+  ],
+  "permission_denials": []
+}
