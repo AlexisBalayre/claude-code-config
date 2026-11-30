@@ -166,11 +166,12 @@ pub fn anchor(dir: &Path) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> 
 pub fn anchor_here() -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     // The shell's PWD keeps the links the path went through.
-    if let Some(logical) = std::env::var_os("PWD").map(PathBuf::from) {
-        if let Some((main, Some(_))) = anchor(&logical)? {
+    let pwd = std::env::var_os("PWD").map(PathBuf::from);
+    if let Some(logical) = &pwd {
+        if let Some((main, Some(_))) = anchor(logical)? {
             // A PWD that no longer names cwd may be a link since deleted, or just left over by
             // a caller that moved elsewhere in the checkout.
-            let holder = if same_place(&logical, &cwd) {
+            let holder = if same_place(logical, &cwd) {
                 main.join(".worktrees")
             } else {
                 main
@@ -187,12 +188,16 @@ pub fn anchor_here() -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
             }
         }
     }
-    // A worker writes most of .git, and a shell that names a repository there by its physical
-    // path shows no link.
-    if cwd.iter().any(|name| name == ".git") {
+    // A worker writes most of .git, links included: a shell that names a repository there by
+    // its physical path shows no link, and one that went through a link there shows only PWD.
+    let in_git = [Some(&cwd), pwd.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|dir| dir.iter().any(|name| name == ".git"));
+    if let Some(dir) = in_git {
         return Err(format!(
             "{} is inside a .git directory, where a worker can build a repository; run from outside it",
-            cwd.display()
+            dir.display()
         ));
     }
     anchor(&cwd)

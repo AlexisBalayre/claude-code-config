@@ -343,6 +343,41 @@ fn commands_refuse_a_repository_inside_a_git_directory() {
 }
 
 #[test]
+fn commands_refuse_a_pwd_inside_a_git_directory_that_leads_outside_the_checkout() {
+    let commands: [&[&str]; 4] = [
+        &["verify"],
+        &["gate-lock", "true"],
+        &["check-agent-config", "HEAD", "HEAD"],
+        &["worktree-remove", "issue-1"],
+    ];
+    for args in commands {
+        for deleted in [false, true] {
+            let fixture = Fixture::new("pwd-in-git", "");
+            let elsewhere = fixture.main.with_file_name("elsewhere");
+            fs::create_dir(&elsewhere).expect("create the directory");
+            fs::rename(&fixture.copy, elsewhere.join(".git")).expect("move the copy");
+            write(&elsewhere.join("f"), "a\n");
+            fixture.assert_plant_fires(&elsewhere);
+            let link = fixture.main.join(".git/x");
+            if !deleted {
+                std::os::unix::fs::symlink(&elsewhere, &link).expect("link the directory");
+            }
+            let mut command = hook(args[0]);
+            command
+                .args(&args[1..])
+                .current_dir(&elsewhere)
+                .env("PWD", &link);
+            let out = run(&mut command, "");
+            let case = format!("{args:?} deleted={deleted}: {}", out.text());
+            assert_eq!(out.code, 1, "{case}");
+            assert!(out.stderr.contains("inside a .git directory"), "{case}");
+            assert!(!fixture.marker.exists(), "{case}");
+            assert!(fixture.tree.is_dir(), "{case}");
+        }
+    }
+}
+
+#[test]
 fn commands_refuse_a_directory_outside_the_checkout_left_on_a_deleted_link() {
     for args in [&["verify"][..], &["worktree-remove", "issue-1"]] {
         let fixture = Fixture::new("deleted-link", "");
