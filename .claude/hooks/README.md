@@ -35,7 +35,7 @@ from [`tools/hooks-rs`](../../tools/hooks-rs). It holds `git-safety`, `frozen-pa
 `tool-result-size`, `protect-generated`, `validate-file-naming`, `quality-checks`,
 `convention-spot-check`, `comment-pruner`, `post-compact-state` and `push-gate` so far, plus most of
 `scripts/`: `pre-commit`, `pre-push`, `added-lines`, `check-dashes`, `worktree-create`,
-`worktree-remove`, `gate-lock`, `check-agent-config` and `verify`. `settings.json` calls the binary; the git hooks and the status line still call the shell
+`worktree-remove`, `gate-lock`, `check-agent-config`, `verify` and `next-version`, plus `statusline`. `settings.json` calls the binary; the git hooks still call the shell
 files until those are ported. Its cases are `cargo test --release` there, and
 the `Hooks` workflow runs them with clippy on each PR that touches the crate. `scripts/verify.sh`
 runs the same fmt, clippy and test gates under the lock when the branch touches the crate.
