@@ -53,28 +53,28 @@ fn main() {
         .ok()
         .filter(|dir| !dir.is_empty() && PINNED.contains(&name))
     {
+        std::env::set_var("GIT_COMMON_DIR", &common);
         // With this extension on, git also reads the worktree's own config.worktree, which the
         // worker can write and the pin cannot turn off. Only these two run git that refreshes the
         // index, and as Stop hooks they skip rather than exit 2, which would loop the worker.
-        // The file is read by path because an unpinned git would follow a `commondir` the worker
-        // can plant in the main git dir.
-        if ["comment-pruner", "convention-spot-check"].contains(&name)
-            && common::git(
-                ".",
-                &[
-                    "config",
-                    "--file",
-                    &format!("{common}/config"),
-                    "--bool",
-                    "extensions.worktreeConfig",
-                ],
-            )
-            .is_some_and(|on| on == "true")
-        {
-            eprintln!("claude-hooks {name}: skipped, since extensions.worktreeConfig is on in {common} and worker config could run here");
-            std::process::exit(0)
+        // The file is read by path because config.worktree could say "false". The hook runs only
+        // on a clean "false" or an unset key (exit 1): any other result, such as a repository
+        // setup the worker broke, skips.
+        if ["comment-pruner", "convention-spot-check"].contains(&name) {
+            let off = std::process::Command::new("git")
+                .args(["config", "--file", &format!("{common}/config")])
+                .args(["--bool", "extensions.worktreeConfig"])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .is_ok_and(|out| {
+                    out.status.code() == Some(1)
+                        || (out.status.success() && out.stdout == b"false\n")
+                });
+            if !off {
+                eprintln!("claude-hooks {name}: skipped, since extensions.worktreeConfig is on or unreadable in {common} and worker config could run here");
+                std::process::exit(0)
+            }
         }
-        std::env::set_var("GIT_COMMON_DIR", common);
     }
     match name {
         "added-lines" => added_lines::run(rest),

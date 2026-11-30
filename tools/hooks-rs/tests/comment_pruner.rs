@@ -308,6 +308,34 @@ fn a_worker_hook_runs_while_worktree_config_is_false() {
 }
 
 #[test]
+fn the_skip_holds_when_a_planted_commondir_breaks_the_check() {
+    let fixture = Fixture::new("broken-commondir");
+    let (tree, marker) = planted_worktree(&fixture.repo);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let copy = fixture
+        .repo
+        .parent()
+        .expect("a parent directory")
+        .join("copy");
+    write(&copy.join("config"), "[[[ not a config\n");
+    write(&tree.join("src/a.ts"), "export const a = 1; // new note\n");
+    let out = run(
+        hook("comment-pruner")
+            .current_dir(&tree)
+            .env("CLAUDE_PROJECT_DIR", &tree)
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
+        "{}",
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
+    assert!(!marker.exists(), "the hook ran the planted fsmonitor");
+}
+
+#[test]
 fn the_skip_reads_the_real_config_whatever_a_planted_commondir_names() {
     let fixture = Fixture::new("main-commondir");
     let (tree, _) = planted_worktree(&fixture.repo);
