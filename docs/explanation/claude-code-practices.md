@@ -94,9 +94,9 @@ A row with a path is enforced or wired by this template. A row without one is a 
 
 | Practice | Why | Where |
 | --- | --- | --- |
-| One verify command, a green stamp, a pre-push check. | An agent's "tests pass" is a claim. The stamp ties a green run to an exact tree. | `scripts/verify.sh`, `scripts/pre-push` |
+| One verify command, a green stamp, a pre-push check. | An agent's "tests pass" is a claim. The stamp ties a green run to an exact tree. | `scripts/verify.sh`, `claude-hooks pre-push` |
 | One heavy gate at a time across worktrees. | Parallel typechecks and test runs starve each other and fail in ways that look like flakes. | `scripts/gate-lock.sh` |
-| A size cap on PRs. | Large diffs get weak reviews, from people and from models. | `scripts/added-lines.sh` |
+| A size cap on PRs. | Large diffs get weak reviews, from people and from models. | `claude-hooks added-lines` |
 | Name a proof before calling a PR ready. | A test that goes red without the fix, or a check run by hand. Checks that pass for the wrong reason are the common failure. | `pr-description` skill |
 | Verify the merged tree. | Two green PRs can break the trunk together. Merge the trunk last, then verify. | |
 | Never trust a piped exit code. | `cmd | tail` returns the status of `tail`. | |
