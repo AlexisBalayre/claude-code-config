@@ -1,0 +1,144 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T13:46:23.443Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46430528644",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46430528644",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4e0606ac7f046c86bc08cfc8ba7e2daadc5bc6af",
+  "source": "pr",
+  "pr_number": 132,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "297-310",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The deny covers only the files `commondir` and `gitdir`. Their directory `.git/worktrees/<id>` and `.git/worktrees` itself stay writable under the `.git` allowWrite. A worker's auto-allowed sandboxed Bash can rename the directory and put its own in its place, so the write the PR denies is still possible. This is the same bypass the code already guards against for `.git/info` at L309-310.",
+      "body": "**The per-file deny can be bypassed by renaming the directory that holds it.**\n\n`redirects` adds only `<admin>/commondir` and `<admin>/gitdir` to `guarded`:\n\n```rust\n[\"commondir\", \"gitdir\"].map(|file| format!(\"{}/{file}\", admin.path().display()))\n```\n\nThe directories above those files are not denied. All of `.git` is in `allowWrite` (`let mut writable = vec![format!(\"{work}/handoffs\"), git_dir.clone()];`), and nothing denies `.git/worktrees` or any `.git/worktrees/<id>`. `siblings` (L211-218) denies the sibling worktree trees, not their admin dirs.\n\n`worker-settings.json` sets `\"autoAllowBashIfSandboxed\": true`. So a worker, or a prompt injection steering one, can run this sandboxed command with no prompt:\n\n```sh\nmv .git/worktrees/other-2 .git/worktrees/x && mkdir .git/worktrees/other-2 && cp .git/worktrees/x/{HEAD,gitdir} .git/worktrees/other-2/ && echo /path/to/evil.git > .git/worktrees/other-2/commondir\n```\n\nBuilding the fake directory under a staging name and then `mv`-ing it into place also avoids naming `<id>/gitdir` at all, so the `Edit(/…/gitdir)` rules never match.\n\n**Why it works on Linux (medium confidence; kernel behaviour, not checked statically).** Under bubblewrap each deny is a read-only bind mount on the file. `rename(2)` refuses to move a mount point, but it does move a directory that only contains one. The existing `.git/hooks`, `.git/config` and `.git/info` denies hold because each of them is itself the mount point. The new files sit two levels below directories that are not denied. `mv .git/worktrees .git/w` followed by a rebuild works the same way.\n\n**What it reaches.** This is the ticket's threat (#119: \"Unpinned git run outside the sandbox could then be steered to a repository the worker controls\"). It affects every sibling worktree under `.worktrees/` and any worktree outside it. The user's unpinned git in those worktrees would follow the swapped `commondir`, for example to a `core.fsmonitor` command that runs outside the sandbox. The declared limits do not cover this: they cover the worker's own `.git` file and worktrees added after launch, not a sibling's admin dir. The README row's new clause, which lists these files as write-denied, overstates the protection too. The code already makes the same argument for `.git/info` at L311-312: \"a worker denied the file alone could swap in an info directory of its own.\"\n\n**Fix direction.** Deny each sibling admin dir whole: `admin.path()` for every admin dir except the worker's own, whose `gitdir` points at `{start}/.git`. A denied directory is itself a mount point and cannot be renamed. That still leaves a rename of `.git/worktrees` itself open. Closing it needs a deny on `.git/worktrees` with only the worker's own admin dir writable, if the sandbox lets a nested allow win. Otherwise, document it as a declared limit that rests on the `GIT_COMMON_DIR` pin.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4e0606ac7f046c86bc08cfc8ba7e2daadc5bc6af/tools/hooks-rs/src/worker_launch.rs#L297-L310",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker-launch row now lists a write deny on each admin dir's `commondir`, but it still says, further on, \"A worker can also point its worktree at another repository by rewriting its `.git` file or its admin dir's `commondir`\". The remaining route is the `.git` file, or the `commondir` of an admin dir made after the launch; reword so the two sentences agree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "39-40",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment explaining the `PINNED` list still says \"the worker can rewrite its worktree's `.git` file and its admin dir's `commondir`\". After this PR the worker's own admin dir's `commondir` is write-denied, so the remaining route is the `.git` file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `read_dir(.git/worktrees)` in worker_launch.rs L297-300 makes the launch refuse (exit 2) when that directory cannot be read. The README row lists the launch's exit-2 conditions in detail but not this one; add \"or when `.git/worktrees` cannot be read\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "301-305",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every entry of `.git/worktrees` is treated as an admin dir, files included, so a regular file there yields a deny path `<file>/commondir` whose parent is a file. On Linux the sandbox binds `/dev/null` over a missing denied path; under a file parent that bind cannot be created, which could break every sandboxed Bash command of the worker. git never puts files there, so the realistic trigger is a previous worker planting one (`.git` is writable to workers). Filtering on `admin.file_type().is_ok_and(|kind| kind.is_dir())` before `flat_map` removes the case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "327-358",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`each_git_admin_file_that_redirects_discovery_is_write_denied` mostly re-asserts what the updated `guarded()` already makes `deny_write_is_each_sibling_worktree_and_the_guarded_paths` (exact denyWrite set) and `each_write_deny_has_an_edit_deny_and_the_own_worktree_has_none` (Edit mirror) check. Only the `elsewhere` worktree and the Linux absence of `.git/commondir` are new; keeping just those asserts is about -18 +4 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "313-315",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "In a repo with submodules, `.git/modules/<name>/config` and `.git/modules/<name>/hooks` sit under the worker-writable `.git` and are not denied. The user's unpinned `git status` in the main checkout recurses into submodules and reads that config, `core.fsmonitor` included, outside the sandbox. This has the same root cause as the admin-file redirect and predates this PR.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.290028999999999,
+  "duration_ms": 379558,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 17601,
+    "cache_read": 362793,
+    "cache_creation": 62248,
+    "total": 442656
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 82,
+      "output": 74527,
+      "cache_read": 1185789,
+      "cache_creation": 215925,
+      "cost_usd": 2.9943948
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 8225,
+      "cache_read": 129157,
+      "cache_creation": 80165,
+      "cost_usd": 0.29563420000000007
+    }
+  ],
+  "permission_denials": []
+}
