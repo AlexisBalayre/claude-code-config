@@ -1,0 +1,213 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-11-30T16:01:59.925Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46454383937",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46454383937",
+  "actor": "AlexisBalayre",
+  "commit_sha": "36071308a7d975726db9955d42e833ef6a424172",
+  "source": "pr",
+  "pr_number": 131,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "9-19, 88-99",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The pinned reads take whatever object the shared store returns for an id. A worker can change what an existing id returns without rewriting any object file, by planting any of these: a new pack and `.idx`; a `multi-pack-index` (the commit-graph's twin, which `pinned::git()` does not turn off); a line in `objects/info/alternates` pointing at a store it owns; a symlink in place of `.git/objects`. The worker forges a real ancestor of origin's tip, or the tip's tree. `worktree-remove` then deletes an unpushed branch, or `board` shows a conflicting PR as clean.",
+      "body": "**The pinned reads still trust lookup files that workers can add to the shared object store. The README and the PR's Limits describe this gap as narrower than it is.**\n\n`Pinned::command` hides the repository's refs and `info/`, but it reads objects straight from the shared store:\n\n```rust\n.env(\"GIT_DIR\", &self.scratch)\n.env(\"GIT_OBJECT_DIRECTORY\", self.common.join(\"objects\"))\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/36071308a7d975726db9955d42e833ef6a424172/tools/hooks-rs/src/pinned.rs#L88-L99\n\n`worker_launch.rs` makes the whole `.git` writable to a worker. It denies only `hooks`, `config` and `info`, so `.git/objects/pack/`, `.git/objects/info/alternates` and `.git/objects` itself are all writable. Without rewriting any existing object file, a worker can plant any of these:\n- a new pack and `.idx`, which git looks up before loose objects;\n- a `multi-pack-index`;\n- an alternates line pointing at a store the worker owns;\n- a symlinked object directory.\n\nWith one of these in place, the worker forges an ancestor of origin's tip, or a tree. git checks the hash of the object a call names directly, but not of the parents it walks or the trees it reads (my reading of git's internals, medium confidence). The damage:\n- `is_ancestor(tip, remote)` passes, and `worktree-remove` deletes an unpushed branch ([worktree_remove.rs L135-137](https://github.com/AlexisBalayre/claude-code-config/blob/36071308a7d975726db9955d42e833ef6a424172/tools/hooks-rs/src/worktree_remove.rs#L135-L137), and `shipped()` at L73-78).\n- `board` shows a conflicting PR as clean.\n- `origin_tip` finds the forged object, so it skips the fetch.\n\n**Why this goes beyond the declared limit.** The PR's Limits say \"An object file forged in place in the shared store goes undetected\", and the README says \"An object file rewritten in the shared object store goes unnoticed\". Neither covers files *added* beside the real objects. Meanwhile, the module doc (L1-3) presents the commit-graph as handled. `git()` turns `core.commitGraph` off (L14) and leaves `core.multiPackIndex`, a file of the same kind, on.\n\n**What a fix needs.**\n- Add `-c core.multiPackIndex=false` to `git()`. That closes the multi-pack-index route as cheaply as the commit-graph route was closed.\n- Widen the README and PR Limits to say that an added pack, an alternates entry or a redirected object directory also goes unnoticed. Closing those routes needs objects whose hashes have been checked, for example a lead-owned store filled only by `git fetch` from origin.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "67-73",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Scratch git dirs are created straight in the state directory as `pinned.<pid>.<nanos>`, and `pinned.*` is not in worker_launch's LEAD_ONLY deny list. The default setup cannot reach this, but if the state dir sits under a worker-writable path (e.g. WORKER_ALLOWED_WRITES), a worker could drop `info/attributes`+merge-driver config or a `shallow` file into a live scratch dir. Putting them under one `pinned/` subdirectory added to LEAD_ONLY closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "95-104",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The frozen-path exemption matches the allow list on the branch named in the push, and nothing ties that branch to the requesting worker. Worker x-12 can check out `feature/issue-5`, push it, and pass on any frozen path listed for `feature/issue-5`, and `grant allow` reports the push as checked without saying the branch isn't the worker's own. Refusing a branch outside the worker's issue prefix, or naming the mismatch in the refusal, would fix it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "118-121, 138-141",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`drop_branch` turns every `origin_tip` error (ls-remote or fetch failure) into `None`, so a network blip prints \"Kept branch …: no merged PR shipped it, and it has commits no remote holds\", a false reason. On the merged path, origin's copy is silently left undeleted. The branch is safely kept either way; printing `Kept {branch}: {error}` on Err would give the true reason.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "48-57",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`worktree-create` (and `worker-launch`, which calls `create`) never checks for a planted `.git/commondir`, which workers can write on Linux. The lead's `git fetch origin <trunk>` and `git worktree add` can then follow it to a repository the worker owns, whose config and hooks run as the lead. Calling `pinned::common_dir(\".\")` at the start, as board and worktree-remove now do, would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "100-104",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: no test has an allow line for the right branch with a different path, or two changed frozen paths with only one allowed. A mutant that allows on any line starting with `{branch} ` (ignoring the path) passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "85-93",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: dropping `--no-renames` (a frozen file renamed to an unfrozen name passes) or `-z` (a non-ASCII frozen path is C-quoted and no longer matches `^frozen/`) passes the suite. The frozen tests only add plain ASCII files.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "31-33",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: every grant_push test uses a `main` trunk, so hard-coding \"main\" in place of GIT_TRUNK passes the suite. A test with `GIT_TRUNK=develop` would pin the trunk lookup and the `origin/{trunk}` message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/grant_push.rs",
+      "line": "151-165",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The added `commit-tree` call passes `-c user.name=t -c user.email=t@t`, which `common::git_command` already sets through GIT_AUTHOR_*/GIT_COMMITTER_* env vars. The same block repeats in tests/board.rs, tests/board_overlap.rs and tests/worktree_remove.rs. Dropping the four `-c` words cuts about 48 lines across the four files.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_push.rs",
+      "line": "240-263",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_granted_lone_push_sends_the_commit_the_lead_saw` runs the same path as `a_granted_lone_push_is_allowed_at_the_head_the_lead_saw` just above it. Its only addition is the `updatedInput` assertion, which could move into the existing test (about -24 +4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "77-104",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "push_check copies the frozen-paths hook's match: the `(?i){frozen}` regex and the `{branch} {path}` allow-line format from frozen_paths.rs L89, L94-95. A shared helper in frozen_paths.rs would keep the rule in one place so the hook and the grant cannot drift.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "95-99",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`.filter(|file| !file.is_empty())` on AGENT_FROZEN_ALLOW changes nothing: `read_to_string(\"\")` already fails, and `.ok()…unwrap_or_default()` turns that into the same empty list. Delete the line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "192",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment above the scratch-directory test restates the WHY already given at pinned.rs:68 (a pid is unique in one pid namespace only), and the test name carries the behaviour. Drop it, or move the 'every lead run shares the state directory' half to line 68.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality read the PR diff in parts because `gh pr diff` output was truncated. It read only the head of tests/grant_push.rs and did not read docs/adr/*, so no ADR was checked."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 9.748887100000001,
+  "duration_ms": 813979,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 23256,
+    "cache_read": 482342,
+    "cache_creation": 78739,
+    "total": 584355
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 272,
+      "output": 232467,
+      "cache_read": 6765893,
+      "cache_creation": 621202,
+      "cost_usd": 9.345833599999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 11740,
+      "cache_read": 367795,
+      "cache_creation": 99516,
+      "cost_usd": 0.40305350000000006
+    }
+  ],
+  "permission_denials": []
+}
