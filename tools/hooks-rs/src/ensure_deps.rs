@@ -277,7 +277,8 @@ fn as_committed(main: &Path, top: &Path, config: &Config, head: &str) -> Result<
     let mut paths = list(config, KEYS[0]);
     paths.push(".claude/project.env".into());
     for path in paths {
-        let spec = format!("{head}:{path}");
+        // In `<rev>:./x` git reads `./` as relative to a work tree, which the store has none of.
+        let spec = format!("{head}:{}", path.strip_prefix("./").unwrap_or(&path));
         let committed = store.read(&["rev-parse", "--verify", &spec]);
         let on_disk = git(top, &["hash-object", "--no-filters", "--", &path]);
         if !unlinked(top, &path) || on_disk != committed {
@@ -369,12 +370,14 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
                 None => Err("in a .worktrees tree, --install must name the commit".to_owned()),
             };
             // The stamp's state was read first: it must still be that of the files just checked.
-            read.and_then(|()| {
-                let same = state(top, config) == wanted;
-                same.then_some(())
-                    .ok_or_else(|| "the lockfiles changed while they were checked".to_owned())
-            })
-            .map_err(|why| unread(top, config, &why))?;
+            let checked = read.and_then(|()| {
+                if state(top, config) == wanted {
+                    Ok(())
+                } else {
+                    Err("the lockfiles changed while they were checked".to_owned())
+                }
+            });
+            checked.map_err(|why| unread(top, config, &why))?;
         } else if matches_main(top, config, &main) {
             // Main's own run, which changes the folders, holds its tree exclusively.
             let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
