@@ -191,3 +191,72 @@ fn refuses_to_run_inside_a_worktree() {
     let out = run(&mut command, "");
     fixture.assert_refused(out, "from the main checkout");
 }
+
+#[test]
+fn refuses_a_special_file_in_the_copy() {
+    let fixture = Fixture::new("drafts-fifo-in-copy");
+    let made = std::process::Command::new("mkfifo")
+        .arg(fixture.copy.join("zz"))
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success());
+    fixture.assert_refused(fixture.install(), "a link or a special file");
+}
+
+#[test]
+fn refuses_a_target_it_cannot_examine_before_writing_any() {
+    let fixture = Fixture::new("drafts-unsearchable");
+    let dir = fixture.tree.join(".claude/skills");
+    fs::create_dir_all(&dir).expect("create the directory");
+    chmod(&dir, 0o000);
+    let out = fixture.install();
+    chmod(&dir, 0o755);
+    fixture.assert_refused(out, "Permission denied");
+}
+
+#[test]
+fn refuses_handoffs_when_the_state_directory_is_reached_through_a_link() {
+    let fixture = Fixture::new("drafts-work-link");
+    let alias = fixture.work.with_file_name("work-link");
+    symlink(&fixture.work, &alias).expect("link the state directory");
+    let drafts = fixture.work.join("handoffs/w-1-protected");
+    write(&drafts.join(SKILL), "unread\n");
+    let mut command = fixture.command(&drafts);
+    command.env("AGENT_WORK", &alias);
+    let out = run(&mut command, "");
+    fixture.assert_refused(out, "is under handoffs/");
+}
+
+#[test]
+fn refuses_handoffs_of_the_default_state_directory() {
+    let fixture = Fixture::new("drafts-default-work");
+    let home = fixture.main.parent().expect("a parent directory");
+    let drafts = home.join(".agent-work/main/handoffs/w-1-protected");
+    write(&drafts.join(SKILL), "unread\n");
+    let mut command = fixture.command(&drafts);
+    command.env_remove("AGENT_WORK").env("HOME", home);
+    let out = run(&mut command, "");
+    fixture.assert_refused(out, "is under handoffs/");
+}
+
+#[test]
+fn refuses_a_main_checkout_whose_git_names_another_repository() {
+    let fixture = Fixture::new("drafts-commondir");
+    write(&fixture.main.join(".git/commondir"), "../elsewhere\n");
+    fixture.assert_refused(fixture.install(), "commondir");
+}
+
+#[test]
+fn refuses_a_name_that_is_not_a_handle_and_an_issue() {
+    let fixture = Fixture::new("drafts-name");
+    for name in ["w1", "W-1", "w-01", "w-1x"] {
+        let mut command = hook("install-drafts");
+        command
+            .arg(name)
+            .arg(&fixture.copy)
+            .current_dir(&fixture.main)
+            .env("AGENT_WORK", &fixture.work);
+        let out = run(&mut command, "");
+        fixture.assert_refused(out, "the worker name must be");
+    }
+}
