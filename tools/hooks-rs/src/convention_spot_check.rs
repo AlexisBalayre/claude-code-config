@@ -1,3 +1,4 @@
+use crate::common::in_worker;
 use crate::session::{enter_project, git_lines, stop_hook_active};
 use regex_lite::Regex;
 use std::path::Path;
@@ -30,6 +31,11 @@ fn unescape(text: &str) -> String {
 }
 
 pub fn run() {
+    // A hook runs outside a worker's sandbox, and this one would follow a link the worker made
+    // past its read denies, then print what its rules matched.
+    if in_worker() {
+        return;
+    }
     enter_project();
     let Ok(checks) = std::fs::read_to_string(".claude/spot-checks.tsv") else {
         return;
@@ -62,8 +68,8 @@ pub fn run() {
 
     let mut warnings = String::new();
     // Untracked files included: a freshly written file is where a violation most often lands.
-    // --ignore-submodules keeps git out of a gitlink's nested repository, whose config the
-    // worker writes.
+    // --ignore-submodules keeps git out of a gitlink's nested repository, whose config a worker
+    // may have written.
     for file in git_lines(&[
         &["diff", "--name-only", "--ignore-submodules", "HEAD"],
         &["diff", "--cached", "--name-only"],
