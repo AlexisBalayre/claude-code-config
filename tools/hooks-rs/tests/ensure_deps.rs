@@ -6,7 +6,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const INSTALL: &str = "mkdir -p node_modules && echo installed >node_modules/pkg && echo \"install ${GIT_INDEX_FILE-clean}\" >>\"$LOG\"";
 const STUB: &str = "#!/bin/sh\necho \"$1\" >>\"$LOG\"\n";
@@ -173,6 +173,17 @@ fn a_differing_lockfile_in_a_worktree_is_never_installed_unasked() {
         refused(&out, &format!("ensure-deps --install {read}"));
         assert!(out.stderr.contains(INSTALL), "{}", out.text());
         assert!(out.stderr.contains("lock"), "{}", out.text());
+        // The stash stack is shared by every worktree, so a bare pop can take another's entry.
+        assert!(
+            out.stderr.contains("git stash push -u -m <tag>"),
+            "{}",
+            out.text()
+        );
+        assert!(
+            out.stderr.contains("git stash apply <sha>"),
+            "{}",
+            out.text()
+        );
         assert_eq!(fixture.log(), "", "{command}");
     }
 }
@@ -280,6 +291,24 @@ fn a_worktree_install_refuses_a_tree_with_changes_or_untracked_files() {
 }
 
 #[test]
+fn a_worktree_install_refuses_an_ignored_gitignore_outside_the_folders() {
+    let fixture = Fixture::new("deps-self-ignored");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    // A folder that ignores itself, which a workspace glob would still install.
+    let evil = fixture.wt.join("packages/evil");
+    write(&evil.join(".gitignore"), "*\n");
+    write(&evil.join("package.json"), "{}\n");
+    refused(&install(), "packages/evil/.gitignore");
+    assert_eq!(fixture.log(), "");
+
+    fs::remove_dir_all(&evil).expect("remove the folder");
+    write(&fixture.wt.join("node_modules/dep/.gitignore"), "*\n");
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
 fn an_uncommitted_lockfile_or_profile_is_to_be_committed_first() {
     let fixture = Fixture::new("deps-uncommitted");
     let asked = |file: &str| {
@@ -354,17 +383,26 @@ fn locked(fixture: &Fixture, git_dir: &str, how: libc::c_int) -> fs::File {
     dir
 }
 
+/// Run `command` in the worktree while `lock` is held, for `patience` at most, then drop the
+/// lock. Return whether the run ended while it was held, and its output.
+fn while_held(fixture: &Fixture, lock: fs::File, command: &str, patience: u64) -> (bool, Output) {
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| fixture.call(&fixture.wt, &[command]));
+        let from = Instant::now();
+        while !run.is_finished() && from.elapsed() < Duration::from_secs(patience) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let ended = run.is_finished();
+        drop(lock);
+        (ended, run.join().expect("the run"))
+    })
+}
+
 /// Assert that a gate in the worktree ends only once `lock` is dropped.
 fn waits_for(fixture: &Fixture, lock: fs::File) {
-    std::thread::scope(|scope| {
-        let gate = scope.spawn(|| fixture.ensure(&fixture.wt));
-        std::thread::sleep(Duration::from_secs(1));
-        let waited = !gate.is_finished();
-        drop(lock);
-        let out = gate.join().expect("the gate");
-        assert!(waited, "{}", out.text());
-        assert_eq!(out.code, 0, "{}", out.text());
-    });
+    let (ended, out) = while_held(fixture, lock, "ensure-deps", 1);
+    assert!(!ended, "{}", out.text());
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]
@@ -383,20 +421,9 @@ fn a_gate_waits_for_the_main_checkouts_run_before_it_clones() {
 fn another_worktrees_clone_does_not_hold_a_gate_up() {
     let fixture = Fixture::new("deps-shared");
     let lock = locked(&fixture, ".git", libc::LOCK_SH);
-    std::thread::scope(|scope| {
-        let gate = scope.spawn(|| fixture.ensure(&fixture.wt));
-        for _ in 0..300 {
-            if gate.is_finished() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let passed = gate.is_finished();
-        drop(lock);
-        let out = gate.join().expect("the gate");
-        assert!(passed, "{}", out.text());
-        assert_eq!(out.code, 0, "{}", out.text());
-    });
+    let (ended, out) = while_held(&fixture, lock, "ensure-deps", 30);
+    assert!(ended, "{}", out.text());
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]
@@ -404,8 +431,10 @@ fn the_stop_hook_skips_a_tree_another_run_holds() {
     let fixture = Fixture::new("deps-busy");
     write(&fixture.wt.join("a.ts"), "let a\n");
     for git_dir in [WORKTREE, ".git"] {
-        let _lock = locked(&fixture, git_dir, libc::LOCK_EX);
-        refused(&fixture.call(&fixture.wt, &["quality-checks"]), "another");
+        let lock = locked(&fixture, git_dir, libc::LOCK_EX);
+        let (ended, out) = while_held(&fixture, lock, "quality-checks", 30);
+        assert!(ended, "{}", out.text());
+        refused(&out, "another");
     }
     assert_eq!(fixture.log(), "");
 }
