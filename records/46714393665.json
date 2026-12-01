@@ -1,0 +1,114 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T18:28:31.168Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46714393665",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46714393665",
+  "actor": "AlexisBalayre",
+  "commit_sha": "97db47c5a11ea7d50170992eee872106f538e0a5",
+  "source": "pr",
+  "pr_number": 214,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "489",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A package script named `security` is now refused with no grant route: `yarn security`, `pnpm security`, `pnpm -r security` and `pnpm --filter api security` reach `invokes_secret(\"security\", [])` through the runner arm's bin-by-name `runs_operand` path. A `security` script that runs `npm audit` or `snyk test` is a common setup, and the refusal message calls it a secrets tool. `pnpm run security` / `yarn run security` still take the grant route.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "248",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `security` cases cover only a bare command word and an absolute path. `op` is also pinned after a separator (`git status; op run -- pnpm dev`, line 238). The path is shared and already tested through `op`, but a case like `\"git status; security find-generic-password -s x -w\"` would pin `security` in the same shape.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "530",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`runs_secret` matches `basename(word)` case-sensitively. On macOS's default case-insensitive APFS volume, `Security find-generic-password -s gh:github.com -w` (or `SECURITY`, `Env security …`, `Sudo op read …`) still runs the real tool, but it misses the new `\"security\"` arm and the `RUN_NEXT` lookup and takes the grant route instead of being refused. `push_gate.rs` already compares `gh` with `eq_ignore_ascii_case`. The same gap applies to `op`/`vault`/`aws`/`gcloud` and predates this PR. Lowercasing the name (`basename(word).to_ascii_lowercase()`) would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "55",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The worker-permission row says the hook refuses a secrets tool (`op`, `vault`, macOS's `security`, …) \"with no request and no grant\". The README doesn't say this only covers the plain command word. `bash -c 'security …'`, `echo \"$(security dump-keychain)\"`, `security dump-keychain > k.txt`, `$'security'` and `env -S 'security …'` all take the grant route (tested on purpose for `op`). The row's \"These are text matches\" caveat lists these gaps for the settings and `gh` but not for secrets tools. Nothing gets through without a grant.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4264570000000005,
+  "duration_ms": 189720,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 11480,
+    "cache_read": 254797,
+    "cache_creation": 52654,
+    "total": 318943
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 142,
+      "output": 40847,
+      "cache_read": 1770910,
+      "cache_creation": 167083,
+      "cost_usd": 2.165067
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 7623,
+      "cache_read": 338405,
+      "cache_creation": 60483,
+      "cost_usd": 0.26139
+    }
+  ],
+  "permission_denials": []
+}
