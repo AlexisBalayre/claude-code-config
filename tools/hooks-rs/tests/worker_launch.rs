@@ -7,7 +7,7 @@ use common::{
 use serde_json::{json, Value};
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -294,11 +294,19 @@ fn a_relaunch_refreshes_a_binary_that_is_not_the_launchers() {
     fixture.worktree("issue-1-own");
     let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
     executable(&copy, "#!/bin/sh\n");
+    // Held open, so the new file cannot take the old one's inode number.
+    let old = File::open(&copy).expect("open the old copy");
     let out = fixture.launch(&["w5-1"]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(out.stderr.contains("refreshed"), "{}", out.stderr);
     assert_eq!(fixture.started_in(), fixture.tree("issue-1-own"));
     assert_refreshed(&copy);
+    let inode = |found: std::io::Result<std::fs::Metadata>| found.expect("stat a copy").ino();
+    assert_ne!(
+        inode(copy.metadata()),
+        inode(old.metadata()),
+        "rewritten in place"
+    );
 }
 
 #[test]
