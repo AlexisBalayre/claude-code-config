@@ -1892,7 +1892,8 @@ fn a_tick_at_the_cap_leaves_the_queue_as_it_is() {
         "{}",
         out.text()
     );
-    assert!(out.stdout.contains("cap 1"), "{}", out.text());
+    let held = "1 workers run and the cap is 1; 1 queued";
+    assert!(out.stdout.contains(held), "{}", out.text());
 }
 
 #[test]
