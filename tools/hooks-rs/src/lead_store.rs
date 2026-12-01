@@ -112,7 +112,7 @@ pub fn verify(args: &[String]) {
         [head, flag] if flag == "--locked" => (head, true),
         _ => refuse("verify", "usage: claude-hooks verify [<commit id>]"),
     };
-    if !matches!(head.len(), 40 | 64) || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
         refuse("verify", "name the head by its full commit id")
     }
     let lead = Lead::new("verify");
@@ -131,6 +131,7 @@ pub fn verify(args: &[String]) {
         gate_lock::hold(&lead.pinned.store().display().to_string(), label, &command)
     }
 
+    pinned::remove_leftover(&lead.work.join("verify"));
     let checkout = lead.work.join("verify/tree");
     if !lead.pinned.checkout(&checkout, head) || std::env::set_current_dir(&checkout).is_err() {
         refuse("verify", &format!("could not check out {head}"))
