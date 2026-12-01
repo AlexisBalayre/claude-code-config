@@ -228,8 +228,7 @@ fn as_committed(top: &Path, config: &Config, head: &str) -> Result<(), String> {
             &["--no-replace-objects", "rev-parse", "--verify", &spec],
         );
         let on_disk = git(top, &["hash-object", "--no-filters", "--", &path]);
-        let found = top.join(&path).symlink_metadata().is_ok();
-        if !unlinked(top, &path) || found != committed.is_some() || on_disk != committed {
+        if !unlinked(top, &path) || on_disk != committed {
             return Err(format!("{path} differs from commit {head}"));
         }
     }
@@ -495,6 +494,21 @@ mod tests {
         });
         assert_eq!(trees.read("node_modules/pkg"), "old\n");
         assert_eq!(trees.read("node_modules/log"), "installed\n");
+        assert!(!trees.wt.join(".node_modules.deps-staging").exists());
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_run_holds_the_tree_while_it_works() {
+        let trees = Trees::new("held", &["node_modules"]);
+        trees.sync(|from, to| {
+            let dir = std::fs::File::open(to.with_file_name("../../.git/worktrees/x"))?;
+            if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Err(io::Error::other("nobody holds the tree"));
+            }
+            copy(from, to)
+        });
+        assert_eq!(trees.read("node_modules/pkg"), "main\n");
     }
 
     #[test]

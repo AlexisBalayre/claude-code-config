@@ -306,6 +306,8 @@ fn a_workers_pre_commit_warns_and_still_lints_where_verify_refuses() {
     refused(&worker("verify"), "ensure-deps --install");
     write(&fixture.wt.join("a.ts"), "let a\n");
     git(&fixture.wt, &["add", "a.ts"]);
+    let own = fixture.call(&fixture.wt, &["pre-commit"]);
+    assert_eq!(own.code, 1, "{}", own.text());
     let out = worker("pre-commit");
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(out.stdout.contains("WARNING"), "{}", out.text());
