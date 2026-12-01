@@ -1,0 +1,198 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T17:00:31.723Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46696556527",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46696556527",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8ff33402a6984ba679d8b0be967c2bf772e3794b",
+  "source": "pr",
+  "pr_number": 190,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "528-535, 368",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "The board's own worktree rows still trust a fork's PR: `pr_branches.push((branch, number))` takes every open PR by `headRefName`, so a fork PR on `feature/issue-<N>` hides that worker's `wt:` row and files its changes under the fork's number, while the new `w` tree (which skips `isCrossRepository == true`) shows `no PR` for the same worker. Skipping `isCrossRepository == true` before the push, now that the field is fetched, would align the two views.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "97-106",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `keeps_the_state_a_pr_waits_in` pins only `draft` over `CI failed`; the order of `draft`, `CI pending` and `N important` is unpinned, so moving the `pending` arm above `draft` (or the importants arm above `pending`) still passes. Rows for a draft PR with pending checks (expect `draft`) and a PR with findings and an in-progress run (expect `CI pending`) would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_tree_line_shows_the_age_of_a_snapshot_over_10_minutes_old` tries only 590s and 900s; a snapshot with no `at` key (deliberately `unwrap_or(0)`, so it reads as very old) is unpinned, and `unwrap_or(now())` would pass. Write `{\"prs\":{}}` and assert the line holds `no PR (` and ` old)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds` asserts `waited < 15` against a 60s sleeper, so it does not pin `TITLE_WAIT`: raising it from 5s to 14s (lengthening how long the queue lock is held) still passes. Tighten to `waited < 8`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_real_tmux_takes_the_status_line_and_the_prefix_keys` never has a `board-prs.json`, so the doubled `##40 ready` PR part is never expanded by a real tmux and no test runs board's snapshot through badge to the tree line. Writing `{\"at\":<now>,\"prs\":{\"1\":{\"number\":40,\"state\":\"ready\"}}}` before `badge` and asserting `#40 ready` would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `tree_line`, only `busy` is asserted to show no age; adding `State::Compacting` to the `matches!(worker.state, State::Idle | State::Waiting)` would pass. Add a `compacting` case to `the_tree_line_says_how_long_a_worker_has_been_idle_and_nothing_for_a_working_one`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "233-246",
+      "area": "perf",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`tree_line` forks one extra `tmux show-options -wqv @worker_title` per worker window every 5s tick; `workers()` already runs `list-windows -F` reading `@worker_pane`, so adding `#{@worker_title}` to that format (as the last field, since titles hold spaces) would drop the extra process.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "324-346",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Tmux::tree_line` has one caller (the `badge` arm) and builds a `(colour, word, age)` tuple only to pass it to `worker_tree::line`; inlining it into the `Some(worker)` arm and passing the fields directly drops the helper and the tuple destructure (about -4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_tree_line_holds_each_state_in_its_own_colour` and `the_tree_line_says_how_long_a_worker_has_been_idle_and_nothing_for_a_working_one` repeat the idle pill and `5m` age that `badge_keeps_the_tree_line_on_the_window_and_clears_it_with_the_session` already asserts; merging the remaining busy/compacting cases into one test saves about 10 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_title_read_holds_gits_directories_to_the_main_checkout` and `a_commondir_planted_by_the_live_worker_stops_the_title_read` both re-test `main_pin`, which merge-poll already owns and tests; folding the env check into `a_launch_keeps_the_issues_title_on_the_window` and dropping the planted-commondir case saves about 30 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_inbox_read_leaves_the_snapshot_alone` tests that `--inbox` writes no snapshot, but that path returns before the code that saves it, so no input could reach the write; the test can go (-6 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality could not read `git show HEAD:.claude/hooks/README.md` (the sandbox failed on a worktree lock file) and read the saved test diff only up to about line 600, so the tail of tests/board.rs and later test files went unaudited for written rules."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.3230669,
+  "duration_ms": 368920,
+  "num_turns": 19,
+  "tokens": {
+    "input": 16,
+    "output": 18210,
+    "cache_read": 373411,
+    "cache_creation": 65467,
+    "total": 457104
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 180,
+      "output": 101033,
+      "cache_read": 3187581,
+      "cache_creation": 361704,
+      "cost_usd": 4.663817200000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 76,
+      "output": 18039,
+      "cache_read": 707227,
+      "cache_creation": 163194,
+      "cost_usd": 0.6592496999999998
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 190 -- .claude/hooks/README.md 2>/dev/null | head -0; git diff 4876ad7bad5951e9d9a331a767c11adbe91edb49..HEAD -- .claude/hooks/README.md | grep -o \"w\\` tree[^|]*\\|board-prs[^|]*\\|@worker_li"
+    }
+  ]
+}
