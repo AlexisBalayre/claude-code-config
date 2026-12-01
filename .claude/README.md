@@ -210,7 +210,7 @@ To try a branch's edit, load an export of one commit, never a folder a session c
 ```bash
 test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <sha>
 .claude/bin/claude-hooks plugin-export <sha> <export>                        # prints the diff to read
-test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base> <sha> -- plugins/core .claude/skills/pr-ci-review/REVIEW.md # read it
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base> <sha> -- plugins/core .claude/skills/pr-ci-review/REVIEW.md # read it: the line plugin-export printed, its <base> filled in
 claude --plugin-dir <export>/plugins/core
 ```
 
