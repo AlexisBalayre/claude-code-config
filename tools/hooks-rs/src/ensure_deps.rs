@@ -328,8 +328,10 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
     // The state the folders were made for, then the folders that existed.
     let stamp = git_dir.join("deps-stamp");
     let made_for = |stamp: &Path| fs::read_to_string(stamp).ok();
+    // Stamped as read here, before any check or install: after a later change, the next run
+    // installs again.
+    let wanted = state(top, config);
     if !matches!(mode, Mode::Install(_)) {
-        let wanted = state(top, config);
         let current = made_for(&stamp).is_some_and(|text| {
             let mut lines = text.lines();
             lines.next() == Some(&wanted) && lines.all(|dir| top.join(dir).is_dir())
@@ -339,7 +341,7 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
         }
     }
     let record = || {
-        let mut text = state(top, config) + "\n";
+        let mut text = format!("{wanted}\n");
         for dir in dirs.iter().filter(|dir| top.join(dir).is_dir()) {
             text += &format!("{dir}\n");
         }
@@ -360,7 +362,7 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
             let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
             // No stamp means main was installed by hand, which is trusted.
             let behind = made_for(&main.join(".git/deps-stamp"))
-                .is_some_and(|text| text.lines().next() != Some(&state(top, config)));
+                .is_some_and(|text| text.lines().next() != Some(&wanted));
             if !behind && clone_all(&main, top, &stamp, &dirs, cloner).is_ok() {
                 return record();
             }
