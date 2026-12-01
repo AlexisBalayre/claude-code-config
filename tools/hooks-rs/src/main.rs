@@ -12,6 +12,7 @@ mod gate_lock;
 mod git_safety;
 mod grant;
 mod lead;
+mod memory_lint;
 mod next_version;
 mod pinned;
 mod post_compact_state;
@@ -88,6 +89,7 @@ fn main() {
         "grant" => grant::run(rest),
         "lead" => lead::lead(rest),
         "workers" => lead::workers(rest),
+        "memory-lint" => memory_lint::run(rest),
         "next-version" => next_version::run(),
         "statusline" => statusline::run(),
         "comment-pruner" => comment_pruner::run(rest),
