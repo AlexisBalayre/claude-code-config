@@ -1,6 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::check_dashes;
-use crate::common::{git, grep, Config};
+use crate::common::{git, grep, in_worker, Config};
 use crate::ensure_deps::{self, Mode};
 use std::process::{exit, Command, Stdio};
 
@@ -52,10 +52,7 @@ pub fn run(_args: &[String]) {
                 // A worker's sandbox may not let the install run, and a merge or a cherry-pick
                 // under way takes neither the lockfile's own commit nor --install. The lead's
                 // verify still gates.
-                if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty())
-                    || merging
-                    || underway("CHERRY_PICK_HEAD")
-                {
+                if in_worker() || merging || underway("CHERRY_PICK_HEAD") {
                     println!("WARNING: Dependencies are not ready: {reason}");
                 } else {
                     println!("ERROR: Dependencies are not ready: {reason}");
