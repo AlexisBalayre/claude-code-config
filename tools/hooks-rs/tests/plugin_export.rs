@@ -356,6 +356,97 @@ fn the_diff_shows_the_text_whatever_attributes_and_config_say() {
     }
 }
 
+/// U+202E as the command prints it, spelled so that no editor turns it into the character.
+const BIDI: &str = concat!("\\", "u202e");
+
+#[test]
+fn the_diff_tells_a_character_from_text_that_spells_its_escape() {
+    let repo = Repo::new("spelled");
+    let text = concat!("a\u{202e}b ", "\\", "u202e\n");
+    write(&repo.main().join("plugins/core/agents/a.md"), text);
+    let sha = repo.commit("spelled");
+
+    let out = repo.export(&sha);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    let shown = ["+a", BIDI, "b \\", BIDI, "\n"].concat();
+    assert!(out.stdout.contains(&shown), "{}", out.stdout);
+}
+
+#[test]
+fn the_diff_shows_each_byte_that_is_not_utf_8() {
+    let repo = Repo::new("bytes");
+    let file = repo.main().join("plugins/core/agents/a.md");
+    std::fs::write(file, b"a\xff\xe2\x80b\n").expect("write the file");
+    let sha = repo.commit("bytes");
+
+    let out = repo.export(&sha);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains("+a\\xff\\xe2\\x80b\n"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn the_stderr_of_the_diff_is_escaped() {
+    let repo = Repo::new("diff-stderr");
+    write(&repo.main().join("plugins/core/agents/a.md"), "edited\n");
+    let sha = repo.commit("edit");
+    // git names a bad attribute on stderr as its bytes are.
+    let attributes = repo.main().join("plugins/core/.gitattributes");
+    write(&attributes, "* \u{1b}[8m\n");
+
+    let out = repo.export(&sha);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    let shown = concat!("\\", "u001b[8m is not a valid attribute name");
+    assert!(out.stderr.contains(shown), "{}", out.stderr);
+    assert!(!out.stderr.contains('\u{1b}'), "{:?}", out.stderr);
+}
+
+#[test]
+fn the_stderr_of_every_git_call_is_escaped() {
+    let repo = Repo::new("remote-stderr");
+    let main = repo.main();
+    let sha = git_stdout(&main, &["rev-parse", "HEAD"]);
+    git(&main, &["remote", "set-url", "origin", "../gone\u{202e}"]);
+
+    let out = repo.export(&sha);
+
+    refused(&out, "ls-remote origin main failed");
+    assert!(out.stderr.contains(BIDI), "{}", out.stderr);
+    assert!(!out.stderr.contains('\u{202e}'), "{:?}", out.stderr);
+}
+
+#[test]
+fn the_stderr_of_tar_is_escaped() {
+    let repo = Repo::new("tar-stderr");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    let bin = repo.tmp.path().join("bin");
+    let tar = bin.join("tar");
+    write(&tar, "#!/bin/sh\nprintf '\\033[8m\\n' >&2\nexit 1\n");
+    std::fs::set_permissions(&tar, std::fs::Permissions::from_mode(0o755))
+        .expect("mark tar executable");
+    let path = std::env::var("PATH").expect("a PATH");
+    let mut command = hook("plugin-export");
+    command
+        .arg(&sha)
+        .arg(repo.out())
+        .current_dir(repo.main())
+        .env("PWD", repo.main())
+        .env("PATH", format!("{}:{path}", bin.display()));
+
+    let out = run(&mut command, "");
+
+    refused(&out, "tar failed");
+    let shown = concat!("\\", "u001b[8m");
+    assert!(out.stderr.contains(shown), "{}", out.stderr);
+    assert!(!out.stderr.contains('\u{1b}'), "{:?}", out.stderr);
+}
+
 #[test]
 fn a_refusal_escapes_the_names_the_branch_chose() {
     let repo = Repo::new("escaped-refusal");
