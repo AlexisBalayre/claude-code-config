@@ -1,0 +1,133 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T10:05:29.576Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46622054581",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46622054581",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6429dfc421697fc0ff0a26811253e7c880010c3c",
+  "source": "pr",
+  "pr_number": 158,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/README.md",
+      "line": "212-217",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`git archive` applies the archived tree's `.gitattributes` to the content, not just to file selection. `export-subst` writes commit metadata into files, and smudge filters set in the lead's config (Git LFS) write in bytes the diff never shows. So the claim that the diff covers what the export holds is false for any branch that commits a `.gitattributes`. The same claim appears in docs/explanation/security-model.md:17.",
+      "body": "The new paragraph says the diff \"covers what the export holds plus every `.gitattributes` the branch commits, which `git archive` applies to the export\" ([README L212-L217](https://github.com/AlexisBalayre/claude-code-config/blob/6429dfc421697fc0ff0a26811253e7c880010c3c/.claude/README.md#L212-L217)). Seeing the attributes file in the diff does not show you what `git archive` writes because of it. For each file, `git archive` runs `convert_to_working_tree` and then `format_subst`, using the attributes of the archived tree:\n\n- **`export-subst`.** Say a branch commits `plugins/core/.gitattributes` with `* export-subst` and a plugin file containing `$Format:%B$`. Its export then holds the commit message, which the worker writes. `git diff <base> <sha>` only ever prints the placeholder.\n- **Filter drivers.** If the lead has a global `git lfs install`, a branch that commits `plugins/core/** filter=lfs` gets a diff showing only pointer stubs. The export holds whatever git-lfs smudges in from `.git/lfs/objects`. The worker sandbox does not deny that directory: `tools/hooks-rs/src/worker_launch.rs` guards only `hooks`, `config` and `info` under the shared git dir ([L358](https://github.com/AlexisBalayre/claude-code-config/blob/6429dfc421697fc0ff0a26811253e7c880010c3c/tools/hooks-rs/src/worker_launch.rs#L358)).\n\nThe trunk commits no `.gitattributes`. The simplest way to make the claim true is to say what the diff cannot show and refuse any branch whose diff touches a `.gitattributes`. The security-model row ([L17](https://github.com/AlexisBalayre/claude-code-config/blob/6429dfc421697fc0ff0a26811253e7c880010c3c/docs/explanation/security-model.md#L17)) repeats the coverage claim and needs the same change.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "217",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new concession says a worker writes the shared git directory's grafts and attributes, but the worker sandbox denies all of `.git/info` (where `info/grafts` and `info/attributes` live) per tools/hooks-rs/src/worker_launch.rs:354-360, so the prose misstates what a worker can write; what it can still write is the object store and the shallow file.",
+      "body": "The new sentence \"A worker also writes the object store and the shared git directory's grafts and attributes\" ([README L217](https://github.com/AlexisBalayre/claude-code-config/blob/6429dfc421697fc0ff0a26811253e7c880010c3c/.claude/README.md#L217)) is not true under the worker sandbox:\n\n- `git_dir` is the main checkout's `.git` ([worker_launch.rs L323](https://github.com/AlexisBalayre/claude-code-config/blob/6429dfc421697fc0ff0a26811253e7c880010c3c/tools/hooks-rs/src/worker_launch.rs#L323)).\n- `hooks`, `config` and all of `info` under it are put on `denyWrite` ([L354-L360](https://github.com/AlexisBalayre/claude-code-config/blob/6429dfc421697fc0ff0a26811253e7c880010c3c/tools/hooks-rs/src/worker_launch.rs#L354-L360)). The comment there reads: \"All of .git/info, not only its attributes file\".\n- `.claude/hooks/README.md` documents the same deny.\n\n`info/grafts` and `info/attributes` both live in that directory, and `core.attributesFile` lives in the denied `config`. So a worker can write neither. In the shared git directory it can still write refs, the object store and the `shallow` file.\n\nAs written, the threat model tells the reader the residual risk includes channels the sandbox already closes, and it leaves out `shallow`, which is still open. The same wording is in [docs/explanation/security-model.md L17](https://github.com/AlexisBalayre/claude-code-config/blob/6429dfc421697fc0ff0a26811253e7c880010c3c/docs/explanation/security-model.md#L17). Name the object store (and the shallow file, if you want it named) instead.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "17",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The phrase 'after reading the two trees' diff of what it exports and of every `.gitattributes`, which `git archive` applies, from the remote's trunk with replace refs off' is hard to parse: 'from the remote's trunk' now trails a nested relative clause, so it is unclear it names the diff's base side. Suggested wording: 'after reading a diff, with replace refs off, between the remote's trunk and that commit, limited to the paths `git archive` exports and to every `.gitattributes`, which it applies'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "217",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The sentence 'The diff compares the two trees, so no merge base a graft or the shallow file steers can empty it, and it covers ...' stacks two relative clauses and is hard to read. Splitting it helps: 'The diff compares the two trees, so it uses no merge base for a graft or the shallow file to steer. It covers the exported paths plus every `.gitattributes` the branch commits, which `git archive` applies.'",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "212",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The read step runs `git diff` without `--text`. If a branch commits a file under plugins/core containing a NUL byte (an ELF hook or MCP server binary, or a script with a NUL after its first line), the diff prints only `Binary files ... differ`, while the export holds the full bytes. The reader can see that a binary appeared but cannot read it. Adding `--text` (it also overrides a `-diff`/`binary` attribute) closes this cheaply: `GIT_NO_REPLACE_OBJECTS=1 git diff --text <base> <sha> -- ...`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "207-214",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`git archive` exports symlinks as symlinks, and `tar -x` recreates them. plugins/core already ships one (`plugins/core/skills/address-review-comments/REVIEW.md -> ../../../../.claude/skills/pr-ci-review/REVIEW.md`, mode 120000), so a new one would not stand out. A branch could add a symlink with an absolute target, e.g. a plugin hooks file pointing into `<repo>/.worktrees/issue-<N>/`. The diff shows the target string but not the content behind it, and the worker can keep changing that content after the review. This breaks L207's rule 'never a folder a session can write'. The fix is to refuse any new mode-120000 entry that points outside the export, or to check that every link in the export resolves inside `<export>`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4165319,
+  "duration_ms": 295832,
+  "num_turns": 11,
+  "tokens": {
+    "input": 16,
+    "output": 9680,
+    "cache_read": 290869,
+    "cache_creation": 39425,
+    "total": 339990
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 30281,
+      "cache_read": 476736,
+      "cache_creation": 83629,
+      "cost_usd": 1.2375632
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 5288,
+      "cache_read": 129752,
+      "cache_creation": 45231,
+      "cost_usd": 0.17896869999999998
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff --raw 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD -- plugins .claude/skills/pr-ci-review :(glob)**/.gitattributes"
+    }
+  ]
+}
