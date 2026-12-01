@@ -319,6 +319,9 @@ fn a_worktree_install_refuses_a_package_that_ignores_itself() {
 #[test]
 fn a_worktree_install_passes_a_cache_that_ignores_itself() {
     let fixture = Fixture::new("deps-cache");
+    // A manifest outside the cache's folder.
+    write(&fixture.wt.join("package.json"), "{}\n");
+    git(&fixture.wt, &["add", "package.json"]);
     let read = commit_lock(&fixture.wt, "v2\n");
     for file in [
         ".ruff_cache/.gitignore",
