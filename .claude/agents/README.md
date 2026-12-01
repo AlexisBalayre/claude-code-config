@@ -20,7 +20,7 @@ They are read-only (no edits) and ship in the [`core` plugin](../../plugins/core
 
 These are workers for a specific skill, prompt or hook, not proactive triggers. The `review-*` family
 is spawned (relevance-gated, model-tiered) by the [`pr-ci-review` skill](../skills/pr-ci-review/SKILL.md),
-whose spawn conditions the table gives, and in full by a worker session before its first push
+where the table's spawn conditions apply, and in full by a worker session before its first push
 ([worker prompt](../worker/worker-prompt.md));
 `comment-pruner` is dispatched by the `comment-pruner` Stop hook.
 
