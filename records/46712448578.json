@@ -1,0 +1,281 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T18:35:47.719Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46712448578",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46712448578",
+  "actor": "AlexisBalayre",
+  "commit_sha": "49b01ef6cd920157b4f2de9f6141d85048325523",
+  "source": "pr",
+  "pr_number": 196,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "224-247",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "readable() resolves each word with the hook process's own view of /proc/self, where /proc/self/cwd is the hook's cwd. The program opens the same path with its own cwd. A call that first does `cd /<worktree>` sends the shell to a shallower directory than the hook's, so the `..` after /proc/self/cwd climbs out of the worktree in the shell but stays inside it in the hook. Concrete pass: a grant-free `cd ./a/b/c/d` (directories the Write tool created), then `cd /<worktree> && cat /proc/self/cwd/../../../../.ssh/id_rsa`. Every known read that has its operands checked reaches this.",
+      "body": "**A `/proc/self` path is resolved in the hook's process, not in the program that opens it**\n\n`readable()` canonicalizes each operand inside the hook:\n\n```rust\nlet Some(found) = path.ancestors().find(|at| at.symlink_metadata().is_ok()) else {\n...\nlet climbs = path.strip_prefix(found).map_or(true, |rest| {\n    rest.components().any(|part| part == Component::ParentDir)\n});\nlet Ok(real) = found.canonicalize() else {\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_reads.rs#L224-L247\n\n`/proc/self/cwd` (and `/proc/thread-self/cwd`) names the hook's cwd, which follows the payload `cwd`. The program that runs the call resolves the same text against its own cwd.\n\n**Trigger** (worktree `R`):\n1. A grant-free `cd ./a/b/c/d` leaves the session cwd at `R/a/b/c/d`.\n2. `cd R && cat /proc/self/cwd/../../../../.ssh/id_rsa`: the absolute `cd` is inside the worktree; for the operand, the deepest existing ancestor `/proc/self/cwd/../../../..` canonicalizes to `R` in the hook, the rest `.ssh/id_rsa` has no `..`, so `climbs` is false and the call is allowed.\n3. `cat` runs in `R`, so the path climbs four levels above the worktree and prints `~/.ssh/id_rsa`, which the worker can then post grant-free.\n\nEvery word `file_operands` returns goes through `readable()`, so `cat`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `jq`, `grep`, `diff`, `ls`, `test` and git operands all reach it. A link inside the worktree pointing at `/proc/self/cwd/..` does the same.\n\n**Fix:** refuse any path whose resolution passes through `/proc` (or `/dev/fd`), e.g. reject when any ancestor canonicalizes under `/proc` or `/dev`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "253-276",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`own_repository` checks that git's toplevel holds the tracked files, but it never checks that the toplevel is the worker's worktree. A worker can move its worktree's `.git` file aside with `mv .git .git.off`, which the project's `Bash(mv *)` allow lets through, and the sandbox does not protect that file. git run in the worktree then climbs past `.worktrees/` and finds the main checkout's `.git`, every check still passes, and a follow-up git read such as `git grep -h -e '' -- :/` or `git show` is allowed with no grant and prints the main checkout's files.",
+      "body": "**A git read can run on the main checkout once the worker moves its `.git` file aside**\n\n`own_repository` confirms git uses the session's common dir and that tracked files stay under git's own toplevel, but never compares that toplevel with the worktree root:\n\n```rust\nfound == own\n    && worktree_config_off(&common)\n    && asked(&[\"rev-parse\", \"--show-toplevel\"])\n        ...\n        .zip(asked(&[\"ls-files\", \"-z\", \"--stage\", \":/\"]))\n        .is_some_and(|(top, listed)| plain_entries(dir, &top, &listed))\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_reads.rs#L253-L276\n(caller: https://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_permission.rs#L718)\n\nWorktrees live at `<main>/.worktrees/<name>`. The launcher's guarded list (`worker_launch.rs`) covers `.git/{hooks,config,info}` and the admin dirs' `commondir`/`gitdir`, but not `<worktree>/.git`, and `Bash(mv *)` is a project allow. After `mv .git .git.off`, git discovery from the worktree reaches `<main>/.git`: the common dir equals `AGENT_GIT_COMMON_DIR`, `--show-toplevel` is `<main>`, and `plain_entries` accepts the main index. The word check doesn't catch `:/` either (`<root>/:` is missing, so it is judged by `<root>`).\n\nThen `git grep -h -e '' -- :/`, `git show`, `git cat-file`, `git blame` or `git ls-files` are allowed grant-free and print the main checkout's tracked content, which the PR body says goes to the grant route.\n\n**Fix:** require the toplevel to lie inside the worktree root (`CLAUDE_PROJECT_DIR`), passing `root` into `own_repository`, and add a test that removes `t/.git` in a `<repo>/.worktrees/t` layout.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "154-160, 371-409",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "git reads some file-valued options from the checkout top, but the hook checks them from the shell's directory. `known_reads` checks every word as `at.join(word)`, where `at` is the shell's directory. Before parsing its options, git changes into the top of the checkout, and `blame --contents <f>`, `blame --ignore-revs-file <f>` and `ls-files --exclude-from <f>` open their value from there; from a persisted subdirectory cwd, `git blame --contents ../../x src/main.rs` passes the hook but prints a file outside the worktree.",
+      "body": "**git opens some option values from the checkout top; the hook judges them from the shell's directory**\n\n```rust\ncontained &= !searches(&words)\n    && file_operands(&words).iter().all(|(word, whole)| {\n        dirs.iter().all(|at| {\n            let path = at.join(word);\n            !(*whole && path.is_dir()) && readable(&path, root, work, worker)\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_reads.rs#L154-L160\n\ngit chdirs to the top of the worktree during setup and re-prefixes only pathspecs and `OPT_FILENAME` options. `git_read` (https://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_reads.rs#L371-L409) lets `blame --contents` and `blame --ignore-revs-file` through (neither starts with `--o` nor carries a refused short flag).\n\n**Trigger:** after a grant-free `cd ./tools/hooks-rs` persists as the session cwd, `git blame --contents ../../x src/main.rs` (value as its own word): the hook resolves `<root>/tools/hooks-rs/../../x` = `<root>/x`, inside; git opens `<root>/../../x` = `<main>/x` and prints its lines (`--ignore-revs-file` dies printing the first line). A deeper cwd reaches further up. The `=`-joined form is caught by the lone `..` part, and a one-call `cd … &&` is caught because the root is also in `dirs`.\n\n**Fix:** for a git command, also resolve each word against the checkout top (`root`), or refuse `--contents`, `--ignore-revs-file` and `--exclude-from` outright.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "371-409",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "git_read lets `show` and `cat-file` name any ref or object of the shared repository, so `git show 'stash^3'` prints the main checkout's stashed untracked files (a `.env` after `git stash -u`), and `git cat-file --batch-all-objects --batch` prints every object, including dangling blobs of a secret once staged and then unstaged; neither was grant-free before this PR.",
+      "body": "**Grant-free git reads reach the shared object store beyond the worktree**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_reads.rs#L371-L409\n\n`git_read` allows `show` and `cat-file` with any revision; `--batch-all-objects` and `--batch` pass the `--o`/`O` checks, and the words don't exist on disk so `readable` judges them as the cwd. `refs/stash` is shared across worktrees (only `HEAD`, `refs/bisect/`, `refs/worktree/`, `refs/rewritten/` are per-worktree).\n\n- `git show 'stash^3'`: the third parent of a `-u`/`-a` stash is a root commit holding the main checkout's untracked or ignored files.\n- `git cat-file --batch-all-objects --batch`: dumps every loose and packed object, reachable or not, so a blob staged once and unstaged leaks.\n\nAt the base, `read_only` fed only the settings guard, so `git show`/`cat-file` were not grant-free; `git log --all -p` and `git stash show -p` were already allowed by project allows, so the new reach is the dangling objects and `show` of stash parents.\n\n**Fix:** in `git_read`, refuse `--batch-all-objects`/`--unpacked` (cat-file abbreviates long options, so match prefixes such as `--batch-a`), and an argument naming `stash` or `@{`; decide whether other refs of the shared repo count as readable.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "612-616, 655-667",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The settings guard now treats a call as all reads only when the strict parser accepts it, so `git show HEAD^:.claude/settings.json` (a `^`, which the PR body's list of now-refused shapes does not name) took the grant route before and is now refused with no grant route; and when the strict parser rejects a call whose every command passes `read_only` (a `~`, a `^`, a bare `cd src`), `writer` is None and the refusal names the whole call as \"a command that is no known read\", hiding the real cause.",
+      "body": "**A settings read with `^` is now refused with no grant route, and the refusal names the wrong cause**\n\n```rust\nlet reads_only = tool != \"Bash\" || reads.is_some();\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_permission.rs#L612-L616\n\nThe PR body lists the shapes the guard now refuses (a glob, a `~`, a comment, a backslash, a background `&`, an unlisted `cd`, option outside the short lists, a `jq` filter naming `env`). `^` is not among them: `git show HEAD^:.claude/settings.json` or `git cat-file -p HEAD^:.claude/settings.json` took the grant route at the base and now gets \"Refused with no grant route\", because `parse` rejects `^`.\n\nSecond symptom, same cause, at the culprit lookup:\n\n```rust\nlet writer = commands.iter().find(|words| {\n    words.first() != Some(&\"cd\") && !read_only(words)\n});\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_permission.rs#L655-L667\n\nFor `git show HEAD^:…`, `git show HEAD~1:…` or `cd src && cat .claude/settings.json`, every command passes `read_only`, so `writer` is `None` and the refusal shows the whole call under \"with a command that is no known read\". The worker is never told the `^`, the `~` or the bare `cd` is the cause, so it can't rewrite the call (`cd ./src` would do) and hands the user a refusal instead.\n\n**Fix:** either declare and test `^` with the other refused shapes, or let `^` pass the parser where it can't expand; and when `writer` is `None`, name the parser's rejection (the character or the `cd`) rather than claiming a non-read command.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "135-144",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `return false` in the `let Some(path) = inside(&from, target, root) else { return false; }` branch has no test. Changing it to `continue` passes the whole suite, yet lets `test -d nothing && cd ./src; cd ./x; ls` through when `src/x` is a real directory and `x` in the root is a link to `../outside`: if the first `cd` is skipped, `ls` lists the outside directory.",
+      "body": "**Test adequacy: the guard on a `cd` the shell may run from an earlier directory is untested**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/49b01ef6cd920157b4f2de9f6141d85048325523/tools/hooks-rs/src/worker_reads.rs#L135-L144\n\n```rust\nlet Some(path) = inside(&from, target, root) else {\n    return false;\n};\n```\n\nThis fires when a directory the shell may still be in (an earlier `cd` skipped or failed) reaches the target outside the root. No test reaches it: the cd tests in `tests/worker_permission_reads.rs` either fail the primary `entered` check first, or (like `a_git_read_after_a_cd_the_shell_may_not_take_is_judged_where_it_may_run`) only push an inside alternate. With the line mutated to `continue`, the outside directory is never added to `dirs`, `ls`'s implied `.` is checked only against inside directories, and the call is allowed.\n\nMissing test (fixtures `Reads::new`, `reads.repo`, `outside/`, `assert_grant_route` exist):\n\n```rust\n#[test]\nfn a_cd_the_shell_may_skip_that_would_enter_a_link_out_takes_the_grant_route() {\n    let reads = Reads::new(\"wpk-cd-skipped-link\");\n    std::fs::create_dir_all(reads.repo.join(\"src/x\")).expect(\"create the directory\");\n    std::os::unix::fs::symlink(\"../outside\", reads.repo.join(\"x\")).expect(\"link outside\");\n    reads.assert_grant_route(&[\n        \"test -d nothing && cd ./src; cd ./x; ls\",\n        \"true || cd ./src && cd ./x; ls\",\n    ]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "548",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The status-line allow refuses a symlinked handoff but not a hard-linked one (`map_or(true, |meta| meta.is_file())`), while `readable()` refuses a second hard link for reads; on Linux bwrap a cross-mount link fails with EXDEV, but adding `&& meta.nlink() == 1` (and a test) would keep the two checks consistent on other sandboxes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "535",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The status-line target must be unquoted `[A-Za-z0-9_./@+-]+`, so when the state directory path holds a space or other character outside that set (e.g. a home like `/Users/Jo Doe`), the prompt's own status line can never match and always takes the grant route, though the worker prompt says it needs no grant.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "122-123",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment above `let unsearched` says a target \"that starts at neither the root nor `./`\", but the check is `starts_with('/') || starts_with(\"./\")`, so \"root\" reads as the worktree root when it means the filesystem root `/`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker prompt's status-line rule lists only `\"`, `$`, backtick and backslash as forbidden in the worker's words, but `status_append`'s text class also refuses every control byte (a newline included), which the README names; add \"or control character\" so a multi-line message doesn't hit an unwarned grant route.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "95-139",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Several allow-list entries still have no test that fails if they are deleted: git subcommands `show`, `cat-file`, `ls-tree`, `ls-files`, `rev-parse`; `git -P`; the text-operand programs beyond `echo`/`basename` (`tr`, `printf`, `date`, `dirname`, `set`, `pwd`, `true`); grep long options `--count`, `--exclude`, `--exclude-dir`, `--ignore-case`, `--line-number`; and the `\\x7f`/`\\r` control characters in `status_append`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "817-831",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_file_tool_grant_survives_an_unrelated_file_rewritten_after_the_request` duplicates `a_file_tool_call_is_bound_to_neither_head_nor_the_files` (tests/worker_permission.rs:705-714) plus `a_granted_call_is_allowed`, for a path this PR does not change; deleting it saves 15 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "534-545",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `status_append`, the `let Ok(shape) = Regex::new(...) else { return false; }` guards a regex built only from constant text, so the `else` is unreachable (core.md §Altitude); fold the build into the capture chain with `.ok().and_then(...)` (−3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "92-98",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`pub(crate) struct Reads { git_dirs, contained }` is a two-field return type with one caller (worker_permission.rs:717-719); returning `Option<(Vec<PathBuf>, bool)>` and destructuring at the caller saves about 6 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "621",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`&& tool == \"Bash\"` in the status-line allow is redundant: for any other tool `command` is `\"\"`, which can never match `status_append`'s `^echo \"...` regex.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "612-613, 622, 716",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`agent_work(project_dir())` re-reads `CLAUDE_PROJECT_DIR` right after `let root = project_dir();` (use `agent_work(&root)`), and `names_settings(&format!(\"{cwd} {flat}\"))` is now computed at three sites (622, 648, 716); bind it once.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "352",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`\"grep -n main src/a.rs\"` in `a_grep_of_named_files_or_of_its_input_is_allowed` repeats the same case already in `a_known_read_is_allowed_with_no_request` (line 96); drop the copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "779-780",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `an_append_in_any_other_shape_is_not_allowed`, the `Vec<&str>` conversion only feeds `reads.ask(command)`, which accepts a `&String` as is; loop over `&commands` and delete the line.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "612-616",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The settings guard refuses with no grant route calls naming the settings that used to take the grant route: `git show HEAD~1:.claude/settings.json`, `wc -l .claude/settings*.json`, `jq '.env' .claude/settings.json`, `grep --max-count=1 x .claude/settings.json`, `cat -p .claude/settings.json`, and calls holding `<`.",
+      "refutation": "The PR body declares these shapes refused (a glob, a `~`, a comment, a backslash, a background `&`, an unlisted `cd`, a `cat`/`grep`/`diff` option outside its short list, a `jq` filter naming `env`), and `<` was already refused at the base because `split_commands` returns None on it. Only the undeclared `^` and the misleading culprit text survive, as the separate important finding on these lines."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality skipped the ci-and-agent-config checklist and did not load docs/conventions/core.md or testing.md (it applied the Comments rule from the AGENTS.md summary only and did not read the test files), so convention coverage of the hooks-rs change and its tests is thinner than the brief asked."
+    },
+    {
+      "component": "security",
+      "description": "One review-security instance reported running a Bash call that piped `git show` into `grep`, outside the CI command allowlist; it was read-only and changed nothing."
+    },
+    {
+      "component": "orchestrator",
+      "description": "review-perf was not spawned: the change is a permission hook run once per tool call, with no hot path its manifest lists; a prior round skipped it on the same ground."
+    }
+  ],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 12.839957299999998,
+  "duration_ms": 1206248,
+  "num_turns": 21,
+  "tokens": {
+    "input": 16,
+    "output": 32102,
+    "cache_read": 460303,
+    "cache_creation": 81628,
+    "total": 574049
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 254,
+      "output": 357524,
+      "cache_read": 5581651,
+      "cache_creation": 762202,
+      "cost_usd": 12.323720199999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 20898,
+      "cache_read": 283946,
+      "cache_creation": 111513,
+      "cost_usd": 0.5162371
+    }
+  ],
+  "permission_denials": []
+}
