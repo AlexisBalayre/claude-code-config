@@ -7,8 +7,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-// Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7,
-// capture-pane the screen the test wrote, and display-message the pane's MODE above that
+const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
+
+// Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7, or
+// for @worker_title the file `title`, capture-pane the screen the test wrote, and display-message the pane's MODE above that
 // screen, or above `screen-<pane>` where the test drew one; the pane GONE names cannot be
 // shown. list-windows prints the file `windows`, and attach-session records its $TMUX.
 // paste-buffer redraws the screen as the file `after`, by default a box holding the buffer;
@@ -20,7 +22,10 @@ printf '%s\n' "$*" >> "$FAKE/tmux.log"
 [ "$3" != "${FAIL:-}" ] || exit 1
 case $3 in
   load-buffer) cat > "$FAKE/buf" ;;
-  show-options) [ -n "${NOPANE:-}" ] || echo %7 ;;
+  show-options) case $7 in
+      @worker_title) cat "$FAKE/title" 2>/dev/null ;;
+      *) [ -n "${NOPANE:-}" ] || echo %7 ;;
+    esac ;;
   capture-pane) cat "$FAKE/screen" ;;
   display-message) [ "$6" != "${GONE:-none}" ] || exit 1
     echo "${MODE:-0}"; cat "$FAKE/screen-$6" 2>/dev/null || cat "$FAKE/screen"
@@ -1011,10 +1016,10 @@ fn badge_prints_nothing_for_a_window_with_no_live_session() {
 }
 
 #[test]
-fn badge_keeps_the_state_on_the_window_and_clears_it_with_the_session() {
+fn badge_keeps_the_tree_line_on_the_window_and_clears_it_with_the_session() {
     let fixture = Fixture::new("badge-keep");
     fixture.windows(&["w5-1", "zsh"]);
-    fixture.session("w5-1", "idle", 0);
+    fixture.session("w5-1", "idle", 300);
     let kept: Vec<String> = ["@1", "@2"]
         .iter()
         .map(|window| {
@@ -1025,10 +1030,149 @@ fn badge_keeps_the_state_on_the_window_and_clears_it_with_the_session() {
     assert_eq!(
         kept,
         [
-            "set-option -wq -t @1 @worker_state idle",
-            "set-option -wq -t @2 -u @worker_state",
+            "set-option -wq -t @1 @worker_line #[bg=colour221,fg=colour16,bold] idle #[default] 5m  #[fg=colour180]PR ?#[default]  ",
+            "set-option -wq -t @2 -u @worker_line",
         ]
     );
+}
+
+/// The tree line `badge` keeps for the worker w5-12, in `status` for 300 seconds, with the
+/// window title `title` and the board's snapshot `prs`, taken that many seconds ago.
+fn tree_line(
+    test: &str,
+    status: &str,
+    title: &str,
+    prs: Option<(u64, serde_json::Value)>,
+) -> String {
+    let fixture = Fixture::new(test);
+    fixture.windows(&["w5-12"]);
+    fixture.session("w5-12", status, 300);
+    write(&fixture.tmp.path().join("title"), &format!("{title}\n"));
+    if let Some((old, prs)) = prs {
+        let at = ms_ago(old) / 1000;
+        write(
+            &fixture.tmp.path().join("board-prs.json"),
+            &json!({"at": at, "prs": prs}).to_string(),
+        );
+    }
+    fixture.tmux(&["badge", "@1"]);
+    let kept = "set-option -wq -t @1 @worker_line ";
+    (fixture.log().iter())
+        .find_map(|call| call.strip_prefix(kept))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn the_tree_line_holds_each_state_in_its_own_colour() {
+    for (status, pill) in [("idle", YELLOW), ("busy", GREEN), ("compacting", GREY)] {
+        let line = tree_line(&format!("line-{status}"), status, "", None);
+        assert!(line.starts_with(pill.trim_end()), "{status}: {line}");
+    }
+}
+
+#[test]
+fn the_tree_line_of_a_worker_showing_a_dialog_says_waiting_and_for_how_long() {
+    let fixture = Fixture::new("line-waiting");
+    fixture.windows(&["w5-12"]);
+    fixture.session("w5-12", "busy", 300);
+    fixture.screen(" ❯ 1. Yes\n   2. No", "");
+    fixture.tmux(&["badge", "@1"]);
+    let log = fixture.log().join("\n");
+    let shown = format!("@worker_line {} 5m  ", RED.trim_end());
+    assert!(log.contains(&shown), "{log}");
+}
+
+#[test]
+fn the_tree_line_says_how_long_a_worker_has_been_idle_and_nothing_for_a_working_one() {
+    let idle = tree_line("line-idle-age", "idle", "", None);
+    assert!(idle.contains(" idle #[default] 5m  "), "{idle}");
+    let busy = tree_line("line-busy-age", "busy", "", None);
+    assert!(busy.contains(" working #[default]  #["), "{busy}");
+}
+
+#[test]
+fn the_tree_line_ends_with_the_issue_title_kept_on_the_window() {
+    let line = tree_line("line-title", "idle", "Show what a worker is on", None);
+    assert!(line.ends_with("  Show what a worker is on"), "{line}");
+}
+
+#[test]
+fn a_title_reaches_tmux_as_text_cut_to_60_characters() {
+    let title = "#[bg=red]#(id) \u{1b}[2J;";
+    let line = tree_line("line-escape", "idle", title, None);
+    assert!(line.ends_with("  ##[bg=red]##(id) [2J"), "{line}");
+    let long = "é".repeat(70);
+    let line = tree_line("line-long", "idle", &long, None);
+    assert!(line.ends_with(&format!("  {}", "é".repeat(60))), "{line}");
+}
+
+#[test]
+fn the_tree_line_shows_the_issues_pr_and_its_state_in_that_states_colour() {
+    for (state, colour) in [
+        ("draft", 141),
+        ("CI failed", 203),
+        ("CI pending", 221),
+        ("2 important", 208),
+        ("ready", 114),
+        ("open", 255),
+        ("unknown", 180),
+    ] {
+        // The cursor row draws the line's colours over this background.
+        let cursor = format!("mode-style \"bg=colour{colour},");
+        assert!(
+            !BINDINGS.contains(&cursor),
+            "{state} hides under the cursor"
+        );
+        let prs =
+            json!({"1": {"number": 7, "state": "ready"}, "12": {"number": 40, "state": state}});
+        let line = tree_line(&format!("line-pr-{colour}"), "busy", "", Some((0, prs)));
+        let shown = format!("  #[fg=colour{colour}]##40 {state}#[default]  ");
+        assert!(line.contains(&shown), "{state}: {line}");
+    }
+}
+
+#[test]
+fn the_tree_line_says_no_pr_when_the_snapshot_holds_none_for_the_issue() {
+    let prs = json!({"1": {"number": 7, "state": "ready"}});
+    let line = tree_line("line-no-pr", "busy", "", Some((0, prs)));
+    assert!(line.contains("#[fg=colour244]no PR#[default]"), "{line}");
+}
+
+#[test]
+fn a_state_word_the_tree_does_not_list_is_drawn_as_unknown() {
+    for (test, state) in [("word", "#(id)"), ("count", "#(id) important")] {
+        let prs = json!({"12": {"number": 40, "state": state}});
+        let line = tree_line(&format!("line-bad-{test}"), "busy", "", Some((0, prs)));
+        assert!(
+            line.contains("#[fg=colour180]##40 unknown#[default]") && !line.contains("#(id)"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn badge_builds_the_tree_line_without_calling_gh() {
+    let fixture = Fixture::new("line-no-gh");
+    fixture.windows(&["w5-12"]);
+    fixture.session("w5-12", "idle", 300);
+    executable(
+        &fixture.tmp.path().join("bin/gh"),
+        "#!/bin/sh\ntouch \"$FAKE/gh-ran\"\n",
+    );
+    let out = fixture.tmux(&["badge", "@1"]);
+    let kept = fixture.log().join("\n");
+    assert!(kept.contains("@worker_line "), "{kept} {}", out.stderr);
+    assert!(!fixture.tmp.path().join("gh-ran").exists());
+}
+
+#[test]
+fn the_tree_line_shows_the_age_of_a_snapshot_over_10_minutes_old() {
+    for (old, shown) in [(590, "no PR#[default]"), (900, "no PR (15m old)#[default]")] {
+        let prs = Some((old, json!({})));
+        let line = tree_line(&format!("line-old-{old}"), "busy", "", prs);
+        assert!(line.contains(shown), "{old}: {line}");
+    }
 }
 
 #[test]

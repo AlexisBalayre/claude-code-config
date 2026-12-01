@@ -1,5 +1,6 @@
 use crate::common::{agent_work, claude_dir, kill0, lock_within};
 use crate::worker_permission::issue_of;
+use crate::worker_tree;
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -171,13 +172,7 @@ impl Worker {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let seconds = now.saturating_sub(self.since) / 1000;
-        match seconds {
-            0..60 => format!("{seconds}s"),
-            60..3600 => format!("{}m", seconds / 60),
-            3600..86400 => format!("{}h", seconds / 3600),
-            _ => format!("{}d", seconds / 86400),
-        }
+        worker_tree::span(now.saturating_sub(self.since) / 1000)
     }
 
     /// The worker's line of `list`.
@@ -235,6 +230,30 @@ impl Tmux {
             Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
             _ => exit(1),
         }
+    }
+
+    fn tree_line(&self, worker: &Worker) -> String {
+        // A title that cannot be read costs the line only the title.
+        let title = self
+            .command()
+            .args([
+                "show-options",
+                "-wqv",
+                "-t",
+                &worker.window,
+                "@worker_title",
+            ])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        // A working worker's time in that state says nothing about a wait.
+        let age = matches!(worker.state, State::Idle | State::Waiting).then(|| worker.age());
+        worker_tree::line(
+            self.socket.parent().unwrap_or(Path::new("")),
+            (worker.state.colour(), worker.state.word(), age),
+            issue_of(&worker.name).unwrap_or_default(),
+            &title,
+        )
     }
 
     /// Return what a tmux call printed, or None when it failed, its error on stderr.
@@ -637,13 +656,13 @@ pub fn run(args: &[String]) {
         // no worker.
         ("badge", [window]) => {
             let worker = tmux.workers(Some(window)).pop();
-            // The `w` tree reads the state from the window: tmux does not redraw the tree when
+            // The `w` tree reads its line from the window: tmux does not redraw the tree when
             // a `#()` job of its own ends, so one there shows nothing, then the last opening's.
             let mut keep = tmux.command();
             keep.args(["set-option", "-wq", "-t", window]);
             match &worker {
-                Some(worker) => keep.args(["@worker_state", worker.state.word()]),
-                None => keep.args(["-u", "@worker_state"]),
+                Some(worker) => keep.args(["@worker_line", &tmux.tree_line(worker)]),
+                None => keep.args(["-u", "@worker_line"]),
             };
             ran(&mut keep);
             if let Some(worker) = worker {
