@@ -80,6 +80,7 @@ admin="$PWD/.git/worktrees/<id>"           # the directory of that line
 cat "$admin/HEAD"                          # ref: refs/heads/feature/issue-<N>
 cat "$admin/commondir"                     # ../..
 test ! -e .git/commondir &&
+  test "$(git config --file .git/config --bool --default false extensions.worktreeConfig)" = false &&
   GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
   git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null merge origin/main
 ```
