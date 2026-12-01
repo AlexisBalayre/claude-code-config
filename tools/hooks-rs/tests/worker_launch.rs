@@ -5,9 +5,12 @@ use common::{
     TmuxServer,
 };
 use serde_json::{json, Value};
+use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
@@ -2010,6 +2013,120 @@ fn a_real_tmux_counts_the_launched_worker_against_the_cap() {
         (workers, fixture.queue()),
         (vec!["w5-1"], "[\"w5-2\"]\n".to_owned())
     );
+}
+
+#[test]
+fn a_launch_looks_for_a_window_only_once_it_holds_the_queue_lock() {
+    for args in [&["w5-1"][..], &["--queue", "w5-1"]] {
+        let fixture = Fixture::new("lock-window");
+        fixture.worktree("issue-1");
+        std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+        let held = File::create(fixture.work.join("launch-queue.txt")).expect("open the queue");
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let mut command = fixture.command(args);
+        let launch = std::thread::spawn(move || run(&mut command, ""));
+        // Long enough for a launch that does not wait to get past the window check.
+        std::thread::sleep(Duration::from_secs(1));
+        // The holder opens the worker's window before it lets go.
+        write(&fixture.root.join("windows"), "w5-1\n");
+        drop(held);
+        let out = launch.join().expect("the launch thread");
+        refused(&fixture, &out);
+        assert!(
+            out.stderr.contains("a w5-1 window is already open"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn a_plain_launch_removes_its_own_queued_line() {
+    let fixture = Fixture::new("direct-dequeues");
+    fixture.enqueue("[\"w5-2\"]\n[\"w5-1\",\"--model\",\"opus\"]\n");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (0, "[\"w5-2\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_launch_whose_claude_exits_keeps_its_queued_line() {
+    let fixture = Fixture::new("direct-exits");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let mut command = fixture.command(&["w5-1"]);
+    let out = run(command.env("PANE_DEAD", "1"), "");
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (1, "[\"w5-1\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_plain_launch_with_an_unreadable_queue_warns_and_starts() {
+    let fixture = Fixture::new("direct-unreadable");
+    fixture.enqueue("junk\n");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (0, vec!["w5-1".to_owned()], "junk\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    assert!(out.stderr.contains("line 1"), "{}", out.stderr);
+}
+
+#[test]
+fn a_plain_launch_that_cannot_lock_the_queue_warns_and_starts() {
+    let fixture = Fixture::new("direct-unlockable");
+    std::fs::create_dir_all(fixture.work.join("launch-queue.txt")).expect("block the queue");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(
+        (out.code, fixture.started()),
+        (0, vec!["w5-1".to_owned()]),
+        "{}",
+        out.text()
+    );
+    assert!(out.stderr.contains("launch-queue.txt"), "{}", out.stderr);
+}
+
+#[test]
+fn a_tick_drops_a_launch_whose_window_is_open_even_at_the_cap() {
+    let fixture = Fixture::new("tick-open");
+    fixture.capped(1, 1);
+    fixture.worktree("issue-1");
+    fixture.worktree("issue-2");
+    write(&fixture.root.join("windows"), "w5-1\n");
+    fixture.enqueue("[\"w5-1\"]\n[\"w5-2\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (1, vec![], "[\"w5-2\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    let dropped = "w5-1: dropped, it already runs";
+    assert!(out.stderr.contains(dropped), "{}", out.stderr);
+}
+
+#[test]
+fn a_tick_drops_a_launch_whose_issue_number_only_prefixes_another_worktree() {
+    let fixture = Fixture::new("tick-prefix");
+    fixture.worktree("issue-10");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (1, vec![], String::new()),
+        "{}",
+        out.text()
+    );
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
 }
 
 #[test]
