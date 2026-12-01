@@ -1,0 +1,84 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T12:27:51.929Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46645705980",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46645705980",
+  "actor": "AlexisBalayre",
+  "commit_sha": "527906192fceaf129c3a81f52bbf30cea344f7f5",
+  "source": "pr",
+  "pr_number": 166,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "f11f32cb124a64ced588ef0e52c9772188ce0325",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Installing the approved copy 'into the worktree' follows directory links the worker can plant in its own worktree, so an approved draft can still land outside it (for example in the main checkout's .claude/worker/, which every future worker launch reads its settings from). The rule checks the source copy for links but never the destination path.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.9884624999999998,
+  "duration_ms": 200570,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 4241,
+    "cache_read": 189582,
+    "cache_creation": 34472,
+    "total": 228305
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 30,
+      "output": 20671,
+      "cache_read": 369365,
+      "cache_creation": 64639,
+      "cost_usd": 0.914024
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 2015,
+      "cache_read": 119655,
+      "cache_creation": 16918,
+      "cost_usd": 0.0744385
+    }
+  ],
+  "permission_denials": []
+}
