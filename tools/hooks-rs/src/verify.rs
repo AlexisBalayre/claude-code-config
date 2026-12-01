@@ -118,13 +118,22 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
         return Err(1);
     }
 
-    // The hooks crate's own gates, only when the branch changed it, or setup.sh, which its tests
-    // run, and still holds it (its manifest: a deleted crate's ignored target/ survives): they cost
-    // a release build. A diff that fails counts as a change.
+    // The hooks crate's own gates, only when the branch changed it, or a file its tests read, and
+    // still holds it (its manifest: a deleted crate's ignored target/ survives): they cost a
+    // release build. A diff that fails counts as a change.
     let krate = "tools/hooks-rs";
+    // What the tests read outside the crate: they run setup.sh, read the settings and the Hooks
+    // workflow, and compile in files of .claude/worker/. That workflow's paths list the same.
+    let outside = [
+        "setup.sh",
+        ".claude/settings.json",
+        ".claude/worker",
+        ".github/workflows/hooks-rs.yml",
+    ];
     let untouched = !Path::new(krate).join("Cargo.toml").is_file()
         || git_command()
-            .args(["diff", "--quiet", base, "HEAD", "--", krate, "setup.sh"])
+            .args(["diff", "--quiet", base, "HEAD", "--", krate])
+            .args(outside)
             .status()
             .is_ok_and(|status| status.success());
     let mut steps: Vec<String> = if untouched {
