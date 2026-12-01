@@ -206,3 +206,32 @@ fn a_worktree_config_stops_it_before_gh_runs() {
     assert!(!fixture.tmp.path().join("gh/calls").exists());
     assert!(!inbox(&fixture).exists());
 }
+
+#[test]
+fn gh_runs_with_git_held_to_the_main_checkout() {
+    let fixture = LeadRepo::new("merge-poll-pin");
+    serve(&fixture, &[]);
+    let gh = fixture.tmp.path().join("bin/gh");
+    let env = fixture.tmp.path().join("gh/env");
+    write(
+        &gh,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$GIT_DIR\" \"$GIT_COMMON_DIR\" \"$GIT_WORK_TREE\" > '{}'\necho '[]'\n",
+            env.display()
+        ),
+    );
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod the gh stub");
+    poll(&fixture);
+    let repo = fixture.repo.canonicalize().expect("resolve the repository");
+    let git_dir = repo.join(".git");
+    assert_eq!(
+        read(&env),
+        format!(
+            "{}\n{}\n{}\n",
+            git_dir.display(),
+            git_dir.display(),
+            repo.display()
+        )
+    );
+}
