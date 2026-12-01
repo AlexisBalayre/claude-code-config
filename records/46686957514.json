@@ -1,0 +1,124 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T16:12:29.912Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46686957514",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46686957514",
+  "actor": "AlexisBalayre",
+  "commit_sha": "11e23e1d428fca9d3a8b26ad6e8a17bc1426c366",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "58",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-launch row lists every case where the launch exits 2 but not the new refusal of a worktree whose `.claude` is a link (worker_launch.rs:540-544), so a reader cannot tell that a linked `.claude` blocks a launch. Suggest adding \"and when the worktree's `.claude` is a link, since the deny would land on its target\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "60",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new step has the lead create, by hand, the links a worker names under `.claude/`. It does not warn that a link whose target is outside `.claude/` (e.g. `.claude/skills/x -> ../../docs/x`) lets the worker write into the denied directory through that target. Suggest telling the lead to refuse such a link, or to flag it to the user.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "540-544",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The deny covers `.claude/` entries but not the targets of links inside it. A link at `.claude/settings.json`, `bin`, `hooks` or `project.env` to a writable path still lets the worker change what the unsandboxed hooks run. The old list had the same hole (the link could be replaced), and security-model.md names only the `.claude/rules/` links as open.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "293",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.claude` symlink refusal also runs on a first launch of a new worktree (it sits outside `if own.is_some()`), but only the relaunch path is tested. A test could commit a `.claude` link on the base branch, launch with a fresh key, and assert the exit-2 refusal with `is a link`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "538-544, 591-601",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Dropping the per-file entries removes the deny on the targets of links at .claude/settings.json, settings.local.json, bin, hooks and project.env. The new link check covers only .claude itself, so a worker can now write such a link's target, which hooks running outside the sandbox execute.",
+      "refutation": "Not a regression. Under the old list `.claude` itself was writable, so a worker could `rm` any link at those five paths and put its own file there. The deny on the link's target never protected what the hooks read (see the comments at L538-539, L580-581 and L591-592). The worker reaches the same hooks either way: before, by replacing the link; now, by writing its target. The remaining gap for links that point out of `.claude/` is pre-existing and is carried as a pre-existing finding."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.6489798000000007,
+  "duration_ms": 367788,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 12679,
+    "cache_read": 297011,
+    "cache_creation": 53126,
+    "total": 362830
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 164,
+      "output": 72091,
+      "cache_read": 2644913,
+      "cache_creation": 239890,
+      "cost_usd": 3.3302866000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 7678,
+      "cache_read": 310987,
+      "cache_creation": 84289,
+      "cost_usd": 0.3186932
+    }
+  ],
+  "permission_denials": []
+}
