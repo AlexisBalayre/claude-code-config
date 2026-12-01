@@ -374,6 +374,63 @@ fn refuses_a_push_of_a_commit_the_repository_lacks() {
 }
 
 #[test]
+fn refuses_a_head_that_is_a_ref_name_not_an_id() {
+    let push = Push::new("grant-push-name-head");
+    let command = format!("git push origin {BRANCH}");
+    // Hex too, and longer than an id, so git reads it as a branch name.
+    let hex = "a".repeat(41);
+    git(&push.fixture.repo, &["branch", &hex, BRANCH]);
+    // The length of an id, but not hex.
+    let name = "z".repeat(40);
+    git(&push.fixture.repo, &["branch", &name, BRANCH]);
+    for head in ["main", &hex, &name] {
+        let out = push.allow_call(&command, head, None);
+        push.assert_refused(&out, "into the lead's store");
+    }
+}
+
+#[test]
+fn refuses_origin_history_that_fails_the_object_checks() {
+    let push = Push::new("grant-push-fsck");
+    let repo = &push.fixture.repo;
+    // The id matches the bytes, so only fsck refuses the author line.
+    let raw = format!(
+        "tree {}\nparent {}\nauthor bad\ncommitter t <t@t> 0 +0000\n\nbad\n",
+        git_stdout(repo, &["rev-parse", "main^{tree}"]),
+        git_stdout(repo, &["rev-parse", "main"]),
+    );
+    write(&repo.join("bad-commit"), &raw);
+    let bad = git_stdout(
+        repo,
+        &[
+            "hash-object",
+            "-w",
+            "--literally",
+            "-t",
+            "commit",
+            "bad-commit",
+        ],
+    );
+    let trunk = format!("{bad}:refs/heads/main");
+    git(repo, &["push", "-q", "origin", &trunk]);
+    push.assert_refused(&push.allow(), "fetch origin main failed");
+}
+
+#[test]
+fn a_store_directory_without_a_head_is_made_again() {
+    let push = Push::new("grant-push-half-store");
+    std::fs::create_dir_all(push.state("store.git")).expect("a half-made store");
+    push.assert_granted(&push.allow());
+}
+
+#[test]
+fn an_empty_file_left_at_the_store_does_not_stop_the_lead() {
+    let push = Push::new("grant-push-empty-store");
+    write(&push.state("store.git"), "");
+    push.assert_granted(&push.allow());
+}
+
+#[test]
 fn refuses_a_push_recorded_with_no_head() {
     let push = Push::new("grant-push-no-head");
     let out = push.allow_call(&format!("git push origin {BRANCH}"), "", None);
