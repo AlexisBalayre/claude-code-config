@@ -1,5 +1,5 @@
 use crate::added_lines::git_loud;
-use crate::common::{agent_work, git, Config};
+use crate::common::{agent_work, git, main_pin, Config};
 use crate::ready_check::gh_json;
 use crate::worker_permission::issue_of;
 use crate::worktree_create::{create, valid_name};
@@ -580,7 +580,15 @@ pub fn run(args: &[String]) {
         .status();
     // Read once, here: the `w` tree that shows it opens with no network call.
     let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
-    match gh_json(&view) {
+    // gh runs git to pick the repository, and the worker is already live: hold that git to the
+    // main checkout's, as merge-poll does.
+    let found = main_pin(&main).and_then(|pin| {
+        for (key, value) in pin {
+            std::env::set_var(key, value);
+        }
+        gh_json(&view)
+    });
+    match found {
         // tmux reads an argument's closing `;` as the end of its command.
         Ok(found) => {
             let title = found["title"].as_str().unwrap_or_default();

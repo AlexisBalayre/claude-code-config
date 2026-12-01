@@ -39,6 +39,7 @@ esac
 // Logs each call and answers the issue's title read with $FAKE/title.json, failing without one.
 const GH: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/gh.log"
+printf '%s\n' "$GIT_DIR" "$GIT_COMMON_DIR" "$GIT_WORK_TREE" > "$FAKE/gh.env"
 cat "$FAKE/title.json"
 "#;
 
@@ -1563,6 +1564,25 @@ fn a_launch_keeps_the_issues_title_on_the_window() {
     assert_eq!(
         fixture.record(&fixture.root.join("gh.log")),
         "issue view 1 -R acme/tool --json title\n"
+    );
+}
+
+#[test]
+fn the_title_read_holds_gits_directories_to_the_main_checkout() {
+    let fixture = Fixture::new("title-pin");
+    fixture.worktree("issue-1");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let repo = fixture.repo.canonicalize().expect("resolve the repository");
+    let git_dir = repo.join(".git");
+    assert_eq!(
+        fixture.record(&fixture.root.join("gh.env")),
+        format!(
+            "{}\n{}\n{}\n",
+            git_dir.display(),
+            git_dir.display(),
+            repo.display()
+        )
     );
 }
 
