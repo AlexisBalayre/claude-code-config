@@ -184,21 +184,32 @@ fn commit(
     Ok(id)
 }
 
-/// What the worker runs in its worktree to move its branch from `head` to `id`. It stops on a
-/// branch that moved since, and on uncommitted or untracked files that `restore` would
+/// What the worker runs in its worktree `tree` to move its branch from `head` to `id`. It stops
+/// on a branch that moved since, and on uncommitted or untracked files that `restore` would
 /// overwrite. A file the sandbox keeps from the worker stays as it was, modified and unstaged.
 /// No command substitution: a worker's permission rules would send the call to the lead.
-fn take(store: &Path, head: &str, id: &str) -> String {
-    let store = store.display().to_string().replace('\'', r"'\''");
-    format!(
+/// `restore` gets the `changed` paths alone: git cannot stat a file a sandbox hides from reads,
+/// and would fail to create it again. It takes no empty list.
+fn take(store: &Path, tree: &Path, head: &str, id: &str, changed: bool) -> String {
+    let quoted = |path: &Path| path.display().to_string().replace('\'', r"'\''");
+    let (store, tree) = (quoted(store), quoted(tree));
+    let mut command = format!(
         "git update-ref HEAD {head} {head} \
          && git diff --quiet --cached {head} \
          && git diff --quiet \
          && git fetch --quiet '{store}' refs/lead/{id} \
          && git read-tree --dry-run -m -u {head} {id} \
-         && git reset --quiet --soft {id} \
-         && git restore --source=HEAD --staged --worktree -- :/"
-    )
+         && git reset --quiet --soft {id}"
+    );
+    if changed {
+        // The paths start at the worktree's root, wherever the worker runs the command.
+        command.push_str(&format!(
+            " && git diff-tree -r -z --name-only {head} {id} \
+             | git -C '{tree}' --literal-pathspecs restore --source=HEAD --staged --worktree \
+             --pathspec-from-file=- --pathspec-file-nul"
+        ));
+    }
+    command
 }
 
 pub fn run(args: &[String]) {
@@ -258,6 +269,7 @@ pub fn run(args: &[String]) {
         pinned: &pinned,
         main: &main,
         work: &work,
+        tree: &tree,
         trunk: &trunk,
         branch,
         head: &head,
@@ -277,6 +289,7 @@ struct Request<'a> {
     pinned: &'a Pinned,
     main: &'a Path,
     work: &'a Path,
+    tree: &'a Path,
     trunk: &'a str,
     branch: &'a str,
     head: &'a str,
@@ -340,12 +353,13 @@ impl Request<'_> {
             )
             .map_err(|reason| format!("could not commit the merge: {reason}"))?
         };
+        let changed = pinned.read(&["diff", "--quiet", head, &id]).is_none();
         Ok((
             0,
             format!(
                 "merged {at} into {branch}: {id}\n\
                  The worker takes it from its worktree, with this one command:\n{}",
-                take(pinned.store(), head, &id)
+                take(pinned.store(), self.tree, head, &id, changed)
             ),
         ))
     }

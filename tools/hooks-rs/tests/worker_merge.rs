@@ -247,6 +247,28 @@ fn the_printed_command_takes_the_merge_and_leaves_a_clean_tree() {
 }
 
 #[test]
+fn the_printed_command_writes_only_the_files_the_commit_changes() {
+    let fixture = Fixture::new("merge-take-scoped");
+    // A file git is told not to look at, standing for one a sandbox hides from it.
+    git(&fixture.tree, &["update-index", "--assume-unchanged", "f"]);
+    fs::remove_file(fixture.tree.join("f")).expect("remove the file");
+    let merged = fixture.merge_and_take();
+    assert_eq!(fixture.head(), merged.id);
+    assert!(fixture.tree.join("h").exists());
+    assert!(!fixture.tree.join("f").exists());
+}
+
+#[test]
+fn the_printed_command_takes_a_merge_that_changes_no_file() {
+    let fixture = Fixture::new("merge-take-same");
+    // The branch already holds what the trunk added, so only its history moves.
+    fixture.commit_in_tree("h", "trunk\n");
+    let merged = fixture.merge_and_take();
+    assert_eq!(fixture.head(), merged.id);
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
 fn the_printed_command_keeps_work_it_would_overwrite() {
     // Edited, staged, and untracked where the trunk adds a file.
     for (i, (file, staged)) in [("g", false), ("g", true), ("h", false)]
