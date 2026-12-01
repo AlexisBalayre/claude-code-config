@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Lead, WORKER};
+use common::{run, verdict, Lead, WORKER};
 use serde_json::json;
 
 const NO_ROUTE: &str = "no grant route";
@@ -432,7 +432,11 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
 /// Assert each Bash call is a known read that only names the word, so it needs no one's go.
 fn assert_allowed(lead: &Lead, commands: &[&str]) {
     for command in commands {
-        let verdict = lead.bash(lead.tmp.path(), command);
+        let tmp = lead.tmp.path();
+        let payload = json!({"cwd": tmp, "tool_name": "Bash", "tool_input": {"command": command}});
+        let mut hook = lead.hook(WORKER);
+        hook.env("CLAUDE_PROJECT_DIR", tmp);
+        let verdict = verdict(&run(&mut hook, &payload.to_string()));
         assert_eq!(verdict.behavior, "allow", "command: {command:?}");
     }
 }

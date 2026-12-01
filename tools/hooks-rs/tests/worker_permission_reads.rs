@@ -104,7 +104,7 @@ fn a_known_read_is_allowed_with_no_request() {
         "head -3 src/a.rs",
         "tail -n 3 src/a.rs",
         "wc -l src/a.rs",
-        "ls -la /tmp",
+        "ls -la src",
         "diff a b",
         "echo done",
         "git status",
@@ -568,6 +568,112 @@ fn a_read_from_inside_the_claude_directory_takes_the_grant_route() {
     std::fs::create_dir(&cwd).expect("create the directory");
     let verdict = reads.ask_as(&cwd, "Bash", json!({"command": "ls"}));
     assert!(!verdict.id().is_empty(), "{}", verdict.message);
+}
+
+#[test]
+fn a_read_of_a_file_outside_the_worktree_takes_the_grant_route() {
+    let reads = Reads::new("wpk-outside");
+    let tmp = reads.lead.tmp.path().display().to_string();
+    write(&reads.lead.tmp.path().join("home/.ssh/id_ed25519"), "k\n");
+    let link = |target: &str, name: &str| {
+        std::os::unix::fs::symlink(target, reads.repo.join(name)).expect("create the link");
+    };
+    link("../outside/b.rs", "link.rs");
+    link("../gone", "dangling");
+    link("../../outside/b.rs", "src/-l");
+    reads.assert_grant_route(&[
+        "cat ~/.ssh/id_ed25519",
+        &format!("cat {tmp}/home/.ssh/id_ed25519"),
+        &format!("head -1 {tmp}/home/.ssh/id_ed25519 | wc -c"),
+        &format!("cat src/a.rs {tmp}/outside/b.rs"),
+        &format!("cat {tmp}/missing"),
+        "cat /etc/hosts",
+        "cat ../outside/b.rs",
+        "cat src/../../outside/b.rs",
+        "cat missing/../../outside/b.rs",
+        "cat link.rs",
+        "cat away/b.rs",
+        "cat away/missing",
+        "cat dangling",
+        "cd src && cat -l",
+        "cd src | cat -l",
+        "cd src | cat link.rs",
+        "ls /tmp",
+        "grep -r k away",
+        "jq -n --rawfile k ../outside/b.rs 1",
+        "git diff --no-index ../outside/b.rs src/a.rs",
+        "git blame --contents=../outside/b.rs src/a.rs",
+        "diff src src",
+        "diff src/a.rs src",
+        "test -f ../outside/b.rs",
+        "sort ../outside/b.rs",
+        "rustfmt --check src/a.rs link.rs",
+    ]);
+    for command in ["ls", "grep -r k", "cat b.rs"] {
+        let input = json!({"command": command});
+        let verdict = reads.ask_as(&reads.lead.tmp.path().join("outside"), "Bash", input);
+        assert!(!verdict.id().is_empty(), "{command}: {}", verdict.message);
+    }
+}
+
+#[test]
+fn an_option_that_opens_an_unnamed_file_takes_the_grant_route() {
+    Reads::new("wpk-unnamed-file").assert_grant_route(&[
+        "grep -f src/a.rs src/a.rs",
+        "grep -nfx src/a.rs",
+        "grep -R k .",
+        "grep -rS k .",
+        "grep --dereference-recursive k .",
+        "grep --filter=x k src/a.rs",
+        "grep --pager k src/a.rs",
+        "egrep --save-config=x k",
+        "diff -Xx a b",
+        "diff -l a b",
+        "diff --paginate a b",
+        "wc --files0-from=src/a.rs",
+        "wc --files0=src/a.rs",
+        "git grep -fx",
+        "git blame -Sx src/a.rs",
+        "git ls-files -Xx",
+    ]);
+}
+
+#[test]
+fn a_read_of_a_file_in_the_worktree_or_an_own_handoff_is_allowed() {
+    let reads = Reads::new("wpk-contained");
+    let own = reads.own_handoff();
+    write(Path::new(&own), "STATUS\n");
+    std::os::unix::fs::symlink("src/a.rs", reads.repo.join("near.rs")).expect("link inside");
+    let root = reads.repo.display();
+    reads.assert_allowed(&[
+        &format!("cat {own} | tail -1"),
+        &format!("cat {root}/src/a.rs near.rs"),
+        "cd src && cat a.rs",
+        "cat src/../src/a.rs",
+        "grep -rn -A2 -e main --include=a.rs --color=never src",
+        "diff -u -U3 --brief src/a.rs near.rs",
+        "git blame -L 1,1 src/a.rs",
+        "git log -Smain --oneline",
+        "echo /etc/hosts",
+        "basename /etc/hosts",
+    ]);
+}
+
+#[test]
+fn a_read_of_any_other_file_in_the_state_directory_takes_the_grant_route() {
+    let reads = Reads::new("wpk-contained-state");
+    let other = reads.handoff("2026-12-01-w6-13.md");
+    write(Path::new(&other), "x\n");
+    let linked = reads.own_handoff();
+    std::os::unix::fs::symlink("2026-12-01-w6-13.md", &linked).expect("link the handoff");
+    let missing = reads.handoff(&format!("2026-11-30-{WORKER}.md"));
+    let handoffs = reads.handoff("");
+    reads.assert_grant_route(&[
+        &format!("cat {other}"),
+        &format!("cat {linked}"),
+        &format!("cat {missing}"),
+        &format!("grep -r x {handoffs}"),
+    ]);
 }
 
 #[test]

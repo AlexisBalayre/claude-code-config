@@ -599,7 +599,8 @@ pub fn run() {
     // read, so a write form the list does not know is refused; a file tool aimed at them is
     // refused whatever it does.
     let root = project_dir();
-    let reads = known_reads(command, cwd, &root);
+    let work = agent_work(project_dir());
+    let reads = known_reads(command, cwd, &root, work.as_deref(), &worker);
     let reads_only = reads.is_some();
     let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
     // Before the words that keep a call the user's own: the line is text, which may well name a
@@ -607,7 +608,9 @@ pub fn run() {
     if sandboxed
         && tool == "Bash"
         && !names_settings(&format!("{cwd} {flat}"))
-        && agent_work(project_dir()).is_some_and(|work| status_append(command, &work, &worker))
+        && work
+            .as_deref()
+            .is_some_and(|work| status_append(command, work, &worker))
     {
         allow();
     }
@@ -694,11 +697,15 @@ pub fn run() {
     }
 
     // A call of known reads changes no file, so the worker needs no one's go for it. One that
-    // names the settings still does, as does a git read outside the session's own repository.
+    // names the settings still does, as does one that names a file outside the worktree and the
+    // worker's handoffs (a key or a token it could then post) or a git read outside the
+    // session's own repository.
     if sandboxed
         && tool == "Bash"
         && !names_settings(&format!("{cwd} {flat}"))
-        && reads.is_some_and(|git_dirs| git_dirs.iter().all(|dir| own_repository(dir)))
+        && reads.is_some_and(|reads| {
+            reads.contained && reads.git_dirs.iter().all(|dir| own_repository(dir))
+        })
     {
         allow();
     }
@@ -712,7 +719,7 @@ pub fn run() {
         .as_deref()
         .and_then(|rev| rev.split_once('\n'))
         .unwrap_or_default();
-    let Some(work) = agent_work(project_dir()) else {
+    let Some(work) = work else {
         deny("rule: state directory. no state directory: AGENT_WORK is unset and the project is no git checkout");
     };
 

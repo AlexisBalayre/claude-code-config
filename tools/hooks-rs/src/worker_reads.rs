@@ -84,15 +84,30 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
     Some(commands)
 }
 
-/// The directories the call runs git in, when every command of it is a known read, run from
-/// `cwd` in the worktree `root`.
-pub(crate) fn known_reads(command: &str, cwd: &str, root: &str) -> Option<Vec<PathBuf>> {
+/// A call whose every command is a known read.
+pub(crate) struct Reads {
+    /// The directories it may run git in.
+    pub(crate) git_dirs: Vec<PathBuf>,
+    /// Whether every file it names lies in the worktree or is a handoff of the worker's own.
+    pub(crate) contained: bool,
+}
+
+/// The call as known reads, run from `cwd` in the worktree `root` by `worker`, whose handoffs
+/// are in the state directory `work`.
+pub(crate) fn known_reads(
+    command: &str,
+    cwd: &str,
+    root: &str,
+    work: Option<&Path>,
+    worker: &str,
+) -> Option<Reads> {
     let commands = parse(command).filter(|commands| !commands.is_empty())?;
     let mut dir = PathBuf::from(cwd);
     // Every directory the shell may be in: a `cd` in a pipe, after `&&` or `||`, or one that
     // fails, leaves it where it was, so each one adds to the list.
     let mut dirs = vec![dir.clone()];
     let mut git_dirs = Vec::new();
+    let mut contained = true;
     commands
         .iter()
         .all(|command| {
@@ -139,9 +154,68 @@ pub(crate) fn known_reads(command: &str, cwd: &str, root: &str) -> Option<Vec<Pa
                 }
                 _ => {}
             }
+            contained &= file_operands(&words).iter().all(|(word, whole)| {
+                dirs.iter().all(|at| {
+                    let path = at.join(word);
+                    // diff opens the files inside a directory, through any link there.
+                    !(*whole && path.is_dir()) && readable(&path, root, work, worker)
+                })
+            });
             read_only(&words, &dir, root)
         })
-        .then_some(git_dirs)
+        .then_some(Reads {
+            git_dirs,
+            contained,
+        })
+}
+
+/// The words of a command that it could open as a file, the value of a `--name=value` option
+/// included, each marked when a directory there would be read through.
+fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
+    let Some((&program, args)) = command.split_first() else {
+        return Vec::new();
+    };
+    // These take text and names, and open no file they are given.
+    let text = [
+        "true", "echo", "printf", "set", "date", "pwd", "tr", "basename", "dirname",
+    ];
+    if text.contains(&program) {
+        return Vec::new();
+    }
+    // ls and grep read the directory they run in when given no file.
+    let implied = matches!(program, "ls" | "grep" | "egrep" | "fgrep").then_some(".");
+    let values = args
+        .iter()
+        .filter_map(|arg| Some(arg.strip_prefix("--")?.split_once('=')?.1));
+    args.iter()
+        .copied()
+        .chain(values)
+        .chain(implied)
+        .map(|word| (word, program == "diff"))
+        .collect()
+}
+
+/// Whether what `path` names, after links, lies in the worktree `root` or is a handoff of
+/// `worker`. A path that names nothing is judged by the deepest part of it that exists.
+fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool {
+    let Some(found) = path.ancestors().find(|at| at.symlink_metadata().is_ok()) else {
+        return false;
+    };
+    let climbs = path.strip_prefix(found).map_or(true, |rest| {
+        rest.components().any(|part| part == Component::ParentDir)
+    });
+    // A link to nothing fails here.
+    let Ok(real) = found.canonicalize() else {
+        return false;
+    };
+    let inside = Path::new(root)
+        .canonicalize()
+        .is_ok_and(|top| real.starts_with(top));
+    let own = || {
+        work.zip(real.to_str())
+            .is_some_and(|(work, real)| own_handoff(real, work, worker))
+    };
+    !climbs && (inside || found == path && own())
 }
 
 /// Whether git, run in `dir`, reads the config of the session's own repository and meets no
@@ -187,8 +261,27 @@ pub(crate) fn read_only(command: &[&str], dir: &Path, root: &str) -> bool {
         return false;
     };
     match program {
-        "true" | "cat" | "grep" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "ls" | "diff"
-        | "echo" | "cut" | "tr" | "readlink" | "basename" | "dirname" | "pwd" => true,
+        "true" | "cat" | "head" | "tail" | "ls" | "echo" | "cut" | "tr" | "readlink"
+        | "basename" | "dirname" | "pwd" => true,
+        "grep" | "egrep" | "fgrep" => {
+            const LONG: [&str; 8] = [
+                "color",
+                "count",
+                "exclude",
+                "exclude-dir",
+                "include",
+                "ignore-case",
+                "line-number",
+                "recursive",
+            ];
+            // The shell's grep can be ugrep, which has options that run a program or write a
+            // file, and -f, -R and -S open files that no operand names.
+            listed_options(args, "abcEFGhHiIlLnoPqrsvwx0123456789", "eABCm", &LONG)
+        }
+        // -X reads a file glued to it, and -l runs another program.
+        "diff" => listed_options(args, "abBiNqrsuwy0123456789", "U", &["brief", "unified"]),
+        // --files0-from, by any prefix, takes the names of the files from another.
+        "wc" => !args.iter().any(|arg| arg.starts_with("--f")),
         "jq" => jq_read(args),
         "git" => git_read(args),
         "sort" => sort_read(args),
@@ -203,12 +296,35 @@ pub(crate) fn read_only(command: &[&str], dir: &Path, root: &str) -> bool {
     }
 }
 
+/// Whether every option of `args` is listed: short flags in `flags`, then perhaps one in
+/// `valued`, which takes the rest of its word, or a long option named in `long`.
+fn listed_options(args: &[&str], flags: &str, valued: &str, long: &[&str]) -> bool {
+    args.iter().all(|arg| {
+        if let Some(option) = arg.strip_prefix("--") {
+            let name = option.split_once('=').map_or(option, |(name, _)| name);
+            return name.is_empty() || long.contains(&name);
+        }
+        let Some(cluster) = arg.strip_prefix('-') else {
+            return true;
+        };
+        let rest = cluster.trim_start_matches(|flag| flags.contains(flag));
+        rest.is_empty() || rest.starts_with(|flag| valued.contains(flag))
+    })
+}
+
 fn git_read(mut rest: &[&str]) -> bool {
     while let ["-c", "core.pager=cat", after @ ..] | ["--no-pager" | "-P", after @ ..] = rest {
         rest = after;
     }
     let [sub, args @ ..] = rest else {
         return false;
+    };
+    // The short option that takes a file glued to it, which no operand check would see.
+    let reads_file = match *sub {
+        "grep" => Some('f'),
+        "blame" => Some('S'),
+        "ls-files" => Some('X'),
+        _ => None,
     };
     [
         "status",
@@ -230,7 +346,9 @@ fn git_read(mut rest: &[&str]) -> bool {
                 || arg
                     .strip_prefix('-')
                     .and_then(|flags| flags.split('-').next())
-                    .is_some_and(|flags| flags.contains('O'))
+                    .is_some_and(|flags| {
+                        flags.contains('O') || reads_file.is_some_and(|flag| flags.contains(flag))
+                    })
         })
 }
 
@@ -403,7 +521,14 @@ pub(crate) fn status_append(command: &str, work: &Path, worker: &str) -> bool {
     else {
         return false;
     };
-    let own = [Some(work.to_path_buf()), work.canonicalize().ok()]
+    // The worker writes handoffs/, so a link there could aim the append at another file.
+    own_handoff(target, work, worker)
+        && std::fs::symlink_metadata(target).map_or(true, |meta| meta.is_file())
+}
+
+/// Whether `target` is the path of a dated handoff of `worker` in the state directory `work`.
+fn own_handoff(target: &str, work: &Path, worker: &str) -> bool {
+    [Some(work.to_path_buf()), work.canonicalize().ok()]
         .iter()
         .flatten()
         .any(|work| {
@@ -417,7 +542,5 @@ pub(crate) fn status_append(command: &str, work: &Path, worker: &str) -> bool {
                             _ => c.is_ascii_digit(),
                         })
                 })
-        });
-    // The worker writes handoffs/, so a link there could aim the append at another file.
-    own && std::fs::symlink_metadata(target).map_or(true, |meta| meta.is_file())
+        })
 }
