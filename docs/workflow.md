@@ -59,14 +59,15 @@ A worker session can write its worktree's `.git` file, its admin directory (`.gi
 
 One race stays open. `git worktree remove` checks for uncommitted files by running `status` through the worktree's `.git` file and admin directory, so a worker that rewrites them during the removal can have it read a nested repository's config. Close the worker's session before you remove its worktree.
 
-By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`, `show`, `add`, `commit`, `checkout`, `merge`), and so is whatever runs git there for you: a git-aware shell prompt or an editor. In the main checkout, the worker can write the index too, so `status`, a `diff` against the index or the working tree, and a prompt that runs them can reach a nested repository it planted. Compare commits by name instead, after checking that `.git/commondir` does not exist and `extensions.worktreeConfig` is off. Diff two trees, from the trunk's commit as `origin` reports it: the worker writes the local refs, replace refs among them, and the shallow file, which together steer the merge base of a three-dot diff and can leave it empty.
+By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`, `show`, `add`, `commit`, `checkout`, `merge`), and so is whatever runs git there for you: a git-aware shell prompt or an editor. In the main checkout, the worker can write the index too, so `status`, a `diff` against the index or the working tree, and a prompt that runs them can reach a nested repository it planted. Read the branch from the lead's own store instead, after checking that `.git/commondir` does not exist and `extensions.worktreeConfig` is off:
 
 ```sh
-test ! -e .git/commondir && git ls-remote origin refs/heads/main   # <base>; if missing here, git fetch origin refs/heads/main
-test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base> refs/heads/feature/issue-<N>
+.claude/bin/claude-hooks store feature/issue-<N>                  # prints <store>, <base> and <head>
+test ! -e .git/commondir && git ls-remote origin refs/heads/main  # must print <base>
+git --git-dir <store> diff <base>...<head>
 ```
 
-A branch behind `<base>` shows the trunk's newer changes reversed: have the worker merge the trunk, then read again.
+When `<base>` is not the SHA `ls-remote` prints, the diff can hide a change the merge makes: run `worker-merge` (below) while the worker waits, then `store` again.
 
 For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout while the worker waits: it makes the checks below itself, never pushes, and leaves a conflict for the worker. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
 
