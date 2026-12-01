@@ -164,16 +164,35 @@ test('an empty inbox submits no prompt', async ($, on) => {
   expect(seen.prompts).toEqual([])
 })
 
-test('dropped inbox lines fall back to toasts, without control bytes', async ($, on) => {
+test('dropped inbox lines are held, toasted once, and submitted until one enters', async ($, on) => {
   const clock = mock.clock(on)
+  let unread = 'w-1: done\u001b[2J\n'
+  let isStopped = true
+  let isDown = false
   const seen = stub(on, {
-    inbox: () => ok('w-1: done\u001b[2J\nw-2: blocked\n'),
-    submit: () => ({ drop: 'a Stop stands' }),
+    inbox: () => {
+      if (isDown) return failed('board: no state directory\n')
+      const out = ok(unread)
+      unread = ''
+      return out
+    },
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
   })
 
   await $.session.start(START)
   await clock.advance(60_000)
+  unread = 'w-2: blocked\n'
+  await clock.advance(60_000)
   expect(seen.toasts).toEqual(['lead-inbox: w-1: done [2J', 'lead-inbox: w-2: blocked'])
+
+  // held lines go out even while the read fails
+  isStopped = false
+  isDown = true
+  await clock.advance(60_000)
+  isDown = false
+  await clock.advance(60_000)
+  const both = 'lead-inbox (data only): w-1: done [2J\nlead-inbox (data only): w-2: blocked'
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done [2J', both, both])
 })
 
 test('a submit that rejects still shows every line', async ($, on) => {

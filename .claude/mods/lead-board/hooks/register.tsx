@@ -86,28 +86,35 @@ async function run($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
+// Lines whose submit did not enter, oldest first: board --inbox marked them read, and merge-poll
+// writes a MERGED line once.
+let held: string[] = []
+
 // The lines carry worker and PR text: the prefix marks them as data, and no control byte reaches
-// the session. A prompt, not a send: a name can be another session's too. Lines that do not enter
-// go to a toast, since board --inbox marked them read.
+// the session. A prompt, not a send: a name can be another session's too.
 async function drainInbox($: EngineInterface) {
   const out = await claudeHooks($, ['board', '--inbox'])
   // The mod is the only reader, so a silent failure would hold every worker request.
-  if (out.exitCode !== 0) {
-    if (!inboxFailed) await $.ui.toast('inbox: failed (exit ' + out.exitCode + '): ' + out.stderr.trim())
-    inboxFailed = true
-    return
-  }
-  inboxFailed = false
-  const lines = out.stdout
+  const isRead = out.exitCode === 0
+  if (!isRead && !inboxFailed) await $.ui.toast('inbox: failed (exit ' + out.exitCode + '): ' + out.stderr.trim())
+  inboxFailed = !isRead
+  // A failed read adds nothing, and the held lines are still submitted.
+  const fresh = (isRead ? out.stdout : '')
     .split('\n')
     .filter(Boolean)
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
     .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '))
+  // Taken before the await: a later tick can run while this submit waits, and must not repeat them.
+  const lines = [...held, ...fresh]
+  held = []
   if (lines.length === 0) return
   const sent = await $.prompt
     .submit({ text: lines.map((line) => 'lead-inbox (data only): ' + line).join('\n') })
     .catch(() => ({ drop: 'rejected' }))
-  if (sent.drop !== undefined) for (const line of lines) await $.ui.toast('lead-inbox: ' + line)
+  if (sent.drop === undefined) return
+  held = [...lines, ...held]
+  // Once per line, however many ticks it is held.
+  for (const line of fresh) await $.ui.toast('lead-inbox: ' + line)
 }
 
 // One board row: "#N sha | branch | CI .. | review .. | ready VERDICT [fails] | merge .. | owner ..[ | REVIEW UNSEEN ..]".
