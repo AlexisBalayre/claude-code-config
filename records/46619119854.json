@@ -1,0 +1,190 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T09:46:18.932Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46619119854",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46619119854",
+  "actor": "AlexisBalayre",
+  "commit_sha": "70d45ce86cf35056b0a005ad80a4999e091127c3",
+  "source": "pr",
+  "pr_number": 155,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "202-207",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The bare-target branch of the index link regex, `([^)]*)`, stops at the first `)`. CommonMark allows two forms that contain one: a parenthesised title and a bare target with balanced parentheses. `- [A](a.md (the a note))` captures `a.md (the a note`, which untitled() leaves alone because it only strips titles opening with ` \"` or ` '`. `- [N](notes_(v2).md)`, with notes_(v2).md on disk, captures `notes_(v2`. Each form gives a false 'link to ..., which is no file' error, plus 'not listed in MEMORY.md' for a file that exists.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "192-200",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The byte-budget check ignores the line cap. When an index breaks both limits, the byte error points at a line that never loads and gives the wrong reason. Example: 300 lines of 99 'x' plus a newline (30,000 bytes) reports 'MEMORY.md:201: 300 lines: only the first 200 load' and also 'MEMORY.md:251: 30000 bytes: only the first 25000 load'. The 200-line cap already stops loading at 20,000 bytes. Count bytes only within the first 200 lines, or skip the byte error when the line cap cuts first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "109-135",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "frontmatter() takes each value as the rest of its own line with quotes trimmed, not as YAML, so two valid hand edits give false errors. A value on the next line (`description:` followed by an indented `  Notes about the deploy flow`) reports 'description is empty'. A trailing comment (`  type: user  # set by hand`) reports \"metadata.type 'user  # set by hand' is not one of ...\". Cut a ` #` comment before unquoting, and accept an empty top-level value followed by an indented continuation line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "98",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test uses CRLF line endings, so dropping `.map(str::trim_end)` from frontmatter() would pass the suite while every CRLF memory file reported 'no frontmatter'. Add a fixture such as \"---\\r\\nname: a\\r\\ndescription: d\\r\\nmetadata:\\r\\n  type: user\\r\\n---\\r\\n\" and assert it passes clean.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "169",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test puts spaces inside a wiki link, so dropping `.trim()` on the `[[name]]` capture would pass the suite while `[[ b ]]` started to warn. Put `[[ b ]]` in a note body in passes_a_sound_directory_in_silence, which must still pass in silence.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "113-120",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "frontmatter() treats a leading space or a tab as nesting, but every test nests with two spaces. Changing the check to `starts_with(' ')` would drop tab-indented `type:` and still pass. Add a test whose `metadata:` block holds `\\ttype: user` and assert it passes clean.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "191-200",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test crosses the line and byte limits at once, so turning the byte check into an `else if` of the line check would pass the suite. Add an index of 201 lines of 150 'y' plus a newline (about 30 KB) and assert both errors: the lines error at line 201 and the bytes error at its computed line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "159, 189",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Memory files and the index are decoded with String::from_utf8_lossy, but no fixture holds invalid UTF-8, so a switch to a strict decode that panics or exits 2 would pass the suite. Write a note with a stray 0xff byte in its body through std::fs::write and assert the run exits 0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "166, 181",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The hook-subcommands table's intro says its subcommands \"run outside the LLM loop on lifecycle events\", but the new `memory-lint [<dir>]` row says \"none (run by hand)\", the only row with no lifecycle event. Change the intro to \"mostly on lifecycle events\", or move the row out of the table.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "19-25",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "default_dir() re-implements `common::claude_dir()` (common.rs:321), which already resolves CLAUDE_CONFIG_DIR, else $HOME/.claude, ignoring an empty value. Replace the `var` closure and the match with `let config = claude_dir();` (about -7 +1). The one difference is the 'HOME is unset' error: claude_dir falls back to a relative `.claude`. If a test pins that error, tighten claude_dir for all callers rather than keep a copy here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "82-84, 123",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`unquoted` is a one-line helper with one caller, which fails core.md §Altitude / YAGNI \"Inline by default\". Inline `value.trim().trim_matches(['\"', '\\''])` at line 123 (about -4).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3135077,
+  "duration_ms": 207591,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 12782,
+    "cache_read": 253332,
+    "cache_creation": 50205,
+    "total": 316331
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 66,
+      "output": 47044,
+      "cache_read": 757738,
+      "cache_creation": 157363,
+      "cost_usd": 2.0301216
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 7834,
+      "cache_read": 170201,
+      "cache_creation": 75180,
+      "cost_usd": 0.2833861
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"projects/*/memory/*.md\",\"path\":\"/home/runner/.claude\"}"
+    }
+  ]
+}
