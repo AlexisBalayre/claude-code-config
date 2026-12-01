@@ -1,7 +1,7 @@
 //! The calls the permission hook knows to change no file, and the one write it knows to be the
 //! worker's own: its status line.
 
-use crate::common::{git_command, neutral_config, worktree_config_off};
+use crate::common::{git_command, neutral_config, refuse_worktree_config};
 use regex_lite::Regex;
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -267,7 +267,7 @@ pub(crate) fn own_repository(dir: &Path) -> bool {
         .and_then(|path| dir.join(path.trim_end_matches('\n')).canonicalize().ok());
     // A directory with no repository finds none, and fails the listing below.
     found == own
-        && worktree_config_off(&common)
+        && refuse_worktree_config(Path::new(&common)).is_ok()
         && asked(&["rev-parse", "--show-toplevel"])
             .and_then(|out| String::from_utf8(out).ok())
             .and_then(|path| Path::new(path.trim_end_matches('\n')).canonicalize().ok())
