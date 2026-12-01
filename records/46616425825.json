@@ -1,0 +1,240 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T09:35:41.982Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46616425825",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46616425825",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6d3c71c5a97b639055a9ee1f2977bbacce7a9561",
+  "source": "pr",
+  "pr_number": 156,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "216-244",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `a_forged_tree_object_does_not_skip_the_crate_gates` passes on a refusal, so it does not pin the claim that the forged tree cannot skip the crate gates. The assertions are `assert!(gated || out.code != 0)` and `assert!(gated || stamps.is_empty())`. The test comment says the forged object 'can also stop the head's copy, which refuses the run'. The `fetch_local` hash check or the checkout can refuse for an unrelated reason, such as a changed fetch flag, a `--no-checkout` or a checkout failure. The test stays green with `ran_the_crate_tests()` false and nothing proven. Mutant the suite passes: `lead_store::verify` runs `gates` so the crate diff is read from a forged shared-store view that reports 'untouched'. If that same change also makes `fetch_local` refuse the forged commit, the test passes. The only failing case is a run that stamps a green with no cargo calls. So the test never shows the positive claim, that the crate gates ran from the clean checkout. `takes_the_base_from_origin_though_the_tracking_ref_names_the_head` does pin that positive path for the base ref, but not for the object plant. testing.md: 'One reason to fail per test; name tests by the behaviour they pin down.'",
+      "body": "**Test adequacy: the PR's proof test for `verify` passes on a refusal for any reason.**\n\nThe PR body gives `a_forged_tree_object_does_not_skip_the_crate_gates` as the proof that a tree forged in the shared store cannot skip the crate gates. The test ends with:\n\n```rust\nlet gated = fixture.ran_the_crate_tests();\nassert!(gated || out.code != 0, ...);\nassert!(gated || fixture.stamps().is_empty(), ...);\n```\n\nThe comment above them says \"The forged object can also stop the head's copy, which refuses the run.\" `lead_store::verify` can refuse at three points before any gate runs: `base()` via `fetch_local`, the checkout, or `INSTALL_CMD`. Any of them satisfies both disjuncts. The plant replaces the base crate tree with the head's, so the strict fetch probably leaves out the head's crate objects and refuses every time. In that case the test only shows \"this plant makes verify refuse\". It never shows that the crate gates ran from the clean checkout.\n\nThe test fails on the old code, so it does catch the original bug, and a refusal is fail-closed. What it does not catch is a later change that moves the crate diff back to a forged view and also refuses (for example at `base()`). That change keeps this test green. `docs/conventions/testing.md` says: \"One reason to fail per test; name tests by the behaviour they pin down.\"\n\n**Fix:** branch on the outcome. On `out.code == 0`, assert `ran_the_crate_tests()`. Otherwise assert the specific refusal message on stderr and an empty `stamps`. Better still, build the fixture so the plant cannot stop the head's copy, then assert `ran_the_crate_tests()` with no disjunction.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6d3c71c5a97b639055a9ee1f2977bbacce7a9561/tools/hooks-rs/tests/lead_verify.rs#L216-L244",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "117-119",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Prior finding (1) is still open. `verify <id>` accepts an uppercase id, because `is_ascii_hexdigit` admits A-F. git then resolves it at every step: the fetch refspec in `Pinned::fetch`, `refs/lead/<ID>`, `merge-base` and `worktree add --detach`. So the run installs and runs every gate. At the end `gates()` (verify.rs:166) compares the lowercase `git rev-parse HEAD` with the uppercase argument, `!= Some(head)`, and fails. The message reads \"HEAD or the tree changed during the run\", after a full test run, and retrying with the same id fails the same way. Fix it once: lowercase `head` at the top of `lead_store::verify` (e.g. `let head = &head.to_ascii_lowercase();`), or reject anything but `b'0'..=b'9' | b'a'..=b'f'`. The lowercase id then also reaches the `sha7` label and the `stamps` line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "153-166",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Prior finding (2) is still open. In `verify <id>`, `INSTALL_CMD` runs in the fresh checkout, but the tree is only checked as clean once, at the end of `verify::gates` (verify.rs:166), after lint, check-agent-config and the whole locked TYPECHECK/TEST run. An install that rewrites a tracked file or leaves an untracked file that is not ignored (`npm install`/`uv sync` updating the lockfile, for example) costs a full gate run. It then ends with \"HEAD or the tree changed during the run ... Run .claude/bin/claude-hooks verify again.\" That message is wrong twice for this form. The cause is the install, not a change during the run. And the suggested `verify` with no id would gate the main checkout's HEAD, not the worker's commit. Retrying `verify <id>` reproduces the failure, since every run gets a fresh checkout and the same install. Fix: check `git status --porcelain --untracked-files=normal` right after the install succeeds, and fail with `verify: red: <INSTALL_CMD> changed the checkout`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "125-134",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Prior finding (3) is still open. `verify <id>` takes only `<state dir>/store.git/gate-lock`. The nested `gate-lock` in `verify::gates` runs in the store's checkout, so it finds the store as its common dir and passes straight through on GATE_LOCK_HELD. The lead's release build and full TEST_CMD therefore never queue behind workers' gate-locked runs on `<main>/.git/gate-lock`, which the lead's plain `verify` used to do. Taking a lock no worker can write may be deliberate. But the README row says only \"under a gate lock of the store's own, so a second run waits\". It does not say that this run now competes with workers' heavy runs, the contention AGENTS.md's gate-lock exists to prevent (shared ports, CPU starvation). Either say so in the docs, or also take the main lock around the steps (accepting that a worker can hold it).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "261-265",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`lead_store::verify` changes into `verify/tree` (`lead_store.rs:138`) and calls `remove_checkout(&checkout)` from there (`lead_store.rs:167`). `remove_dir_all` deletes the process's own cwd, and the git child inherits that cwd. git's setup calls `getcwd` at startup, gets ENOENT and dies. stderr is nulled and the status ignored, so this is silent. `store.git/worktrees/tree/` (its index and HEAD) stays until the next `checkout()` prunes it from the main checkout. So the README claim \"The checkout is removed after the run\" is only half true. The next run heals it, so nobody sees an effect. The fix is to add `.current_dir(&self.main)` to the prune command.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_push.rs",
+      "line": "14-18",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "the worktree's `verify-stamp` and the lead's `stamps` are joined with nothing between them. If `verify-stamp` lacks a trailing newline, its last line fuses with the first line of `stamps`, and that first lead stamp is lost. That can happen through a hand edit, or when `record`'s `write_all` writes part of a line on a full disk and then fails. The push is then blocked even though the tree is green. It fails closed: the fused line can only match the worktree's own tree, so nothing is wrongly accepted. The fix is to end each file's text with `'\\n'` before collecting, or to collect the lines of each file separately.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": null,
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A relative `AGENT_WORK` resolves against three different directories. `Lead::new` uses the lead's current directory (`std::path::absolute`), `worker_launch` uses the main checkout's root (lines 159 and 194), and `pre_push` uses the hook's current directory. So a lead that runs `verify <head>` from a subdirectory of the main checkout writes `store.git`, `verify/` and `stamps` somewhere other than where the worker deny list points and where pre-push reads. The stamp is then never found. Resolve a relative state directory against the main checkout's root everywhere.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "262",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test fails if the gate lock moves from `<store>/gate-lock` to the main `.git/gate-lock`. For example, `hold(&lead.common.display().to_string(), ...)` instead of `lead.pinned.store()`. `verifies_the_head_in_a_checkout_of_the_lead_s_store` asserts only `locked in ...`, which shows `GATE_LOCK_HELD` is set, not where the lock lives. The README promises 'a gate lock of the store's own, so a second run waits'. A second verify's queueing is untested. Closing test: hold `<work>/store.git/gate-lock` with a live pid from the test, then assert a `verify` call blocks. If that is too slow for the suite, assert `store.git/gate-lock` exists mid-run. The stub can record `ls $STORE/gate-lock` into `calls.files`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "141-187",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a non-empty checkout left at `verify/tree` by a crashed run. `Pinned::checkout` calls `remove_checkout` first, and the comment says 'What stays behind makes the next checkout fail'. The 'serves again' step only reuses a path the first run already cleaned. A mutant that drops the `self.remove_checkout(dir)` line in `checkout` passes the whole suite. Closing test, in the style of its siblings: `fn a_checkout_left_by_a_crashed_run_is_replaced() { let fixture = Fixture::new(\"lead-stale-tree\"); assert_eq!(fixture.verify(&fixture.head, &[]).code, 0); write(&fixture.checkout().join(\"stale\"), \"x\"); let out = fixture.verify(&fixture.head, &[]); assert_eq!(out.code, 0, \"{}\", out.text()); assert!(!fixture.checkout().exists()); }`. Add `let files = fs::read_to_string(fixture.root().join(\"calls.files\")).unwrap(); assert!(!files.contains(\"stale\"));` to prove the stale file did not survive into the gates.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "202-208",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The empty-tree base fallback (`hash-object -t tree /dev/null` when the branch shares no commit with the trunk) has no test, for `store` or for `verify`. README and the doc comment state it. Dropping the `.or_else` leaves the suite green, since every fixture shares history. Closing test in lead_verify.rs: `fn store_names_the_empty_tree_for_a_branch_with_no_common_commit() { let fixture = Fixture::new(\"lead-store-orphan\"); let empty = \"4b825dc642cb6eb9a060e54bf8d69288fbee4904\"; let commit = git_stdout(&fixture.main, &[\"commit-tree\", \"-m\", \"o\", empty]); git(&fixture.main, &[\"update-ref\", \"refs/heads/orphan\", &commit]); let out = run(&mut fixture.command(&fixture.main, \"store\", \"orphan\"), \"\"); assert_eq!(out.code, 0, \"{}\", out.text()); assert!(out.stdout.contains(&format!(\"base: {empty}\\n\")), \"{}\", out.stdout); }`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pre_push.rs",
+      "line": "978-995",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The handshake between `verify <id>` and `pre-push` (the stamp the first writes, the second reads) is never run through both real modules. `allows_a_push_whose_tree_the_lead_stamped` hand-writes `\"{tree} 2026-01-01T00:00:00Z lead\\n\"`. `lead_verify.rs` checks only that the stamp starts with the tree and ends with the head. The two sides' agreement is never tested: the file location (`agent_work(\".\")` in the pushing worktree against `agent_work(&main)` in `Lead::new`) and the line format. If the default state directory is derived from a worktree path in one place and the main checkout in the other, `AGENT_WORK` set in both tests hides it. Closing integration test: in `lead_verify.rs`, after a green `fixture.verify(&fixture.head, &[])`, run `git push -q origin <branch>` from `fixture.tree` with `AGENT_WORK` set to `fixture.work`, and assert the `pre-push` hook accepts the push. This needs `setup.sh` hooks in the fixture, or call `hook(\"pre-push\")` with the `refs/heads/... <sha> ...` stdin line. Add a negative twin: a stamps file holding a different tree still blocks, with no `AGENT_WORK` leaking from the real HOME.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "109-115",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`lead_store::verify` always receives a head, because `verify::run` only calls it when `args` is non-empty, yet its usage string reads `usage: claude-hooks verify [<commit id>]`. Make it `verify <commit id>` so the message matches the only path that can print it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "27-29",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `AGENT_WORKER` non-empty guard is copied a fourth time here (already in `common.rs:287`, `quality_checks.rs:51` and `worker_merge.rs:253`). A shared `common::in_worker()` would remove the copies. Optional, since it touches files outside this diff.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "56-80",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `GIT_TRUNK` non-empty-or-`main` idiom gets fresh copies in `lead_store.rs` and `pre_push.rs`, joining `verify.rs:45`, `push_check.rs:31`, `board.rs:459` and `git_safety.rs:35`. A `Config::trunk()` method would remove roughly 15 lines across the crate. Optional, since most of the sites predate this diff.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_push.rs",
+      "line": "13-18",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "When the lead pushes from its main checkout, pre-push accepts stamps from two files: the lead-only `<state dir>/stamps` and `<main>/.git/verify-stamp`. Workers can write the second one. worker_launch.rs:387 adds the whole `{git_dir}` to the worker's allowWrite, and its deny list (360-364) covers only `.git/hooks`, `.git/config`, `.git/info` and the admin dirs. So a worker can append `<tree> <date> <head>` to `.git/verify-stamp`, and the lead's push of that tree passes the gate. Keeping `stamps` lead-only does not keep stamps a worker writes out of the lead's pre-push. This is pre-existing: the PR did not add the `own` read, and the PR says `grant allow` does not require a stamp. The harm is only that a push gate (a hook, so a guardrail) gets bypassed; nothing runs outside the sandbox.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality read only lines 1-840 of the 1013-line diff. The tail of tests/lead_verify.rs and the pre_push.rs and worker_launch.rs test changes were not audited for rules or prose. It did read the pre_push.rs source change."
+    },
+    {
+      "component": "simplicity",
+      "description": "review-simplicity did not read tests/lead_verify.rs (373 added lines), so the tests got no duplicate-test or Altitude audit this round."
+    },
+    {
+      "component": "requirements",
+      "description": "requirements was not spawned. The PR body says 'Refs #135', which is not a closing keyword, and closingIssuesReferences is empty, so no ticket was read. The PR does carry a ## Done list against #135 that requirements would plausibly have checked."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.316826200000001,
+  "duration_ms": 511169,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 23105,
+    "cache_read": 309867,
+    "cache_creation": 66871,
+    "total": 399855
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 162,
+      "output": 135714,
+      "cache_read": 3496866,
+      "cache_creation": 420540,
+      "cost_usd": 5.717614200000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 19278,
+      "cache_read": 460595,
+      "cache_creation": 144109,
+      "cost_usd": 0.599212
+    }
+  ],
+  "permission_denials": []
+}
