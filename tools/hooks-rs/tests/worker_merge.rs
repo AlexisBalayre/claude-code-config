@@ -676,6 +676,9 @@ fn the_printed_command_writes_nothing_under_claude_but_the_index() {
     assert!(fixture.tree.join(".claude/doomed").exists());
     assert!(!fixture.tree.join(".claude/new").exists());
     assert!(!fixture.tree.join(".claude/upper").exists());
+    // Where names keep their case, only git can say that `.CLAUDE/upper` was not written.
+    let status = fixture.status();
+    assert!(status.contains("D .CLAUDE/upper"), "{status}");
 }
 
 #[test]
@@ -784,6 +787,35 @@ fn takes_no_copy_for_a_conflicting_link() {
     assert_eq!(fixture.merge().code, 1);
     let copy = fixture.resolved("copy", &[(":l", "both\n")]);
     fixture.assert_refused_with(&["w-1", "--resolved", &copy], ":l is no plain file");
+}
+
+#[test]
+fn takes_no_copy_for_a_conflicting_submodule() {
+    let fixture = Fixture::new("merge-resolved-gitlink");
+    for (dir, id) in [(&fixture.other, "1"), (&fixture.tree, "2")] {
+        let entry = format!("160000,{},sub", id.repeat(40));
+        git(dir, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(dir, &["commit", "-qm", "sub"]);
+    }
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    assert_eq!(fixture.merge().code, 1);
+    let copy = fixture.resolved("copy", &[("sub", "both\n")]);
+    fixture.assert_refused_with(&["w-1", "--resolved", &copy], "sub is no plain file");
+}
+
+#[test]
+fn takes_a_copy_for_a_conflicting_path_git_would_quote() {
+    let fixture = Fixture::new("merge-resolved-quoted");
+    let name = "\u{e9} x";
+    fixture.move_trunk(name, "trunk\n");
+    fixture.commit_in_tree(name, "worker\n");
+    let out = fixture.merge();
+    let listed = format!("conflicts: {name}");
+    assert!(out.stdout.contains(&listed), "{}", out.text());
+    let copy = fixture.resolved("copy", &[(name, "both\n")]);
+    let merged = fixture.merged_with(&["w-1", "--resolved", &copy]);
+    let file = format!("{}:{name}", merged.id);
+    assert_eq!(fixture.in_store(&["cat-file", "-p", &file]), "both");
 }
 
 #[test]

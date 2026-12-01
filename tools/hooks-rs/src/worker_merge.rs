@@ -197,16 +197,6 @@ fn of_the_harness(path: &str) -> bool {
     top.eq_ignore_ascii_case(".claude")
 }
 
-/// What `take` needs to know of the worktree and of what the commit changes in it.
-struct Taking<'a> {
-    store: &'a Path,
-    tree: &'a Path,
-    /// The directories git writes under: the worktree's admin dir, the reflogs and the refs.
-    written: [&'a Path; 3],
-    changed: &'a [&'a str],
-    added: &'a [&'a str],
-}
-
 /// What the worker runs in its worktree to move its branch from `head` to `id`. It stops, before
 /// the branch moves, on a link git would write through, on a branch that moved since, on a staged
 /// change, on an unstaged change to a file the commit changes and on an untracked file in the way
@@ -215,13 +205,22 @@ struct Taking<'a> {
 /// names commands. No command substitution: a worker's permission rules would send the call to
 /// the lead.
 /// Only the changed paths are read and written: a sandbox hides some files from reads.
-fn take(taking: &Taking, head: &str, id: &str) -> String {
+/// `written` holds the directories git writes under: the worktree's admin dir, the reflogs and
+/// the refs.
+fn take(
+    store: &Path,
+    tree: &Path,
+    written: [&Path; 3],
+    changed: &[&str],
+    added: &[&str],
+    [head, id]: [&str; 2],
+) -> String {
     let single = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let quoted = |path: &Path| single(&path.display().to_string());
-    let (store, tree) = (quoted(taking.store), quoted(taking.tree));
-    let written = taking.written.map(quoted).join(" ");
+    let (store, worktree) = (quoted(store), quoted(tree));
+    let written = written.map(quoted).join(" ");
     let diff = format!("git diff-tree -r -z --name-only {head} {id}");
-    let added = format!("git diff-tree -r -z --name-only --diff-filter=A {head} {id}");
+    let adds = format!("git diff-tree -r -z --name-only --diff-filter=A {head} {id}");
     // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
     // git does not track where the commit adds one, and grep prints it and stops the command.
     let mut command = format!(
@@ -231,26 +230,25 @@ fn take(taking: &Taking, head: &str, id: &str) -> String {
          && git diff --quiet --cached {head} \
          && git fetch --quiet --no-recurse-submodules --no-write-fetch-head \
          --no-auto-maintenance {store} refs/lead/{id} \
-         && {diff} | xargs -0r git -C {tree} --literal-pathspecs \
+         && {diff} | xargs -0r git -C {worktree} --literal-pathspecs \
          diff --quiet --ignore-submodules=dirty -- \
          && git read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
-         && ! {added} | xargs -0r git -C {tree} --literal-pathspecs ls-files --others -- \
+         && ! {adds} | xargs -0r git -C {worktree} --literal-pathspecs ls-files --others -- \
          | grep ."
     );
     // `restore` deletes a file or a link where it needs a directory, an ignored one too, and
     // writes into a nested repository, whose files ls-files does not list. A leading path the
     // commit itself changes is a file it removes, which the diff above covers.
-    let leading: BTreeSet<&Path> = taking
-        .added
+    let leading: BTreeSet<&Path> = added
         .iter()
         .flat_map(|path| Path::new(path).ancestors().skip(1))
         .filter(|path| {
-            let changed = |name| taking.changed.contains(&name);
+            let changed = |name| changed.contains(&name);
             !path.as_os_str().is_empty() && !path.to_str().is_some_and(changed)
         })
         .collect();
     for path in leading {
-        let path = quoted(&taking.tree.join(path));
+        let path = quoted(&tree.join(path));
         command.push_str(&format!(
             " && test ! -L {path} && test ! -e {path}/.git \
              && {{ test -d {path} || test ! -e {path}; }}"
@@ -259,19 +257,19 @@ fn take(taking: &Taking, head: &str, id: &str) -> String {
     command.push_str(&format!(" && git reset --quiet --soft {id}"));
     // The paths start at the worktree's root, wherever the worker runs the command. `restore`
     // takes no empty list, and the index goes first: the worktree's step can fail on a file.
-    let harness = taking.changed.iter().filter(|path| of_the_harness(path));
+    let harness = changed.iter().filter(|path| of_the_harness(path));
     let harness = harness.count();
     for (needed, magic, to) in [
         (harness > 0, "top,icase", "--staged"),
         (
-            harness < taking.changed.len(),
+            harness < changed.len(),
             "top,icase,exclude",
             "--staged --worktree",
         ),
     ] {
         if needed {
             command.push_str(&format!(
-                " && {diff} -- ':({magic}).claude' | git -C {tree} --literal-pathspecs \
+                " && {diff} -- ':({magic}).claude' | git -C {worktree} --literal-pathspecs \
                  restore --no-recurse-submodules \
                  --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
             ));
@@ -324,8 +322,8 @@ pub fn run(args: &[String]) {
             tree.display()
         ))
     };
-    let commit = format!("{reference}^{{commit}}");
-    let head = read(&tree, &env, &["rev-parse", "--verify", &commit])
+    let tip = format!("{reference}^{{commit}}");
+    let head = read(&tree, &env, &["rev-parse", "--verify", &tip])
         .unwrap_or_else(|reason| refuse(&reason));
 
     let work = agent_work(&main)
@@ -339,53 +337,13 @@ pub fn run(args: &[String]) {
         .unwrap_or_else(|| refuse("the worktree has no git directory"));
     let pinned =
         Pinned::new(&common, &work).unwrap_or_else(|| refuse("could not set up the lead's store"));
-    let merge = Request {
-        pinned: &pinned,
-        main: &main,
-        work: &work,
-        tree: &tree,
-        written: [&admin, &common.join("logs"), &common.join("refs")],
-        trunk: &trunk,
-        branch,
-        head: &head,
-        worker,
-        resolved,
-    };
-    match merge.run() {
-        Ok((code, report)) => {
-            println!("{report}");
-            exit(code)
-        }
-        Err(reason) => refuse(&reason),
-    }
-}
-
-struct Request<'a> {
-    pinned: &'a Pinned,
-    main: &'a Path,
-    work: &'a Path,
-    tree: &'a Path,
-    written: [&'a Path; 3],
-    trunk: &'a str,
-    branch: &'a str,
-    head: &'a str,
-    worker: &'a str,
-    resolved: Option<&'a str>,
-}
-
-impl Request<'_> {
-    /// Merge origin's trunk into the branch's head, and return the exit code with its report:
-    /// 0 for a commit the worker can take or a branch that holds the trunk, 1 for a conflict.
-    fn run(&self) -> Result<(i32, String), String> {
-        let Request {
-            pinned,
-            trunk,
-            branch,
-            head,
-            ..
-        } = *self;
+    let written = [admin.as_path(), &common.join("logs"), &common.join("refs")];
+    // Origin's trunk into the branch's head: the exit code with its report, 0 for a commit the
+    // worker can take or a branch that holds the trunk, 1 for a conflict.
+    let merge = || -> Result<(i32, String), String> {
+        let head = head.as_str();
         let tip = pinned
-            .origin_tip(trunk)?
+            .origin_tip(&trunk)?
             .ok_or_else(|| format!("origin has no {trunk} branch"))?;
         if !pinned.fetch_local(head) {
             return Err(format!(
@@ -396,7 +354,7 @@ impl Request<'_> {
         if pinned.is_ancestor(&tip, head) {
             return Ok((0, format!("{branch} already holds {at}")));
         }
-        let nothing = || match self.resolved {
+        let nothing = || match resolved {
             Some(_) => Err("--resolved: this merge has no conflict".to_owned()),
             None => Ok(()),
         };
@@ -411,15 +369,15 @@ impl Request<'_> {
                 }
                 Merge::Conflicts(merged, paths) => {
                     // A copy reviewed against other commits would undo what moved since.
-                    let record = self.work.join(format!("merge-conflict.{}", self.worker));
+                    let record = work.join(format!("merge-conflict.{worker}"));
                     let sides = format!("{head} {tip}\n");
-                    let Some(dir) = self.resolved else {
+                    let Some(dir) = resolved else {
                         std::fs::write(&record, sides)
                             .map_err(|error| format!("{}: {error}", record.display()))?;
                         let paths = paths.join(" ");
                         return Ok((1, format!("{at} into {branch} conflicts: {paths}")));
                     };
-                    let resolved = resolve(pinned, self.work, dir, &merged, &paths)?;
+                    let resolved = resolve(&pinned, &work, dir, &merged, &paths)?;
                     if std::fs::read_to_string(&record).ok().as_ref() != Some(&sides) {
                         return Err(format!(
                             "--resolved: no run without it reported the conflicts of {at} into \
@@ -432,15 +390,9 @@ impl Request<'_> {
                 Merge::Failed => return Err(format!("the merge of {at} could not run")),
             };
             let subject = format!("Merge origin/{trunk} into {branch}");
-            let trailer = format!("Agent-Session: {}", self.worker);
-            commit(
-                pinned,
-                self.main,
-                &merged,
-                [head, &tip],
-                [&subject, &trailer],
-            )
-            .map_err(|reason| format!("could not commit the merge: {reason}"))?
+            let trailer = format!("Agent-Session: {worker}");
+            commit(&pinned, &main, &merged, [head, &tip], [&subject, &trailer])
+                .map_err(|reason| format!("could not commit the merge: {reason}"))?
         };
         let names = |filter: &[&str]| {
             let list = ["diff-tree", "-r", "-z", "--name-only"];
@@ -459,13 +411,6 @@ impl Request<'_> {
                 "the commit changes a path the command cannot carry: {path:?}"
             ));
         }
-        let taking = Taking {
-            store: pinned.store(),
-            tree: self.tree,
-            written: self.written,
-            changed: &changed,
-            added: &added,
-        };
         let mut report = format!("merged {at} into {branch}: {id}\n");
         let harness: Vec<&str> = changed
             .iter()
@@ -481,8 +426,22 @@ impl Request<'_> {
         }
         report += &format!(
             "The worker takes it from its worktree, with this one command:\n{}",
-            take(&taking, head, &id)
+            take(
+                pinned.store(),
+                &tree,
+                written,
+                &changed,
+                &added,
+                [head, &id]
+            )
         );
         Ok((0, report))
+    };
+    match merge() {
+        Ok((code, report)) => {
+            println!("{report}");
+            exit(code)
+        }
+        Err(reason) => refuse(&reason),
     }
 }
