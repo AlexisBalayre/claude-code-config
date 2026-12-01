@@ -1,0 +1,226 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T16:05:32.911Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46683716239",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46683716239",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b01cc78dd52f28065d7beeeaf7ed65810282cf9e",
+  "source": "pr",
+  "pr_number": 175,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "293, 317, 329",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Pinned::changes never looks inside a submodule's directory, so --install passes a worktree whose submodule package a worker edited or planted, and the install runs that package's scripts.",
+      "body": "**Concern.** `ensure-deps --install <commit>` is meant to refuse unless the tree has no other change and no untracked file, because the install runs the packages' scripts outside the sandbox. `Pinned::changes` compares the tree to the commit with three git listings, and none of them reports a file under a gitlink (submodule) path:\n\n```rust\nlet changed = run(&[\"diff-index\", \"--name-only\", \"--ignore-submodules=all\", id])?;\n...\nlet manifests = listed(&[\"--cached\", \"--others\"], &MANIFESTS)?;\n...\nchanged + &run(&[\"ls-files\", \"--others\", \"--exclude-standard\"])? + &hiding.concat(),\n```\n\nThe root cause is that a gitlink path in the commit's tree is treated as opaque. It is missed in three places:\n\n1. `diff-index --ignore-submodules=all` (L293) hides a submodule whose HEAD moved or whose files are dirty.\n2. `ls-files --others --exclude-standard` (L329) does not walk into a directory that the index holds as a gitlink, initialized or not. So files a worker adds there are not listed as untracked.\n3. The hidden-package check's `ls-files --cached --others` manifest listing (L317) also stops at the gitlink, so a manifest inside it never pairs with an ignored `.gitignore`.\n\n`as_committed` (`ensure_deps.rs` L255-264) compares only the lockfiles and `project.env`. Adding a `postinstall` to an existing workspace package's `package.json` leaves the lockfile unchanged.\n\n**Concrete case.** A pnpm workspace includes `vendor/ui`, which is a submodule. `git worktree add` leaves `vendor/ui/` empty. The worker writes `vendor/ui/package.json` with a `postinstall` script and commits a lockfile change. The lead reads the lockfile, `project.env` and manifest diff, which shows nothing from the submodule's working files, and runs `ensure-deps --install <sha>`. Every check passes, and `pnpm install` runs the planted `postinstall` with the lead's rights.\n\n**Fix direction.** The fix needs no git call inside the submodule, whose config the worker writes. After `read-tree`, list the gitlinks from the store's index (`ls-files -s`, mode `160000`, outside `DEPS_DIRS`) and report each one whose directory on disk is not empty. Or refuse `--install` outright when the commit holds such a gitlink.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b01cc78dd52f28065d7beeeaf7ed65810282cf9e/tools/hooks-rs/src/pinned.rs#L272-L335",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "49-57",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "In a .worktrees tree, a non-worker cannot conclude a conflicted merge that changes a lockfile: pre-commit refuses and says \"commit them first, on their own\", which git forbids during a merge.",
+      "body": "**Root cause.** The new ensure-deps gate in pre-commit also runs while a merge is in progress. In that state neither of the gate's two remedies is possible: committing the lockfile alone, or running `--install <HEAD>` on a clean tree at `HEAD`. pre-commit already knows when it is mid-merge, since it skips `check_dashes` when `MERGE_HEAD` exists ([pre_commit.rs#L33-L36](https://github.com/AlexisBalayre/claude-code-config/blob/b01cc78dd52f28065d7beeeaf7ed65810282cf9e/tools/hooks-rs/src/pre_commit.rs#L33-L36)). The new block does not check it ([pre_commit.rs#L49-L57](https://github.com/AlexisBalayre/claude-code-config/blob/b01cc78dd52f28065d7beeeaf7ed65810282cf9e/tools/hooks-rs/src/pre_commit.rs#L49-L57)).\n\n**Trigger.** Someone works in their own `.worktrees/feat`, as CLAUDE.md requires. The branch added a dependency and has a current stamp. They run `git merge origin/main`, and main also changed dependencies, so `pnpm-lock.yaml` conflicts. They resolve the conflict, run `git add`, then `git commit`.\n\n**Path.**\n1. The merge stages source files, so lint runs and `ensure(Gate)` is called.\n2. The stamp is stale, and `matches_main` is false, so `differs` is set.\n3. `unread` sees `M  pnpm-lock.yaml` in `git status`, so the message says \"commit them first, on their own\" ([ensure_deps.rs#L222-L233](https://github.com/AlexisBalayre/claude-code-config/blob/b01cc78dd52f28065d7beeeaf7ed65810282cf9e/tools/hooks-rs/src/ensure_deps.rs#L222-L233)).\n4. `AGENT_WORKER` is unset, so the hook exits 1.\n\n**Nothing in the hook flow clears it.**\n- `git commit pnpm-lock.yaml` fails with \"cannot do a partial commit during a merge\".\n- `ensure-deps --install` needs `HEAD` to equal the commit and an empty `changes()`, which a merge in progress cannot give.\n- What is left is `--no-verify` or aborting the merge.\n\nThe same root cause also fires when the main checkout has not yet pulled a lockfile bump that the merge brings in, even if the branch changed no dependencies.\n\n**Fix direction.** Hoist `let merging = git(\".\", &[\"rev-parse\", \"-q\", \"--verify\", \"MERGE_HEAD\"]).is_some();` above the `check_dashes` call and reuse it there. When `ensure` fails, warn instead of exiting when `worker || merging`. `verify` still gates the merge commit once it exists, because `--install <HEAD>` can be satisfied then.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "146-160",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Stop hook clones inside the 60 s quality-checks timeout and deletes the replaced folder before record() runs, so a large node_modules can turn the declared 'killed mid-clone' limit into a routine event: the stamp stays at \"installing\", every Stop clones again, and the leftover .<folder>.deps-staging/-old (untracked, not ignored) enters the next Stop's dirty list and makes verify refuse the tree as dirty.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "49-57",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When the package manifest is itself a source file (setup.py with the default `py`, or package.json once `json` is in SOURCE_EXTENSIONS), the lead's pre-commit in a .worktrees tree refuses the manifest commit that `unread` and docs/workflow.md tell them to make. With a strict installer (pnpm --frozen-lockfile) the only ways out are --no-verify or committing the manifest first with the lockfile stashed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "205-219",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "On an NFS-mounted checkout, the LOCK_EX flock on a read-only directory fd probably fails with EBADF, so every gate fails and the error wrongly blames another ensure-deps.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "205-219, 315, 348",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A gate waits with no limit for an `flock` that a sandboxed worker can hold: the worker opens the main checkout's `.git` (readable, and in its write scope) and holds `LOCK_EX` from a background process, so the lead's main-checkout `verify` and `pre-commit` (L315) and every other worktree's clone gate (L348, `LOCK_SH`) hang silently. Before this PR nothing could stall them this way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "700-708",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Stop mode in a worktree whose lockfile differs from main is untested: no test fails if `Mode::Stop` stops refusing there and falls into the clone/install path. Only the matching-clone and main-needs-install Stop cases are pinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "73-90",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only package.json, pyproject.toml and Package.json (icase) are exercised in the MANIFESTS scan. Dropping `*.gemspec` or the others from the list, or making the glob `**/` non-recursive for a root-level ignored `.gitignore` (folder \"\"), would still pass. Add a case for a root-level ignored .gitignore with a root manifest, and one for `x.gemspec`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "460-469",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `run` arg parser's usage branch (`--install a b`, or an unknown flag) is untested; replacing the `_` arm with a fallthrough to Gate would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "294-296",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`sync` re-checks `lazy(config)`, which `ensure` already checked. `ensure` (line 384) is the only production caller and returns early when the project is not lazy. The unit tests call `sync` directly, but the `Trees` fixture always sets both `DEPS_LOCKFILES` and `DEPS_DIRS`, so no input reaches this check. Delete it in `sync` and keep the one in `ensure`, which spares a non-lazy project the `git rev-parse` call (-3 +0).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "552-558",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_virtualenv_is_installed_not_cloned` covers the same `pyvenv.cfg` refusal as the unit test `a_virtualenv_in_main_is_installed` (src/ensure_deps.rs:516-522). The unit test injects a working copier, so it checks the guard on every filesystem. The integration test proves nothing on a filesystem that cannot clone, like ubuntu's CI, because the install runs there with or without the guard. Delete the integration copy (-7 +0).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "560-569",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_main_checkout_whose_folders_are_behind_its_lockfile_is_not_cloned` covers the same check as the unit test `a_main_stamp_for_other_lockfiles_installs` (src/ensure_deps.rs:524-530): main's stamp names a different state, so nothing is cloned. The unit test checks it on every filesystem with an injected copier. The integration test proves nothing where cloning fails, since the install runs anyway. Delete the integration copy (-10 +0).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "234-241",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`unread` prints `current_exe()` as the binary to run `ensure-deps --install` with. When the gate ran in the worker's session, that path is the worktree's own `.claude/bin/claude-hooks`, which the worker can overwrite. So the lead, following the message, runs worker code outside the sandbox.",
+      "refutation": "The worker cannot overwrite that binary. worker_launch.rs L594-602 puts `{start}/.claude/bin` into `guarded`, which becomes the sandbox denyWrite and Edit deny rules (L627-648). At launch, check() (L509-515, 539) refuses unless the worktree's copy is byte-identical to the lead's binary. A worker that ran some other binary it wrote would control the whole message anyway, so `current_exe()` adds no exposure."
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "339-379",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`ensure-deps --install <sha>` runs INSTALL_CMD with the lead's rights over the dependency folders the worker left in its tree; nothing checks those folders, so code the worker planted there (`.venv/bin/python`, `node_modules/.bin/*`, a package's install script) runs outside the sandbox.",
+      "refutation": "This is a declared limit. docs/workflow.md says a file that a .gitignore ignores \"passes unchecked, though the install may read it\", the PR body says \"other ignored files pass unchecked\", and ensure_deps.rs L265 notes the same. DEPS_DIRS folders are ignored by construction (check_folder L82), and Pinned::changes skips them on purpose. So the decision weighed ignored content that the install may execute, these folders included."
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "236",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The printed instruction (and `docs/workflow.md` L61) limits what to read to \"the lockfiles, project.env and the package manifests\". The install also runs other committed files, such as `.pnpmfile.cjs`, `.yarnrc.yml`'s `yarnPath`, `pnpm-workspace.yaml`, the script a root lifecycle hook calls, and a build hook like `hatch_build.py` that `uv sync` runs. A worker commit can change those and pass every check.",
+      "refutation": "This argues with the decided reading scope. Ticket #159's Done line has the lead run --install \"after reading the lockfile diff\", and the PR extends that only to \"read the manifest diffs too\" plus project.env, which is exactly what L236 and the docs print. Those decisions clearly considered that the install reads more than the lockfile (the .npmrc comment, the MANIFESTS list) and settled on this list."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 9.681738600000001,
+  "duration_ms": 917152,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 27607,
+    "cache_read": 530182,
+    "cache_creation": 89156,
+    "total": 646963
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 240,
+      "output": 241584,
+      "cache_read": 5857627,
+      "cache_creation": 622626,
+      "cost_usd": 9.384763399999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 9108,
+      "cache_read": 215292,
+      "cache_creation": 73724,
+      "cost_usd": 0.2969752
+    }
+  ],
+  "permission_denials": []
+}
