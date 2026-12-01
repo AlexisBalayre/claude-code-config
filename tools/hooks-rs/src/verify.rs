@@ -75,10 +75,8 @@ pub fn run(_args: &[String]) {
         .unwrap_or_default();
 
     // Lint and check-agent-config run before the lock: they need no machine to themselves, so a red
-    // one never takes the lock.
-    let lint_cmd = config.get("LINT_CMD");
-    let lint = (!lint_cmd.is_empty() && !sources.is_empty())
-        .then(|| std::thread::spawn(move || xargs(&lint_cmd, &sources)));
+    // one never takes the lock. check-agent-config goes first, so the branch's lint cannot repoint
+    // the worktree under it.
     let mut red = Vec::new();
     let checked = Command::new(&exe)
         .args(["check-agent-config", &base, "HEAD"])
@@ -87,8 +85,9 @@ pub fn run(_args: &[String]) {
         red.push("check-agent-config");
     }
     // red is set before the print, so a print that fails (a closed pipe) cannot pass a red job.
-    if let Some(lint) = lint {
-        let (green, output) = lint.join().unwrap_or_default();
+    let lint_cmd = config.get("LINT_CMD");
+    if !lint_cmd.is_empty() && !sources.is_empty() {
+        let (green, output) = xargs(&lint_cmd, &sources);
         if !green {
             red.push("lint");
             let _ = std::io::stderr().write_all(&output);
