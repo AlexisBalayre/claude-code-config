@@ -2451,6 +2451,23 @@ fn a_queue_write_cut_short_keeps_the_queue_and_removes_the_new_file() {
 }
 
 #[test]
+fn a_new_queue_file_left_by_a_crash_is_overwritten() {
+    let fixture = Fixture::new("write-stale-new");
+    write(&fixture.root.join("windows"), "w5-1\n");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let next = fixture.work.join("launch/queue.txt.new");
+    write(&next, "[\"w5-2\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (1, String::new()),
+        "{}",
+        out.text()
+    );
+    assert!(!next.exists());
+}
+
+#[test]
 fn a_queue_that_cannot_be_read_is_refused_and_kept() {
     let fixture = Fixture::new("queue-not-text");
     fixture.capped(1, 1);
