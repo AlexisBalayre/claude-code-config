@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, git_command, git_stdout, hook, run, write, Output, TempDir};
+use common::{executable, git, git_command, git_stdout, hook, run, write, Output, TempDir};
 use std::collections::BTreeMap;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -426,10 +426,10 @@ fn the_stderr_of_tar_is_escaped() {
     let repo = Repo::new("tar-stderr");
     let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
     let bin = repo.tmp.path().join("bin");
-    let tar = bin.join("tar");
-    write(&tar, "#!/bin/sh\nprintf '\\033[8m\\n' >&2\nexit 1\n");
-    std::fs::set_permissions(&tar, std::fs::Permissions::from_mode(0o755))
-        .expect("mark tar executable");
+    executable(
+        &bin.join("tar"),
+        "#!/bin/sh\nprintf '\\033[8m\\n' >&2\nexit 1\n",
+    );
     let path = std::env::var("PATH").expect("a PATH");
     let mut command = hook("plugin-export");
     command
@@ -451,21 +451,21 @@ fn the_stderr_of_tar_is_escaped() {
 fn a_refusal_escapes_the_names_the_branch_chose() {
     let repo = Repo::new("escaped-refusal");
     let main = repo.main();
-    write(&main.join("\u{1b}[8m/.gitattributes"), "*.md text\n");
+    write(&main.join("\u{1b}[8m\\/.gitattributes"), "*.md text\n");
     let attributes = repo.commit("attributes");
     git(&main, &["checkout", "-q", "-B", "feature", "main"]);
-    symlink("\u{1b}[2K", main.join("plugins/core/\u{202e}")).expect("add the link");
+    symlink("\u{1b}[2K\\", main.join("plugins/core/\u{202e}")).expect("add the link");
     let link = repo.commit("link");
 
     for (sha, shown) in [
-        (attributes, r"\u001b[8m/.gitattributes"),
+        (attributes, r"\u001b[8m\\/.gitattributes"),
         (
             link,
             concat!(
                 r"the link plugins/core/",
                 "\\",
                 "u202e",
-                r" points at \u001b[2K,"
+                r" points at \u001b[2K\\,"
             ),
         ),
     ] {
