@@ -16,10 +16,13 @@ const SESSION: &str = "workers";
 
 // In the state directory: one launch a line, oldest first, as a JSON array of the worker's name
 // and its claude arguments.
-const QUEUE: &str = "launch-queue.txt";
-// Beside the queue: its lock, which no rewrite replaces, and the next queue while it is written.
-const QUEUE_LOCK: &str = "launch-queue.lock";
-const QUEUE_NEXT: &str = "launch-queue.txt.new";
+// Under launch/, which a worker is denied whole: on Linux, a rename over a file denied by itself
+// removes that deny from a running worker.
+const QUEUE: &str = "launch/queue.txt";
+// The queue's lock, which no rewrite replaces, and beside the queue the next one while it is
+// written.
+const QUEUE_LOCK: &str = "launch/queue.lock";
+const QUEUE_NEXT: &str = "queue.txt.new";
 
 // A launch holds the queue's lock for a few seconds, a tick for as long as all of its launches.
 const QUEUE_WAIT: Duration = Duration::from_secs(30);
@@ -46,7 +49,7 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 15] = [
+const LEAD_ONLY: [&str; 12] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -54,9 +57,6 @@ const LEAD_ONLY: [&str; 15] = [
     "approved-plans",
     "lead-inbox.txt",
     "lead-inbox.read",
-    QUEUE,
-    QUEUE_LOCK,
-    QUEUE_NEXT,
     "tmux.sock",
     "launch",
     "store.git",
@@ -297,8 +297,9 @@ pub fn tick(args: &[String]) {
     let main = main_checkout();
     let cap = cap(&Config::load(&main)).unwrap_or_else(|error| refuse(&error));
     let work = agent_work(".").unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    if let Err(error) = std::fs::create_dir_all(&work) {
-        refuse(&format!("{}: {error}", work.display()))
+    let launch = work.join("launch");
+    if let Err(error) = std::fs::create_dir_all(&launch) {
+        refuse(&format!("{}: {error}", launch.display()))
     }
     let path = work.join(QUEUE);
     let _held = match lock_queue(&work) {

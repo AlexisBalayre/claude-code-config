@@ -152,18 +152,18 @@ impl Fixture {
 
     /// Take the queue's lock, as another launch would, until the file is dropped.
     fn hold_queue_lock(&self) -> File {
-        std::fs::create_dir_all(&self.work).expect("create the state directory");
-        let lock = File::create(self.work.join("launch-queue.lock")).expect("open the lock");
+        std::fs::create_dir_all(self.work.join("launch")).expect("create the launch directory");
+        let lock = File::create(self.work.join("launch/queue.lock")).expect("open the lock");
         assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
         lock
     }
 
     fn enqueue(&self, lines: &str) {
-        write(&self.work.join("launch-queue.txt"), lines);
+        write(&self.work.join("launch/queue.txt"), lines);
     }
 
     fn queue(&self) -> String {
-        self.record(&self.work.join("launch-queue.txt"))
+        self.record(&self.work.join("launch/queue.txt"))
     }
 
     /// The workers the fake claude ran as, in order.
@@ -226,9 +226,6 @@ impl Fixture {
             "approved-plans",
             "lead-inbox.txt",
             "lead-inbox.read",
-            "launch-queue.txt",
-            "launch-queue.lock",
-            "launch-queue.txt.new",
             "tmux.sock",
             "launch",
             "store.git",
@@ -2058,7 +2055,7 @@ fn a_launch_holds_the_queue_lock_while_claude_starts() {
     while !fixture.root.join("started").exists() && !launch.is_finished() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let lock = File::open(fixture.work.join("launch-queue.lock")).expect("open the lock");
+    let lock = File::open(fixture.work.join("launch/queue.lock")).expect("open the lock");
     let taken = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     assert_eq!(taken, -1, "the launch let go of the lock");
     assert_eq!(launch.join().expect("the launch thread").code, 0);
@@ -2108,7 +2105,7 @@ fn a_plain_launch_with_an_unreadable_queue_warns_and_starts() {
 #[test]
 fn a_plain_launch_that_cannot_lock_the_queue_warns_and_starts() {
     let fixture = Fixture::new("direct-unlockable");
-    std::fs::create_dir_all(fixture.work.join("launch-queue.lock")).expect("block the lock");
+    std::fs::create_dir_all(fixture.work.join("launch/queue.lock")).expect("block the lock");
     let out = fixture.launch(&["w5-1"]);
     assert_eq!(
         (out.code, fixture.started()),
@@ -2116,14 +2113,14 @@ fn a_plain_launch_that_cannot_lock_the_queue_warns_and_starts() {
         "{}",
         out.text()
     );
-    assert!(out.stderr.contains("launch-queue.lock"), "{}", out.stderr);
+    assert!(out.stderr.contains("launch/queue.lock"), "{}", out.stderr);
 }
 
 #[test]
 fn a_queued_launch_and_a_tick_refuse_a_queue_lock_they_cannot_open() {
     let fixture = Fixture::new("unlockable");
     fixture.worktree("issue-1");
-    std::fs::create_dir_all(fixture.work.join("launch-queue.lock")).expect("block the lock");
+    std::fs::create_dir_all(fixture.work.join("launch/queue.lock")).expect("block the lock");
     for out in [fixture.launch(&["--queue", "w5-1"]), fixture.tick()] {
         assert_eq!((out.code, fixture.started()), (2, vec![]), "{}", out.text());
         assert!(out.stderr.contains("cannot lock"), "{}", out.stderr);
@@ -2173,7 +2170,7 @@ fn a_queue_lock_still_held_after_the_wait_refuses_every_launch_and_the_tick() {
         assert_eq!(fixture.queue(), "[\"w5-1\"]\n", "{:?}", runs[row]);
         let named = format!(
             "{} is still locked after 30 s",
-            fixture.work.join("launch-queue.lock").display()
+            fixture.work.join("launch/queue.lock").display()
         );
         assert!(out.stderr.contains(&named), "{}", out.stderr);
     }
@@ -2186,7 +2183,7 @@ fn a_queue_write_that_fails_leaves_the_queue_as_it_was() {
     write(&fixture.root.join("windows"), "w5-1\n");
     let queue = "[\"w5-1\"]\n[\"w5-2\"]\n";
     fixture.enqueue(queue);
-    std::fs::create_dir_all(fixture.work.join("launch-queue.txt.new")).expect("block the write");
+    std::fs::create_dir_all(fixture.work.join("launch/queue.txt.new")).expect("block the write");
     let out = fixture.tick();
     assert_eq!(
         (out.code, fixture.queue()),
@@ -2195,7 +2192,7 @@ fn a_queue_write_that_fails_leaves_the_queue_as_it_was() {
         out.text()
     );
     assert!(
-        out.stderr.contains("launch-queue.txt.new"),
+        out.stderr.contains("launch/queue.txt.new"),
         "{}",
         out.stderr
     );
@@ -2228,7 +2225,7 @@ fn a_queue_write_cut_short_keeps_the_queue_and_removes_the_new_file() {
     };
     let out = run(&mut command, "");
     assert_eq!((out.code, fixture.queue()), (2, queue), "{}", out.text());
-    assert!(!fixture.work.join("launch-queue.txt.new").exists());
+    assert!(!fixture.work.join("launch/queue.txt.new").exists());
 }
 
 #[test]
@@ -2236,8 +2233,8 @@ fn a_queue_that_cannot_be_read_is_refused_and_kept() {
     let fixture = Fixture::new("queue-not-text");
     fixture.capped(1, 1);
     fixture.worktree("issue-1");
-    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
-    let path = fixture.work.join("launch-queue.txt");
+    std::fs::create_dir_all(fixture.work.join("launch")).expect("create the launch directory");
+    let path = fixture.work.join("launch/queue.txt");
     let queue: &[u8] = b"[\"w5-2\"]\n\xff\n";
     std::fs::write(&path, queue).expect("write the queue");
     for out in [fixture.launch(&["--queue", "w5-1"]), fixture.tick()] {
