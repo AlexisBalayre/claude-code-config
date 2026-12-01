@@ -1,10 +1,13 @@
 use crate::common::git;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::process::{exit, Command};
+use std::io::{Error, ErrorKind};
+use std::process::{exit, Command, Output, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 pub(crate) const PR_FIELDS: &str =
-    "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body";
+    "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body,isCrossRepository";
 
 // gh's statusCheckRollup drops a status's description, where the poster's count of importants
 // lives, and the event a run came from, so the checks are read here, by the head's id rather
@@ -21,11 +24,37 @@ checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context stat
 
 /// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
 pub(crate) fn gh_json(args: &[&str]) -> Result<Value, String> {
-    let call = format!("gh {} {}", args[0], args[1]);
+    let out = Command::new("gh").args(args).output();
+    parsed(args, out)
+}
+
+/// As `gh_json`, killing a `gh` that has not exited within `limit`.
+pub(crate) fn gh_json_within(args: &[&str], limit: Duration) -> Result<Value, String> {
     let out = Command::new("gh")
         .args(args)
-        .output()
-        .map_err(|error| format!("{call}: {error}"))?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            let end = Instant::now() + limit;
+            while child.try_wait()?.is_none() {
+                if Instant::now() >= end {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let late = format!("no answer in {}s", limit.as_secs());
+                    return Err(Error::new(ErrorKind::TimedOut, late));
+                }
+                sleep(Duration::from_millis(50));
+            }
+            child.wait_with_output()
+        });
+    parsed(args, out)
+}
+
+fn parsed(args: &[&str], out: std::io::Result<Output>) -> Result<Value, String> {
+    let call = format!("gh {} {}", args[0], args[1]);
+    let out = out.map_err(|error| format!("{call}: {error}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!("{call} failed: {}", stderr.trim()));

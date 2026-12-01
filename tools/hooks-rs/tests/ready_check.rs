@@ -38,7 +38,7 @@ fn reads_github_in_two_calls() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(
         calls[0],
-        "pr view 1 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body"
+        "pr view 1 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body,isCrossRepository"
     );
     assert!(
         calls[1].starts_with(&format!(
