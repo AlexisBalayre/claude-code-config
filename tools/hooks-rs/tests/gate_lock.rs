@@ -156,6 +156,32 @@ impl Repo {
         holder
     }
 
+    fn second_lock(&self) -> PathBuf {
+        self.dir().join(".git/gate-lock.2")
+    }
+
+    /// Like `holder`, for the call that takes the second slot.
+    fn second_holder(&self, label: &str, script: &str) -> Bg {
+        let holder = start(
+            self.gl(&["bash", "-c", script])
+                .env("GATE_LOCK_LABEL", label),
+            Stdio::null(),
+        );
+        let pid = self.second_lock().join("pid");
+        assert!(wait_for(
+            || fs::metadata(&pid).is_ok_and(|meta| meta.len() > 0)
+        ));
+        holder
+    }
+
+    /// Set `GATE_SLOTS` in the project.env of the checkout `dir`.
+    fn set_slots(&self, dir: &Path, value: &str) {
+        let config = dir.join(".claude");
+        fs::create_dir_all(&config).expect("create the config dir");
+        fs::write(config.join("project.env"), format!("GATE_SLOTS={value}\n"))
+            .expect("write project.env");
+    }
+
     /// A script that ends once the `err` file shows `text`, or after 20 s against a hang.
     fn until_err(&self, text: &str) -> String {
         let err = self.scratch("err");
@@ -400,8 +426,8 @@ fn dies_of_the_interrupt_that_killed_its_command() {
 #[test]
 fn writes_the_label_before_the_pid() {
     let src = include_str!("../src/gate_lock.rs");
-    let label = src.find("fs::write(&label_file").expect("label write");
-    let pid = src.find("fs::write(&pid_file").expect("pid write");
+    let label = src.find("fs::write(&slot.label_file").expect("label write");
+    let pid = src.find("fs::write(&slot.pid_file").expect("pid write");
     assert!(label < pid);
 }
 
@@ -606,6 +632,143 @@ fn takes_a_worktree_lock_in_the_git_common_dir() {
         .current_dir(repo.0.path().join("w2"))
         .args(["test", "-d", &lock]);
     assert_eq!(repo.waiter(&mut command).finish(), 0);
+}
+
+#[test]
+fn runs_as_many_commands_at_once_as_gate_slots() {
+    let repo = Repo::new("two-slots");
+    repo.set_slots(&repo.dir(), "2");
+    let mut first = repo.holder("first", &repo.until_go());
+    // The notice names the longest-held slot, and lock ages count whole seconds.
+    backdate(&repo.lock().join("pid"), 5);
+    let mut second = repo.second_holder("second", &repo.until_go());
+    let mut third = repo.waiter(&mut repo.gl(&["true"]));
+    assert!(
+        wait_for(|| repo
+            .read("err")
+            .contains("gate-lock: waiting for first (held 0m")),
+        "{}",
+        repo.read("err")
+    );
+    assert!(repo.read("err").contains("queue position 1)"));
+    assert!(first.alive() && second.alive() && third.alive());
+    repo.go();
+    for call in [&mut first, &mut second, &mut third] {
+        assert_eq!(call.finish(), 0);
+    }
+    assert!(!repo.lock().exists() && !repo.second_lock().exists());
+}
+
+#[test]
+fn names_the_longest_held_slot_to_the_waiter() {
+    let repo = Repo::new("oldest-slot");
+    repo.set_slots(&repo.dir(), "2");
+    let mut first = repo.holder("first", &repo.until_go());
+    let mut second = repo.second_holder("second", &repo.until_go());
+    backdate(&repo.second_lock().join("pid"), 3 * 3600);
+    let mut third = repo.waiter(&mut repo.gl(&["true"]));
+    assert!(
+        wait_for(|| {
+            let err = repo.read("err");
+            err.contains("waiting for second (held 180m")
+                && err
+                    .lines()
+                    .any(|line| line.contains("rm -rf") && line.ends_with("/.git/gate-lock.2"))
+        }),
+        "{}",
+        repo.read("err")
+    );
+    repo.go();
+    for call in [&mut first, &mut second, &mut third] {
+        assert_eq!(call.finish(), 0);
+    }
+}
+
+#[test]
+fn takes_over_a_dead_holder_of_the_second_slot_alone() {
+    let repo = Repo::new("second-dead");
+    repo.set_slots(&repo.dir(), "2");
+    let live = sleeper();
+    repo.fake_lock(&live.pid());
+    fs::create_dir(repo.second_lock()).expect("create the lock");
+    let pid = repo.second_lock().join("pid");
+    fs::write(pid, format!("{}\n", dead_pid())).expect("write the pid");
+    assert_eq!(repo.waiter(&mut repo.gl(&["true"])).finish(), 0);
+    assert_eq!(repo.holder_pid(), live.pid());
+    assert!(!repo.second_lock().exists());
+}
+
+#[test]
+fn releases_the_second_slot_alone_when_terminated() {
+    let repo = Repo::new("second-terminated");
+    repo.set_slots(&repo.dir(), "2");
+    let mut first = repo.holder("first", &repo.until_go());
+    let mut second = repo.second_holder("second", &repo.until_go());
+    second.terminate();
+    assert!(!repo.second_lock().exists());
+    assert_eq!(repo.holder_pid(), first.pid());
+    repo.go();
+    assert_eq!(first.finish(), 0);
+}
+
+// The nested call counts one slot, as one in a checkout with another project.env would.
+#[test]
+fn runs_a_nested_call_of_the_second_slot_at_once() {
+    let repo = Repo::new("second-nested");
+    repo.set_slots(&repo.dir(), "2");
+    let mut first = repo.holder("first", &repo.until_go());
+    let nested = format!(
+        "echo GATE_SLOTS=1 >.claude/project.env; '{}' gate-lock true",
+        env!("CARGO_BIN_EXE_claude-hooks")
+    );
+    let mut second = repo.waiter(&mut repo.gl(&["bash", "-c", &nested]));
+    assert_eq!(second.finish(), 0, "{}", repo.read("err"));
+    assert!(first.alive());
+    repo.go();
+    assert_eq!(first.finish(), 0);
+}
+
+#[test]
+fn counts_the_slots_of_the_main_checkout_from_a_worktree() {
+    let repo = Repo::new("main-slots");
+    git(
+        &repo.dir(),
+        &["worktree", "add", "-q", "../w2", "-b", "feature/w2"],
+    );
+    let tree = repo.0.path().join("w2");
+    repo.set_slots(&tree, "2");
+    let mut holder = repo.holder("holder", &repo.until_go());
+    let mut command = hook("gate-lock");
+    command.current_dir(&tree).arg("true");
+    let mut waiter = repo.waiter(&mut command);
+    assert!(
+        wait_for(|| repo.read("err").contains("waiting for holder")),
+        "{}",
+        repo.read("err")
+    );
+    assert!(!repo.second_lock().exists());
+    repo.go();
+    assert_eq!(holder.finish(), 0);
+    assert_eq!(waiter.finish(), 0);
+}
+
+#[test]
+fn refuses_a_gate_slots_that_counts_no_slot() {
+    let repo = Repo::new("bad-slots");
+    let ran = repo.scratch("ran");
+    for value in ["0", "two", "-1", "65"] {
+        repo.set_slots(&repo.dir(), value);
+        assert_eq!(repo.waiter(&mut repo.gl(&["touch", &ran])).finish(), 2);
+        let err = repo.read("err");
+        assert!(err.contains("gate-lock: GATE_SLOTS must be"), "{err}");
+    }
+    assert!(!Path::new(&ran).exists());
+    // Empty, and the highest count.
+    for value in ["\"\"", "64"] {
+        repo.set_slots(&repo.dir(), value);
+        let code = repo.waiter(&mut repo.gl(&["touch", &ran])).finish();
+        assert_eq!(code, 0, "{value}: {}", repo.read("err"));
+    }
 }
 
 #[test]
