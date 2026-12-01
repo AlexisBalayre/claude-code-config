@@ -3,6 +3,7 @@
 
 use crate::common::{git_command, neutral_config, worktree_config_off};
 use regex_lite::Regex;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 /// The commands of a call the shell runs exactly as written, split at `|`, `||`, `&&`, `;` and
@@ -141,32 +142,50 @@ pub(crate) fn known_reads(
                 }
                 return true;
             }
-            match words.first() {
-                Some(&"git") => {
-                    for at in &dirs {
-                        if !git_dirs.contains(at) {
-                            git_dirs.push(at.clone());
-                        }
+            if words.first() == Some(&"git") {
+                for at in &dirs {
+                    if !git_dirs.contains(at) {
+                        git_dirs.push(at.clone());
                     }
                 }
-                Some(&"rustfmt") if !dirs.iter().all(|at| picks_no_toolchain(at, root)) => {
-                    return false;
-                }
-                _ => {}
             }
-            contained &= file_operands(&words).iter().all(|(word, whole)| {
-                dirs.iter().all(|at| {
-                    let path = at.join(word);
-                    // diff opens the files inside a directory, through any link there.
-                    !(*whole && path.is_dir()) && readable(&path, root, work, worker)
-                })
-            });
-            read_only(&words, &dir, root)
+            contained &= !searches(&words)
+                && file_operands(&words).iter().all(|(word, whole)| {
+                    dirs.iter().all(|at| {
+                        let path = at.join(word);
+                        !(*whole && path.is_dir()) && readable(&path, root, work, worker)
+                    })
+                });
+            read_only(&words)
         })
         .then_some(Reads {
             git_dirs,
             contained,
         })
+}
+
+/// Whether the command goes looking for files to read: a recursive grep, or a git search or
+/// diff of files git does not track. Such a read opens files that no word names.
+fn searches(command: &[&str]) -> bool {
+    match command {
+        ["grep" | "egrep" | "fgrep", args @ ..] => args.iter().any(|arg| {
+            if arg.starts_with("--") {
+                return arg.starts_with("--recursive");
+            }
+            // A digit is a depth to ugrep, which then recurses.
+            arg.strip_prefix('-').is_some_and(|cluster| {
+                cluster
+                    .chars()
+                    .take_while(|flag| !"eABCm".contains(*flag))
+                    .any(|flag| flag == 'r' || flag.is_ascii_digit())
+            })
+        }),
+        // git takes any prefix of a long option, and `--unified` is no option of its grep.
+        ["git", args @ ..] => args.iter().any(|arg| {
+            arg.starts_with("--no-i") || args.contains(&"grep") && arg.starts_with("--u")
+        }),
+        _ => false,
+    }
 }
 
 /// The words of a command that it could open as a file, the value of a `--name=value` option
@@ -187,16 +206,19 @@ fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
     let values = args
         .iter()
         .filter_map(|arg| Some(arg.strip_prefix("--")?.split_once('=')?.1));
+    let through = matches!(program, "diff" | "grep" | "egrep" | "fgrep");
     args.iter()
         .copied()
         .chain(values)
-        .chain(implied)
-        .map(|word| (word, program == "diff"))
+        .map(|word| (word, through))
+        // With no file, a grep that does not recurse reads its input.
+        .chain(implied.map(|word| (word, false)))
         .collect()
 }
 
 /// Whether what `path` names, after links, lies in the worktree `root` or is a handoff of
-/// `worker`. A path that names nothing is judged by the deepest part of it that exists.
+/// `worker`, and is no file with a second hard link, which could be any file of the user's. A
+/// path that names nothing is judged by the deepest part of it that exists.
 fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool {
     let Some(found) = path.ancestors().find(|at| at.symlink_metadata().is_ok()) else {
         return false;
@@ -215,7 +237,11 @@ fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool 
         work.zip(real.to_str())
             .is_some_and(|(work, real)| own_handoff(real, work, worker))
     };
-    !climbs && (inside || found == path && own())
+    // A directory counts its subdirectories among its links.
+    let linked = real
+        .metadata()
+        .map_or(true, |meta| !meta.is_dir() && meta.nlink() > 1);
+    !climbs && !linked && (inside || found == path && own())
 }
 
 /// Whether git, run in `dir`, reads the config of the session's own repository and meets no
@@ -256,7 +282,7 @@ fn inside(dir: &Path, target: &str, root: &str) -> Option<PathBuf> {
 /// Whether the command is a known read, which changes no file of the user's: a listed program
 /// with no option that writes or runs another, or a listed git subcommand with no pager and no
 /// option that writes its output to a file.
-pub(crate) fn read_only(command: &[&str], dir: &Path, root: &str) -> bool {
+pub(crate) fn read_only(command: &[&str]) -> bool {
     let Some((&program, args)) = command.split_first() else {
         return false;
     };
@@ -291,7 +317,6 @@ pub(crate) fn read_only(command: &[&str], dir: &Path, root: &str) -> bool {
         "test" => test_read(args),
         "[" => matches!(args.split_last(), Some((&"]", rest)) if test_read(rest)),
         "set" => set_read(args),
-        "rustfmt" => rustfmt_read(args, dir, root),
         _ => false,
     }
 }
@@ -455,51 +480,6 @@ fn set_read(args: &[&str]) -> bool {
         any = true;
     }
     any
-}
-
-// Behind rustup, a rust-toolchain file at or above the directory can name the binary to run.
-fn picks_no_toolchain(dir: &Path, root: &str) -> bool {
-    let toolchain = |at: &Path| {
-        ["rust-toolchain", "rust-toolchain.toml"]
-            .iter()
-            .any(|name| at.join(name).exists())
-    };
-    let (Some(from), Ok(top)) = (inside(dir, ".", root), Path::new(root).canonicalize()) else {
-        return false;
-    };
-    !from
-        .ancestors()
-        .take_while(|at| at.starts_with(&top))
-        .any(toolchain)
-}
-
-// --check writes nothing. Any other option could (--emit, --print-config), so none passes.
-fn rustfmt_read(args: &[&str], dir: &Path, root: &str) -> bool {
-    if !picks_no_toolchain(dir, root) {
-        return false;
-    }
-    let mut args = args.iter();
-    let (mut checks, mut files) = (false, 0);
-    let year = |value: &str| !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit());
-    while let Some(&arg) = args.next() {
-        if arg == "--check" {
-            checks = true;
-        } else if arg == "--edition" {
-            if !args.next().is_some_and(|value| year(value)) {
-                return false;
-            }
-        } else if let Some(value) = arg.strip_prefix("--edition=") {
-            if !year(value) {
-                return false;
-            }
-        } else if !arg.starts_with('-') && inside(dir, arg, root).is_some_and(|path| path.is_file())
-        {
-            files += 1;
-        } else {
-            return false;
-        }
-    }
-    checks && files > 0
 }
 
 /// Whether the call appends one line, stamped by a literal `date -u`, to a handoff of `worker`

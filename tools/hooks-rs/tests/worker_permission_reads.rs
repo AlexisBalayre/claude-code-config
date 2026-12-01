@@ -319,68 +319,59 @@ fn a_cd_that_can_leave_the_worktree_takes_the_grant_route() {
 }
 
 #[test]
-fn rustfmt_check_of_a_file_in_the_worktree_is_allowed() {
-    let reads = Reads::new("wpk-rustfmt");
-    let absolute = format!("rustfmt --check {}/src/a.rs", reads.repo.display());
-    reads.assert_allowed(&[
+fn a_read_that_searches_for_files_takes_the_grant_route() {
+    Reads::new("wpk-search").assert_grant_route(&[
+        "grep -r main src/a.rs",
+        "grep -rn main src",
+        "grep -nr main",
+        "grep --recursive main",
+        "grep --recursive=x main",
+        "egrep -r main",
+        "grep -3 main",
+        "grep main src",
+        "cd src && grep main .",
+        "git grep --untracked main",
+        "git --no-pager grep --untr main",
+        "git grep --no-index main",
+        "git diff --no-index src src",
+    ]);
+}
+
+#[test]
+fn a_grep_of_named_files_or_of_its_input_is_allowed() {
+    Reads::new("wpk-search-named").assert_allowed(&[
+        "grep -n main src/a.rs",
+        "grep -A3 -m1 main src/a.rs",
+        "cat src/a.rs | grep -c main",
+        "git grep -n main",
+        "git diff --unified=1",
+    ]);
+}
+
+// rustfmt follows a checked file's `mod` declarations, and a `#[path]` can name any file.
+#[test]
+fn rustfmt_check_takes_the_grant_route() {
+    Reads::new("wpk-rustfmt").assert_grant_route(&[
         "rustfmt --check src/a.rs",
         "rustfmt --edition 2021 --check src/a.rs",
-        "rustfmt --check --edition=2021 src/a.rs",
         "cd src && rustfmt --check a.rs",
-        &absolute,
     ]);
 }
 
 #[test]
-fn any_other_rustfmt_call_takes_the_grant_route() {
-    let reads = Reads::new("wpk-rustfmt-other");
-    let outside = format!(
-        "rustfmt --check {}/outside/b.rs",
-        reads.lead.tmp.path().display()
-    );
-    // A file named like an option, which only the option check refuses.
-    write(&reads.repo.join("--emit=files"), "");
+fn a_read_of_a_file_with_a_second_hard_link_takes_the_grant_route() {
+    let reads = Reads::new("wpk-hard-link");
+    let secret = reads.lead.tmp.path().join("outside/b.rs");
+    std::fs::hard_link(&secret, reads.repo.join("src/x")).expect("link inside");
+    let own = reads.own_handoff();
+    std::fs::hard_link(&secret, &own).expect("link the handoff");
     reads.assert_grant_route(&[
-        &outside,
-        "rustfmt --check --emit=files src/a.rs",
-        "rustfmt src/a.rs",
-        "rustfmt --edition 2021 src/a.rs",
-        "rustfmt --check",
-        "rustfmt --check away/b.rs",
-        "rustfmt --check ../outside/b.rs",
-        "rustfmt --check missing.rs",
-        "rustfmt --check src",
-        "rustfmt --check --emit files src/a.rs",
-        "rustfmt --check --config x=1 src/a.rs",
-        "rustfmt --check --print-config default out",
-        "rustfmt --check --edition src/a.rs",
-        "rustfmt --check --edition=x src/a.rs",
-        "rustfmt --check --edition x src/a.rs",
-        "rustfmt --check --edition= src/a.rs",
+        "cat src/x",
+        "cd src && head -1 x",
+        "grep -n main src/a.rs src/x",
+        "git diff --no-index src/x src/a.rs",
+        &format!("cat {own}"),
     ]);
-}
-
-#[test]
-fn rustfmt_under_a_toolchain_file_takes_the_grant_route() {
-    for (name, command) in [
-        ("rust-toolchain", "rustfmt --check src/a.rs"),
-        ("src/rust-toolchain.toml", "cd src && rustfmt --check a.rs"),
-    ] {
-        let reads = Reads::new("wpk-toolchain");
-        write(&reads.repo.join(name), "[toolchain]\npath = \"x\"\n");
-        reads.assert_grant_route(&[command]);
-    }
-    // rustup searches the directories above the one the call runs from.
-    let reads = Reads::new("wpk-toolchain-above");
-    write(&reads.repo.join("rust-toolchain"), "x\n");
-    let input = json!({"command": "rustfmt --check a.rs"});
-    let verdict = reads.ask_as(&reads.repo.join("src"), "Bash", input);
-    assert!(!verdict.id().is_empty(), "{}", verdict.message);
-    let reads = Reads::new("wpk-toolchain-outside");
-    let command = format!("rustfmt --check {}/src/a.rs", reads.repo.display());
-    let outside = reads.lead.tmp.path();
-    let verdict = reads.ask_as(outside, "Bash", json!({"command": command}));
-    assert!(!verdict.id().is_empty(), "{}", verdict.message);
 }
 
 #[test]
@@ -490,19 +481,6 @@ fn a_git_read_after_a_cd_the_shell_may_not_take_is_judged_where_it_may_run() {
 }
 
 #[test]
-fn a_rustfmt_after_a_cd_the_shell_may_not_take_is_judged_where_it_may_run() {
-    let reads = Reads::new("wpk-cd-toolchain");
-    write(&reads.repo.join("src/rust-toolchain"), "x\n");
-    let command = format!(
-        "cd {root} | rustfmt --check {root}/src/a.rs",
-        root = reads.repo.display()
-    );
-    let from = reads.repo.join("src");
-    let verdict = reads.ask_as(&from, "Bash", json!({"command": command}));
-    assert!(!verdict.id().is_empty(), "{}", verdict.message);
-}
-
-#[test]
 fn a_read_that_names_the_settings_or_the_claude_directory_takes_the_grant_route() {
     Reads::new("wpk-settings").assert_grant_route(&[
         "cat .claude/settings.json",
@@ -599,7 +577,7 @@ fn a_read_of_a_file_outside_the_worktree_takes_the_grant_route() {
         "cd src | cat -l",
         "cd src | cat link.rs",
         "ls /tmp",
-        "grep -r k away",
+        "grep k away/b.rs",
         "jq -n --rawfile k ../outside/b.rs 1",
         "git diff --no-index ../outside/b.rs src/a.rs",
         "git blame --contents=../outside/b.rs src/a.rs",
@@ -607,9 +585,8 @@ fn a_read_of_a_file_outside_the_worktree_takes_the_grant_route() {
         "diff src/a.rs src",
         "test -f ../outside/b.rs",
         "sort ../outside/b.rs",
-        "rustfmt --check src/a.rs link.rs",
     ]);
-    for command in ["ls", "grep -r k", "cat b.rs"] {
+    for command in ["ls", "grep k", "cat b.rs"] {
         let input = json!({"command": command});
         let verdict = reads.ask_as(&reads.lead.tmp.path().join("outside"), "Bash", input);
         assert!(!verdict.id().is_empty(), "{command}: {}", verdict.message);
@@ -622,7 +599,7 @@ fn an_option_that_opens_an_unnamed_file_takes_the_grant_route() {
         "grep -f src/a.rs src/a.rs",
         "grep -nfx src/a.rs",
         "grep -R k .",
-        "grep -rS k .",
+        "grep -nS k src/a.rs",
         "grep --dereference-recursive k .",
         "grep --filter=x k src/a.rs",
         "grep --pager k src/a.rs",
@@ -650,7 +627,7 @@ fn a_read_of_a_file_in_the_worktree_or_an_own_handoff_is_allowed() {
         &format!("cat {root}/src/a.rs near.rs"),
         "cd src && cat a.rs",
         "cat src/../src/a.rs",
-        "grep -rn -A2 -e main --include=a.rs --color=never src",
+        "grep -n -A2 -e main --include=a.rs --color=never src/a.rs",
         "diff -u -U3 --brief src/a.rs near.rs",
         "git blame -L 1,1 src/a.rs",
         "git log -Smain --oneline",
@@ -672,7 +649,7 @@ fn a_read_of_any_other_file_in_the_state_directory_takes_the_grant_route() {
         &format!("cat {other}"),
         &format!("cat {linked}"),
         &format!("cat {missing}"),
-        &format!("grep -r x {handoffs}"),
+        &format!("grep x {handoffs}"),
     ]);
 }
 

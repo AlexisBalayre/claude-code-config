@@ -647,7 +647,7 @@ pub fn run() {
                 };
                 // A `cd` is judged with the chain it starts, so no `cd` is named as the writer.
                 let writer = commands.iter().find(|words| {
-                    words.first() != Some(&"cd") && !read_only(words, Path::new(cwd), &root)
+                    words.first() != Some(&"cd") && !read_only(words)
                 });
                 Some((
                     rule,

@@ -426,7 +426,7 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
             "gcloud compute instances list --filter name=secrets-box",
         ],
     );
-    assert_allowed(&lead, &["grep -rn ssm scripts/", "ls vault"]);
+    assert_allowed(&lead, &["grep -n ssm scripts/a.sh", "ls vault"]);
 }
 
 /// Assert each Bash call is a known read that only names the word, so it needs no one's go.
