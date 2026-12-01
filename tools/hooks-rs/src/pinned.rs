@@ -246,6 +246,38 @@ impl Pinned {
         &self.store
     }
 
+    /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
+    /// untracked ones included, one per line. The index and excludes are the store's or the
+    /// user's, so none a worker writes hides a file. None when git fails.
+    pub fn changes(&self, tree: &Path, id: &str) -> Option<String> {
+        let index = self
+            .store
+            .join(format!("tree-index.{}", std::process::id()));
+        let run = |args: &[&str]| -> Option<String> {
+            let out = self
+                .command()
+                .arg("-C")
+                .arg(tree)
+                .args(args)
+                .env("GIT_WORK_TREE", tree)
+                .env("GIT_INDEX_FILE", &index)
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let compare = || -> Option<String> {
+            run(&["read-tree", id])?;
+            run(&["update-index", "-q", "--refresh"])?;
+            let changed = run(&["diff-index", "--name-only", "--ignore-submodules=all", id])?;
+            Some(changed + &run(&["ls-files", "--others", "--exclude-standard"])?)
+        };
+        let found = compare();
+        let _ = std::fs::remove_file(&index);
+        found
+    }
+
     /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there.
     pub fn checkout(&self, dir: &Path, id: &str) -> bool {
         self.remove_checkout(dir);

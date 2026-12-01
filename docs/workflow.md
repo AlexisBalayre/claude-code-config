@@ -58,18 +58,18 @@ With `DEPS_LOCKFILES` and `DEPS_DIRS` both set in `.claude/project.env`, `worktr
 Otherwise:
 
 - **A worktree under `.worktrees/` that matches the main checkout** (same keys, `INSTALL_CMD` and lockfile contents) gets copy-on-write clones of the main checkout's folders: `clonefile` on APFS, a reflink on btrfs or XFS. It runs `INSTALL_CMD` instead when the filesystem cannot clone, a folder is missing from the main checkout or holds a virtualenv (`pyvenv.cfg`), or the main checkout's last `ensure-deps` was for other lockfiles or failed.
-- **A worktree under `.worktrees/` that differs** is never installed by a gate, since an install runs the new packages' scripts. The gate fails and prints `ensure-deps --install <commit id>`, naming the worktree's `HEAD`. Close the worker session in that worktree, read the diff of the lockfiles, `project.env` and the package manifests, then run the command there. It refuses unless `HEAD` is that commit and `project.env` and each lockfile on disk equal it; it does not check the manifests.
+- **A worktree under `.worktrees/` that differs** is never installed by a gate, since an install runs the new packages' scripts. The gate fails and prints `ensure-deps --install <commit id>`, naming the worktree's `HEAD`; while `project.env` or a lockfile is uncommitted, it asks for a commit first instead. Close the worker session in that worktree, read the diff of the lockfiles, `project.env` and the package manifests, then run the command there. It refuses unless `HEAD` is that commit, `project.env` and each lockfile on disk equal it, and the tree holds no other change and no untracked file. It reads the commit from [the lead's store](#commands-in-a-workers-worktree), not from the objects a worker writes. A file that a `.gitignore` or your global excludes ignore passes unchecked, though the install may read it (an ignored `.npmrc`). In your own worktree: commit the lockfile and manifest alone (with no source file staged, `pre-commit` passes), `git stash -u`, install, then `git stash pop`.
 - **The main checkout, or a worktree kept elsewhere,** runs `INSTALL_CMD`.
-- **The `Stop` hook** only clones. Where an install is due, or another `ensure-deps` is running in the tree, it skips format and lint, without blocking, and says why. A gate waits for that other run.
+- **The `Stop` hook** only clones. Where an install is due, or another `ensure-deps` is running in the tree or in the main checkout it would clone, it skips format and lint, without blocking, and says why. A gate waits for that other run.
 
-Each folder must be ignored by git, hold no tracked file and be reached through no link. A worker's sandbox reaches no package registry, so an install there fails unless `WORKER_ALLOWED_DOMAINS` and `WORKER_ALLOWED_WRITES` allow it. In a worker (`AGENT_WORKER` set), `pre-commit` only warns when the dependencies are not ready, and still runs lint; `verify` refuses.
+Each folder must be ignored by git, hold no tracked file and be reached through no link, and no two may repeat or hold one another. A worker's sandbox reaches no package registry, so an install there fails unless `WORKER_ALLOWED_DOMAINS` and `WORKER_ALLOWED_WRITES` allow it. In a worker (`AGENT_WORKER` set), `pre-commit` only warns when the dependencies are not ready, and still runs lint; `verify` refuses.
 
 Limits:
 
 - The lead's `verify <head>` uses neither a worker's dependency folders nor its record: it runs `INSTALL_CMD` in a fresh checkout of that commit, so read the lockfile diff first.
 - A main checkout that ran no `ensure-deps` is trusted to match its lockfiles. After a pull that changes them, install there.
 - A clone keeps absolute paths its files hold: pnpm's `node_modules/.bin` shims still name the main checkout.
-- A clone is made in `.<folder>.deps-staging` beside its destination. A run killed midway leaves it, untracked and not ignored, until the next `ensure-deps` that clones removes it; delete it by hand otherwise.
+- A clone is made in `.<folder>.deps-staging` beside its destination, and the folder it replaces waits in `.<folder>.deps-old`. A run killed midway can leave either, untracked and not ignored, until the next `ensure-deps` that clones removes it; delete it by hand otherwise.
 
 ## Commands in a worker's worktree
 

@@ -1,4 +1,5 @@
-use crate::common::{anchor, git, pin_repository, Config};
+use crate::common::{agent_work, anchor, git, pin_repository, Config};
+use crate::pinned::Pinned;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Write};
@@ -112,11 +113,12 @@ fn clone_folder(from: &Path, to: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("cp cannot reflink"))
 }
 
-/// Where a clone for `to` is made: beside it, since a sandbox can mount the git directory apart
-/// from the tree, and no rename crosses mounts.
-fn staging(to: &Path) -> PathBuf {
+/// Where a clone for `to` is made ("staging"), or the folder it replaces waits ("old"): beside
+/// `to`, since a sandbox can mount the git directory apart from the tree, and no rename crosses
+/// mounts.
+fn beside(to: &Path, role: &str) -> PathBuf {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
-    to.with_file_name(format!(".{name}.deps-staging"))
+    to.with_file_name(format!(".{name}.deps-{role}"))
 }
 
 /// Remove the folder at `path`, if any. A link there is removed, never followed.
@@ -127,14 +129,17 @@ fn clear(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Replace the stamp rather than write through it: a worker can plant a link there.
+/// Rename a new file over the stamp: a worktree reading main's never finds it missing, and a link
+/// a worker planted at either path is replaced, not written through.
 fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
-    let _ = fs::remove_file(stamp);
+    let new = stamp.with_extension("new");
+    let _ = fs::remove_file(&new);
     let mut file = fs::File::options()
         .write(true)
         .create_new(true)
-        .open(stamp)?;
-    file.write_all(text.as_bytes())
+        .open(&new)?;
+    file.write_all(text.as_bytes())?;
+    fs::rename(new, stamp)
 }
 
 /// Replace each of `top`'s folders with a clone of main's. All are cloned before any is replaced.
@@ -147,7 +152,9 @@ fn clone_all(
 ) -> io::Result<()> {
     let done = clone_then_swap(main, top, stamp, dirs, cloner);
     for dir in dirs {
-        let _ = clear(&staging(&top.join(dir)));
+        for role in ["staging", "old"] {
+            let _ = clear(&beside(&top.join(dir), role));
+        }
     }
     done
 }
@@ -168,24 +175,35 @@ fn clone_then_swap(
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
-        clear(&staging(&to))?;
-        cloner(&from, &staging(&to))?;
+        for role in ["staging", "old"] {
+            clear(&beside(&to, role))?;
+        }
+        cloner(&from, &beside(&to, "staging"))?;
     }
     // A swap cut short must not pass for the folders the old stamp was made for.
     write_stamp(stamp, "installing\n")?;
     for dir in dirs {
         let to = top.join(dir);
-        clear(&to)?;
-        fs::rename(staging(&to), &to)?;
+        let old = beside(&to, "old");
+        // Renamed aside, not deleted first: a run killed here loses no half of a folder.
+        match fs::rename(&to, &old) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        if let Err(error) = fs::rename(beside(&to, "staging"), &to) {
+            let _ = fs::rename(&old, &to);
+            return Err(error);
+        }
     }
     Ok(())
 }
 
-/// Take the tree's turn, held until the returned file drops. The lock is on the git directory
-/// itself, so there is no lock file to plant.
+/// Lock a tree's git directory, `kind` being `LOCK_EX` for the run that changes the tree's folders
+/// and `LOCK_SH` for one that clones them. Held until the returned file drops. The lock is on the
+/// directory itself, so there is no lock file to plant.
 #[allow(unsafe_code)]
-fn lock(git_dir: &Path, wait: bool) -> Result<fs::File, String> {
-    let how = libc::LOCK_EX | if wait { 0 } else { libc::LOCK_NB };
+fn lock(git_dir: &Path, kind: libc::c_int, wait: bool) -> Result<fs::File, String> {
+    let how = kind | if wait { 0 } else { libc::LOCK_NB };
     let held = fs::File::open(git_dir).and_then(|dir| {
         match unsafe { libc::flock(dir.as_raw_fd(), how) } {
             0 => Ok(dir),
@@ -202,9 +220,20 @@ fn lock(git_dir: &Path, wait: bool) -> Result<fs::File, String> {
 
 /// Why no install runs in `top` yet, and the command that runs it once its diff is read.
 fn unread(top: &Path, config: &Config, why: &str) -> String {
+    let locks = list(config, KEYS[0]);
+    let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
+    status.push(".claude/project.env");
+    status.extend(locks.iter().map(String::as_str));
+    // The command below would fail: it installs only what a commit holds.
+    if let Some(changed) = git(top, &status).filter(|changed| !changed.is_empty()) {
+        return format!(
+            "{why}. These are not committed in {}:\n{changed}\ncommit them first, on their own, and the next gate prints the command that installs them",
+            top.display()
+        );
+    }
     let exe = std::env::current_exe().unwrap_or_default();
     format!(
-        "{why}. Close the worker session in {}, read the diff of the lockfiles ({}), .claude/project.env and the package manifests, then run in that directory:\n  {} ensure-deps --install {}\nwhich runs: {}",
+        "{why}. Close the worker session in {}, read the diff of the lockfiles ({}), .claude/project.env and the package manifests, then run in that directory, with nothing uncommitted or untracked there (`git stash -u` first, `git stash pop` after):\n  {} ensure-deps --install {}\nwhich runs: {}",
         top.display(),
         config.get(KEYS[0]),
         exe.display(),
@@ -213,26 +242,32 @@ fn unread(top: &Path, config: &Config, why: &str) -> String {
     )
 }
 
-/// Refuse unless HEAD is `head`, and what the install is told to read is on disk as committed.
-fn as_committed(top: &Path, config: &Config, head: &str) -> Result<(), String> {
+/// Refuse unless HEAD is `head` and the tree is on disk as that commit holds it, read from the
+/// lead's store: a worker writes the shared objects, which git does not rehash on a read.
+fn as_committed(main: &Path, top: &Path, config: &Config, head: &str) -> Result<(), String> {
     if git(top, &["rev-parse", "HEAD"]).as_deref() != Some(head) {
         return Err(format!("HEAD is not {head}"));
     }
+    let store = agent_work(main)
+        .and_then(|work| Pinned::new(&main.join(".git"), &work))
+        .filter(|store| store.fetch_local(head))
+        .ok_or_else(|| format!("could not copy commit {head} into the lead's store"))?;
     let mut paths = list(config, KEYS[0]);
     paths.push(".claude/project.env".into());
     for path in paths {
-        // A replace ref, which a worker can write, would answer for another commit.
         let spec = format!("{head}:{path}");
-        let committed = git(
-            top,
-            &["--no-replace-objects", "rev-parse", "--verify", &spec],
-        );
+        let committed = store.read(&["rev-parse", "--verify", &spec]);
         let on_disk = git(top, &["hash-object", "--no-filters", "--", &path]);
         if !unlinked(top, &path) || on_disk != committed {
             return Err(format!("{path} differs from commit {head}"));
         }
     }
-    Ok(())
+    // The install reads more than those: an `.npmrc` alone can have it run code.
+    match store.changes(top, head) {
+        Some(files) if files.is_empty() => Ok(()),
+        Some(files) => Err(format!("the tree differs from commit {head} in:\n{files}")),
+        None => Err(format!("git could not compare the tree with commit {head}")),
+    }
 }
 
 fn install(top: &Path, command: &str) -> Result<(), String> {
@@ -260,13 +295,24 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
         return Ok(());
     }
     let dirs = list(config, KEYS[1]);
-    for dir in &dirs {
+    for (i, dir) in dirs.iter().enumerate() {
+        // One folder's swap would delete the other's.
+        let (this, before) = (Path::new(dir), &dirs[..i]);
+        if before
+            .iter()
+            .any(|other| this.starts_with(other) || Path::new(other).starts_with(this))
+        {
+            return Err(format!(
+                "DEPS_DIRS: {dir} repeats, holds or lies in another of its folders"
+            ));
+        }
         check_folder(top, dir)?;
     }
     let git_dir: PathBuf = git(top, &["rev-parse", "--absolute-git-dir"])
         .ok_or("git cannot name this tree's git directory")?
         .into();
-    let _turn = lock(&git_dir, mode != Mode::Stop)?;
+    let wait = mode != Mode::Stop;
+    let _turn = lock(&git_dir, libc::LOCK_EX, wait)?;
     // The state the folders were made for, then the folders that existed.
     let stamp = git_dir.join("deps-stamp");
     let made_for = |stamp: &Path| fs::read_to_string(stamp).ok();
@@ -293,11 +339,13 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
     if let Some((main, Some(_))) = anchor(top)? {
         if let Mode::Install(head) = mode {
             let read = match head {
-                Some(head) => as_committed(top, config, head),
+                Some(head) => as_committed(&main, top, config, head),
                 None => Err("in a .worktrees tree, --install must name the commit".to_owned()),
             };
             read.map_err(|why| unread(top, config, &why))?;
         } else if matches_main(top, config, &main) {
+            // Main's own run, which changes the folders, holds its tree exclusively.
+            let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
             // No stamp means main was installed by hand, which is trusted.
             let behind = made_for(&main.join(".git/deps-stamp"))
                 .is_some_and(|text| text.lines().next() != Some(&state(top, config)));
