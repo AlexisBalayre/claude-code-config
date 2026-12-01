@@ -1,13 +1,15 @@
 mod common;
 
 use common::{git, hook, run, write, Output, TempDir};
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
+const CRATE: &str = env!("CARGO_MANIFEST_DIR");
 const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 const STUB: &str = "#!/bin/bash
 echo \"$1\" >>\"$STUB_CALLS\"
@@ -286,24 +288,103 @@ fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_
     );
 }
 
-// The crate's tests run setup.sh, so a change to it alone can turn them red.
-#[test]
-fn runs_the_crate_gates_when_the_range_touches_setup_sh_alone() {
-    let repo = Repo::new("crate-setup");
+/// Assert that a change to `path` alone runs the crate's gates, in verify and in the Hooks
+/// workflow.
+fn assert_crate_input(path: &str) {
+    let repo = Repo::new(&format!("crate-input-{}", path.replace('/', "-")));
     repo.commit(&[("tools/hooks-rs/Cargo.toml", "[package]\n")]);
     git(
         &repo.dir(),
         &["update-ref", "refs/remotes/origin/main", "HEAD"],
     );
-    repo.commit(&[("setup.sh", "echo setup\n")]);
+    repo.commit(&[(path, "echo changed\n")]);
     let out = repo.verify(&[]);
-    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.code, 0, "{path}: {}", out.stderr);
     assert!(
         repo.calls()
             .contains(&"locked hooks-rs: cargo test --release --locked".to_owned()),
-        "{:?}",
+        "verify runs no crate gate for {path}: {:?}",
         repo.calls()
     );
+
+    let workflow = Path::new(CRATE).join("../../.github/workflows/hooks-rs.yml");
+    let workflow = fs::read_to_string(workflow).expect("read the Hooks workflow");
+    let listed = workflow
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "paths:")
+        .skip(1)
+        .map_while(|line| line.strip_prefix("- "))
+        .any(|entry| match entry.strip_suffix("**") {
+            Some(dir) => path.starts_with(dir),
+            None => path == entry,
+        });
+    assert!(listed, "the Hooks workflow's paths miss {path}");
+}
+
+// The crate's tests run setup.sh, read the settings and the Hooks workflow as they run, and compile
+// in files of .claude/worker/, so a change to one of these alone can turn them red.
+#[test]
+fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
+    for path in [
+        "setup.sh",
+        ".claude/settings.json",
+        ".claude/worker/workers.tmux.conf",
+        ".github/workflows/hooks-rs.yml",
+    ] {
+        assert_crate_input(path);
+    }
+}
+
+/// Add to `found` the repository path of each file that a source under `dir`, itself a path from
+/// the repository root, includes as text from outside the crate.
+fn included_from_outside(dir: &Path, found: &mut BTreeSet<String>) {
+    // In two pieces, so this file's own source holds no match.
+    let needle = concat!("include_", "str!(");
+    let root = Path::new(CRATE).join("../..");
+    for entry in fs::read_dir(root.join(dir)).expect("list the sources") {
+        let entry = entry.expect("a source entry");
+        let path = dir.join(entry.file_name());
+        if entry.file_type().expect("a file type").is_dir() {
+            included_from_outside(&path, found);
+            continue;
+        }
+        let source = fs::read_to_string(root.join(&path)).expect("read a source");
+        for call in source.split(needle).skip(1) {
+            let (literal, _) = call
+                .trim_start()
+                .strip_prefix('"')
+                .and_then(|rest| rest.split_once('"'))
+                .unwrap_or_else(|| panic!("{}: include a literal path", path.display()));
+            let mut target = PathBuf::new();
+            for part in dir.join(literal).components() {
+                match part {
+                    Component::ParentDir => {
+                        assert!(target.pop(), "{literal} leaves the repository")
+                    }
+                    other => target.push(other),
+                }
+            }
+            if !target.starts_with("tools/hooks-rs") {
+                found.insert(target.to_str().expect("a UTF-8 path").to_owned());
+            }
+        }
+    }
+}
+
+#[test]
+fn every_file_the_crate_includes_from_outside_it_runs_its_gates() {
+    let mut found = BTreeSet::new();
+    for dir in ["tools/hooks-rs/src", "tools/hooks-rs/tests"] {
+        included_from_outside(Path::new(dir), &mut found);
+    }
+    assert!(
+        found.contains(".claude/worker/workers.tmux.conf"),
+        "the scan misses a known include: {found:?}"
+    );
+    for path in &found {
+        assert_crate_input(path);
+    }
 }
 
 #[test]
