@@ -2,9 +2,11 @@ mod common;
 
 use common::{executable, git, hook, path_with, run, write, Output, TempDir};
 use std::fs;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const INSTALL: &str = "mkdir -p node_modules && echo installed >node_modules/pkg && echo \"install ${GIT_INDEX_FILE-clean}\" >>\"$LOG\"";
 const STUB: &str = "#!/bin/sh\necho \"$1\" >>\"$LOG\"\n";
@@ -99,6 +101,22 @@ fn pkg(dir: &Path) -> String {
     fs::read_to_string(dir.join("node_modules/pkg")).unwrap_or_default()
 }
 
+/// Commit `lock` as the lockfile of `dir` and return the commit's id.
+fn commit_lock(dir: &Path, lock: &str) -> String {
+    write(&dir.join("lock"), lock);
+    git(dir, &["commit", "-qam", "lock", "--allow-empty"]);
+    head(dir)
+}
+
+fn head(dir: &Path) -> String {
+    let out = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
 fn refused(out: &Output, why: &str) {
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(out.stderr.contains(why), "{}", out.text());
@@ -143,18 +161,20 @@ fn a_mismatch_in_the_main_checkout_installs() {
     fixture.clear_log();
     fixture.green(&fixture.main);
     assert_eq!(fixture.log(), "install clean\n");
+    let out = fixture.call(&fixture.main, &["ensure-deps", "--install"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.log(), "install clean\ninstall clean\n");
 }
 
 #[test]
 fn a_differing_lockfile_in_a_worktree_is_never_installed_unasked() {
     let fixture = Fixture::new("deps-unread");
     fixture.green(&fixture.wt);
-    write(&fixture.wt.join("lock"), "v2\n");
     fixture.clear_log();
     for command in ["ensure-deps", "verify"] {
-        git(&fixture.wt, &["commit", "-qam", "lock", "--allow-empty"]);
+        let read = commit_lock(&fixture.wt, "v2\n");
         let out = fixture.call(&fixture.wt, &[command]);
-        refused(&out, "ensure-deps --install");
+        refused(&out, &format!("ensure-deps --install {read}"));
         assert!(out.stderr.contains(INSTALL), "{}", out.text());
         assert!(out.stderr.contains("lock"), "{}", out.text());
         assert_eq!(fixture.log(), "", "{command}");
@@ -164,13 +184,137 @@ fn a_differing_lockfile_in_a_worktree_is_never_installed_unasked() {
 #[test]
 fn the_install_flag_installs_a_differing_lockfile_and_the_next_gate_passes() {
     let fixture = Fixture::new("deps-flag");
-    write(&fixture.wt.join("lock"), "v2\n");
-    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install"]);
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(pkg(&fixture.wt), "installed\n");
     fixture.clear_log();
     fixture.green(&fixture.wt);
     assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_worktree_install_needs_the_commit_that_was_read() {
+    let fixture = Fixture::new("deps-which");
+    let older = head(&fixture.wt);
+    commit_lock(&fixture.wt, "v2\n");
+    let bare = fixture.call(&fixture.wt, &["ensure-deps", "--install"]);
+    refused(&bare, "name the commit");
+    let stale = fixture.call(&fixture.wt, &["ensure-deps", "--install", &older]);
+    refused(&stale, "HEAD is not");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_worktree_install_refuses_files_that_differ_from_the_commit() {
+    let fixture = Fixture::new("deps-differs");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    write(&fixture.wt.join("lock"), "v3\n");
+    refused(&install(), "lock differs from commit");
+
+    // A replace ref must not make the commit read as what is on disk.
+    let other = commit_lock(&fixture.wt, "v3\n");
+    git(&fixture.wt, &["reset", "-q", "--soft", &read]);
+    git(&fixture.wt, &["replace", &read, &other]);
+    refused(&install(), "lock differs from commit");
+    git(&fixture.wt, &["replace", "-d", &read]);
+
+    fs::remove_file(fixture.wt.join("lock")).expect("remove the lockfile");
+    write(&fixture.tmp.path().join("same"), "v2\n");
+    symlink(fixture.tmp.path().join("same"), fixture.wt.join("lock")).expect("link");
+    refused(&install(), "lock differs from commit");
+    fs::remove_file(fixture.wt.join("lock")).expect("remove the link");
+    write(&fixture.wt.join("lock"), "v2\n");
+
+    let changed = profile().replace("echo installed", "echo other");
+    write(&fixture.wt.join(".claude/project.env"), &changed);
+    refused(&install(), "project.env differs from commit");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_link_planted_at_the_stamp_is_not_written_through() {
+    let fixture = Fixture::new("deps-stamp-link");
+    let outside = fixture.tmp.path().join("outside");
+    write(&outside, "keep\n");
+    let stamp = fixture.main.join(".git/worktrees/x/deps-stamp");
+    symlink(&outside, &stamp).expect("plant the link");
+    fixture.green(&fixture.wt);
+    assert_eq!(fs::read_to_string(&outside).unwrap_or_default(), "keep\n");
+    assert!(!stamp.is_symlink());
+}
+
+#[test]
+fn a_leftover_staging_folder_is_removed() {
+    let fixture = Fixture::new("deps-leftover");
+    let staging = fixture.wt.join(".node_modules.deps-staging");
+    write(&staging.join("half"), "half\n");
+    fixture.green(&fixture.wt);
+    assert!(!staging.exists());
+    assert_eq!(pkg(&fixture.wt), fixture.matched());
+}
+
+#[test]
+fn a_staging_path_that_cannot_be_removed_installs() {
+    let fixture = Fixture::new("deps-blocked");
+    write(&fixture.wt.join(".node_modules.deps-staging"), "a file\n");
+    fixture.green(&fixture.wt);
+    assert_eq!(pkg(&fixture.wt), "installed\n");
+}
+
+/// Hold the lock another run in the worktree would hold.
+fn locked(fixture: &Fixture) -> fs::File {
+    let dir = fs::File::open(fixture.main.join(".git/worktrees/x")).expect("the git directory");
+    assert_eq!(unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX) }, 0);
+    dir
+}
+
+#[test]
+fn a_gate_waits_for_the_run_that_holds_the_tree() {
+    let fixture = Fixture::new("deps-wait");
+    let lock = locked(&fixture);
+    std::thread::scope(|scope| {
+        let gate = scope.spawn(|| fixture.ensure(&fixture.wt));
+        std::thread::sleep(Duration::from_secs(1));
+        let waited = !gate.is_finished();
+        drop(lock);
+        let out = gate.join().expect("the gate");
+        assert!(waited, "{}", out.text());
+        assert_eq!(out.code, 0, "{}", out.text());
+    });
+}
+
+#[test]
+fn the_stop_hook_skips_a_tree_another_run_holds() {
+    let fixture = Fixture::new("deps-busy");
+    write(&fixture.wt.join("a.ts"), "let a\n");
+    let _lock = locked(&fixture);
+    refused(&fixture.call(&fixture.wt, &["quality-checks"]), "another");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_workers_pre_commit_warns_and_still_lints_where_verify_refuses() {
+    let fixture = Fixture::new("deps-worker");
+    commit_lock(&fixture.wt, "v2\n");
+    let root = fixture.tmp.path().canonicalize().expect("the scratch dir");
+    let worker = |subcommand: &str| {
+        let mut command = hook(subcommand);
+        command
+            .current_dir(&fixture.wt)
+            .env("PATH", path_with(&[&root.join("bin")]))
+            .env("LOG", root.join("log"))
+            .env("AGENT_WORKER", "w-1");
+        run(&mut command, "")
+    };
+    refused(&worker("verify"), "ensure-deps --install");
+    write(&fixture.wt.join("a.ts"), "let a\n");
+    git(&fixture.wt, &["add", "a.ts"]);
+    let out = worker("pre-commit");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stdout.contains("WARNING"), "{}", out.text());
+    assert_eq!(fixture.log(), "lint\n");
 }
 
 #[test]
