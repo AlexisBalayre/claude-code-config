@@ -106,8 +106,8 @@ pub fn store(args: &[String]) {
     );
 }
 
-/// `verify <head>`. It runs itself again under the store's gate lock, with `--locked`, since one
-/// checkout and one build directory serve every run.
+/// `verify <head>`. It runs itself again under the store's gate lock, with `--locked`, since each
+/// slot of that lock has one checkout and one build directory.
 pub fn verify(args: &[String]) {
     let (head, locked) = match args {
         [head] => (head, false),
@@ -130,11 +130,21 @@ pub fn verify(args: &[String]) {
             "--locked".into(),
         ];
         let label = format!("verify {}", sha7(head));
-        gate_lock::hold(&lead.pinned.store().display().to_string(), label, &command)
+        let slots =
+            gate_lock::slots(&lead.config).unwrap_or_else(|reason| refuse("verify", &reason));
+        let store = lead.pinned.store().display().to_string();
+        gate_lock::hold(&store, slots, label, &command)
     }
 
-    pinned::remove_leftover(&lead.work.join("verify"));
-    let checkout = lead.work.join("verify/tree");
+    // Runs side by side share no directory, and each slot's build stays warm for its next run.
+    let verify = lead.work.join("verify");
+    pinned::remove_leftover(&verify);
+    let dir = match gate_lock::held_slot() {
+        1 => verify,
+        slot => verify.join(format!("slot-{slot}")),
+    };
+    pinned::remove_leftover(&dir);
+    let checkout = dir.join("tree");
     if !lead.pinned.checkout(&checkout, head) || std::env::set_current_dir(&checkout).is_err() {
         refuse("verify", &format!("could not check out {head}"))
     }
@@ -148,7 +158,7 @@ pub fn verify(args: &[String]) {
     ] {
         std::env::remove_var(name);
     }
-    std::env::set_var("CARGO_TARGET_DIR", lead.work.join("verify/target"));
+    std::env::set_var("CARGO_TARGET_DIR", dir.join("target"));
 
     // A fresh checkout has no installed dependencies.
     let install = lead.config.get("INSTALL_CMD");

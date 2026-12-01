@@ -15,6 +15,12 @@ if [ \"$1\" = test ]; then
   git rev-parse --path-format=absolute --git-common-dir >\"$STUB_CALLS.common\"
   ls >\"$STUB_CALLS.files\"
 fi
+# With STUB_MEET, the `test` step waits up to 60 s for a second run to reach it too.
+if [ \"$1\" = test ] && [ -n \"${STUB_MEET:-}\" ]; then
+  touch \"$STUB_MEET/$$\"
+  for _ in $(seq 600); do [ \"$(ls \"$STUB_MEET\" | wc -l)\" -ge 2 ] && break; sleep 0.1; done
+  [ \"$(ls \"$STUB_MEET\" | wc -l)\" -ge 2 ] || exit 1
+fi
 [ \"$1\" != \"${STUB_FAIL:-}\" ]
 ";
 const CARGO: &str = "#!/bin/bash
@@ -183,6 +189,50 @@ fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
     // The checkout's path serves again.
     let out = fixture.verify(&fixture.head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.stamps().lines().count(), 2);
+}
+
+#[test]
+fn verifies_two_heads_side_by_side_each_in_a_directory_of_its_own() {
+    let fixture = Fixture::new("lead-two-slots");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        // No lint: it adds nothing here, and a sandbox can refuse the shell it starts.
+        &format!("{ENV}LINT_CMD=\"\"\nGATE_SLOTS=2\n"),
+    );
+    write(&fixture.tree.join("a.ts"), "let b\n");
+    git(&fixture.tree, &["commit", "-qam", "c"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let meet = fixture.root().join("meet");
+    fs::create_dir(&meet).expect("create the meeting place");
+    let meet = meet.display().to_string();
+    // The store takes the trunk first: two first copies of it at once can refuse a run.
+    let stored = run(&mut fixture.command(&fixture.main, "store", BRANCH), "");
+    assert_eq!(stored.code, 0, "{}", stored.text());
+
+    std::thread::scope(|scope| {
+        let runs = [&fixture.head, &second].map(|head| {
+            let (fixture, meet) = (&fixture, &meet);
+            scope.spawn(move || fixture.verify(head, &[("STUB_MEET", meet)]))
+        });
+        for run in runs {
+            let out = run.join().expect("join the verify");
+            assert_eq!(out.code, 0, "{}", out.text());
+        }
+    });
+
+    let calls = fixture.calls();
+    for dir in ["verify", "verify/slot-2"] {
+        let dir = fixture.work.join(dir);
+        let (checkout, target) = (dir.join("tree"), dir.join("target"));
+        let tests = format!(
+            "cargo test locked in {}/tools/hooks-rs to {}",
+            checkout.display(),
+            target.display()
+        );
+        assert!(calls.contains(&tests), "{calls:?}");
+        assert!(!checkout.exists(), "the checkout was left behind");
+    }
     assert_eq!(fixture.stamps().lines().count(), 2);
 }
 
