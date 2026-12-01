@@ -95,9 +95,14 @@ pub(crate) fn known_reads(command: &str, cwd: &str, root: &str) -> Option<Vec<Pa
         .all(|command| {
             let words: Vec<&str> = command.iter().map(String::as_str).collect();
             if let ["cd", target] = words.as_slice() {
+                // bash searches CDPATH before the current directory, except for a target that
+                // starts at the root or at `.`.
+                let searched = std::env::var_os("CDPATH").is_some_and(|paths| !paths.is_empty())
+                    && !(target.starts_with('/') || Path::new(target).starts_with("."));
                 // The shell drops a `..` from the text before it follows links, so a target
                 // with one could resolve here to another directory than it enters.
-                let plain = !target.starts_with(['-', '+'])
+                let plain = !searched
+                    && !target.starts_with(['-', '+'])
                     && !Path::new(target)
                         .components()
                         .any(|part| part == Component::ParentDir);

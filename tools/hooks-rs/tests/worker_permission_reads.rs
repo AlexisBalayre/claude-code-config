@@ -492,6 +492,30 @@ fn a_settings_refusal_after_a_cd_names_the_writer_and_not_the_cd() {
 }
 
 #[test]
+fn a_cd_that_cdpath_could_send_elsewhere_takes_the_grant_route() {
+    let mut reads = Reads::new("wpk-cdpath");
+    let ask = |reads: &mut Reads, cdpath: &str, command: String| {
+        let input = json!({"command": command});
+        let payload = json!({"cwd": reads.repo, "tool_name": "Bash", "tool_input": input});
+        let mut hook = reads.lead.hook(WORKER);
+        hook.env("CLAUDE_PROJECT_DIR", &reads.repo)
+            .env("CDPATH", cdpath);
+        verdict(&run(&mut hook, &payload.to_string()))
+    };
+    let other = ask(&mut reads, "/usr", "cd src && ls".to_owned());
+    assert!(!other.id().is_empty(), "{}", other.message);
+    let absolute = format!("cd {}/src && ls", reads.repo.display());
+    for (cdpath, command) in [
+        ("/usr", "cd ./src && ls".to_owned()),
+        ("/usr", absolute),
+        ("", "cd src && ls".to_owned()),
+    ] {
+        let verdict = ask(&mut reads, cdpath, command);
+        assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    }
+}
+
+#[test]
 fn a_read_from_inside_the_claude_directory_takes_the_grant_route() {
     let reads = Reads::new("wpk-inside-claude");
     let cwd = reads.repo.join(".claude");
