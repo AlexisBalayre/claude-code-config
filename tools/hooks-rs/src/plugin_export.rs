@@ -81,7 +81,7 @@ fn export(args: &[String]) -> Result<(), String> {
             let name = path.rsplit(|&byte| byte == b'/').next().unwrap_or(path);
             name.eq_ignore_ascii_case(b".gitattributes")
         })
-        .map(|path| ascii(&String::from_utf8_lossy(path)))
+        .map(shown)
         .collect();
     if !attributes.is_empty() {
         return Err(format!(
@@ -122,9 +122,38 @@ fn export(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `bytes` as printable ASCII that no other bytes print as, since a terminal can hide or reorder
+/// a line that holds anything else: a backslash doubled, each other character outside printable
+/// ASCII as `\uXXXX`, and each byte that is not UTF-8 as `\xNN`.
+fn shown(bytes: &[u8]) -> String {
+    let mut shown = String::new();
+    for chunk in bytes.utf8_chunks() {
+        shown.push_str(&ascii(&chunk.valid().replace('\\', r"\\")));
+        for byte in chunk.invalid() {
+            shown.push_str(&format!("\\x{byte:02x}"));
+        }
+    }
+    shown
+}
+
+/// Write `text` to `out` a line at a time, each as `shown` prints it.
+fn print_lines(out: &mut impl Write, text: &[u8]) -> std::io::Result<()> {
+    for line in text.split_inclusive(|&byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        // Not println!, which panics once a pipe's reader has quit.
+        writeln!(out, "{}", shown(line))?;
+    }
+    Ok(())
+}
+
+/// Print the stderr of a command, which can quote what the branch or an attributes file holds.
+fn print_stderr(text: &[u8]) {
+    // A stderr that takes no writes leaves nowhere to report that.
+    let _ = print_lines(&mut std::io::stderr().lock(), text);
+}
+
 /// Print what `sha` changes in the exported paths since `base`, as the text of the files whatever
-/// attributes or config say, each character outside printable ASCII escaped: a terminal can hide
-/// or reorder a line that holds one.
+/// attributes or config say.
 fn show_diff(main: &Path, base: &str, sha: &str) -> Option<()> {
     let args = [
         "diff",
@@ -137,13 +166,7 @@ fn show_diff(main: &Path, base: &str, sha: &str) -> Option<()> {
         "--",
     ];
     let diff = git(main, &[&args[..], &PATHS[..]].concat())?;
-    let mut out = std::io::stdout().lock();
-    for line in diff.split_inclusive(|&byte| byte == b'\n') {
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        // Not println!, which panics once a pipe's reader has quit.
-        writeln!(out, "{}", ascii(&String::from_utf8_lossy(line))).ok()?;
-    }
-    Some(())
+    print_lines(&mut std::io::stdout().lock(), &diff).ok()
 }
 
 /// Refuse a link in the exported paths of `sha` unless its target is leading `../` steps and
@@ -174,8 +197,8 @@ fn check_links(main: &Path, sha: &str) -> Result<(), String> {
             return Err(format!(
                 "refused, since the link {} points at {}, not by a relative path to a file the \
                  export holds",
-                ascii(&String::from_utf8_lossy(path)),
-                ascii(&String::from_utf8_lossy(&target))
+                shown(path),
+                shown(&target)
             ));
         }
     }
@@ -231,14 +254,10 @@ fn new_folder(dir: &Path, main: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// The stdout of a git call in the main checkout, or None when it fails, its stderr shown.
+/// The stdout of a git call in the main checkout, or None when it fails; its stderr is printed.
 fn git(main: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = pinned::git()
-        .current_dir(main)
-        .args(args)
-        .stderr(Stdio::inherit())
-        .output()
-        .ok()?;
+    let out = pinned::git().current_dir(main).args(args).output().ok()?;
+    print_stderr(&out.stderr);
     out.status.success().then_some(out.stdout)
 }
 
@@ -249,13 +268,19 @@ fn unpack(archive: &[u8], target: &Path) -> std::io::Result<()> {
         .arg(target)
         .env_remove("TAR_OPTIONS")
         .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()?;
-    let written = tar
-        .stdin
-        .take()
-        .map_or(Ok(()), |mut stdin| stdin.write_all(archive));
-    if !tar.wait()?.success() {
-        return Err(std::io::Error::other("tar failed"));
-    }
-    written
+    let stdin = tar.stdin.take();
+    std::thread::scope(|scope| {
+        // Beside the wait, which drains stderr: a tar blocked on that pipe stops reading.
+        let writer = scope.spawn(|| stdin.map_or(Ok(()), |mut stdin| stdin.write_all(archive)));
+        let out = tar.wait_with_output()?;
+        print_stderr(&out.stderr);
+        if !out.status.success() {
+            return Err(std::io::Error::other("tar failed"));
+        }
+        writer
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
