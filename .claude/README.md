@@ -203,14 +203,17 @@ claude plugin install core@claude-code-config
 
 A plugin can carry hooks and MCP servers, which run outside the sandbox. Install from GitHub, never from a checkout: Claude Code reads a local marketplace in place, so whatever a session writes under its `plugins/` loads in your next one. A merge reaches you once it raises the version and you run `claude plugin update core@claude-code-config`, or turn on auto-update.
 
-To try a branch's edit, load an export of one commit, never a folder a session can write. From the main checkout, with `<export>` a new folder in your home directory:
+To try a branch's edit, load an export of one commit, never a folder a session can write. A worker writes the shared refs, so take the trunk's commit from the remote and turn replace refs off. From the main checkout, with `<export>` a new folder in your home directory:
 
 ```bash
-test ! -e .git/commondir && git rev-parse feature/issue-<N>                  # <sha>
-test ! -e .git/commondir && git diff main...<sha>                            # read it
-test ! -e .git/commondir && git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>
+test ! -e .git/commondir && git ls-remote origin refs/heads/main             # <base>; if missing here: git fetch origin refs/heads/main
+test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <sha>
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base>...<sha> # read it
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>
 claude --plugin-dir <export>/plugins/core
 ```
+
+A worker also writes the object store, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 
