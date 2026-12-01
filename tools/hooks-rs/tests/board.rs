@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    git, git_command, git_stdout, head_state, hook, path_with, plant_commondir, ready_pr, review,
-    run, with_checks, write, LeadRepo,
+    chunk, forge_object, git, git_command, git_stdout, head_state, hook, overwrite, path_with,
+    plant_commondir, position, raw_id, ready_pr, review, run, with_checks, write, LeadRepo,
 };
 use serde_json::{json, Value};
 
@@ -380,40 +380,6 @@ fn a_planted_commit_graph_does_not_change_the_merge_verdict() {
     assert_plant_fools_only_plain_git(&fixture);
 }
 
-/// The bytes of a hex object id.
-fn raw_id(id: &str) -> Vec<u8> {
-    (0..id.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("a hex id"))
-        .collect()
-}
-
-/// The offset of chunk `id` in a commit-graph or multi-pack-index file, whose seventh byte
-/// counts the chunks and whose table at `table` holds an id and an offset for each.
-fn chunk(bytes: &[u8], table: usize, id: &[u8]) -> usize {
-    let entry = bytes[table..]
-        .chunks(12)
-        .take(usize::from(bytes[6]))
-        .find(|entry| entry.starts_with(id))
-        .expect("the chunk");
-    u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
-}
-
-/// The index of `id` in the list of object ids at `ids`.
-fn position(bytes: &[u8], ids: usize, id: &str) -> usize {
-    let wanted = raw_id(id);
-    bytes[ids..]
-        .chunks(20)
-        .position(|found| found == wanted.as_slice())
-        .expect("the object in the list")
-}
-
-/// Rewrite a file git leaves read-only.
-fn overwrite(file: &std::path::Path, bytes: Vec<u8>) {
-    std::fs::remove_file(file).expect("remove the file");
-    std::fs::write(file, bytes).expect("write the file");
-}
-
 /// Replace the tree the commit-graph file `graph` records for `commit`.
 fn forge_graph_tree(graph: &std::path::Path, commit: &str, tree: &str) {
     let mut bytes = std::fs::read(graph).expect("read the commit-graph");
@@ -435,6 +401,15 @@ fn forge_midx_entry(index: &std::path::Path, object: &str, other: &str) {
     let to = offsets + position(&bytes, ids, object) * 8;
     bytes.copy_within(from..from + 8, to);
     overwrite(index, bytes);
+}
+
+#[test]
+fn a_forged_tree_object_does_not_change_the_merge_verdict() {
+    let fixture = conflicting_pr("board-object");
+    // The merge base's tree read as the trunk's, so the trunk's side as unchanged.
+    let tree = |rev: &str| git_stdout(&fixture.repo, &["rev-parse", &format!("{rev}^{{tree}}")]);
+    forge_object(&fixture.repo, &tree("main~1"), &tree("main"));
+    assert_plant_fools_only_plain_git(&fixture);
 }
 
 #[test]
@@ -463,22 +438,16 @@ fn a_planted_commondir_stops_the_board() {
     assert!(out.stderr.contains("commondir"), "{}", out.stderr);
 }
 
-/// Replace the fixture's checkout with a `--filter=blob:none` clone of its origin, and return
-/// where the full checkout went.
-fn reclone_blobless(fixture: &LeadRepo) -> std::path::PathBuf {
+/// Replace the fixture's checkout with a `--filter=blob:none` clone of its origin.
+fn reclone_blobless(fixture: &LeadRepo) {
     let origin = fixture.tmp.path().join("origin.git");
     git(&origin, &["config", "uploadpack.allowFilter", "true"]);
-    git(
-        &origin,
-        &["config", "uploadpack.allowAnySHA1InWant", "true"],
-    );
     let full = fixture.tmp.path().join("full");
     std::fs::rename(&fixture.repo, &full).expect("set the full checkout aside");
     // By URL, since a clone of a plain path ignores the filter.
     let url = format!("file://{}", origin.display());
     let clone = ["clone", "-q", "--filter=blob:none", &url, "repo"];
     git(fixture.tmp.path(), &clone);
-    full
 }
 
 #[test]
@@ -503,38 +472,23 @@ fn merges_in_a_blobless_clone_without_writing_to_its_store() {
     let before = git_stdout(&repo, &list);
     assert!(before.contains(&missing), "{before}");
 
+    // A commit not pushed, which only the blobless clone can send.
+    add_worktree(&fixture, "issue-2");
+    let worktree = repo.join(".worktrees/issue-2");
+    write(&worktree.join("h"), "h\n");
+    git(&worktree, &["add", "h"]);
+    git(&worktree, &["commit", "-qm", "h"]);
+
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
-    let trace = fixture.tmp.path().join("trace");
-    let out = run(fixture.board_command(&[]).env("GIT_TRACE", &trace), "");
+    let out = fixture.board(&[]);
     assert!(out.stdout.contains("| merge clean |"), "{}", out.text());
+    let ahead = "no PR, 1 commits ahead, 0 files uncommitted | merge clean |";
+    assert!(out.stdout.contains(ahead), "{}", out.text());
     let after = git_stdout(&repo, &list);
     assert!(
         after.contains(&missing),
         "the clone gained the blob: {after}"
     );
-    let trace = std::fs::read_to_string(trace).expect("read git's trace");
-    assert!(trace.contains("--filter=blob:none"), "{trace}");
-    assert!(!trace.contains("maintenance run"), "{trace}");
-}
-
-#[test]
-fn asking_for_a_commit_a_blobless_clone_lacks_starts_no_lazy_fetch() {
-    let mut fixture = LeadRepo::new("board-partial-head");
-    let full = reclone_blobless(&fixture);
-    git(&full, &["checkout", "-q", "feature/issue-1"]);
-    write(&full.join("h"), "later\n");
-    git(&full, &["add", "h"]);
-    git(&full, &["commit", "-qm", "later"]);
-    git(&full, &["push", "-q", "origin", "feature/issue-1"]);
-    fixture.head = git_stdout(&full, &["rev-parse", "HEAD"]);
-
-    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
-    let trace = fixture.tmp.path().join("trace");
-    let out = run(fixture.board_command(&[]).env("GIT_TRACE", &trace), "");
-    assert!(out.stdout.contains("| merge clean |"), "{}", out.text());
-    let trace = std::fs::read_to_string(trace).expect("read git's trace");
-    // Only git's own fetch of a missing object turns negotiation off.
-    assert!(!trace.contains("negotiationAlgorithm=noop"), "{trace}");
 }
 
 #[test]

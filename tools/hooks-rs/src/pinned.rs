@@ -1,8 +1,6 @@
-//! The lead's git on a repository its workers can write. Replace refs, grafts, the
-//! commit-graph and the multi-pack-index are turned off, and `Pinned` also reads no shallow
-//! file or `info/attributes` line. The shared object store itself is trusted: a pack or an
-//! object file rewritten or added there, an `alternates` entry and a redirected object
-//! directory go unnoticed.
+//! The lead's git on a repository its workers can write. A worker can write the shared object
+//! store, and git does not rehash an object it walks to there, so `Pinned` reads a repository of
+//! the lead's own.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -58,76 +56,60 @@ pub fn common_dir(dir: &str) -> Result<String, String> {
     Ok(common.to_owned())
 }
 
-/// `-c` options naming the remotes in `common`'s config and which of them are promisors, so a
-/// read in a partial clone can fetch an object the clone lacks.
-fn remote_options(common: &Path) -> Option<Vec<String>> {
-    let out = Command::new("git")
-        .env("GIT_DIR", common)
-        .env("GIT_COMMON_DIR", common)
-        .args(["config", "--file"])
-        .arg(common.join("config"))
-        .args(["--null", "--get-regexp", r"^remote\..*\.(url|promisor)$"])
-        .output()
-        .ok()?;
-    let entries = String::from_utf8_lossy(&out.stdout);
-    Some(
-        entries
-            .split_terminator('\0')
-            .flat_map(|entry| ["-c".to_owned(), entry.replacen('\n', "=", 1)])
-            .collect(),
-    )
-}
+/// Settings of every call on the store: nothing prunes it or runs from it, and each object that
+/// arrives is checked.
+const STORE: [&str; 6] = [
+    "gc.auto=0",
+    "maintenance.auto=false",
+    "fetch.fsckObjects=true",
+    "transfer.fsckObjects=true",
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=",
+];
 
-/// The repository's objects, read through an empty git directory of the lead's own, so none of
-/// the repository's refs or `info/` files apply. An object git writes or fetches for a read, as
-/// in a partial clone, stays in that directory. Removed on drop.
+/// The repository's settings that reading origin needs, to reach it and sign in.
+const REMOTE_KEYS: &str = r"^(remote\.origin\.(url|proxy|proxyauthmethod|uploadpack|vcs)|core\.(sshcommand|gitproxy|askpass)|(ssh|http|credential|protocol)\..*|url\..*\.insteadof)$";
+
+/// A bare repository of the lead's own, which no worker can write. Objects enter it by
+/// `git fetch` alone, which names each by its content, and its `refs/lead/<id>` marks a commit
+/// that arrived with all it reaches.
 pub struct Pinned {
     main: PathBuf,
     common: PathBuf,
-    scratch: PathBuf,
-    remotes: Vec<String>,
+    store: PathBuf,
 }
 
 impl Pinned {
-    /// `common` is the main checkout's git directory. The scratch directory goes under `work`,
-    /// the lead's state directory, since a worker can write the temporary directories.
+    /// `common` is the main checkout's git directory. The store goes under `work`, the lead's
+    /// state directory.
     pub fn new(common: &Path, work: &Path) -> Option<Pinned> {
-        // The time too: a pid is unique in one pid namespace only.
-        let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-        let name = format!("pinned.{}.{}", std::process::id(), time.as_nanos());
-        let scratch = work.join(name);
-        std::fs::create_dir_all(work).ok()?;
-        std::fs::create_dir(&scratch).ok()?;
-        let pinned = Pinned {
+        // Absolute, since git runs in the main checkout, where a relative remote URL starts.
+        let work = std::path::absolute(work).ok()?;
+        let store = work.join("store.git");
+        // A sandbox that binds over a missing denied path can leave an empty file.
+        let leftover = |file: std::fs::Metadata| file.is_file() && file.len() == 0;
+        if store.symlink_metadata().is_ok_and(leftover) {
+            let _ = std::fs::remove_file(&store);
+        }
+        if !store.join("HEAD").is_file() {
+            create(&work, &store)?;
+        }
+        Some(Pinned {
             main: common.parent()?.to_owned(),
             common: common.to_owned(),
-            scratch,
-            remotes: remote_options(common)?,
-        };
-        let made = Command::new("git")
-            .args(["init", "--quiet", "--bare", "--template="])
-            .arg(&pinned.scratch)
-            .env_remove("GIT_DIR")
-            .status()
-            .ok()?;
-        if !made.success() {
-            return None;
-        }
-        // As an alternate, so no write lands in the store the workers share.
-        let shared = format!("{}\n", common.join("objects").display());
-        std::fs::write(pinned.scratch.join("objects/info/alternates"), shared).ok()?;
-        Some(pinned)
+            store,
+        })
     }
 
-    fn command(&self, options: &[String], args: &[&str]) -> Command {
+    fn command(&self) -> Command {
         let mut command = git();
+        for setting in STORE {
+            command.args(["-c", setting]);
+        }
         command
-            // A lazy fetch would otherwise start maintenance, which can outlive the directory.
-            .args(["-c", "maintenance.auto=false"])
-            .args(options)
-            .args(args)
-            .env("GIT_DIR", &self.scratch)
+            .env("GIT_DIR", &self.store)
             .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
             .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_SHALLOW_FILE")
@@ -135,10 +117,10 @@ impl Pinned {
         command
     }
 
-    /// The stdout of a git read of the objects, without the trailing newline, or None when it
-    /// fails. Refs do not exist here: name each commit by its id.
+    /// The stdout of a git read of the store, without the trailing newline, or None when it
+    /// fails. The repository's refs do not exist here: name each commit by its id.
     pub fn read(&self, args: &[&str]) -> Option<String> {
-        let out = self.command(&self.remotes, args).output().ok()?;
+        let out = self.command().args(args).output().ok()?;
         out.status.success().then(|| {
             String::from_utf8_lossy(&out.stdout)
                 .trim_end_matches('\n')
@@ -146,11 +128,120 @@ impl Pinned {
         })
     }
 
-    /// Whether the repository holds the commit `id`. No remote is named, so a partial clone
-    /// fetches nothing here: a lazy fetch of a commit brings its whole history.
-    pub fn has_commit(&self, id: &str) -> bool {
-        let commit = format!("{id}^{{commit}}");
-        self.command(&[], &["cat-file", "-e", &commit])
+    /// Whether the store holds the commit `id` and all it reaches. A fetch that failed can
+    /// leave objects behind, but no ref.
+    fn holds(&self, id: &str) -> bool {
+        let commit = format!("refs/lead/{id}^{{commit}}");
+        self.read(&["cat-file", "-e", &commit]).is_some()
+    }
+
+    /// Copy the commit `id` into the store from the repository `source` names, and return
+    /// whether the store then holds it.
+    fn fetch(&self, options: &[String], source: &[&str], id: &str) -> bool {
+        // An id goes into a refspec, where other text could name other refs.
+        if id.len() != 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return false;
+        }
+        if self.holds(id) {
+            return true;
+        }
+        let _ = self
+            .command()
+            .arg("-C")
+            .arg(&self.main)
+            .args(options)
+            .args(["fetch", "--quiet", "--no-write-fetch-head", "--no-tags"])
+            .args(["--no-recurse-submodules", "--no-auto-maintenance"])
+            .args(source)
+            .arg(format!("+{id}:refs/lead/{id}"))
+            .status();
+        self.holds(id)
+    }
+
+    /// Copy the commit `id` from the repository its workers write, as for a commit not pushed.
+    pub fn fetch_local(&self, id: &str) -> bool {
+        if crate::common::refuse_worktree_config(&self.common).is_err() {
+            return false;
+        }
+        let common = self.common.display().to_string();
+        // The sending side reads what a worker writes: what it leaves out fails the fetch.
+        // GIT_COMMON_DIR keeps a planted `commondir` unread, and --strict keeps git from
+        // entering a `.git` planted inside the git directory.
+        let upload = format!(
+            "--upload-pack=GIT_COMMON_DIR='{}' GIT_SHALLOW_FILE= GIT_GRAFT_FILE=/dev/null \
+             git --no-replace-objects -c core.commitGraph=false -c core.multiPackIndex=false \
+             -c pack.useBitmaps=false -c uploadpack.allowAnySHA1InWant=true upload-pack --strict",
+            common.replace('\'', r"'\''")
+        );
+        self.fetch(&[], &[&upload, &common], id)
+    }
+
+    /// `-c` options carrying the settings in `REMOTE_KEYS` that git reads in the repository
+    /// and not in the store: its own, and those a conditional include adds there.
+    fn origin_options(&self) -> Vec<String> {
+        let list = |dir: &Path| -> Vec<String> {
+            let out = git()
+                .args(["config", "--null", "--get-regexp", REMOTE_KEYS])
+                .env("GIT_DIR", dir)
+                .env("GIT_COMMON_DIR", dir)
+                .output();
+            let out = out.map(|out| out.stdout).unwrap_or_default();
+            String::from_utf8_lossy(&out)
+                .split_terminator('\0')
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut shared = list(&self.store);
+        list(&self.common)
+            .into_iter()
+            // Passed a second time, an HTTP header would be sent twice.
+            .filter(|entry| match shared.iter().position(|seen| seen == entry) {
+                Some(at) => {
+                    shared.remove(at);
+                    false
+                }
+                None => true,
+            })
+            .flat_map(|entry| ["-c".to_owned(), entry.replacen('\n', "=", 1)])
+            .collect()
+    }
+
+    fn fetch_origin(&self, id: &str) -> bool {
+        // The extension can be turned on during a run, and `config.worktree` can then name
+        // a command.
+        crate::common::refuse_worktree_config(&self.common).is_ok()
+            && self.fetch(&self.origin_options(), &["origin"], id)
+    }
+
+    /// Copy the commit `id` from origin, or from the repository when origin does not give it.
+    pub fn obtain(&self, id: &str) -> bool {
+        self.fetch_origin(id) || self.fetch_local(id)
+    }
+
+    /// Copy the commit `id`, which the store holds, into the repository its workers write, for a
+    /// git that runs there.
+    pub fn deliver(&self, id: &str) -> bool {
+        if crate::common::refuse_worktree_config(&self.common).is_err() {
+            return false;
+        }
+        // For the objects alone: FETCH_HEAD, a ref or its reflog would be written through a
+        // symlink a worker put there, into any file the lead can write.
+        git()
+            .arg("-C")
+            .arg(&self.main)
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+            .args(["fetch", "--quiet", "--no-write-fetch-head", "--refmap="])
+            .args([
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-auto-maintenance",
+            ])
+            .arg(&self.store)
+            .arg(format!("refs/lead/{id}"))
+            // Named outright, so a `commondir` planted since `common_dir` ran is not read.
+            .env("GIT_DIR", &self.common)
+            .env("GIT_COMMON_DIR", &self.common)
+            .stderr(Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
     }
@@ -163,7 +254,7 @@ impl Pinned {
     /// Merge `rev` into `trunk` in memory.
     pub fn merge(&self, trunk: &str, rev: &str) -> Merge {
         let args = ["merge-tree", "--write-tree", "--name-only", trunk, rev];
-        let Ok(out) = self.command(&self.remotes, &args).output() else {
+        let Ok(out) = self.command().args(args).output() else {
             return Merge::Failed;
         };
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -184,26 +275,21 @@ impl Pinned {
     }
 
     /// The commit `origin` has on `branch`, as `ls-remote` reads it (a worker can rewrite the
-    /// tracking ref), fetched when its object is missing. None when origin has no such branch.
+    /// tracking ref), copied into the store. None when origin has no such branch.
     pub fn origin_tip(&self, branch: &str) -> Result<Option<String>, String> {
         // Checked at each call: the extension can be turned on after a worker launched, and
         // git then reads `config.worktree`, whose ssh command or upload-pack it would run.
         crate::common::refuse_worktree_config(&self.common)?;
         let head = format!("refs/heads/{branch}");
-        let run = |args: &[&str]| {
-            git()
-                .arg("-C")
-                .arg(&self.main)
-                .args(args)
-                // Named outright, so a `commondir` planted since `common_dir` ran is not read.
-                .env("GIT_DIR", &self.common)
-                .env("GIT_COMMON_DIR", &self.common)
-                .stderr(Stdio::null())
-                .output()
-                .ok()
-                .filter(|out| out.status.success())
-        };
-        let listed = run(&["ls-remote", "origin", &head])
+        let listed = self
+            .command()
+            .arg("-C")
+            .arg(&self.main)
+            .args(self.origin_options())
+            .args(["ls-remote", "origin", &head])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
             .ok_or_else(|| format!("ls-remote origin {branch} failed"))?;
         // The pattern matches by suffix, so only the exact name counts.
         let Some(tip) = String::from_utf8_lossy(&listed.stdout)
@@ -213,47 +299,30 @@ impl Pinned {
         else {
             return Ok(None);
         };
-        if !self.has_commit(&tip) {
-            // For the objects alone: FETCH_HEAD, a ref or its reflog would be written through
-            // a symlink a worker put there, into any file the lead can write.
-            let _ = run(&[
-                "fetch",
-                "--quiet",
-                "--no-write-fetch-head",
-                "--refmap=",
-                "--no-tags",
-                "--no-recurse-submodules",
-                "--no-auto-maintenance",
-                "origin",
-                &head,
-            ]);
-            if !self.has_commit(&tip) {
-                return Err(format!("fetch origin {branch} failed"));
-            }
+        if !self.fetch_origin(&tip) {
+            return Err(format!("fetch origin {branch} failed"));
         }
         Ok(Some(tip))
     }
 }
 
-impl Drop for Pinned {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.scratch);
+/// Make the empty store at `store`. Built aside and renamed, so that two first runs cannot meet
+/// in a half-made one.
+fn create(work: &Path, store: &Path) -> Option<()> {
+    // The time too: a pid is unique in one pid namespace only.
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let name = format!("store.git.{}.{}", std::process::id(), time.as_nanos());
+    let aside = work.join(name);
+    std::fs::create_dir_all(work).ok()?;
+    let made = Command::new("git")
+        .args(["init", "--quiet", "--bare", "--template="])
+        .arg(&aside)
+        .env_remove("GIT_DIR")
+        .status()
+        .ok()?;
+    // A rename onto the store another run made fails, and that store serves.
+    if !made.success() || std::fs::rename(&aside, store).is_err() {
+        let _ = std::fs::remove_dir_all(&aside);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Pinned;
-
-    // A pid is unique in one pid namespace only, and every lead run shares the state directory.
-    #[test]
-    fn two_live_runs_keep_their_own_scratch_directory() {
-        let work = std::env::temp_dir().join(format!("pinned-test.{}", std::process::id()));
-        let common = work.join("repo/.git");
-        let first = Pinned::new(&common, &work).expect("a first scratch directory");
-        drop(Pinned::new(&common, &work).expect("a second scratch directory"));
-        assert!(first.scratch.is_dir());
-        drop(first);
-        let _ = std::fs::remove_dir_all(&work);
-    }
+    store.join("HEAD").is_file().then_some(())
 }

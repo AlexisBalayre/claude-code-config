@@ -31,12 +31,15 @@ pub fn check(
     let trunk = Some(config.get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
-    let pinned = Pinned::new(common, work).ok_or("could not set up the pinned git directory")?;
+    let pinned = Pinned::new(common, work).ok_or("could not set up the lead's store")?;
     let trunk_tip = pinned
         .origin_tip(&trunk)?
         .ok_or_else(|| format!("origin has no {trunk} branch"))?;
-    if !pinned.has_commit(head) {
-        return Err(format!("the repository has no commit {head}"));
+    // From the repository alone, since a push sends what is not on origin yet.
+    if !pinned.fetch_local(head) {
+        return Err(format!(
+            "could not copy commit {head} into the lead's store"
+        ));
     }
 
     // Another remote's branch says nothing about what is new, so all above the trunk counts.

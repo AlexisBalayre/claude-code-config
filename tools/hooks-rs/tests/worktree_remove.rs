@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, find_git, git, git_command, git_stdout, hook, path_with, plant_commondir, run,
-    write, Output, TempDir,
+    executable, find_git, forge_object, git, git_command, git_stdout, hook, path_with,
+    plant_commondir, run, write, Output, TempDir,
 };
 use std::path::{Path, PathBuf};
 
@@ -311,6 +311,50 @@ fn a_planted_graft_does_not_pass_an_unpushed_commit_for_a_pushed_one() {
     );
     let out = fixture.remove(&["g"]);
     assert!(fixture.has_branch("feature/g"), "{}", out.text());
+}
+
+#[test]
+fn a_forged_object_does_not_pass_an_unpushed_commit_for_a_pushed_one() {
+    let fixture = Fixture::new("forged-object");
+    fixture.worktree("g");
+    let dir = fixture.clone.join(".worktrees/g");
+    let commit = |message: &str| {
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", message]);
+        git_stdout(&dir, &["rev-parse", "HEAD"])
+    };
+    let middle = commit("middle");
+    let pushed = commit("pushed");
+    git(&dir, &["push", "-q", "origin", "feature/g"]);
+    git(&dir, &["reset", "-q", "--hard", "main"]);
+    let unpushed = commit("unpushed");
+    // The commit under origin's tip read as a child of the unpushed one.
+    let forged = git_stdout(
+        &dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            "main^{tree}",
+            "-p",
+            &unpushed,
+            "-m",
+            "forged",
+        ],
+    );
+    forge_object(&fixture.clone, &middle, &forged);
+    git(
+        &fixture.clone,
+        &["merge-base", "--is-ancestor", &unpushed, &pushed],
+    );
+    let out = fixture.remove(&["g"]);
+    assert!(fixture.has_branch("feature/g"), "{}", out.text());
+    assert!(
+        out.stderr.contains("Kept branch feature/g"),
+        "{}",
+        out.text()
+    );
 }
 
 #[test]
