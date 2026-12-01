@@ -67,9 +67,9 @@ test ! -e .git/commondir && git ls-remote origin refs/heads/main  # must print <
 git --git-dir <store> diff <base>...<head>
 ```
 
-When `<base>` is not the SHA `ls-remote` prints, the diff can hide a change the merge makes: run `worker-merge` (below) while the worker waits, then `store` again.
+When `<base>` is not the SHA `ls-remote` prints, the diff can hide a change the merge makes: have the worker take the trunk with `worker-merge` (below), then run `store` again.
 
-For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout while the worker waits: it makes the checks below itself, never pushes, and leaves a conflict for the worker. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
+For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout: it makes the merge in the lead's store, writes nothing in the worktree, never pushes, and prints the command the worker takes the commit with. On a conflict it makes no commit: run it again with `--resolved <dir>`, your reviewed copy of each conflicting file. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
 
 ```sh
 wt="$PWD/.worktrees/issue-<N>"             # the worktree's directory, slug included
@@ -79,7 +79,7 @@ cat "$admin/HEAD"                          # ref: refs/heads/feature/issue-<N>
 cat "$admin/commondir"                     # ../..
 test ! -e .git/commondir &&
   GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
-  git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null merge origin/main
+  git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null status
 ```
 
 A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.
