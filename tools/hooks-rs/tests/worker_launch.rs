@@ -1659,6 +1659,20 @@ fn passed(fixture: &Fixture, flag: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_worker_loads_no_lead_mod() {
+    let fixture = Fixture::new("no-lead-mod");
+    let manifest = ".claude/mods/lead-board/.claude-plugin/plugin.json";
+    write(&fixture.repo.join(manifest), "{}\n");
+    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
+    let args = fixture.claude_args();
+    assert!(args.contains(&"--name".to_owned()), "{args:?}");
+    assert!(
+        !args.iter().any(|arg| arg.contains("lead-board")),
+        "{args:?}"
+    );
+}
+
+#[test]
 fn a_worker_runs_sonnet_with_an_opus_advisor_unless_told_otherwise() {
     let fixture = Fixture::new("model-default");
     assert_eq!(fixture.launch(&["w5-123"]).code, 0);
