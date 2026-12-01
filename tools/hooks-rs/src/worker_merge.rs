@@ -134,9 +134,16 @@ fn resolve(
             let source = path.display().to_string();
             let blob = store(&["hash-object", "-w", "--no-filters", &source])?;
             let found = path.metadata().map_err(|error| error.to_string())?;
-            let merged = store(&["ls-tree", tree, "--", file])?;
+            let merged = store(&["--literal-pathspecs", "ls-tree", tree, "--", file])?;
+            let kind = merged.split(' ').next().unwrap_or_default();
+            if !["", "100644", "100755"].contains(&kind) {
+                return Err(format!(
+                    "{file} is no plain file in the merge, so no copy resolves it: take it to the \
+                     user"
+                ));
+            }
             // A draft a file tool wrote lost the execute bit of the file it resolves.
-            let runs = merged.starts_with("100755 ") || found.permissions().mode() & 0o100 != 0;
+            let runs = kind == "100755" || found.permissions().mode() & 0o100 != 0;
             let mode = if runs { "100755" } else { "100644" };
             let entry = format!("{mode},{blob},{file}");
             store(&["update-index", "--add", "--cacheinfo", &entry])?;
@@ -194,8 +201,8 @@ fn of_the_harness(path: &str) -> bool {
 struct Taking<'a> {
     store: &'a Path,
     tree: &'a Path,
-    /// The directories git appends to in place: the worktree's admin dir and the reflogs.
-    logs: [&'a Path; 2],
+    /// The directories git writes under: the worktree's admin dir, the reflogs and the refs.
+    written: [&'a Path; 3],
     changed: &'a [&'a str],
     added: &'a [&'a str],
 }
@@ -212,13 +219,13 @@ fn take(taking: &Taking, head: &str, id: &str) -> String {
     let single = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let quoted = |path: &Path| single(&path.display().to_string());
     let (store, tree) = (quoted(taking.store), quoted(taking.tree));
-    let [admin, reflogs] = taking.logs.map(quoted);
+    let written = taking.written.map(quoted).join(" ");
     let diff = format!("git diff-tree -r -z --name-only {head} {id}");
     let added = format!("git diff-tree -r -z --name-only --diff-filter=A {head} {id}");
     // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
     // git does not track where the commit adds one, and grep prints it and stops the command.
     let mut command = format!(
-        "! {{ find {admin} {reflogs} \\( -type l -o -type f -links +1 \\) \
+        "! {{ find {written} \\( -type l -o -type f -links +1 \\) \
          || echo 'find failed'; }} | grep . \
          && git update-ref HEAD {head} {head} \
          && git diff --quiet --cached {head} \
@@ -226,12 +233,13 @@ fn take(taking: &Taking, head: &str, id: &str) -> String {
          --no-auto-maintenance {store} refs/lead/{id} \
          && {diff} | xargs -0r git -C {tree} --literal-pathspecs \
          diff --quiet --ignore-submodules=dirty -- \
-         && git read-tree --dry-run -m -u {head} {id} \
+         && git read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
          && ! {added} | xargs -0r git -C {tree} --literal-pathspecs ls-files --others -- \
          | grep ."
     );
-    // `restore` deletes a file or a link where it needs a directory, an ignored one too. A
-    // leading path the commit itself changes is a file it removes, which the diff above covers.
+    // `restore` deletes a file or a link where it needs a directory, an ignored one too, and
+    // writes into a nested repository, whose files ls-files does not list. A leading path the
+    // commit itself changes is a file it removes, which the diff above covers.
     let leading: BTreeSet<&Path> = taking
         .added
         .iter()
@@ -244,7 +252,8 @@ fn take(taking: &Taking, head: &str, id: &str) -> String {
     for path in leading {
         let path = quoted(&taking.tree.join(path));
         command.push_str(&format!(
-            " && test ! -L {path} && {{ test -d {path} || test ! -e {path}; }}"
+            " && test ! -L {path} && test ! -e {path}/.git \
+             && {{ test -d {path} || test ! -e {path}; }}"
         ));
     }
     command.push_str(&format!(" && git reset --quiet --soft {id}"));
@@ -263,7 +272,8 @@ fn take(taking: &Taking, head: &str, id: &str) -> String {
         if needed {
             command.push_str(&format!(
                 " && {diff} -- ':({magic}).claude' | git -C {tree} --literal-pathspecs \
-                 restore --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
+                 restore --no-recurse-submodules \
+                 --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
             ));
         }
     }
@@ -334,7 +344,7 @@ pub fn run(args: &[String]) {
         main: &main,
         work: &work,
         tree: &tree,
-        logs: [&admin, &common.join("logs")],
+        written: [&admin, &common.join("logs"), &common.join("refs")],
         trunk: &trunk,
         branch,
         head: &head,
@@ -355,7 +365,7 @@ struct Request<'a> {
     main: &'a Path,
     work: &'a Path,
     tree: &'a Path,
-    logs: [&'a Path; 2],
+    written: [&'a Path; 3],
     trunk: &'a str,
     branch: &'a str,
     head: &'a str,
@@ -452,7 +462,7 @@ impl Request<'_> {
         let taking = Taking {
             store: pinned.store(),
             tree: self.tree,
-            logs: self.logs,
+            written: self.written,
             changed: &changed,
             added: &added,
         };

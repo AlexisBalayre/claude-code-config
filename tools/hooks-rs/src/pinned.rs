@@ -240,12 +240,15 @@ impl Pinned {
         self.merge_tree(&[], &[], '\n', trunk, rev)
     }
 
-    /// `merge` with rename detection off, so that no side's edit lands on another path, and
-    /// with each conflicting path as it is, unquoted.
-    pub fn merge_without_renames(&self, ours: &str, theirs: &str) -> Merge {
-        // `merge-tree -X` is younger than `--write-tree`; the setting is not.
-        let config = ["-c", "merge.renames=false"];
-        self.merge_tree(&config, &["-z"], '\0', ours, theirs)
+    /// `merge` with rename detection off, so that no side's edit lands on another path, with
+    /// the trunk's attributes, and with each conflicting path as it is, unquoted.
+    pub fn merge_without_renames(&self, ours: &str, trunk: &str) -> Merge {
+        // A bare repository reads no `.gitattributes` unasked, so a `-merge` file would merge by
+        // lines; an older git ignores `attr.tree`. The renames setting stands in for
+        // `merge-tree -X`, which is younger than `--write-tree`.
+        let attributes = format!("attr.tree={trunk}");
+        let config = ["-c", "merge.renames=false", "-c", &attributes];
+        self.merge_tree(&config, &["-z"], '\0', ours, trunk)
     }
 
     fn merge_tree(

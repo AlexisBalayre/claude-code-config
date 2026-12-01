@@ -313,9 +313,22 @@ fn the_printed_command_takes_a_merge_that_changes_no_file() {
     let fixture = Fixture::new("merge-take-same");
     // The branch already holds what the trunk added, so only its history moves.
     fixture.commit_in_tree("h", "trunk\n");
+    write(&fixture.tree.join("g"), "edited\n");
     let merged = fixture.merge_and_take();
     assert_eq!(fixture.head(), merged.id);
-    assert_eq!(fixture.status(), "");
+    assert_eq!(fixture.status(), " M g");
+}
+
+#[test]
+fn the_printed_command_keeps_the_unstaged_deletion_of_a_file_the_commit_changes() {
+    let fixture = Fixture::new("merge-take-deleted");
+    fixture.move_trunk("f", "trunk\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    fs::remove_file(fixture.tree.join("f")).expect("remove the file");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    assert!(!fixture.tree.join("f").exists());
 }
 
 #[test]
@@ -397,21 +410,23 @@ fn the_printed_command_reads_an_added_name_as_no_glob() {
     assert_eq!(text, "worker\n");
 }
 
-#[test]
-fn the_printed_command_fetches_nothing_in_a_submodule() {
-    let fixture = Fixture::new("merge-take-submodule");
+/// A fixture whose worktree has cloned the submodule `sub`, the repository it came from, and the
+/// means to move its gitlink on the trunk to that repository's head.
+fn with_submodule(test: &str) -> (Fixture, PathBuf, impl Fn(&Fixture)) {
+    let fixture = Fixture::new(test);
     let lib = fixture.tmp.path().join("lib");
     git(fixture.tmp.path(), &["init", "-q", "lib"]);
     commit(&lib, "x", "one\n");
-    let gitlink = || {
-        let id = git_stdout(&lib, &["rev-parse", "HEAD"]);
+    let source = lib.clone();
+    let gitlink = move |fixture: &Fixture| {
+        let id = git_stdout(&source, &["rev-parse", "HEAD"]);
         let entry = format!("160000,{id},sub");
         git(
             &fixture.other,
             &["update-index", "--add", "--cacheinfo", &entry],
         );
     };
-    gitlink();
+    gitlink(&fixture);
     let modules = "[submodule \"sub\"]\n\tpath = sub\n\turl = ../lib\n";
     fixture.move_trunk(".gitmodules", modules);
     fixture.merge_and_take();
@@ -420,15 +435,43 @@ fn the_printed_command_fetches_nothing_in_a_submodule() {
         &["clone", "-q", &lib.display().to_string(), "sub"],
     );
     git(&fixture.main, &["config", "submodule.sub.url", "../lib"]);
+    (fixture, lib, gitlink)
+}
+
+#[test]
+fn the_printed_command_fetches_nothing_in_a_submodule() {
+    let (fixture, lib, gitlink) = with_submodule("merge-take-submodule");
     let marker = fixture.tmp.path().join("ran");
     let planted = format!("touch '{}'; git-upload-pack", marker.display());
     let nested = fixture.tree.join("sub");
     git(&nested, &["config", "remote.origin.uploadpack", &planted]);
     commit(&lib, "x", "two\n");
-    gitlink();
+    gitlink(&fixture);
     fixture.move_trunk("h2", "h2\n");
     fixture.merge_and_take();
     assert!(!marker.exists());
+}
+
+#[test]
+fn the_printed_command_moves_no_submodule_where_the_config_asks_for_it() {
+    let (fixture, lib, gitlink) = with_submodule("merge-take-recurse");
+    let nested = fixture.tree.join("sub");
+    let before = git_stdout(&nested, &["rev-parse", "HEAD"]);
+    git(&fixture.main, &["config", "submodule.recurse", "true"]);
+    commit(&lib, "x", "two\n");
+    // The submodule holds the commit already, so a recursing step could check it out.
+    git(&nested, &["fetch", "-q"]);
+    gitlink(&fixture);
+    fixture.move_trunk("h2", "h2\n");
+    // A step that enters the submodule runs what its config names.
+    let marker = fixture.tmp.path().join("ran");
+    let planted = format!("touch '{}'; false", marker.display());
+    git(&nested, &["config", "core.fsmonitor", &planted]);
+    let merged = fixture.merge_and_take();
+    assert!(!marker.exists());
+    git(&nested, &["config", "--unset", "core.fsmonitor"]);
+    assert_eq!(fixture.head(), merged.id);
+    assert_eq!(git_stdout(&nested, &["rev-parse", "HEAD"]), before);
 }
 
 /// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
@@ -505,12 +548,15 @@ fn the_printed_command_takes_a_merge_beside_work_it_leaves_alone() {
 
 #[test]
 fn the_printed_command_stops_on_a_link_git_would_write_through() {
-    // A symlink and a hard link, in the admin dir and in the reflogs; and no reflog at all.
+    // A symlink and a hard link in the directories git writes under; and no reflog at all.
     let cases = [
         ("worktrees/issue-1/planted", Some(true)),
         ("logs/planted", Some(true)),
         ("worktrees/issue-1/planted", Some(false)),
         ("logs/refs/planted", Some(false)),
+        // git takes a name that starts with a dot for no ref, so only the command sees these.
+        ("refs/heads/.planted", Some(true)),
+        ("refs/.planted", Some(false)),
         ("logs", None),
     ];
     for (i, (path, link)) in cases.into_iter().enumerate() {
@@ -573,6 +619,21 @@ fn the_printed_command_keeps_an_ignored_file_where_it_needs_a_directory() {
 }
 
 #[test]
+fn the_printed_command_keeps_a_file_of_an_untracked_nested_repository() {
+    let fixture = Fixture::new("merge-take-clone");
+    fixture.move_trunk("a/b/x", "trunk\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.main.join(".git/info/exclude"), "a\n");
+    git(&fixture.tree, &["init", "-q", "a"]);
+    write(&fixture.tree.join("a/b/x"), "worker\n");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    let text = fs::read_to_string(fixture.tree.join("a/b/x")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
 fn the_printed_command_turns_a_tracked_file_into_a_directory() {
     let fixture = Fixture::new("merge-take-file-to-dir");
     git(&fixture.other, &["rm", "-q", "f"]);
@@ -600,9 +661,13 @@ fn the_printed_command_writes_nothing_under_claude_but_the_index() {
         &["update-index", "--add", "--cacheinfo", &entry],
     );
     fixture.move_trunk(".claude/new", "y\n");
+    // A file outside, so both restores run, here from below the root.
+    fixture.move_trunk("h", "again\n");
     let merged = fixture.merged();
-    let out = fixture.take(&merged);
+    let out = fixture.take_in(&fixture.tree.join(".claude"), &merged);
     assert_eq!(out.code, 0, "{}", out.text());
+    let text = fs::read_to_string(fixture.tree.join("h")).expect("the other file");
+    assert_eq!(text, "again\n");
     assert_eq!(fixture.head(), merged.id);
     git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
     let settings = fixture.tree.join(".claude/settings.json");
@@ -687,6 +752,38 @@ fn commits_the_lead_s_resolution_of_every_conflict() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.status(), " M .claude/hooks/tool.sh");
     git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
+}
+
+/// A git older than `attr.tree` merges the file by lines: CI's is not.
+#[test]
+fn merges_by_the_trunks_attributes() {
+    let fixture = Fixture::new("merge-attributes");
+    let lines = "one\ntwo\nthree\nfour\nfive\n";
+    fixture.move_trunk("f", lines);
+    git(
+        &fixture.tree,
+        &["pull", "-q", "--no-rebase", "origin", "main"],
+    );
+    fixture.move_trunk(".gitattributes", "f -merge\n");
+    fixture.move_trunk("f", &lines.replace("one", "trunk"));
+    commit(&fixture.tree, "f", &lines.replace("five", "worker"));
+    let out = fixture.merge();
+    assert_eq!(out.code, 1, "{}", out.text());
+}
+
+#[test]
+fn takes_no_copy_for_a_conflicting_link() {
+    let fixture = Fixture::new("merge-resolved-link");
+    for (dir, target) in [(&fixture.other, "trunk"), (&fixture.tree, "worker")] {
+        // Read as a pathspec, the name would be another path's, and the link a file.
+        symlink(target, dir.join(":l")).expect("make the link");
+        git(dir, &["add", "./:l"]);
+        git(dir, &["commit", "-qm", "l"]);
+    }
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    assert_eq!(fixture.merge().code, 1);
+    let copy = fixture.resolved("copy", &[(":l", "both\n")]);
+    fixture.assert_refused_with(&["w-1", "--resolved", &copy], ":l is no plain file");
 }
 
 #[test]
