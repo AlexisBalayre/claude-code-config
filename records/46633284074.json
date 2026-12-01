@@ -1,0 +1,131 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T11:10:41.576Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46633284074",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46633284074",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ff2feb5669efbc67ba8a13cf0d80a99bf246f259",
+  "source": "pr",
+  "pr_number": 157,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "b098f4655d0c7e22c714df0ea4a802d346278e16",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "98",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "100-104",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the loop `for (key, value) in main_pin(main)… { std::env::set_var(key, value) }` is the line that holds `gh` to the main checkout's repository, and no test fails if it is deleted. The `gh` stub from `fake_gh` in `tools/hooks-rs/tests/common/mod.rs:454-471` records only `$*` in `gh/calls` and never records `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE`. The new test stops at the refusal, so `gh` never runs there. The mutant is to replace the loop with `let _ = main_pin(main).unwrap_or_else(|r| fail(r));`, or drop the `set_var`. Every `merge_poll.rs` test still passes, because the refusals still fire and the env is never inspected.",
+      "body": "**Test adequacy: no test checks that `gh` runs with the pinned environment.**\n\nThis delta adds two things: the `main_pin` refusal and the export of its variables. The new test `a_worktree_config_stops_it_before_gh_runs` covers only the refusal. The export is the part that holds `gh`'s own git calls to the main `.git/config`, and no test sees it:\n\n```rust\nfor (key, value) in main_pin(main).unwrap_or_else(|reason| fail(reason)) {\n    std::env::set_var(key, value);\n}\n```\n\n- The `fake_gh` stub (`tools/hooks-rs/tests/common/mod.rs:454-471`) records only `$*` to `gh/calls`. It never reads `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE`.\n- `poll_in` sets only `PATH` and `AGENT_WORK`.\n- `gh_json` (`ready_check.rs:23-34`) adds no environment of its own, so these variables reach `gh` only through this loop.\n\nTake the mutant `let _ = main_pin(main).unwrap_or_else(|r| fail(r));`. It keeps both refusals but drops the pin, and every test in `tests/merge_poll.rs` still passes.\n\nThe fix is a test whose `gh` stub records `$GIT_DIR`, `$GIT_COMMON_DIR` and `$GIT_WORK_TREE` and then serves the list. It asserts they equal `<repo>/.git`, `<repo>/.git` and `<repo>`, and it can follow the stub in `tests/lead_pin.rs` (around L565) that already prints `$GIT_DIR` for another hook.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ff2feb5669efbc67ba8a13cf0d80a99bf246f259/tools/hooks-rs/src/merge_poll.rs#L100-L104",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "140",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new sentence lists merge-poll with board and grant allow as stopping 'before they read origin', inside the paragraph saying a read of origin takes only the user/system config plus the listed remote keys. merge-poll never reads origin: gh runs git against the main checkout's full repository config to pick the repository. Its refusal belongs in the merge-poll paragraph's exit-2 list, which the delta already updated, not in the origin-read sentence.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "99-104",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "main_pin(main) rebuilds the git directory as main.join(\".git\"), but main is common_dir's parent. When the common dir is not named .git (a submodule checkout, where it sits under the superproject's .git/modules, or git init --separate-git-dir), gh is pointed at a non-existent <parent>/.git and merge-poll now exits 2, where before gh found the repository from the cwd. It fails closed, in a layout the other lead commands (lead, worktree-create, which need a .git directory) do not support, and the error names gh or worktreeConfig rather than the layout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/merge_poll.rs",
+      "line": "195-208",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only the `extensions.worktreeConfig` branch of `main_pin` is covered for `merge-poll`. The `.git/commondir` refusal branch, which the README now documents for `merge-poll`, has no test. This is a nit rather than `important` because `main_pin` is tested through `board` (`board.rs:433`), `lead.rs` and others, and the call is shared.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "119, 140",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Both edited README lines were extended without re-wrapping (about 150 and 118 characters), well past the roughly 100-column wrap of the surrounding paragraphs; re-wrap both sentences.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality found `git show HEAD:.claude/hooks/README.md` truncated and fell back to the Read tool, which serves the base branch's restored copy; its README findings rest on the delta's diff lines, which show the PR's text, so coverage held."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8093817,
+  "duration_ms": 169499,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 9513,
+    "cache_read": 286904,
+    "cache_creation": 50734,
+    "total": 347163
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 66,
+      "output": 27488,
+      "cache_read": 1005215,
+      "cache_creation": 134559,
+      "cost_usd": 1.576064
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 7874,
+      "cache_read": 212097,
+      "cache_creation": 53320,
+      "cost_usd": 0.2333177
+    }
+  ],
+  "permission_denials": []
+}
