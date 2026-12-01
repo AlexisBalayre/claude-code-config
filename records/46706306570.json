@@ -1,0 +1,161 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T17:50:45.103Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46706306570",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46706306570",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2d460a8b70269a25b1dad57cdd21f61290907eec",
+  "source": "pr",
+  "pr_number": 211,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "261-273",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With GATE_SLOTS above 1, a verify run's `git worktree remove` can, in a window of microseconds, make another slot's `git worktree add` fail. After removing its entry, git also calls rmdir on `store.git/worktrees` when that directory is empty. `git worktree add` creates `worktrees/` and then makes its own entry directory with a separate mkdir. If one slot removes the last remaining entry between those two calls in the other slot, the other slot's mkdir fails with ENOENT. That run then ends with `verify: could not check out <head>` (exit 2). This cannot happen with one slot. It fails closed and a re-run clears it. The claim rests on git internals I could not read here (remove_worktree calls delete_worktrees_dir_if_empty; add_worktree calls safe_create_leading_directories and then mkdir), hence medium confidence.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "224-229",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`gate-lock` finds the main checkout's `project.env` by taking the parent of the git common dir. That only works when the common dir is `<checkout>/.git`. In a repository that is a submodule (common dir `<super>/.git/modules/<name>`) or was cloned with `--separate-git-dir`, it reads `.claude/project.env` from the wrong directory. `GATE_SLOTS` is then silently ignored and the count falls back to the environment, else 1. The fallback is the safe direction (fewer slots), so nothing breaks, but the documented \"read from the main checkout\" contract does not hold there.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "637-773",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test puts two waiters in the queue under GATE_SLOTS=2. The queue-order tests all run with one slot, and every two-slot test has at most one waiter, so nothing pins that a freed slot 2 goes to the head and not to a later arrival. A change that scanned slots before the head check, or gave a later waiter the second slot, still passes. A sibling test: set_slots 2, start `first` and `second` holders, then start two waiters `w1` and `w2` (w1 touching a marker file, w2 another) at least one second apart, release only the slot-2 holder, and assert w1 runs before w2 and that w2 is still queued.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "700-713",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`held_slot()` falls back to 1 on an unparsable `GATE_SLOT`, and a leaked `GATE_SLOT=0` (or a number past the count) maps to `gate-lock.0` or another slot. Only the valid slot-2 pass-through is tested. A stale `GATE_LOCK_HELD` that names the slot 1 holder, combined with `GATE_SLOT=abc` or `GATE_SLOT=0`, is untested. The existing leaked-GATE_LOCK_HELD tests cover slot 1 only. This is a missing test and no defect was traced.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "236",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`let lock = Slot::new(common_dir, 1).dir;` builds a whole `Slot`, with two `format!` calls for pid and label paths it throws away, only to get `{common_dir}/gate-lock`. `let lock = format!(\"{common_dir}/gate-lock\");` does the same in one line, and the \"cannot create {lock}\" message and the `{lock}.queue` name stay unchanged.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "637-685",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`runs_as_many_commands_at_once_as_gate_slots` and `names_the_longest_held_slot_to_the_waiter` both backdate a holder's pid file and assert the waiter's \"waiting for <older>\" notice. Dropping the `backdate` call and the two notice assertions from the first test leaves the older-slot notice covered once, by the second test (about -8 lines; move `queue position 1)` into the second test if you want to keep it).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "163-175",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test helper `second_holder` runs the same `start` and `wait_for` on the pid file as `holder` and differs only in which lock directory it polls. Passing the lock path to `holder` (or a shared `holder_in(&Path, ...)`) would remove the copy (about -12 +3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "182-201, 307-311",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Slot lock files are opened by path and follow symlinks, in a `.git` a sandboxed worker can write. With plain `gate-lock` run from the main checkout, a planted symlink `gate-lock.<n>` that looks stale makes the lead's `clear_stale` delete `pid`/`label` files under the link's target. A symlink raced in between `create_dir` and `fs::write` makes the lead overwrite those files with fixed content. The base code had this on `gate-lock`; this PR repeats it for `gate-lock.2..N`. Fix: refuse a slot path whose `symlink_metadata` is not a real directory, and write with `O_NOFOLLOW` plus `create_new(true)`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.2405247,
+  "duration_ms": 419415,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 15833,
+    "cache_read": 335119,
+    "cache_creation": 51843,
+    "total": 402811
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 132,
+      "output": 94269,
+      "cache_read": 2272210,
+      "cache_creation": 265720,
+      "cost_usd": 3.824479
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 11664,
+      "cache_read": 436272,
+      "cache_creation": 102273,
+      "cost_usd": 0.41604569999999996
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show a70fbe27a563706e896db6be033f92b0d8657fbf:.claude/hooks/README.md | grep -n -o -E \"^\\| `(verify|gate-lock)[^|]*\\|[^|]*\\|\" "
+    }
+  ]
+}
