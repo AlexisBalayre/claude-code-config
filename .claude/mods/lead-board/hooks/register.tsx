@@ -46,7 +46,11 @@ function refresh($: EngineInterface): Promise<void> {
   return running
 }
 
+// True from the first failed `board --inbox` until one succeeds.
+let inboxFailed = false
+
 async function showStatus($: EngineInterface) {
+  if (inboxFailed) return $.ui.status('inbox: failed')
   if (boardAt === null) return $.ui.status(error ? 'board: failed' : 'board: loading')
   const age = Math.floor(((await $.clock.now()) - boardAt) / 60_000)
   const merge = [...readyPrs(board, new Set())].map((n) => '#' + n).join(' ') || 'none'
@@ -76,8 +80,16 @@ async function run($: EngineInterface) {
 // The lines carry worker and PR text: the prefix marks them as data, and no control byte reaches
 // the session. A line the send does not deliver goes to a toast, since board --inbox marked it read.
 async function drainInbox($: EngineInterface) {
-  const out = await $.process.run([BIN, 'board', '--inbox']).catch(() => null)
-  if (!out || out.exitCode !== 0) return
+  const out = await $.process
+    .run([BIN, 'board', '--inbox'])
+    .catch((err) => ({ exitCode: -1, stdout: '', stderr: String(err?.message ?? err) }))
+  // The mod is the only reader, so a silent failure would hold every worker request.
+  if (out.exitCode !== 0) {
+    if (!inboxFailed) await $.ui.toast('inbox: failed (exit ' + out.exitCode + '): ' + out.stderr.trim())
+    inboxFailed = true
+    return
+  }
+  inboxFailed = false
   for (const line of out.stdout.split('\n').filter(Boolean)) {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
     const clean = line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')

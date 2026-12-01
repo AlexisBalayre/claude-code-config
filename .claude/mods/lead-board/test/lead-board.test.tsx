@@ -66,6 +66,42 @@ test('a PR flipping to PASS toasts once, and the pane shows it READY', async ($,
   }
 })
 
+test('a failing inbox read toasts once per run of failures and holds the status', async ($, on) => {
+  const clock = mock.clock(on)
+  let exitCode = 2
+  const toasts: string[] = []
+  let status: string | undefined
+  on('command.register', () => ({ value: { command: 'board' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('process.run', (_, e) => ({
+    value: e.argv.includes('--inbox')
+      ? { exitCode, stdout: '', stderr: 'board: no state directory\n' }
+      : { exitCode: 0, stdout: ROW(5, 'PASS') + '\n', stderr: '' },
+  }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.status', (_, e) => {
+    status = e.text
+    return { value: undefined }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(toasts).toEqual(['inbox: failed (exit 2): board: no state directory'])
+  expect(status).toBe('inbox: failed')
+
+  exitCode = 0
+  await clock.advance(60_000)
+  expect(status).toContain('ready: #5')
+
+  exitCode = 2
+  await clock.advance(60_000)
+  expect(toasts.length).toBe(2)
+})
+
 test('the system prompt tells the lead that the mod reads the inbox', async ($, on) => {
   const intro = { id: 'intro', text: 'x', scope: 'shared' } as const
   on('prompt.compose', () => ({ sections: [intro] }))
