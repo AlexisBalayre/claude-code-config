@@ -34,9 +34,10 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 `check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`,
 `gate-lock`, `verify`, `store`, `memory-lint`, `next-version` and the status line (`statusline`). Its
 cases are `cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that
-touches the crate or `setup.sh`.
+touches the crate or a file its tests read: `setup.sh`, `.claude/settings.json`, `.claude/worker/`
+or `.github/workflows/hooks-rs.yml`.
 `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the
-branch touches the crate or `setup.sh`.
+branch touches one of these.
 Outside a worker session, `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the
 main checkout by its path and name its repository to their git calls, since a worker can write its
 worktree's git files. They refuse when `.git/commondir` exists, when `extensions.worktreeConfig` is
