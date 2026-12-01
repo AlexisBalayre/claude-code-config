@@ -430,6 +430,20 @@ fn two_folders_of_one_name_are_refused() {
 }
 
 #[test]
+fn a_name_that_makes_a_folder_the_tree_does_not_list_is_refused() {
+    let repo = Repo::new("slash");
+    let file = repo.blob("file\n");
+    let agents = repo.tree(&[("100644", "a", &file)]);
+    let sha = repo.commit_core(&[
+        ("100644", "Agents/b.md", &file),
+        ("40000", "agents", &agents),
+    ]);
+
+    let reason = "could write plugins/core/Agents/b.md elsewhere";
+    refuses_the_export(&repo, &sha, reason);
+}
+
+#[test]
 fn the_diff_escapes_what_a_terminal_would_hide_or_reorder() {
     let repo = Repo::new("escaped");
     let text = "\u{1b}[8mhidden\u{202e}\ttab\r\n";
