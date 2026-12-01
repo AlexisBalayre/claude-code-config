@@ -1,0 +1,132 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T11:06:02.350Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46632359004",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46632359004",
+  "actor": "AlexisBalayre",
+  "commit_sha": "19e74f0080386b2c59256b3cfa6ab53db0e92515",
+  "source": "pr",
+  "pr_number": 160,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/core/agents/security-reviewer.md",
+      "line": "13",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The carve-out tells the shipped reviewer that `.claude/` settings are not a trust boundary, but `.claude/worker/worker-settings.json` is the sandbox config holding in the worker session that security-model.md names as an untrusted side. The 'what stays' list keeps escapes from the sandbox, not changes that widen it.",
+      "body": "**The new carve-out steers the reviewer to dismiss a change that widens the sandbox.**\n\nThe paragraph lists \"`.claude/` (hooks, settings, skills, agent manifests)\" as \"never a security boundary\". It keeps the Bash sandbox only as \"what a sandboxed session wrote, run or opened **outside its sandbox**\".\n\nThat leaves out the sandbox's own config. `.claude/worker/worker-settings.json` contains the worker session with `allowUnsandboxedCommands: false`, `filesystem.allowWrite: [\"/tmp\", \"/private/tmp\"]` and `network.strictAllowlist`. Both trust-boundary rows in `docs/explanation/security-model.md` depend on it:\n- Row 1's untrusted side is \"the sandboxed worker session\".\n- Row 2 relies on the plugin cache being \"outside the sandbox's write scope\".\n\nSay a PR adds `.git/hooks` or the plugin cache to `allowWrite`, sets `allowUnsandboxedCommands: true`, adds `excludedCommands`, or loosens the network allowlist. The worker's writes then fall *inside* its sandbox, and the changed file is \"settings\" under `.claude/`. The reviewer is pointed toward calling it agent config, yet it is the change that lets a worker reach code the lead runs unsandboxed.\n\nThe other items in the list (\"a secret or token it exposes or widens\", \"a CI permission it hands to code from a PR\") already cover config that widens access. Only the sandbox item describes what a session does, not the config that bounds it. The same gap reaches any downstream project that installs `core`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/19e74f0080386b2c59256b3cfa6ab53db0e92515/plugins/core/agents/security-reviewer.md#L13-L13\n\n**Fix:** in the \"What stays a boundary there\" list, after \"a CI permission it hands to code from a PR,\", add: \"a setting that widens a session's sandbox (`sandbox.*`, `excludedCommands`, `allowUnsandboxedCommands`, a filesystem or network allowlist, as in `.claude/worker/worker-settings.json`),\".",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_agent_config.rs",
+      "line": "115-116",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment 'drift fails every run' meant the two runs per row (with and without --affected); each row now has one run, so 'every run' no longer means anything.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "58",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "docs/workflow.md still lists 'harnesses' among the branch code verify runs outside the sandbox, but this PR removes the only harness runner (check-agent-config's *.test.sh loop), so the list names something verify no longer runs.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "421",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: no test runs verify with an empty `LINT_CMD`. The `!lint_cmd.is_empty() && !sources.is_empty()` guard at src/verify.rs:106 is covered only for empty sources. A `Repo::with_env` case with `LINT_CMD=\"\"` asserting exit 0, calls == [typecheck, test] and a non-empty stamp would close the gap.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "94-114",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: nothing asserts that check-agent-config runs before the lint, or that both are named when both are red; reverting the fix (lint first, or back in a concurrent thread) or returning early on a red check leaves every test green.",
+      "refutation": "`verify_reads_its_own_repository_to_decide_on_the_crate_s_gates` (tests/lead_pin.rs:420-449), which this PR rewrote, plants the worktree's `.git` through LINT_CMD. If the lint ran first, the spawned check-agent-config's `pin_repository` would refuse the planted `.git` (as tests/lead_pin.rs:147-169 shows), so verify would return red before gate-lock. The test's `claude-hooks gate-lock: ` assertion would then fail, which means the ordering is pinned. Narrower gaps remain. A revert to the concurrent thread would only fail the test sometimes, since it would only race the pin. And no test makes both the check and the lint red and asserts `verify: red: check-agent-config, lint`."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.2813913,
+  "duration_ms": 226509,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 16985,
+    "cache_read": 373298,
+    "cache_creation": 59238,
+    "total": 449537
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 134,
+      "output": 52803,
+      "cache_read": 1824406,
+      "cache_creation": 259449,
+      "cost_usd": 2.8964361999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 12456,
+      "cache_read": 320491,
+      "cache_creation": 91300,
+      "cost_usd": 0.38495510000000005
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 160 -- tools/hooks-rs"
+    }
+  ]
+}
