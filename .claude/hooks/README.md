@@ -32,7 +32,7 @@ check off, so every hook no-ops harmlessly until the project is adapted.
 **Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). The git hooks
 `setup.sh` installs run its `pre-commit` and `pre-push`, and it also serves `added-lines`,
 `check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`,
-`gate-lock`, `verify`, `store`, `memory-lint`, `next-version` and the status line (`statusline`). Its
+`gate-lock`, `verify`, `store`, `plugin-export`, `memory-lint`, `next-version` and the status line (`statusline`). Its
 cases are `cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that
 touches the crate or a file its tests read: `setup.sh`, `.claude/settings.json`, `.claude/worker/`
 or `.github/workflows/hooks-rs.yml`.
