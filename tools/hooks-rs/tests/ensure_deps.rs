@@ -255,6 +255,24 @@ fn a_worktree_install_refuses_files_that_differ_from_the_commit() {
 }
 
 #[test]
+fn a_worktree_install_refuses_a_lockfile_that_changed_while_it_was_checked() {
+    let fixture = Fixture::new("deps-flip");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let lock = fixture.wt.join("lock");
+    write(&lock, "v3\n");
+    // Puts the committed lockfile back between the state's read and the check, as the store
+    // fetches the commit.
+    let stub = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" fetch \"*) echo v2 >'{}' ;; esac\nPATH=${{PATH#*:}}\nexec git \"$@\"\n",
+        lock.display()
+    );
+    executable(&fixture.tmp.path().join("bin/git"), &stub);
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    refused(&out, "changed while they were checked");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
 fn a_worktree_install_reads_the_commit_from_the_leads_store() {
     let fixture = Fixture::new("deps-forged");
     let read = commit_lock(&fixture.wt, "v2\n");
@@ -775,7 +793,7 @@ fn pre_commit_skips_lint_for_a_commit_of_dependency_files_alone() {
     let fixture = Fixture::new("deps-declared");
     let json = profile()
         .replace("SOURCE_EXTENSIONS=ts", "SOURCE_EXTENSIONS='ts json env'")
-        .replace("DEPS_LOCKFILES=lock", "DEPS_LOCKFILES='lock deps.json'");
+        .replace("DEPS_LOCKFILES=lock", "DEPS_LOCKFILES='lock ./deps.json'");
     write(&fixture.wt.join(".claude/project.env"), &json);
     write(&fixture.wt.join("deps.json"), "{}\n");
     write(&fixture.wt.join("packages/a/package.json"), "{}\n");
