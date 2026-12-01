@@ -133,11 +133,10 @@ fn resolve(
             let source = path.display().to_string();
             let blob = store(&["hash-object", "-w", "--no-filters", &source])?;
             let found = path.metadata().map_err(|error| error.to_string())?;
-            let mode = if found.permissions().mode() & 0o100 != 0 {
-                "100755"
-            } else {
-                "100644"
-            };
+            let merged = store(&["ls-tree", tree, "--", file])?;
+            // A draft a file tool wrote lost the execute bit of the file it resolves.
+            let runs = merged.starts_with("100755 ") || found.permissions().mode() & 0o100 != 0;
+            let mode = if runs { "100755" } else { "100644" };
             let entry = format!("{mode},{blob},{file}");
             store(&["update-index", "--add", "--cacheinfo", &entry])?;
         }
@@ -188,17 +187,24 @@ fn commit(
 /// on a branch that moved since, and on uncommitted or untracked files that `restore` would
 /// overwrite. A file the sandbox keeps from the worker stays as it was, modified and unstaged.
 /// No command substitution: a worker's permission rules would send the call to the lead.
+/// The user runs it too, outside the sandbox: no step enters a nested repository, whose config
+/// names commands.
 /// `restore` gets the `changed` paths alone: git cannot stat a file a sandbox hides from reads,
 /// and would fail to create it again. It takes no empty list.
 fn take(store: &Path, tree: &Path, head: &str, id: &str, changed: bool) -> String {
     let quoted = |path: &Path| path.display().to_string().replace('\'', r"'\''");
     let (store, tree) = (quoted(store), quoted(tree));
+    // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
+    // git does not track where the commit adds one, and grep prints it and stops the command.
     let mut command = format!(
         "git update-ref HEAD {head} {head} \
          && git diff --quiet --cached {head} \
-         && git diff --quiet \
-         && git fetch --quiet '{store}' refs/lead/{id} \
+         && git diff --quiet --ignore-submodules=dirty \
+         && git fetch --quiet --no-recurse-submodules '{store}' refs/lead/{id} \
          && git read-tree --dry-run -m -u {head} {id} \
+         && ! git diff-tree -r -z --name-only --diff-filter=A {head} {id} \
+         | xargs -0r git -C '{tree}' --literal-pathspecs ls-files --others -- \
+         | grep . \
          && git reset --quiet --soft {id}"
     );
     if changed {
@@ -333,13 +339,26 @@ impl Request<'_> {
                     nothing()?;
                     merged
                 }
-                Merge::Conflicts(merged, paths) => match self.resolved {
-                    Some(dir) => resolve(pinned, self.work, dir, &merged, &paths)?,
-                    None => {
+                Merge::Conflicts(merged, paths) => {
+                    // A copy reviewed against other commits would undo what moved since.
+                    let record = self.work.join(format!("merge-conflict.{}", self.worker));
+                    let sides = format!("{head} {tip}\n");
+                    let Some(dir) = self.resolved else {
+                        std::fs::write(&record, sides)
+                            .map_err(|error| format!("{}: {error}", record.display()))?;
                         let paths = paths.join(" ");
                         return Ok((1, format!("{at} into {branch} conflicts: {paths}")));
+                    };
+                    let resolved = resolve(pinned, self.work, dir, &merged, &paths)?;
+                    if std::fs::read_to_string(&record).ok().as_ref() != Some(&sides) {
+                        return Err(format!(
+                            "--resolved: no run without it reported the conflicts of {at} into \
+                             {branch} at {}: run one, and review its conflicts",
+                            sha7(head)
+                        ));
                     }
-                },
+                    resolved
+                }
                 Merge::Failed => return Err(format!("the merge of {at} could not run")),
             };
             let subject = format!("Merge origin/{trunk} into {branch}");

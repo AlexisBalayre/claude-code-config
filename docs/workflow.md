@@ -79,7 +79,7 @@ cat "$admin/HEAD"                          # ref: refs/heads/feature/issue-<N>
 cat "$admin/commondir"                     # ../..
 test ! -e .git/commondir &&
   GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
-  git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null status
+  git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null status --ignore-submodules=all
 ```
 
 A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.
