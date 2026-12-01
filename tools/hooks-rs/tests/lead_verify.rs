@@ -193,7 +193,8 @@ fn a_relative_state_directory_holds_the_stamp_and_the_build() {
     let out = run(command.env("AGENT_WORK", "../work"), "");
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.stamps().lines().count(), 1);
-    let target = format!(" to {}", fixture.work.join("verify/target").display());
+    let target = fixture.main.join("../work/verify/target");
+    let target = format!(" to {}", target.display());
     let calls = fixture.calls();
     assert!(
         calls.iter().any(|call| call.ends_with(&target)),
