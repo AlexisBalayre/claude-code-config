@@ -2041,6 +2041,21 @@ fn a_launch_looks_for_a_window_only_once_it_holds_the_queue_lock() {
 }
 
 #[test]
+fn a_launch_holds_the_queue_lock_while_claude_starts() {
+    let fixture = Fixture::new("lock-held");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    let launch = std::thread::spawn(move || run(&mut command, ""));
+    while !fixture.root.join("started").exists() && !launch.is_finished() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let queue = File::open(fixture.work.join("launch-queue.txt")).expect("open the queue");
+    let taken = unsafe { libc::flock(queue.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(taken, -1, "the launch let go of the lock");
+    assert_eq!(launch.join().expect("the launch thread").code, 0);
+}
+
+#[test]
 fn a_plain_launch_removes_its_own_queued_line() {
     let fixture = Fixture::new("direct-dequeues");
     fixture.enqueue("[\"w5-2\"]\n[\"w5-1\",\"--model\",\"opus\"]\n");
