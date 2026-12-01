@@ -1,0 +1,228 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T15:25:21.017Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46677494432",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46677494432",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fc413de8396a112f32714183b5734d1a644c2a67",
+  "source": "pr",
+  "pr_number": 190,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "52-56",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the keep-newest-PR predicate `kept[\"number\"].as_u64() < Some(number)` is pinned in one direction only.",
+      "body": "**Test adequacy: the newest-PR choice is only tested when the list already gives the newest PR first.**\n\n`save` keeps one PR per issue with:\n\n```rust\nnewest.get(issue).is_none_or(|kept| kept[\"number\"].as_u64() < Some(number))\n```\n\nThe only test with two PRs for one issue is `keeps_each_issues_newest_pr_and_its_state_with_the_time` in `tests/board.rs`. It feeds issue 2's PRs as `#8` and then `#5`. A mutant that always keeps the first PR seen (`.is_none_or(|_| false)`) still passes, because `#8` comes first. `board` hands `gh pr list` order straight to `save` and never sorts it, so if gh lists an older PR before a newer one, the snapshot would show the wrong PR and no test would fail.\n\nA test that lists the older PR first would pin it, for example after the existing test in `tests/board.rs`:\n\n```rust\n#[test]\nfn the_newest_pr_wins_whatever_order_the_list_gives() {\n    let fixture = LeadRepo::new(\"board-snapshot-order\");\n    let branch = |number: u64, name: &str| {\n        let mut pr = ready_pr(number, &fixture.head);\n        pr[\"headRefName\"] = json!(name);\n        pr\n    };\n    fixture.serve(\n        &[branch(5, \"feature/issue-2\"), branch(8, \"feature/issue-2-follow-up\")],\n        &clean_state(),\n    );\n    let out = fixture.board(&[]);\n    assert_eq!(\n        snapshot(&fixture)[\"prs\"],\n        json!({\"2\": {\"number\": 8, \"state\": \"ready\"}}),\n        \"{}\",\n        out.stderr\n    );\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/fc413de8396a112f32714183b5734d1a644c2a67/tools/hooks-rs/src/worker_tree.rs#L52-L56",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "247-248",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "For a `waiting` worker, the tree line's age counts from when the session went busy, not from when the dialog opened. So a worker that ran for 2h and has just raised a permission dialog reads `waiting 2h`, although the README says the line shows \"how long the worker has been idle or waiting\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "40",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The fork filter skips a PR only when `isCrossRepository == true`, so a PR with the field missing or null is trusted by branch name, the opposite of merge_poll's `== false`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "102",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`plain()` drops only Unicode `Cc` characters (`char::is_control`), so format characters (`Cf`) from an issue title pass through to the `w` tree. Examples are bidi overrides U+202E and U+2066–U+2069 and the zero-width U+200B–U+200D. That allows visual spoofing of the row's text, but no command or style injection.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "59-61",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every board run writes the same fixed temp path, `board-prs.json.tmp`. If two runs overlap, one can rename the other's half-written file into place. The tree then shows `PR ?` until the next board run, and the second rename fails with a warning.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "100-106",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Cutting the title before doubling `#` is untested: a mutant that doubles first then cuts to 60 would leave a lone `#` on the 60th character, and both title cases in `a_title_reaches_tmux_as_text_cut_to_60_characters` stay clear of that boundary (e.g. add a title of 59 `a` + `#tail`, expecting it to end in `##`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "249-257",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The state word's arm order is only partly pinned: swapping the draft and CI-pending arms, or the CI-pending and importants arms, survives `keeps_the_state_a_pr_waits_in`; add a draft-and-pending row (expect `draft`) and a pending-with-importants row (expect `CI pending`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test runs `board` then `badge` on the same state directory, so the board-prs.json contract (file name, `prs.<issue>.{number,state}`) is pinned only by hand-built data on each side and a writer/reader drift would go unnoticed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "233-255",
+      "area": "perf",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`tree_line` spawns a separate `tmux show-options -wqv -t <window> @worker_title` for each worker window every 5 seconds; appending `#{@worker_title}` as the last field of the `list-windows -F` that `workers()` already runs would read it with no extra spawn.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "649-655",
+      "area": "perf",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`badge` writes `@worker_line` with `set-option` on every 5-second tick even when the line is unchanged; reading `#{@worker_line}` in the existing `list-windows -F` and skipping the write when equal would drop one tmux round trip per worker window per tick.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "129",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README says \"The title is read once, by `worker-launch`, cut to 60 characters.\" `worker_launch.rs` stores the full title, minus trailing `;`. The 60-character cut happens at display time in `worker_tree::plain` (`TITLE_CHARS`), on every badge refresh. The sentence is true of the line but wrongly attributes the cut to the read.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "816",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"tmux reads an argument's closing `;` as the end of its command.\" sits above the whole `match`, but it explains only the `trim_end_matches(';')` inside the `Ok` arm. Move it onto that call. `worker_tree::plain` carries the same WHY, so the two copies could also be reduced to one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "77-87",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`pr_part` re-checks the state word that `board::pr_row` just wrote (the five-way match, the `\" important\"` suffix parse, and the `\"unknown\"` fallback). The same word list is spelled out in `board.rs`, so the two can drift apart. The file is local state that `LEAD_ONLY` fences off from workers, so the guard only matters if the tmux-expansion risk is real.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "150",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`ready_check` waives the size check by branch name alone (`waived.contains(&branch)`) with no fork check, so a fork PR on a waived branch name gets the waiver.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "532",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`board` pairs PRs with worktree rows by branch name with no fork check, so a fork's PR on a worker's branch name shows on that worker's board row.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.327626299999999,
+  "duration_ms": 338327,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 19951,
+    "cache_read": 426228,
+    "cache_creation": 61714,
+    "total": 507911
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 204,
+      "output": 97722,
+      "cache_read": 3907688,
+      "cache_creation": 357286,
+      "cost_usd": 4.708365599999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 86,
+      "output": 16979,
+      "cache_read": 637062,
+      "cache_creation": 154237,
+      "cost_usd": 0.6192607000000001
+    }
+  ],
+  "permission_denials": []
+}
