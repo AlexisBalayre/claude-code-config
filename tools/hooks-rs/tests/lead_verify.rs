@@ -270,10 +270,20 @@ fn takes_the_commands_from_the_main_checkout() {
 #[test]
 fn refuses_all_but_a_full_commit_id() {
     let fixture = Fixture::new("lead-not-an-id");
-    for arg in [BRANCH, &fixture.head[..12]] {
+    // The store holds SHA-1 ids alone.
+    let longer = "a".repeat(64);
+    for arg in [BRANCH, &fixture.head[..12], &longer] {
         let out = fixture.verify(arg, &[]);
         fixture.assert_refused(&out, "full commit id");
     }
+}
+
+#[test]
+fn an_empty_file_left_at_the_verify_directory_does_not_stop_verify() {
+    let fixture = Fixture::new("lead-empty-verify");
+    write(&fixture.work.join("verify"), "");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]
