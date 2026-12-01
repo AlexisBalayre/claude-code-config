@@ -1,5 +1,6 @@
 use crate::added_lines;
-use crate::common::{git, stdin, Config};
+use crate::common::{agent_work, git, stdin, Config};
+use std::path::PathBuf;
 use std::process::exit;
 
 pub fn run(_args: &[String]) {
@@ -7,9 +8,14 @@ pub fn run(_args: &[String]) {
     let trunk = Some(Config::load(rev_parse("--show-toplevel")).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
-    // `claude-hooks verify` stamps a tree green in the pushing worktree's git dir.
-    let stamps = std::fs::read_to_string(format!("{}/verify-stamp", rev_parse("--git-dir")))
-        .unwrap_or_default();
+    // `claude-hooks verify` stamps a tree green in the pushing worktree's git dir, and
+    // `verify <commit id>` in the lead's state directory.
+    let own = PathBuf::from(rev_parse("--git-dir")).join("verify-stamp");
+    let stamps: String = [Some(own), agent_work(".").map(|work| work.join("stamps"))]
+        .into_iter()
+        .flatten()
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .collect();
     let in_claude = std::env::var("CLAUDECODE").is_ok_and(|value| value == "1");
 
     for line in stdin().unwrap_or_default().lines() {

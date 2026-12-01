@@ -209,12 +209,13 @@ To try a branch's edit, load an export of one commit, never a folder a session c
 ```bash
 test ! -e .git/commondir && git ls-remote origin refs/heads/main             # <base>; if missing here: git fetch origin refs/heads/main
 test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <sha>
-test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base>...<sha> # read it
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff --name-only <base> <sha> -- ':(glob)**/.gitattributes' # must print nothing
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base> <sha> -- plugins/core .claude/skills/pr-ci-review/REVIEW.md # read it
 test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>
 claude --plugin-dir <export>/plugins/core
 ```
 
-A worker also writes the object store, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
+The diff compares the two trees, so no merge base a worker steers can empty it. It shows the files a commit holds, not what `git archive` writes from them: a `.gitattributes` can make the export substitute commit text into a file (`export-subst`) or run a filter driver on it, so load no branch whose diff names one. A worker also writes the object store, the shared refs and the shallow file, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 

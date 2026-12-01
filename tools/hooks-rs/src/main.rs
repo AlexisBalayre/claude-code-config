@@ -13,7 +13,9 @@ mod gate_lock;
 mod git_safety;
 mod grant;
 mod lead;
+mod lead_store;
 mod memory_lint;
+mod merge_poll;
 mod next_version;
 mod pinned;
 mod post_compact_state;
@@ -82,10 +84,12 @@ fn main() {
         "ensure-deps" => ensure_deps::run(rest),
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
+        "store" => lead_store::store(rest),
         "pre-commit" => pre_commit::run(rest),
         "pre-push" => pre_push::run(rest),
         "ready-check" => ready_check::run(rest),
         "board" => board::run(rest),
+        "merge-poll" => merge_poll::run(rest),
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),

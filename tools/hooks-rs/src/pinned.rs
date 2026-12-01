@@ -86,11 +86,7 @@ impl Pinned {
         // Absolute, since git runs in the main checkout, where a relative remote URL starts.
         let work = std::path::absolute(work).ok()?;
         let store = work.join("store.git");
-        // A sandbox that binds over a missing denied path can leave an empty file.
-        let leftover = |file: std::fs::Metadata| file.is_file() && file.len() == 0;
-        if store.symlink_metadata().is_ok_and(leftover) {
-            let _ = std::fs::remove_file(&store);
-        }
+        remove_leftover(&store);
         if !store.join("HEAD").is_file() {
             create(&work, &store)?;
         }
@@ -246,6 +242,28 @@ impl Pinned {
             .is_ok_and(|status| status.success())
     }
 
+    pub fn store(&self) -> &Path {
+        &self.store
+    }
+
+    /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there.
+    pub fn checkout(&self, dir: &Path, id: &str) -> bool {
+        self.remove_checkout(dir);
+        self.command()
+            .args(["worktree", "add", "--quiet", "--detach"])
+            .arg(dir)
+            .arg(id)
+            .stderr(Stdio::inherit())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    pub fn remove_checkout(&self, dir: &Path) {
+        // What stays behind makes the next checkout fail, which says so.
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = self.command().args(["worktree", "prune"]).status();
+    }
+
     pub fn is_ancestor(&self, commit: &str, of: &str) -> bool {
         self.read(&["merge-base", "--is-ancestor", commit, of])
             .is_some()
@@ -303,6 +321,15 @@ impl Pinned {
             return Err(format!("fetch origin {branch} failed"));
         }
         Ok(Some(tip))
+    }
+}
+
+/// A sandbox that binds over a missing denied path can leave an empty file at `path`, where a
+/// directory goes.
+pub fn remove_leftover(path: &Path) {
+    let leftover = |file: std::fs::Metadata| file.is_file() && file.len() == 0;
+    if path.symlink_metadata().is_ok_and(leftover) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
