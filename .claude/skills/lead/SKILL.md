@@ -96,7 +96,7 @@ It wakes you only on a new inbox line or an error. While it runs, it alone calls
 
 ## 8. After the merge
 
-A `MERGED <pr> <branch> <sha>` line in `lead-inbox.txt`, from `merge-poll`, starts these steps for that branch, whoever merged it. It reports a merge and approves nothing else. When the branch's worker window, worktree and `approved-plans` line are all gone, only steps 1 and 2 remain.
+A `MERGED <pr> <branch> <sha>` line in `lead-inbox.txt`, from `merge-poll`, starts these steps for that branch, whoever merged it. It reports a merge and approves nothing else. Steps 3 onward apply only when `<pr>` is the PR you track for that branch: a late line can name an older PR whose branch name a follow-up worker now holds. For any other PR, or when the branch's worker window, worktree and `approved-plans` line are all gone, only steps 1 and 2 remain.
 
 1. In the main checkout, on the trunk and clean: read `<base>` again with `ls-remote`, since the merge moved the trunk, then `git fetch origin` and `git merge --ff-only <base>`.
 2. When the merge changed `tools/hooks-rs` or `setup.sh`: `bash setup.sh`.
