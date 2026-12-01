@@ -290,8 +290,9 @@ fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_
 
 /// Assert that a change to `path` alone runs the crate's gates, in verify and in the Hooks
 /// workflow.
-fn assert_crate_input(path: &str) {
-    let repo = Repo::new(&format!("crate-input-{}", path.replace('/', "-")));
+fn assert_crate_input(test: &str, path: &str) {
+    // Tests run at once and may share a path, and a scratch directory is named by this alone.
+    let repo = Repo::new(&format!("{test}-{}", path.replace('/', "-")));
     repo.commit(&[("tools/hooks-rs/Cargo.toml", "[package]\n")]);
     git(
         &repo.dir(),
@@ -332,7 +333,7 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".claude/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",
     ] {
-        assert_crate_input(path);
+        assert_crate_input("listed", path);
     }
 }
 
@@ -383,7 +384,7 @@ fn every_file_the_crate_includes_from_outside_it_runs_its_gates() {
         "the scan misses a known include: {found:?}"
     );
     for path in &found {
-        assert_crate_input(path);
+        assert_crate_input("included", path);
     }
 }
 
