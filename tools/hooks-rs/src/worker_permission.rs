@@ -32,6 +32,17 @@ fn deny(message: &str) -> ! {
     decide(json!({"behavior": "deny", "message": format!("worker-permission: {message}")}))
 }
 
+/// The head of a refusal: the rule that matched, and the part of the call it matched.
+// The segment is the worker's own text, so it is escaped like every text of the call, and cut
+// from its middle: a match of the merge words can run across the whole input.
+fn named(rule: &str, segment: &str) -> String {
+    let mut segment = ascii(segment);
+    if segment.len() > 200 {
+        segment = format!("{}...{}", &segment[..100], &segment[segment.len() - 100..]);
+    }
+    format!("rule: {rule}; segment: {segment}")
+}
+
 /// The issue number in a worker name `<handle>-<N>`, or None for any other name.
 // The name is also a tmux window target, where `:` and `.` would parse as separators.
 pub(crate) fn issue_of(name: &str) -> Option<&str> {
@@ -48,7 +59,7 @@ pub(crate) fn issue_of(name: &str) -> Option<&str> {
 }
 
 fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap_or_else(|_| deny("a pattern did not build"))
+    Regex::new(text).unwrap_or_else(|_| deny("rule: hook pattern. a pattern did not build"))
 }
 
 fn basename(word: &str) -> &str {
@@ -527,14 +538,14 @@ fn runs_secret(command: &[&str]) -> bool {
     false
 }
 
-/// Whether a shell or file tool's input names a merge, the frozen-path allow list or the size
-/// waiver. It reads the input's JSON, so a mention in any field counts: a false refusal costs
+/// The text by which a shell or file tool's input names a merge, the frozen-path allow list or
+/// the size waiver, if it does. It reads the input's JSON, so a mention in any field counts: a false refusal costs
 /// the user one command, and a miss would make a merge grantable. Quotes and backslashes go
 /// first (`mer\ge`, `"me"rge`). A merge can hide from the words, so these count as one too:
 /// `gh auth token` (the token merges through any client), a `gh api` body read from a file, and
 /// a `$`, backtick or brace where gh's command, a pr verb, the segment after `pulls/<n>/` or the
 /// start of a query stands. A read naming mergeStateStatus or mergeable passes.
-fn names_merge(input: &str) -> bool {
+fn names_merge(input: &str) -> Option<String> {
     // An escaped backslash goes before the escapes it could pass for, so `me\rge` is not read
     // as a carriage return, and a backslash-newline is nothing, as in the shell. A real
     // newline, tab or carriage return is a blank, so a `merge` that ends a line keeps its
@@ -557,9 +568,12 @@ fn names_merge(input: &str) -> bool {
         format_args!(r"|{before}+auth\s+([^;&|]*\s)?token([^\w-]|$)"),
         format_args!(r"|{before}+(pr\s+)?([^-\s]\S*)?[$`{{]"),
     ));
-    [joined, spaced]
-        .iter()
-        .any(|text| merges.is_match(&text.replace(['\\', '"', '\''], "")))
+    [joined, spaced].iter().find_map(|text| {
+        let text = text.replace(['\\', '"', '\''], "");
+        merges
+            .find(&text)
+            .map(|found| found.as_str().trim().to_owned())
+    })
 }
 
 /// The remote and branch of a push in the one shape that ties it to HEAD (see `PUSH_SHAPE`).
@@ -583,9 +597,9 @@ pub fn run() {
         return;
     };
     let Some(issue) = issue_of(&worker) else {
-        deny("AGENT_WORKER is not a worker name (<handle>-<issue number>), so the launcher did not start this session");
+        deny("rule: worker name. AGENT_WORKER is not a worker name (<handle>-<issue number>), so the launcher did not start this session");
     };
-    let payload = payload().unwrap_or_else(|| deny("unreadable request"));
+    let payload = payload().unwrap_or_else(|| deny("rule: request payload. unreadable request"));
     let tool = payload["tool_name"].as_str().unwrap_or_default();
     let input = &payload["tool_input"];
     let cwd = payload["cwd"].as_str().unwrap_or(".");
@@ -630,32 +644,70 @@ pub fn run() {
     let reads_only = parsed.is_some()
         && !flat.contains(['$', '`'])
         && commands.iter().all(|command| read_only(command));
-    let users_own = matches!(tool, "Bash" | "Edit" | "Write" | "NotebookEdit")
-        && (names_merge(&shown)
+    let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
+    // The first rule that keeps the call the user's own, with the part of the call it matched.
+    let users_own = || {
+        names_merge(&shown)
+            .map(|words| ("merge, token read or waiver words", words))
             // The words alone miss a `gh` the shell rewrites (`$(which gh)`, `gh${IFS}pr`,
             // `xargs gh`), so a shape the push gate does not list never reaches the lead.
-            || !gh_listed(command)
+            .or_else(|| {
+                (!gh_listed(command)).then(|| {
+                    let segment = commands
+                        .iter()
+                        .map(|words| words.join(" "))
+                        .find(|segment| !gh_listed(segment))
+                        .unwrap_or_else(|| command.to_owned());
+                    ("gh in a shape the push gate does not list", segment)
+                })
+            })
             // A `cd` in an earlier call leaves the session inside the directory, which the
             // call then reaches without naming it.
-            || settings.is_match(&format!("{cwd} {flat}").replace(['\\', '"', '\''], ""))
-                && !reads_only
-            || commands.iter().any(|command| runs_secret(command))
-            || [&input["file_path"], &input["notebook_path"]]
-                .iter()
-                .filter_map(|path| path.as_str())
-                .any(|path| {
-                    // A link, as the file or on the way to it, must not hide the settings.
-                    let path = Path::new(cwd).join(path);
-                    let linked = path.parent().zip(path.file_name()).and_then(|(dir, name)| {
-                        Some(dir.canonicalize().ok()?.join(name))
-                    });
-                    [path.canonicalize().ok(), linked, Some(path)]
-                        .iter()
-                        .flatten()
-                        .any(|path| settings.is_match(&path.to_string_lossy()))
-                }));
-    if users_own {
-        deny("refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it, and no .. or dot-led expansion after it, never the directory.");
+            .or_else(|| {
+                if reads_only || !names_settings(&format!("{cwd} {flat}")) {
+                    return None;
+                }
+                if parsed.is_none() || flat.contains(['$', '`']) {
+                    let rule = "a call naming .claude settings or the directory, with a redirect, heredoc, subshell, open quote, $ or backtick";
+                    return Some((rule, command.to_owned()));
+                }
+                let rule = if names_settings(&format!("{cwd} ")) {
+                    "a command that is no known read, run from inside the .claude directory"
+                } else {
+                    "a call naming .claude settings or the directory, with a command that is no known read"
+                };
+                let writer = commands.iter().find(|words| !read_only(words))?;
+                Some((rule, writer.join(" ")))
+            })
+            .or_else(|| {
+                let secret = commands.iter().find(|words| runs_secret(words))?;
+                Some(("a secrets tool", secret.join(" ")))
+            })
+            .or_else(|| {
+                let path = [&input["file_path"], &input["notebook_path"]]
+                    .iter()
+                    .filter_map(|path| path.as_str())
+                    .find(|path| {
+                        // A link, as the file or on the way to it, must not hide the settings.
+                        let path = Path::new(cwd).join(path);
+                        let linked = path.parent().zip(path.file_name()).and_then(|(dir, name)| {
+                            Some(dir.canonicalize().ok()?.join(name))
+                        });
+                        [path.canonicalize().ok(), linked, Some(path)]
+                            .iter()
+                            .flatten()
+                            .any(|path| settings.is_match(&path.to_string_lossy()))
+                    })?;
+                Some((
+                    "a file tool aimed at .claude settings or the directory",
+                    path.to_owned(),
+                ))
+            })
+    };
+    let guarded = matches!(tool, "Bash" | "Edit" | "Write" | "NotebookEdit");
+    if let Some((rule, segment)) = guarded.then(users_own).flatten() {
+        let head = named(rule, &segment);
+        deny(&format!("{head}. Refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it, and no .. or dot-led expansion after it, never the directory."));
     }
 
     // HEAD names what a push sends only when the push is the whole call, run in the session's
@@ -663,8 +715,10 @@ pub fn run() {
     // route. A push the words do not show (a string a shell runs, an expansion) takes the grant
     // route like any Bash call, with HEAD hashed in.
     let lone_push = lone_push(command);
-    if lone_push.is_none() && commands.iter().any(|command| runs_push(command)) {
-        deny(&format!("{PUSH_SHAPE}. Run the push on its own."));
+    let unbound = commands.iter().find(|command| runs_push(command));
+    if let (None, Some(push)) = (lone_push, unbound) {
+        let head = named("a push that is not the whole call", &push.join(" "));
+        deny(&format!("{head}. {PUSH_SHAPE}. Run the push on its own."));
     }
 
     // A grant is for the HEAD the lead saw: a retry after a commit is a new request. A
@@ -677,17 +731,19 @@ pub fn run() {
         .and_then(|rev| rev.split_once('\n'))
         .unwrap_or_default();
     let Some(work) = agent_work(project_dir()) else {
-        deny("no state directory: AGENT_WORK is unset and the project is no git checkout");
+        deny("rule: state directory. no state directory: AGENT_WORK is unset and the project is no git checkout");
     };
 
     if let Some((remote, branch)) = lone_push {
         // A detached HEAD reads `HEAD`.
         let Some(current) = checked_out.strip_prefix("refs/heads/") else {
-            deny("could not read HEAD in the session's directory, so the push cannot be tied to a commit");
+            let head = named("a push with no readable branch at HEAD", command);
+            deny(&format!("{head}. could not read HEAD in the session's directory, so the push cannot be tied to a commit"));
         };
         if current != branch {
+            let head = named("a push of a branch that is not checked out", command);
             deny(&format!(
-                "{PUSH_SHAPE}: {branch} is not the checked-out branch."
+                "{head}. {PUSH_SHAPE}: {branch} is not the checked-out branch."
             ));
         }
         // The approved plan is the go for every push of the worker's own branch, to the one URL
@@ -733,10 +789,12 @@ pub fn run() {
                 ":/",
             ],
         ) else {
-            deny("a Bash call can be granted only from inside a checkout, where the grant is bound to its files. Run it from your worktree.");
+            let head = named("a Bash call from outside a checkout", command);
+            deny(&format!("{head}. a Bash call can be granted only from inside a checkout, where the grant is bound to its files. Run it from your worktree."));
         };
         let Some(words) = shell_words(command) else {
-            deny("a Bash call the hook cannot split into words (an open quote or a trailing backslash; a lone apostrophe in a comment or a heredoc counts as one) cannot be bound to the files it names. Rephrase it, or put the text in a file.");
+            let head = named("a call that cannot be split into words", command);
+            deny(&format!("{head}. a Bash call the hook cannot split into words (an open quote or a trailing backslash; a lone apostrophe in a comment or a heredoc counts as one) cannot be bound to the files it names. Rephrase it, or put the text in a file."));
         };
         let joined = command.replace("\\\n", "");
         let bare = joined
@@ -834,7 +892,7 @@ pub fn run() {
         })
         .and_then(|mut inbox| inbox.write_all(format!("GRANT? {worker} {id} {call}\n").as_bytes()));
     if recorded.is_err() {
-        deny("could not record the request");
+        deny("rule: request record. could not record the request");
     }
-    deny(&format!("this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("rule: no standing allow (a gh issue call on the own issue, a push of the own branch): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }
