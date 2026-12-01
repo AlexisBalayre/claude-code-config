@@ -63,7 +63,7 @@ A worker can write the git files of its worktree and some of the main checkout's
 
 ## 4. Verify for a worker
 
-A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs` or `setup.sh` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
+A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs`, `setup.sh`, `.claude/settings.json`, `.claude/worker/` or `.github/workflows/hooks-rs.yml` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
 
 1. `.claude/bin/claude-hooks store <branch>` copies the branch and origin's trunk into the lead's store and prints `<store>`, `<base>` (where the branch left the trunk) and `<head>`. `<base>` must be the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout: short of that tip, a head can have two merge bases, and a diff from the one `store` picks can hide a change the merge makes. Otherwise, with the worker waiting, run `worker-merge <name>` (§3), then start this step again. Read the whole of `git --git-dir <store> diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
 2. `.claude/bin/claude-hooks verify <head>`, with the full id. It checks `<head>` out of the store into the state directory, installs with `INSTALL_CMD`, and runs the gates there with the main checkout's `project.env`.
