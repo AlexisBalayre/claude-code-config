@@ -1,0 +1,154 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T16:04:36.045Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46685069764",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46685069764",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f406c374f52f655aab951311b868a4079d493692",
+  "source": "pr",
+  "pr_number": 197,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "229-249",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "write_queue now renames launch-queue.txt.new over launch-queue.txt at the top level of the state directory. On Linux the sandbox enforces the write denies on these two files by bind-mounting over each path. A rename on the host undoes that inside a running worker, and the follow-symlink File::create then lets the worker point the lead's write at any file.",
+      "body": "**The rename over a bind-mounted deny removes the deny inside a running worker (Linux).**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f406c374f52f655aab951311b868a4079d493692/tools/hooks-rs/src/worker_launch.rs#L229-L249\n\n```rust\nlet next = path.with_file_name(QUEUE_NEXT);\nFile::create(&next)\n    .and_then(|mut file| { file.write_all(text.as_bytes())?; file.sync_all() })\n    .and_then(|()| std::fs::rename(&next, path))\n```\n\n`LEAD_ONLY` ([L49-65](https://github.com/AlexisBalayre/claude-code-config/blob/f406c374f52f655aab951311b868a4079d493692/tools/hooks-rs/src/worker_launch.rs#L49-L65)) turns `launch-queue.txt` and `launch-queue.txt.new` into sandbox `denyWrite` entries (L633, L668-672). The code says how Linux enforces them: by bind mount, with `/dev/null` bound over a missing path (L614-615, L622-623).\n\nThe mount lives in the worker's namespace and is attached to the dentry. Since Linux 3.18, a host `rename` over a dentry that is a mount point in another namespace detaches that mount there, and the mount on the source dentry moves to the new name. So after the first queue rewrite while a worker is running (a `--queue` append, a `dequeue`, or a tick):\n- `launch-queue.txt` is no longer write-denied in the worker.\n- The name `launch-queue.txt.new` has no mount on it, so the worker can create it.\n\nBefore this PR the queue was rewritten in place, so the host never renamed over a denied top-level entry. The one other rename here, in `grants/`, sits inside a directory that is denied whole.\n\n**Exploit, given a worker that can write the state directory:**\n1. The worker plants a symlink at `launch-queue.txt.new`. `File::create` (L235) follows it, so the lead's next rewrite truncates any file the lead can write (`~/.bashrc`, settings) and writes queue lines into it.\n2. Or the worker plants a regular `.new` file holding a line such as `[\"w-42\",\"--settings\",\"/tmp/x.json\",\"--dangerously-skip-permissions\"]`. The next rename puts it in place. A tick then runs it as the lead's `worker-launch` (L345-355). `run` refuses only `RESERVED` options (L385-387), and those flags are not among them.\n\n**Precondition (not the default):** the worker can write the state directory itself but not its parent. That happens when `WORKER_ALLOWED_WRITES` names the state directory, or with `AGENT_WORK=/tmp` (the worker settings allow `/tmp`). Under the default `~/.agent-work/<checkout>` the directory is read-only to the worker. When the parent is writable too, the old code was already open, because the worker could swap the whole directory.\n\n**Fix direction:** keep the queue, its `.new` file and its rename inside a directory that is denied whole, as `grants/` is. Moving them under the lead-only `launch/` directory, or a new lead-only `queue/` directory, would do it. Also open the `.new` file with `create_new(true)` and `O_NOFOLLOW` after removing a stale one. `O_NOFOLLOW` alone does not stop the planted-line variant. The kernel and bubblewrap behaviour is reasoned from known semantics and was not traced in the tree.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "185-192",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The lock is now on launch-queue.lock, but a claude-hooks binary built before this PR still flocks launch-queue.txt and rewrites it in place. If the lead rebuilds while an old launch-tick or --queue launch is still running, the old and new processes do not exclude each other. A new process's rename can then make the old process's in-place write land on an unlinked inode, and that queue update is lost. The window is one in-flight old process across the upgrade.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "540-545",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: no test covers a send that waits for a held state-directory lock and then succeeds once it is released. Only the launch path has a release-mid-wait test, so a send mutant that refuses as soon as the wait begins would pass. A worker_tmux test that holds the lock for 1 s, then drops it and expects exit 0, would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "229-249",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: no test covers a stale launch-queue.txt.new left by a crashed earlier tick. File::create truncates it today, but a mutant switched to create_new would pass the suite. Pre-writing junk into .new before a tick would pin it. The rename-failure branch is also never reached separately from the create failure.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "227-228",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The write_queue comment's \"The caller holds the queue's lock, so one name for the new file does.\" is garbled, so the WHY it carries is lost (core.md §Comments). It could say: \"A fixed name for the new file is safe because the caller holds the queue's lock.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "44-47",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "lock_within's doc comment ends \"false when one still does\", which is hard to parse. It could say \"returns false if another process still holds it after `wait`\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "420-445",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unit test a_lock_the_file_cannot_take_is_an_error_not_a_held_lock needs two platform-specific unlockable() fixtures (a macOS socket and a Linux O_PATH descriptor) to pin one non-WouldBlock branch. Dropping it saves about 28 lines and a #[cfg] split. Keep it only if that branch is meant to be pinned at unit level.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "540-558",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The send lock builds a Result<(File, bool)> and matches it with an empty Ok((_, true)) arm and two near-identical eprintln+exit(1) arms. A single let chain, `File::open(&work).and_then(|d| lock_within(&d, SEND_WAIT).map(|l| (d, l)))`, followed by an if/else, would save about 4 lines and make plainer that the descriptor is kept alive.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.4678553999999986,
+  "duration_ms": 408720,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 16321,
+    "cache_read": 347459,
+    "cache_creation": 52210,
+    "total": 416006
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 148,
+      "output": 64271,
+      "cache_read": 2370992,
+      "cache_creation": 235251,
+      "cost_usd": 3.0930953999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 10217,
+      "cache_read": 315575,
+      "cache_creation": 96381,
+      "cost_usd": 0.37476000000000004
+    }
+  ],
+  "permission_denials": []
+}
