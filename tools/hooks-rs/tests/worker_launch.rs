@@ -164,17 +164,10 @@ impl Fixture {
     }
 
     /// The guarded paths a launch into `.worktrees/<dir>` denies: what git reads under `.git`,
-    /// the lead's state, what the worktree's own hooks run, and the binary.
+    /// the lead's state, the worktree's own `.claude`, and the binary.
     fn guarded(&self, dir: &str) -> Vec<String> {
         let (repo, work) = (self.repo.display(), self.work.display());
-        let settings = [
-            "settings.json",
-            "settings.local.json",
-            "bin",
-            "hooks",
-            "project.env",
-        ]
-        .map(|file| format!("{}/.claude/{file}", self.tree(dir)));
+        let claude = format!("{}/.claude", self.tree(dir));
         let git = ["hooks", "config", "info"].map(|entry| format!("{repo}/.git/{entry}"));
         let state = [
             "lead-handoff.md",
@@ -197,8 +190,7 @@ impl Fixture {
             .chain(main)
             .chain(self.admin_files(dir))
             .chain(state)
-            .chain(settings)
-            .chain([exe()])
+            .chain([claude, exe()])
             .collect()
     }
 }
@@ -325,14 +317,16 @@ fn deny_write_is_each_sibling_worktree_and_the_guarded_paths() {
 }
 
 #[test]
-fn what_the_own_worktrees_hooks_run_is_write_denied() {
-    let fixture = Fixture::new("hook-files");
+fn the_own_worktrees_claude_directory_is_write_denied_whole() {
+    let fixture = Fixture::new("claude-dir");
     fixture.worktree("issue-1-own");
     let settings = fixture.settings(&["w5-1"]);
-    let deny = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    for file in ["bin", "hooks", "project.env"] {
-        let path = format!("{}/.claude/{file}", fixture.tree("issue-1-own"));
-        assert!(deny.contains(&path), "no {path} in {deny:?}");
+    let sandbox = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    let edit = strings(&settings["permissions"]["deny"]);
+    let claude = format!("{}/.claude", fixture.tree("issue-1-own"));
+    assert!(sandbox.contains(&claude), "no {claude} in {sandbox:?}");
+    for rule in [format!("Edit(/{claude})"), format!("Edit(/{claude}/**)")] {
+        assert!(edit.contains(&rule), "no {rule} in {edit:?}");
     }
 }
 
