@@ -4,7 +4,7 @@
 // openat, mkdirat and unlinkat have no safe std form.
 #![allow(unsafe_code)]
 use std::ffi::{CStr, CString};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
@@ -70,14 +70,31 @@ impl Dir {
         seconds(&self.file).ok()
     }
 
-    /// The names in the directory, read by its path: use them only through the calls here.
+    /// The names in the open directory, none when it cannot be listed.
     pub fn names(&self) -> Vec<String> {
-        fs::read_dir(&self.path)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect()
+        let mut names = Vec::new();
+        // A descriptor of its own: the listing starts at the top, and closing it leaves this one.
+        let fd = open_at(self.fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY);
+        if fd < 0 {
+            return names;
+        }
+        let stream = unsafe { libc::fdopendir(fd) };
+        if stream.is_null() {
+            unsafe { libc::close(fd) };
+            return names;
+        }
+        loop {
+            let entry = unsafe { libc::readdir(stream) };
+            if entry.is_null() {
+                break;
+            }
+            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+            if name != c"." && name != c".." {
+                names.push(name.to_string_lossy().into_owned());
+            }
+        }
+        unsafe { libc::closedir(stream) };
+        names
     }
 
     fn open(&self, name: &str, flags: libc::c_int) -> io::Result<File> {
@@ -91,9 +108,14 @@ impl Dir {
         format!("{}: {err}", self.path(name))
     }
 
+    /// The refusal of `name`, which is `what`. It asks for this whole directory to go: a path
+    /// through it can be swapped for a link before anyone removes it.
+    pub fn stray(&self, name: &str, what: &str) -> String {
+        format!("{} is {what}: remove all of {}", self.path(name), self.path)
+    }
+
     fn not_a_file(&self, name: &str) -> String {
-        let path = self.path(name);
-        format!("{path} is a link or not a plain file, as gate-lock keeps there: remove it")
+        self.stray(name, "a link or not a plain file, as gate-lock keeps there")
     }
 
     /// The directory at `name`, None when nothing is there, and an error for anything else.
@@ -186,5 +208,51 @@ impl Dir {
 
     pub fn rmdir(&self, name: &str) -> io::Result<()> {
         check(unsafe { libc::unlinkat(self.fd(), c(name).as_ptr(), libc::AT_REMOVEDIR) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dir;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::{Path, PathBuf};
+
+    fn scratch(test: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("nofollow-{test}-{}", std::process::id()));
+        fs::create_dir_all(&path).expect("create the directory");
+        path
+    }
+
+    fn open(path: &Path) -> Dir {
+        Dir::root(&path.display().to_string()).expect("open the directory")
+    }
+
+    #[test]
+    fn writes_through_nothing_planted_at_a_new_name() {
+        let dir = scratch("create");
+        fs::write(dir.join("target"), "kept\n").expect("write the target");
+        fs::hard_link(dir.join("target"), dir.join("pid")).expect("plant the link");
+        assert!(open(&dir).create("pid", "7\n").is_err());
+        let target = fs::read_to_string(dir.join("target"));
+        assert_eq!(target.ok().as_deref(), Some("kept\n"));
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
+    #[test]
+    fn lists_the_open_directory_after_a_link_took_its_path() {
+        let dir = scratch("names");
+        let (at, aside, other) = (dir.join("at"), dir.join("aside"), dir.join("other"));
+        fs::create_dir(&at).expect("create the directory");
+        fs::write(at.join("mine"), "").expect("write a file");
+        fs::create_dir(&other).expect("create the other directory");
+        fs::write(other.join("theirs"), "").expect("write the other file");
+        let open = open(&at);
+        fs::rename(&at, aside).expect("move the directory");
+        symlink(&other, &at).expect("plant the link");
+        // Twice: a listing leaves the next one at the top.
+        assert_eq!(open.names(), ["mine"]);
+        assert_eq!(open.names(), ["mine"]);
+        fs::remove_dir_all(&dir).expect("remove the directory");
     }
 }

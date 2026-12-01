@@ -929,17 +929,66 @@ fn stops_on_a_foreign_file_in_a_stale_slot() {
         err.contains("/.git/gate-lock/other is not a file of gate-lock's"),
         "{err}"
     );
+    // The directory to remove: a path through it can be swapped for a link before then.
+    assert!(err.contains("remove all of /"), "{err}");
+    assert!(err.ends_with("/.git/gate-lock\n"), "{err}");
     assert!(path.exists() && !Path::new(&ran).exists());
 }
 
+// A holder killed between making its pid file and writing it, or the same file planted.
+#[test]
+fn clears_a_stale_slot_whose_pid_is_empty() {
+    let repo = Repo::new("empty-pid");
+    fs::create_dir(repo.lock()).expect("create the lock");
+    fs::write(repo.lock().join("pid"), "").expect("write the pid");
+    backdate(&repo.lock(), 3600);
+    let code = repo.waiter(&mut repo.gl(&["true"])).finish();
+    assert_eq!(code, 0, "{}", repo.read("err"));
+}
+
+#[test]
+fn stops_on_a_stale_slot_it_may_not_empty() {
+    let repo = Repo::new("sealed-slot");
+    repo.fake_lock(&dead_pid());
+    let mode = |m| fs::set_permissions(repo.lock(), fs::Permissions::from_mode(m));
+    mode(0o500).expect("seal the slot");
+    let code = repo.waiter(&mut repo.gl(&["true"])).finish();
+    mode(0o700).expect("unseal the slot");
+    assert_eq!(code, 1, "{}", repo.read("err"));
+    assert!(repo.read("err").contains("/.git/gate-lock/pid: "));
+}
+
+#[test]
+fn refuses_a_queue_swapped_for_a_link_and_releases_nothing_through_it() {
+    let repo = Repo::new("swapped-queue");
+    let outside = repo.outside(&[]);
+    let old = sleeper();
+    repo.fake_lock(&old.pid());
+    let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
+    repo.polled(&waiter);
+    // Named like the waiter's own entry, which its way out removes.
+    let own = outside.join(&repo.entries()[0]);
+    fs::write(&own, "").expect("write the outside entry");
+    // A poll between the two calls makes the queue again, so move that one too.
+    assert!((0..20).any(|n| {
+        let aside = repo.0.path().join(format!("aside-{n}"));
+        fs::rename(repo.queue(), aside).is_ok() && symlink(&outside, repo.queue()).is_ok()
+    }));
+    assert_eq!(waiter.finish(), 1, "{}", repo.read("err"));
+    assert!(own.exists());
+}
+
+// A live pid in the linked slot: following the link would run the command as nested.
 #[test]
 fn refuses_a_nested_call_through_a_linked_slot() {
     let repo = Repo::new("nested-linked");
-    let outside = repo.outside(&["pid"]);
+    let outside = repo.outside(&[]);
+    let live = sleeper();
+    fs::write(outside.join("pid"), format!("{}\n", live.pid())).expect("write the pid");
     symlink(&outside, repo.lock()).expect("plant the link");
     let ran = repo.scratch("ran");
     let mut command = repo.gl(&["touch", &ran]);
-    command.env("GATE_LOCK_HELD", "999999999");
+    command.env("GATE_LOCK_HELD", live.pid());
     assert_eq!(repo.waiter(&mut command).finish(), 1);
     assert!(repo.read("err").contains("not a directory"));
     assert!(!Path::new(&ran).exists());

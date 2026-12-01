@@ -216,12 +216,15 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
     };
     let holder = lock.holder();
     if holder.is_empty() {
-        // No pid for over a minute: a holder killed between mkdir and the pid write, or between
-        // the release's unlink and rmdir.
+        // No pid, or an empty one, for over a minute: a holder killed between mkdir and the end
+        // of the pid write, or between the release's unlink and rmdir.
         if lock.dir.mtime().is_none_or(|since| now() - since <= 60) {
             return Ok(false);
         }
         eprintln!("gate-lock: clearing an empty lock left by a killed holder");
+        if lock.pid.is_some() {
+            lock.dir.remove("pid")?;
+        }
     } else {
         let since = lock.pid.as_ref().map_or_else(now, |pid| pid.mtime);
         // Re-read before clearing: the holder may have released and another run taken it.
@@ -241,10 +244,7 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
         Err(err) if matches!(err.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST)) => {
             let names = lock.dir.names();
             match names.iter().find(|name| *name != "pid" && *name != "label") {
-                Some(name) => Err(format!(
-                    "{} is not a file of gate-lock's: remove it",
-                    lock.dir.path(name)
-                )),
+                Some(name) => Err(lock.dir.stray(name, "not a file of gate-lock's")),
                 None => Ok(false),
             }
         }
