@@ -83,6 +83,16 @@ fn unquoted(value: &str) -> &str {
     value.trim().trim_matches(['"', '\''])
 }
 
+/// A bare link destination without the quoted title after it.
+fn untitled(inside: &str) -> &str {
+    let inside = inside.trim();
+    let title = [" \"", " '"]
+        .iter()
+        .filter_map(|open| inside.find(open))
+        .min();
+    title.map_or(inside, |at| inside[..at].trim_end())
+}
+
 /// The frontmatter's `name`, and each thing wrong with the frontmatter at its line.
 fn frontmatter(text: &str) -> (Option<String>, Vec<(usize, String)>) {
     let mut lines = text.lines().map(str::trim_end);
@@ -188,10 +198,14 @@ pub fn run(args: &[String]) {
             let message = format!("{} bytes: only the first {MAX_BYTES} load", bytes.len());
             problems.push((line, "error", message));
         }
-        let link = Regex::new(r"\]\(([^)]*)\)").expect("a valid pattern");
+        // A `<>` target may hold the `)` that ends a bare one.
+        let link = Regex::new(r"\]\((?:\s*<([^<>]*)>[^)]*|([^)]*))\)").expect("a valid pattern");
         for (at, line) in prose(&text) {
             for found in link.captures_iter(&line) {
-                let target = found[1].trim();
+                let target = match found.get(1) {
+                    Some(bracketed) => bracketed.as_str(),
+                    None => untitled(&found[2]),
+                };
                 if target.starts_with('#')
                     || target.starts_with("mailto:")
                     || target.contains("://")
