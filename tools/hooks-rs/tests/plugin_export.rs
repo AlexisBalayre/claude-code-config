@@ -418,6 +418,16 @@ fn a_folder_named_dot_is_refused() {
 }
 
 #[test]
+fn a_folder_named_dot_dot_is_refused() {
+    let repo = Repo::new("dot-dot");
+    let file = repo.blob("file\n");
+    let up = repo.tree(&[("100644", "x", &file)]);
+    let sha = repo.commit_core(&[("40000", "..", &up)]);
+
+    refuses_the_export(&repo, &sha, "could write plugins/core/.. elsewhere");
+}
+
+#[test]
 fn two_folders_of_one_name_are_refused() {
     let repo = Repo::new("twice");
     let file = repo.blob("file\n");
