@@ -1,0 +1,189 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T18:14:37.726Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46710848960",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46710848960",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e184274972b8d45f2f11301b25721fe5f2a00d0f",
+  "source": "pr",
+  "pr_number": 175,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2dcb838bc35755158cbb6603c713778c0057a236",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "293-310",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "341-347",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "46-64",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "299-311",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Comparing with attributes off makes every clean tree that holds an LFS, eol=crlf, ident, working-tree-encoding or custom-filter file (or any text file under the user's own core.autocrlf=true) differ from its commit. The docs already say such a tree cannot go through --install. They do not say what follows from that: after a lockfile change, that worktree's verify and pre-push stay red with no documented way out, and the refusal does not name the cause.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "288-290",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`changes` returns None for any git failure (hash-object, read-tree on a missing tree, an index write in the store, ls-files), but the message always blames `--attr-source`. That sends a user with a recent git looking for the wrong cause.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "342-368",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In Install mode `wanted` is read before `as_committed` checks the lockfiles (that check includes a `fetch_local` that can take seconds). If a lockfile changes in that window, the stamp names a lockfile state that was never checked or installed. If the file then returns to that content, the next gate takes the folders as current although they were installed for the commit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "78",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`declares` compares `DEPS_LOCKFILES` entries to the root-relative paths from `git diff --cached --name-only` with plain string equality. An entry written as `./uv.lock` (which `state`, `matches_main` and `as_committed` all accept) never matches, so pre-commit still refuses the lockfile's own commit that `--install` waits for, whenever the lockfile's extension is in `SOURCE_EXTENSIONS`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "75-79",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`declares` treats code-bearing manifests (`setup.py`, `mix.exs`, `*.gemspec`) the same as data manifests, so a commit of only such a file skips lint whenever `ensure` fails. Lint only runs again at `verify`, after the install; pre-commit itself never lints that file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "774",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The declares-skip arm is placed before the worker/merge arm in pre_commit.rs, but no test pins that order: a worker's or a merge's commit of only dependency files, with an unready tree, is never run, so swapping the arms or dropping the `false` return still passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "93",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`is_manifest`'s `*`-suffix arm (`*.gemspec`, `*.csproj`-style entries) has no test: the declares test only uses `package.json`, an exact-name entry, so a mutant that turns `ends_with` into `==` or drops the arm passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps_test.rs",
+      "line": "1",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A new file, wired in with `#[path = \"ensure_deps_test.rs\"]`, holds only the tests moved out of ensure_deps.rs. The Glob found no other `*_test.rs` in src/, and the Grep found no other `#[path` use. core.md §Altitude: \"No new file, helper, wrapper ... with a single caller, unless a second caller exists today or a convention in this folder prescribes the construct.\" I did not Read testing.md, so I can't rule out that it prescribes the split.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "93",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`is_manifest` (pinned.rs:93) has a single caller, `declares` (ensure_deps.rs:77), and `declares` has a single caller at pre_commit.rs:57. The one reason to keep `is_manifest` separate is that it keeps the private `MANIFESTS` const inside pinned.rs. `declares` is otherwise a thin wrapper that pre_commit.rs could do inline.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality did not Read testing.md or any docs/adr/ file, so its Altitude nit on ensure_deps_test.rs could not rule out a testing convention that prescribes the split. It also did not audit the moved and new test files against testing.md."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Correctness raised the attributes-off compare in pinned.rs L299-311 as important, and the orchestrator downgraded it to nit: docs/workflow.md at HEAD declares that a tree with checkout-converted files (eol=crlf, ident, working-tree-encoding, LFS) or core.autocrlf cannot go through --install. Only the follow-on verify/push dead end goes beyond that declared limit."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.4868890000000006,
+  "duration_ms": 424829,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 13993,
+    "cache_read": 399476,
+    "cache_creation": 73168,
+    "total": 486651
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 76,
+      "output": 73034,
+      "cache_read": 1178046,
+      "cache_creation": 262131,
+      "cost_usd": 3.2267522
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 6662,
+      "cache_read": 197153,
+      "cache_creation": 69503,
+      "cost_usd": 0.2601368
+    }
+  ],
+  "permission_denials": []
+}
