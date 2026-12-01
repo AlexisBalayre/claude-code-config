@@ -38,7 +38,7 @@ fn deny(message: &str) -> ! {
 fn named(rule: &str, segment: &str) -> String {
     let mut segment = ascii(segment);
     if segment.len() > 200 {
-        segment = format!("{}...{}", &segment[..100], &segment[segment.len() - 100..]);
+        segment = format!("{}...{}", &segment[..98], &segment[segment.len() - 99..]);
     }
     format!("rule: {rule}; segment: {segment}")
 }
@@ -676,8 +676,11 @@ pub fn run() {
                 } else {
                     "a call naming .claude settings or the directory, with a command that is no known read"
                 };
-                let writer = commands.iter().find(|words| !read_only(words))?;
-                Some((rule, writer.join(" ")))
+                let writer = commands.iter().find(|words| !read_only(words));
+                Some((
+                    rule,
+                    writer.map_or_else(|| command.to_owned(), |words| words.join(" ")),
+                ))
             })
             .or_else(|| {
                 let secret = commands.iter().find(|words| runs_secret(words))?;

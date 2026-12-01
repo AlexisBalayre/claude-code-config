@@ -166,10 +166,35 @@ fn a_refusal_that_matched_no_text_of_the_call_still_names_its_rule() {
 }
 
 #[test]
+fn a_state_directory_refusal_names_its_rule() {
+    let lead = Lead::new("wpr-no-state");
+    let mut hook = lead.hook(WORKER);
+    hook.env_remove("AGENT_WORK");
+    let input = json!({"tool_name": "Read", "tool_input": {}, "cwd": lead.tmp.path()});
+    let verdict = verdict(&run(&mut hook, &input.to_string()));
+    let opening = "worker-permission: rule: state directory. ";
+    assert!(verdict.message.starts_with(opening), "{}", verdict.message);
+}
+
+#[test]
 fn a_named_segment_is_cut_to_200_characters_from_both_ends() {
     let long = format!("op read {}end", "a".repeat(400));
     let verdict = bash("wpr-long", &long);
-    let segment = format!("op read {}...{}end", "a".repeat(92), "a".repeat(97));
+    let segment = format!("op read {}...{}end", "a".repeat(90), "a".repeat(96));
+    assert_names(&verdict, "a secrets tool", &segment);
+}
+
+#[test]
+fn a_segment_of_200_characters_is_kept_whole() {
+    let command = format!("op read {}", "a".repeat(192));
+    let verdict = bash("wpr-200", &command);
+    assert_names(&verdict, "a secrets tool", &command);
+}
+
+#[test]
+fn a_segment_of_201_characters_is_cut() {
+    let verdict = bash("wpr-201", &format!("op read {}", "a".repeat(193)));
+    let segment = format!("op read {}...{}", "a".repeat(90), "a".repeat(99));
     assert_names(&verdict, "a secrets tool", &segment);
 }
 
