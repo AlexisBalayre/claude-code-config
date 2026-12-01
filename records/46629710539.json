@@ -1,0 +1,223 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T10:51:02.756Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46629710539",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46629710539",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b098f4655d0c7e22c714df0ea4a802d346278e16",
+  "source": "pr",
+  "pr_number": 157,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "98",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "merge-poll runs `gh pr list` in the main checkout without `refuse_worktree_config`. With `extensions.worktreeConfig` on, git there reads `.git/config.worktree`, which the worker sandbox can write. A worker can then choose the repository gh lists, and with it the content of every `MERGED` line.",
+      "body": "**`merge-poll` calls `gh` without the worktree-config refusal that every other lead command runs before it reads origin.**\n\n`run` guards the `gh` call with only the cwd check and `pinned::common_dir(\".\")`:\n\n```rust\n// gh and git read the repository's config here, and a worker writes its worktree's.\n...\nlet common = pinned::common_dir(\".\").unwrap_or_else(|reason| fail(reason));\n```\n\nAfter that, `poll` calls `gh_json` (`ready_check.rs:23-34`), which runs a bare `Command::new(\"gh\")` in the cwd.\n\n**Why it matters.** When `extensions.worktreeConfig` is on, git in the main checkout also reads `.git/config.worktree`.\n- The `worker-launch` deny list (`worker_launch.rs:360`) covers `.git/hooks`, `.git/config` and `.git/info`. It does not cover `.git/config.worktree`, so a worker can write that file.\n- gh picks its repository from `git remote` and the `remote.*.gh-resolved` config. This rests on gh internals, hence medium confidence.\n\nA worker can therefore point `gh pr list` at a repository it controls, which has two effects:\n- **Forged lines.** The worker serves a merged, non-fork PR with the tracked number and a `feature/` branch. `poll` appends `MERGED <tracked pr> ...`, and the new lead-skill §8 treats that line as the start of `worker-tmux stop` and `worktree-remove`.\n- **Hidden merges.** Real merges never get a line. A forged `MERGED <n> ` line also makes the dedup skip the real PR `<n>` for good.\n\n**Every sibling already checks this on each call.** `pinned.rs` says \"Checked at each call: the extension can be turned on after a worker launched\" (`origin_tip`, L297-300). `fetch_origin`, `fetch_local`, `deliver` and `common::main_pin` all call `refuse_worktree_config`. `board` calls `origin_tip` before its own `gh pr list`. The README (L140) says `board` and `grant allow` stop when the extension is on. `merge-poll` runs every 300 s from the skill's Monitor loop, so it needs the same check on every run.\n\nThe security reviewer also pointed to `common::main_pin`, which exports `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` pinned to the main `.git`. Exporting those before `gh` would also close the check-then-use gap between `common_dir` and gh's own git calls when a worker plants `commondir`. Once the check is in, add `merge-poll` to the README's worktree-config sentence and to its exit-2 list.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b098f4655d0c7e22c714df0ea4a802d346278e16/tools/hooks-rs/src/merge_poll.rs#L90-L113",
+      "suggestion": "    let common = pinned::common_dir(\".\").unwrap_or_else(|reason| fail(reason));\n    crate::common::refuse_worktree_config(Path::new(&common)).unwrap_or_else(|reason| fail(reason));"
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "11-12, 49-53, 61-65",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment says \"an append that stopped partway leaves a fragment, and the next one starts below it\". Only merge-poll's own append does that (the `start = \"\\n\"` branch). `worker_permission` (worker_permission.rs:830-835) appends `GRANT? ...\\n` straight after whatever is there. If a merge-poll write is cut after `MERGED <n> ` (a short write on ENOSPC, then `write_all` errors) and a GRANT? line comes next, the result is one newline-ended line `MERGED <n> feGRANT? w-1 ...\\n`. That line passes the dedup test, so PR `<n>` is never reported, and `board --inbox` shows the grant request garbled. The trigger needs a short write followed by a successful one, so it is very unlikely. Either reword the comment to promise only what holds, or have `worker_permission` start below a fragment the same way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "59-66",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When the inbox ends in a fragment, merge-poll prepends \"\\n\" (`let start = if seen.is_empty() || seen.ends_with('\\n') { \"\" } else { \"\\n\" };`). That turns the fragment into a whole line, and `board --inbox` then prints it to the lead. A cut `MERGED 9 feat` (the case the test `an_append_cut_short_is_not_counted_and_the_next_starts_below_it` pins) shows up as a MERGED line with a truncated branch and no sha, just before the real line. A cut `GRANT?` line from a failed worker-permission write shows up with a truncated id or call. README line 107 says a line with no newline waits; merge-poll now ends that wait. The fallout is small: §8 runs only steps 1 and 2 when the branch does not match a tracked PR, and `grant show` on a truncated id finds nothing. Fragments arise only from a write that failed partway, since every writer appends a whole line in one `write_all`. Possible fix: skip the fragment instead of ending it, or have the README say that merge-poll ends a leftover fragment so `--inbox` prints it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "118-120",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The merge-poll paragraph's exit-2 list (an argument, inside `.worktrees/`, a `gh` failure, no state directory, an unreadable inbox, a failed write) leaves out the `pinned::common_dir(\".\")` refusal at `merge_poll.rs:98`, which also exits 2 with nothing written, for example outside a repository or with a planted `commondir`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "104",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `board --inbox` paragraph still says `lead-inbox.txt` holds \"the requests `worker-permission` announces\". `merge-poll` now also appends `MERGED` lines there, and the paragraph below says so, so add \"and the `MERGED` lines `merge-poll` appends\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "11-12",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `//` comment between the `///` doc and `fn poll` is hard to read (\"Only a line its newline ends counts\") and explains two places at once: the dedup check at L53 and the leading newline at L61-65. It also separates the doc comment from its function. Move each half onto the code it explains, in plainer words.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "29",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Untested: gh printing valid JSON that is not a list (for example `{}`) must exit 2 with 'printed no list' and write nothing. The `[{` case fails at parse inside `gh_json`, not at `as_array()`, so replacing `.ok_or(...)?` with an empty-list fallback leaves the suite green.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "57",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Untested: when nothing new matches, the inbox must stay as it is. Remove the `new.is_empty()` early return and a missing inbox gets created empty, or a lone \"\\n\" is appended to an inbox that ends mid-line, with no test failing. A test that serves only `release/x`, first with no inbox and then with a fragment inbox, would catch both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "98-101",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two exit-2 paths are untested: the usage error on an extra argument and the 'no state directory' refusal when `AGENT_WORK` is unset. `poll_in` always sets `AGENT_WORK` and passes no arguments, so neither path runs in the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "90-97",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `.worktrees` cwd check is now a third verbatim copy, after `board.rs:444-450` and `push_check.rs:20-26`. A shared `common::in_worktree()` helper would make each site a one-line call: about -8 lines here and about -14 +6 across the three files.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "103-107, 110-111",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `or_default` closure repeats the empty-means-default logic that `board.rs:459-461` and `push_check.rs:31-33` write by hand. A `Config::get_or(key, default)` in `common.rs` would replace all three, about -11 +4 lines overall.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "38-60, 66-68",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `(u64, String)` tuple and `new.sort()` exist only to order the appended lines by PR number, and no reader depends on that order. Drop them and collect a `Vec<String>` for about -3 lines; the first-run test's expected order would change with them. Keep them only if deterministic output is wanted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "61-68",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `start` string plus `once(start.to_owned()).chain(...)` can be a plain `String` that pushes a '\\n' when `!seen.is_empty() && !seen.ends_with('\\n')` and then pushes each line. It writes the same bytes in about two fewer lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "413-425",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`ready-check` runs `gh pr view` with no cwd, `commondir` or worktree-config check, so the gh-config redirect described for merge-poll also reaches it. The `VERDICT: PASS` it prints feeds the merge report in lead skill §7. `board.rs:470` has the narrower check-then-use gap between `origin_tip`'s check and its own unpinned `gh pr list`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "review-quality reported that `git diff 505b3c4..HEAD -- .claude/hooks/README.md` failed with a bwrap mount error; it read the PR's README via `git show HEAD:` instead, so coverage was not lost."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Dropped one simplicity nit (cut the first-run test's six-flag `gh` call assertions to two): commit cf0dfa3 added those assertions on purpose, in answer to an earlier review round's qa note asking for the `--json` field list to be pinned."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.541128699999999,
+  "duration_ms": 303393,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 17439,
+    "cache_read": 431492,
+    "cache_creation": 62954,
+    "total": 511901
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 138,
+      "output": 64046,
+      "cache_read": 2296669,
+      "cache_creation": 265795,
+      "cost_usd": 3.258642799999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 8055,
+      "cache_read": 173464,
+      "cache_creation": 73807,
+      "cost_usd": 0.2824859
+    }
+  ],
+  "permission_denials": []
+}
