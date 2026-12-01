@@ -1,0 +1,78 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T14:02:39.762Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46662523060",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46662523060",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b40a210eabc784e383299177e59394f8b7c678c7",
+  "source": "pr",
+  "pr_number": 179,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "899bedee6169021a90aff67a7e06ec62cf96b542",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "294, 333-337, 386",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "48",
+      "status": "resolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6404282999999998,
+  "duration_ms": 59995,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 4713,
+    "cache_read": 322625,
+    "cache_creation": 45124,
+    "total": 372476
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 14,
+      "output": 4713,
+      "cache_read": 322625,
+      "cache_creation": 45124,
+      "cost_usd": 0.519833
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 2929,
+      "cache_read": 79718,
+      "cache_creation": 33319,
+      "cost_usd": 0.1205953
+    }
+  ],
+  "permission_denials": []
+}
