@@ -1,0 +1,164 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T17:35:08.672Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46702946574",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46702946574",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f5d17b343d1dc4791081c553e25d43219d5191d1",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "608-618",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "On Linux, write-protecting the whole worktree `.claude` folder (read-only bind) may stop the sandbox from starting whenever another protected path inside it is missing. If so, every sandboxed Bash call a worker makes fails.",
+      "body": "**Concern.** `guarded` now holds `{start}/.claude` as one entry, and it goes into `sandbox.filesystem.denyWrite`. On Linux the sandbox protects a path with a read-only bind mount. This file already records what happens to a protected path that does not exist yet: \"Linux binds /dev/null over a missing denied path\" (comment at L605-606; the test comment at `tests/worker_launch.rs:419` says the same). To bind onto a missing path, bubblewrap first has to create an empty file there.\n\nClaude Code adds its own write denies for paths under the session's `.claude/`, including ones that don't exist yet: `<cwd>/.claude/settings.local.json`, `.claude/.cc-writes` and others. `settings.local.json` is gitignored, so a fresh worker worktree does not have it. If the read-only bind of `<wt>/.claude` is set up before those binds, creating the empty file fails on a read-only filesystem. bubblewrap then aborts and the sandboxed command never runs.\n\n**Why this PR introduces it.** The old list denied five paths one by one, a missing `settings.local.json` among them. None of them had a read-only parent, so the empty file could always be created. Only the new whole-folder entry puts a read-only parent above missing paths.\n\n**What decides it.** The order in which sandbox-runtime applies its binds. Nothing in the repo pins that order, and the PR says no sandbox with the new entry has run on Linux. macOS (Seatbelt) is not affected.\n\n**Where it reaches:** every sandboxed Bash call of a Linux worker (git, cargo, `claude-hooks verify`, `gh issue`, handoff appends). It also hits the reruns that `worker-permission`/`push-gate` grant. `.claude/hooks/README.md` L58 and `docs/explanation/security-model.md` L18 describe the whole-folder deny as working.\n\n```rust\n        .chain([format!(\"{start}/.claude\"), exe_path.clone()])\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/f5d17b343d1dc4791081c553e25d43219d5191d1/tools/hooks-rs/src/worker_launch.rs#L608-L618>\n\nThere is no small exact fix. One `git status` in a freshly launched Linux worker settles it. If it fails, one option is to create the paths the sandbox protects under `.claude` (e.g. an empty `settings.local.json`) at launch, before the session starts.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new by-hand rename (and link) step lets a worker get file contents into its `.claude/` that nobody read and that it can change at any time, bypassing the draft copy-and-read step.",
+      "body": "**Concern.** The draft route is built so the lead installs exactly what was read. It copies with `cp -RP` into a directory the worker cannot write, refuses links, reads that copy, and installs that same copy. The sentence this PR adds opens a second route with none of that:\n\n> Drafts carry only file contents: the worker names each link (with its exact target), deletion and rename under `.claude/` in its request, and on the user's word you make it by hand in the worktree.\n\nThe worker prompt says the same, more loosely, at `.claude/worker/worker-prompt.md:10` (\"each link (with its exact target), deletion and rename you need there\").\n\nNothing limits a rename's source to inside `.claude/`. A rename such as `mv notes/settings.json .claude/settings.json`, or `tools/x.sh` into `.claude/hooks/`, moves a file from the worker's writable tree into the denied directory:\n- the user approves a name, not its contents;\n- no step reads what the rename brings in;\n- the worker can rewrite the source until the lead runs the `mv`.\n\n\"link (with its exact target)\" also does not rule out a hard link. The sandbox denies by path, so a hard link between a writable path and a `.claude/` path stays writable through the other name for good.\n\nBoth routes put content the worker controls into the hooks, settings or status line that run outside its sandbox, which is the boundary this PR closes. An earlier review raised symlink targets outside `.claude/`. This finding is different: it is about renames into the directory and hard links.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/f5d17b343d1dc4791081c553e25d43219d5191d1/.claude/skills/lead/SKILL.md#L58-L58>\n\nSuggested wording, in both files: make by hand only a symbolic link, a deletion, or a rename with both ends under `.claude/`; refuse a hard link, and take a file that comes from outside `.claude/` as a draft.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "533-561",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "On a first launch the new check that `.claude` is not a link runs only after `create()` (line 540) has already written into the worktree. `create()` (worktree_create.rs:59-61) calls `create_dir_all(<tree>/.claude/bin)` and then copies the binary to `<tree>/.claude/bin/claude-hooks`. Both calls follow a `.claude` link. So when the trunk commits `.claude` as a link (some projects share one `.claude` that way), the first launch writes `bin/claude-hooks` into the link's target, then refuses and leaves the new worktree and branch behind. A relative link such as `../shared` lands in `.worktrees/shared/bin`. The refusal itself is right, and the canonical-path check above already leaves a worktree behind when it refuses. The new part is the write through the link before the refusal. To close it, `create()` could refuse a linked `.claude` before it writes, or worker-launch could check `<root>/.claude` before calling `create()`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "555-561",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Calling links inside `.claude` pre-existing is not quite right for the five paths the old list named. The old per-path deny on `.claude/bin`, `.claude/hooks`, `settings.json`, `settings.local.json` and `project.env` followed a link to its target, as this file's own comment says (\"The deny on a linked .claude lands on its target\"). The new deny on `.claude` does not protect the target of a link inside it. A relaunch checks only that `.claude` itself is not a link. In a worktree reused from before this PR, a worker could have renamed the old, writable `.claude` and rebuilt it with `bin` linked to a writable copy of the real binary. That worktree passes the binary-content check at line 563 and would then run the worker's code as hooks outside the sandbox. The fix is cheap: also refuse a launch when `.claude/bin`, `.claude/bin/claude-hooks`, `.claude/settings.json`, `.claude/settings.local.json` or `.claude/project.env` is a link.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "57-66",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only Claude Code's own path matching keeps the worker's file tools out of `.claude/`. worker-fence resolves every link but allows anything inside `AGENT_WORKTREE`, `.claude/` included. Inside the worktree a worker can create `src/y -> ../.claude/hooks/x` and then call `Write` on `src/y`. That write is refused only if Claude Code matches `Edit(//<worktree>/.claude/**)`, or its own `.claude` protection, against the link's resolved path. On macOS a path such as `<worktree>/.CLAUDE/...` also needs case folding, which `worker_merge.rs:381-385` handles for exactly this reason. Before this PR the same reliance covered only bin, hooks and project.env; now the security-model row says the whole directory is denied to the file tools. Suggested fix: in worker-fence, also deny when `landing(&path)`, lowercased, is `<worktree>/.claude` or lies under `<worktree>/.claude/`. Then the repo's own control covers it whatever Claude Code does internally.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "58",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `worker-launch` row lists the launch's other exit-2 refusals (missing binary, old shell hooks, branch with no worktree) but still omits the new refusal of a worktree whose `.claude` is a symlink (\"`{start}/.claude` is a link; replace it with a directory\"), so a reader cannot tell that a linked `.claude` blocks a launch. A prior review raised this and it is still unfixed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new trust-boundary row describes the whole-directory deny but not the launcher's refusal of a symlinked `.claude` (the deny would land on the link's target), so a reader checking the guard against `worker_launch.rs` does not find that part of it in the doc.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The added table row runs about 190 words; its last two sentences can shrink by about 60 words. The git-objects/worker-merge sentence restates lead SKILL §3 and could be a link to it, and the closing list of what stays writable could be cut to one fact: the deny covers only the worktree's top-level `.claude/`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "59",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Trunk-merge bullet's parenthetical \"(one under `.claude/` it drafts as in **Files**, then stages and commits once you have installed it)\" restates the **Files** bullet just above; cutting it saves about 30 words.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.5023783,
+  "duration_ms": 517205,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 16393,
+    "cache_read": 442145,
+    "cache_creation": 60104,
+    "total": 518660
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 170,
+      "output": 91705,
+      "cache_read": 3671378,
+      "cache_creation": 293478,
+      "cost_usd": 4.216757600000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 6141,
+      "cache_read": 348762,
+      "cache_creation": 75697,
+      "cost_usd": 0.28562069999999995
+    }
+  ],
+  "permission_denials": []
+}
