@@ -1,0 +1,234 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T08:55:32.339Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46610583179",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46610583179",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9c850af7b4d82c537c82c0eb5213d72687f7fc87",
+  "source": "pr",
+  "pr_number": 155,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "61",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The inline-code regex \"``.*?``|`[^`]*`\" cuts a triple-backtick span wrongly. In `` ```x``` see [A](a.md) `cmd` `` it leaves a stray backtick, and the single-backtick branch then eats the link. a.md is reported \"not listed\" and its dead-link check is skipped. Listing the longer delimiters first fixes it (\"```.*?```|``.*?``|`[^`]+`\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "191-207",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Index links are read as raw paths, so other valid Markdown forms give a false dead-link error and a \"not listed\" error for a real file: a titled link `[A](a.md \"t\")`, an angle-bracket target `[A](<my note.md>)`, a percent-encoded name and a reference-style `[A][a]` with `[a]: a.md`. An absolute or `../memory/a.md` link passes the link check, but the file is still flagged \"not listed\". Either normalise these forms or document that only `[t](file.md)` counts.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "26-31",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The default project slug replaces each non-alphanumeric character with '-' and never shortens. Claude Code is understood to cut slugs over 200 characters (adding a hash) and to work on UTF-16 units, so an emoji becomes '--' there. For such checkouts the default dir is wrong: the command exits 2 or lints a leftover directory.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/memory_lint.rs",
+      "line": "26-39",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `found` helper keeps only `file:line: level` and drops the message, so a check that reports the wrong message (e.g. \"no description\" for a missing name) still passes. Assert the message text in at least one test per check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/memory_lint.rs",
+      "line": "114-119",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The over-limit index is 25,003 bytes rather than 25,001, so a MAX_BYTES of 25,002 would still pass. Build the fixture one byte over the limit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "69-74",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers an unclosed fence (it should hide the rest of the file) or an indented fence, so a regression in either would pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "201-205",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Link-prefix stripping is tested only with a single `./`. Add `[A](././a.md)` if the loop stays.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "87-93",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers CRLF frontmatter, so dropping the trim_end that lets `---\\r` match would pass. Add a test that runs note(\"a\",\"x\").replace('\\n', \"\\r\\n\") and expects exit 0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "19-25",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The exit-2 path for \"HOME is unset\" with no CLAUDE_CONFIG_DIR is untested, because cannot_run_without_a_checkout stops earlier, at the missing checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "34-37",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The exit-2 path for \"cannot read <file>\" (an unreadable memory file) is untested. A chmod 000 fixture would cover it when the tests run as non-root.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/memory_lint.rs",
+      "line": "293-299",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "ignores_links_in_code packs about eight behaviours into one test, against testing.md's \"One reason to fail per test\". Split it into fence, inline-code, double-backtick and index cases.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "82-84",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `unquoted` helper has one caller (line 113). Inline it as `value.trim().trim_matches(['\"', '\\''])`, per core.md §Altitude (\"No new ... helper ... with a single caller\"). Delta: -4.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "201-204",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `while let Some(rest) = file.strip_prefix(\"./\")` loop can be one `.trim_start_matches(\"./\")` on the split result. Delta: -4 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "220-223",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`frontmatter` returns (line, message) pairs that the caller maps and clones into (line, \"error\", message). Pushing the triples directly removes the map and the clone. Delta: about -3 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/memory_lint.rs",
+      "line": "215",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`let message = \"…\".to_string();` is used once. Pass it straight into the vec! on line 216. Delta: -1.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read docs/conventions/core.md or testing.md into context and did not open tools/hooks-rs/tests/memory_lint.rs, so its convention audit of the new test file rests on qa and simplicity coverage alone."
+    },
+    {
+      "component": "requirements",
+      "description": "The Done item 'A plan, before any code' could not be checked: no plan exists in the repo or in the PR conversation."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3560103999999997,
+  "duration_ms": 260691,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 16699,
+    "cache_read": 243709,
+    "cache_creation": 49204,
+    "total": 309624
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 60,
+      "output": 51416,
+      "cache_read": 689853,
+      "cache_creation": 144825,
+      "cost_usd": 2.0382675999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 9857,
+      "cache_read": 162823,
+      "cache_creation": 81129,
+      "cost_usd": 0.31774280000000005
+    }
+  ],
+  "permission_denials": []
+}
