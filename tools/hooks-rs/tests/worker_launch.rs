@@ -219,6 +219,8 @@ impl Fixture {
             "tmux.sock",
             "launch",
             "store.git",
+            "verify",
+            "stamps",
         ]
         .map(|entry| format!("{work}/{entry}"));
         let main = cfg!(target_os = "macos").then(|| format!("{repo}/.git/commondir"));

@@ -417,7 +417,7 @@ fn a_worker_session_keeps_its_own_view_of_git() {
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
-// The branch changes the crate, and a harness points the worktree at the older copy before
+// The branch changes the crate, and its lint command points the worktree at the older copy before
 // verify asks whether it did.
 #[test]
 fn verify_reads_its_own_repository_to_decide_on_the_crate_s_gates() {
@@ -428,9 +428,11 @@ fn verify_reads_its_own_repository_to_decide_on_the_crate_s_gates() {
         "[package]\n",
     );
     write(
-        &fixture
-            .tree
-            .join(".claude/skills/setup-agent-env/lead-tools/plant.test.sh"),
+        &fixture.tree.join(".claude/project.env"),
+        "SOURCE_EXTENSIONS=\"toml\"\nLINT_CMD=\"sh plant.sh\"\n",
+    );
+    write(
+        &fixture.tree.join("plant.sh"),
         &format!("printf '%s' '{text}' >'{}'\n", file.display()),
     );
     git(&fixture.tree, &["add", "-A"]);

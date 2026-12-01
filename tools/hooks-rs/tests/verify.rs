@@ -38,14 +38,7 @@ impl Repo {
         let cargo = repo.0.path().join("bin/cargo");
         write(&cargo, CARGO);
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).expect("chmod cargo");
-        repo.commit(&[
-            (".claude/project.env", env),
-            ("a.ts", "let a\n"),
-            (
-                ".claude/skills/setup-agent-env/lead-tools/mark.test.sh",
-                "echo harness >>\"$STUB_CALLS\"\n",
-            ),
-        ]);
+        repo.commit(&[(".claude/project.env", env), ("a.ts", "let a\n")]);
         repo
     }
 
@@ -83,7 +76,7 @@ impl Repo {
         run(self.env(&mut command).envs(stub.iter().copied()), "")
     }
 
-    /// What the stub and the fixture harness logged, in order.
+    /// What the stub logged, in order.
     fn calls(&self) -> Vec<String> {
         let calls = fs::read_to_string(self.0.path().join("calls")).unwrap_or_default();
         calls.lines().map(String::from).collect()
@@ -109,10 +102,7 @@ fn stamps_a_clean_green_tree() {
     let repo = Repo::new("green");
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    let mut calls = repo.calls();
-    assert_eq!(calls.split_off(2), ["typecheck", "test"]);
-    calls.sort();
-    assert_eq!(calls, ["harness", "lint"]);
+    assert_eq!(repo.calls(), ["lint", "typecheck", "test"]);
     let tree = Command::new("git")
         .args(["rev-parse", "HEAD^{tree}"])
         .current_dir(repo.dir())
@@ -216,12 +206,9 @@ fn stays_red_on_a_red_lint_whose_report_cannot_be_printed() {
 }
 
 #[test]
-fn names_a_failing_harness() {
-    let repo = Repo::new("red-harness");
-    repo.commit(&[(
-        ".claude/skills/setup-agent-env/lead-tools/fail.test.sh",
-        "exit 1\n",
-    )]);
+fn names_a_red_check_agent_config() {
+    let repo = Repo::new("red-check");
+    repo.commit(&[("broken.sh", "if true; then\n")]);
     let out = repo.verify(&[]);
     assert_ne!(out.code, 0);
     assert_eq!(last_line(&out), "verify: red: check-agent-config");
@@ -288,7 +275,7 @@ fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(
-        repo.calls()[2..],
+        repo.calls()[1..],
         [
             "locked hooks-rs: cargo fmt --check",
             "locked hooks-rs: cargo clippy --release --locked --all-targets -- -D warnings",
@@ -438,16 +425,14 @@ fn stamps_without_a_suite_when_none_is_configured() {
     let repo = Repo::with_env("no-suites", env);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    let mut calls = repo.calls();
-    calls.sort();
-    assert_eq!(calls, ["harness", "lint"]);
+    assert_eq!(repo.calls(), ["lint"]);
     assert_ne!(repo.stamp(), "");
 }
 
-// Lint and the harnesses need no machine to themselves, so they run while another run holds the
-// lock; the suites wait for it.
+// Lint needs no machine to itself, so it runs while another run holds the lock; the suites wait
+// for it.
 #[test]
-fn runs_lint_and_harnesses_outside_the_lock_and_the_suites_under_it() {
+fn runs_lint_outside_the_lock_and_the_suites_under_it() {
     let repo = Repo::new("held");
     let mut holder = Command::new("sleep")
         .arg("60")
@@ -475,10 +460,8 @@ fn runs_lint_and_harnesses_outside_the_lock_and_the_suites_under_it() {
     holder.kill().expect("kill the holder");
     holder.wait().expect("reap the holder");
     let status = verify.wait().expect("wait for verify");
-    let mut early = before.clone();
-    early.sort();
-    assert_eq!(early, ["harness", "lint"], "while the lock was held");
+    assert_eq!(before, ["lint"], "while the lock was held");
     assert!(status.success());
-    assert_eq!(repo.calls()[2..], ["typecheck", "test"]);
+    assert_eq!(repo.calls()[1..], ["typecheck", "test"]);
     assert_ne!(repo.stamp(), "");
 }
