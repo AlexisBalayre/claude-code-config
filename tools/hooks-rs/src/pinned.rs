@@ -261,7 +261,15 @@ impl Pinned {
     pub fn remove_checkout(&self, dir: &Path) {
         // What stays behind makes the next checkout fail, which says so.
         let _ = std::fs::remove_dir_all(dir);
-        let _ = self.command().args(["worktree", "prune"]).status();
+        // Its own entry alone: a prune could take another run's half-made one. Forced twice,
+        // since a run killed during `worktree add` leaves its entry locked.
+        let _ = self
+            .command()
+            .args(["worktree", "remove", "--force", "--force"])
+            .arg(dir)
+            // The caller may stand in `dir`, now gone, where git cannot start.
+            .current_dir(&self.store)
+            .status();
     }
 
     pub fn is_ancestor(&self, commit: &str, of: &str) -> bool {
