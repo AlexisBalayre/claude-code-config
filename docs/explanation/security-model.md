@@ -14,7 +14,7 @@ listed here, with the check that guards it. Anything not on this list is assumed
 | Boundary | Untrusted side | Guarded by |
 | :------- | :------------- | :--------- |
 | A worker's worktree, read by the lead's commands | the sandboxed worker session, which writes the worktree's git files | `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` name the main repository to git or refuse (`tools/hooks-rs/src/common.rs`). The branch's own code, which `verify` runs, is not contained: [by-hand rules](../workflow.md#commands-in-a-workers-worktree) |
-| A plugin Claude Code loads, whose hooks and MCP servers run outside the sandbox | whoever writes the folder it loads from | `core` installs from GitHub into the plugin cache, outside the sandbox's write scope. A branch's copy loads only as an export of a commit whose diff was read ([Plugins](../../.claude/README.md#6-plugins)) |
+| A plugin Claude Code loads, whose hooks and MCP servers run outside the sandbox | whoever writes the folder it loads from | `core` installs from GitHub into the plugin cache, outside the sandbox's write scope. A branch's copy loads as an export of one commit, after reading its diff from the remote's trunk with replace refs off. That narrows the risk without closing it: a worker also writes the object store ([Plugins](../../.claude/README.md#6-plugins)) |
 | <!-- TODO(adapt): e.g. public HTTP API --> | <!-- TODO(adapt): e.g. browser / API clients --> | <!-- TODO(adapt): e.g. session middleware in `src/api/middleware/` --> |
 
 ## Authentication
