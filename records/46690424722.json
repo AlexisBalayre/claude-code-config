@@ -1,0 +1,222 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T16:39:57.271Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46690424722",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46690424722",
+  "actor": "AlexisBalayre",
+  "commit_sha": "84537e35cab3767661fc86a67063e8a090aa12f6",
+  "source": "pr",
+  "pr_number": 188,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "197-198, 220-222, 250, 337",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The link check covers only the admin dir and `.git/logs`. It no longer covers `.git/refs` on the branch's ref path, which the base checked component by component. When the user runs the command outside the sandbox, a symlinked `.git/refs/heads/<prefix>` sends the `git reset --soft` ref write (lock, then rename) into any directory the user can write.",
+      "body": "**The printed command no longer refuses a link under `.git/refs`.**\n\nThe `find` guard walks only `{admin}` and `{common}/logs`:\n\n```rust\n/// The directories git appends to in place: the worktree's admin dir and the reflogs.\nlogs: [&'a Path; 2],\n...\n\"! {{ find {admin} {reflogs} \\\\( -type l -o -type f -links +1 \\\\) \\\n...\nlogs: [&admin, &common.join(\"logs\")],\n```\n\nThe base refused a link on every component of the branch's ref, not only its reflog:\n\n```rust\nfor top in [common.clone(), common.join(\"logs\")] { ... refuse_link(&at); for part in Path::new(&reference).components() { ... } }\n```\n\n**How it is reached.** A worker can write the shared `.git` (`refs/`, `packed-refs`), apart from `config`, `hooks` and `info` (`worker_launch.rs`).\n1. It moves `refs/heads/<prefix>/issue-N[-slug]` into `packed-refs`, so `git update-ref HEAD <head> <head>` still passes.\n2. It replaces `.git/refs/heads/<prefix>` with a symlink to any directory.\n3. The command's `git reset --quiet --soft <id>` ([L250](https://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/worker_merge.rs#L250)) creates `<target>/issue-N[-slug].lock`, then renames it over `<target>/issue-N[-slug]`.\n\nIn the worker's own run the sandbox stops that write. The user's run is not sandboxed, and it is the documented path whenever a changed path is hidden (`docs/workflow.md`, lead skill §3). The worker can cause those stops or just report them. One example target is another repository's `refs/heads/<prefix>/`, where the write moves a branch.\n\nThe `take` doc comment and the hooks README still say the command stops \"on a link git would write through\".\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/worker_merge.rs#L220-L222\nhttps://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/worker_merge.rs#L337\n\n**Fix:** add `{common}/refs` to the paths the `find` walks (a link anywhere under `.git/refs` is abnormal), or test each component of `refs/heads/<branch>` as the base did. Add a linked `refs/heads/feature` case to `the_printed_command_stops_on_a_link_git_would_write_through`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "229, 264-266",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The printed command's `git read-tree --dry-run -m -u` and both `git restore` steps have no `--no-recurse-submodules`. Under `submodule.recurse=true` in the user's or the repository's config, a commit that changes a gitlink makes them run git inside the populated submodule. That submodule's config is one a worker can write, which breaks the docstring's \"no step enters a nested repository\". The `git fetch` step does pass `--no-recurse-submodules`.",
+      "body": "**Submodule recursion is no longer turned off.**\n\nThe `take` docstring says: \"The user runs it too, outside the sandbox: no step enters a nested repository, whose config names commands.\" Only `git fetch` passes `--no-recurse-submodules` (L225). The base ran every worktree git call with `-c submodule.recurse=false`. Dropping it is a regression.\n\n```rust\n&& git read-tree --dry-run -m -u {head} {id} \\\n...\n\" && {diff} -- ':({magic}).claude' | git -C {tree} --literal-pathspecs \\\n restore --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul\"\n```\n\n**Trigger:** `submodule.recurse=true` in the user's global config (a common setting) and a merge that moves the gitlink of a populated, active submodule.\n- `read-tree -m -u` (L229) calls `submodule_move_head`, which runs `git read-tree -n` inside the submodule.\n- `restore --staged --worktree` (L264-266) runs a real checkout there.\n\nThe submodule's git directory, `.git/modules/<name>`, is one the worker can write: its `config` can set, for example, `filter.<x>.smudge`. The `docs/workflow.md` wrapper turns off only `core.fsmonitor` and `core.hooksPath`. When the user runs the command for a hidden path, that filter runs with the user's rights. No test sets `submodule.recurse`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/worker_merge.rs#L220-L268\n\n**Fix:** pass `--no-recurse-submodules` (or `-c submodule.recurse=false`) to the `read-tree` at L229 and to the `restore` at L265-266, as the `fetch` already does. Alternatively, add `submodule.recurse=false` to the `GIT_CONFIG_*` block in `docs/workflow.md`, but that does not cover the worker's own run.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "230-248",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "An ignored file inside an untracked nested repository passes every guard and is overwritten by `git restore`. ls-files skips a nested repo that a pathspec only leads into, read-tree lets an ignored file be overwritten, and the leading-path test only asks whether the parent is a directory. The base refused this case through `git merge --no-overwrite-ignore`.",
+      "body": "**An ignored file inside an untracked nested repository is overwritten.**\n\nThree guards cover a file the commit adds, and none of them stops on one whose parent directory is an untracked nested repository (it holds a `.git`):\n\n1. `git read-tree --dry-run -m -u` lets an ignored file be overwritten. The comment at L218 says so.\n2. `ls-files --others -- <added path>` does not descend into a nested repository that the pathspec only leads into. In `dir.c` `treat_directory`, that case returns `path_none`, so the command prints nothing.\n3. The leading-path test only checks `test ! -L` and `test -d || test ! -e`.\n\n```rust\nfor path in leading {\n    let path = quoted(&taking.tree.join(path));\n    command.push_str(&format!(\n        \" && test ! -L {path} && {{ test -d {path} || test ! -e {path}; }}\"\n    ));\n}\n```\n\n`git reset --soft` then moves the branch, and `git restore --staged --worktree` (a forced checkout) unlinks and rewrites the file inside the nested repository.\n\n**Realistic trigger:** an ignored `vendor/foo/` holds the worker's own clone, and the trunk starts vendoring it. Local edits in the clone are lost, or new files are written into it.\n\nThe base refused this case through `--no-overwrite-ignore` and its own `overwritten()` check. The README still promises \"an untracked file in the way of one it adds, ignored ones included\" and \"It enters no nested repository\". The existing tests cover a plain ignored directory and a tracked gitlink, not this case.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/worker_merge.rs#L230-L248\n\n**Fix:** also stop when a leading directory holds a `.git` (a directory or a gitfile). `{path}` is already single-quoted, so `'...'/.git` is one shell word.",
+      "suggestion": "            \" && test ! -L {path} && test ! -e {path}/.git && {{ test -d {path} || test ! -e {path}; }}\""
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "245-249",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The merge now runs `merge-tree` in the lead's bare store. That store has no index, no worktree, no `info/attributes` and an unborn HEAD, so the repository's `.gitattributes` merge attributes no longer apply. A text file marked `-merge` or `binary` that git would leave in conflict is merged as plain text and can come back as a clean commit. A `merge=union` file now conflicts instead of merging.",
+      "body": "**The repository's tracked merge attributes are silently dropped.**\n\nBefore this PR, `worker-merge` ran `git merge` in the worktree, so ll-merge honoured the tracked `.gitattributes`. Now `merge_without_renames` runs `merge-tree --write-tree` through `Pinned::command()` with `GIT_DIR` set to `store.git`, called from `worker_merge.rs` L397:\n\n```rust\nlet config = [\"-c\", \"merge.renames=false\"];\n...\nself.merge_tree(&config, &[\"-z\"], '\\0', ours, theirs)\n```\n\nThat store is created by `git init --bare --template=`. It has no `info/attributes`, no index, no worktree and an unborn HEAD, so no tracked `.gitattributes` is read.\n\nEffects for a file both sides changed:\n- **`-merge` / `binary` on a text file** (lockfiles, generated files): git would always conflict here. The store merges it as text instead. Edits in separate hunks come back as `Merge::Clean`, and `run` commits that and prints the take command as a clean merge, with nothing for the lead to review.\n- **`merge=union`:** a file that used to merge cleanly now exits 1 and needs a `--resolved` round.\n\nDropping *driver* attributes a worker could plant was deliberate: the old README sentence about a filter or merge driver was removed. The built-in attributes run no command, though, and the trunk's copy of them is trusted history. Nothing in the PR's docs says they are now ignored. The README only says a planted `info/attributes` changes no read.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/pinned.rs#L245-L249\nhttps://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/worker_merge.rs#L397-L401\n\n**Fix:** to keep the built-ins, read attributes from a trusted tree, such as `git --attr-source=<tip>` (git 2.40+) or `-c attr.tree=<tip>` (2.46+). That raises the git 2.38 floor, so it is a design choice. At minimum, say in the hooks README row that `.gitattributes` merge attributes are ignored.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "136-142",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "resolve() only ever writes mode 100644 or 100755, so a conflict on a symlink (120000) or a submodule (160000) gets committed as a regular file with no warning. A submodule both sides bumped always conflicts here, because the store holds none of the submodule's objects. This is the earlier round's symlink/submodule item, still present at HEAD.",
+      "body": "**`--resolved` turns a conflicted link or gitlink into a regular file.**\n\nOnly two inputs decide a resolved entry's mode: whether the merged entry starts with `100755 `, and the copy's execute bit. Every other kind falls through to `100644`:\n\n```rust\nlet merged = store(&[\"ls-tree\", tree, \"--\", file])?;\n// A draft a file tool wrote lost the execute bit of the file it resolves.\nlet runs = merged.starts_with(\"100755 \") || found.permissions().mode() & 0o100 != 0;\nlet mode = if runs { \"100755\" } else { \"100644\" };\n```\n\n`files_under` refuses any non-plain file in the copy, and every conflict must get exactly one file, so the lead cannot express a link or a gitlink as the resolution.\n- **Symlink conflict** (both sides change the target): the merge commit stores a `100644` blob holding the text the lead wrote. The report says only `merged ...`.\n- **Submodule conflict:** the bare store has none of the submodule's commits, so `merge_submodule` fails and reports a conflict even for a trivial fast-forward. The resolution then replaces the `160000` gitlink with a file, which removes the submodule.\n\nThe lead skill §3 lists the conflicts a copy cannot express (deletion, move, a path neither side has). Its `120000` rule applies only when installing `.claude/` files. Nothing catches these cases.\n\nA smaller issue in the same call: this `ls-tree` runs without `--literal-pathspecs`, unlike the other path lookups in this file.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/84537e35cab3767661fc86a67063e8a090aa12f6/tools/hooks-rs/src/worker_merge.rs#L136-L142\n\n**Fix:** refuse any merged entry that is neither a regular file nor absent, and send it to the user.",
+      "suggestion": "            let merged = store(&[\"--literal-pathspecs\", \"ls-tree\", tree, \"--\", file])?;\n            let kind = merged.split(' ').next().unwrap_or_default();\n            // A draft a file tool wrote lost the execute bit of the file it resolves.\n            let mode = match kind {\n                \"100755\" => \"100755\",\n                \"100644\" | \"\" if found.permissions().mode() & 0o100 != 0 => \"100755\",\n                \"100644\" | \"\" => \"100644\",\n                _ => return Err(format!(\"{file} is a {kind} entry, which no copy resolves: take it to the user\")),\n            };"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "412-419",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "With --resolved, the copy is read and hashed into the store (`resolve(pinned, self.work, dir, &merged, &paths)?`) before the code compares `merge-conflict.<worker>` with `{head} {tip}`. When the worker's head or origin's trunk moved after the reported run, the conflict set is usually different too. The lead then gets an error from resolve, such as `<file> is no conflict of this merge` or `<dir> holds no file for <path>`, instead of the message that says what is wrong (`no run without it reported the conflicts ...: run one, and review its conflicts`). Moving the `read_to_string(&record)` comparison above the `resolve` call fixes this and writes nothing to the store for a copy that is about to be refused. The earlier round raised this; it is still present at HEAD.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "224-229, 245-248",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Three guards in the printed command stop without printing anything: `git diff --quiet --cached {head}`, `{diff} | xargs ... diff --quiet ...` (xargs exits 123 with no output), and the leading-path `test` chain. The worker can only report a nonzero exit with no text, and SKILL.md §3 tells the lead how to read a stop only when it prints a path under a git directory, `find failed`, or the hidden-path messages. One likely silent stop: a second worker-merge that changes a `.claude/` file again before the lead installed the first one. After the index-only take the worktree differs from the index there, so the unstaged-diff guard fails silently, before read-tree would have printed `not uptodate`. Echoing a short reason on each of these failures, e.g. `|| { echo 'staged change'; false; }`, or adding a line to the SKILL triage for a silent exit, would let the lead act on it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "216-232, 250-266",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The printed command and the docs/workflow.md wrapper run git on the shared refs without `--no-replace-objects` / `GIT_NO_REPLACE_OBJECTS=1`, which the lead skill requires on shared refs. A worker that sees `<id>` can plant `refs/replace/<id>`, so `diff-tree`, `read-tree` and `restore --source=HEAD` read its commit's tree while the branch names the lead's id, bypassing the leading-path and control-character checks built for the real commit. The impact is low because the worker owns its branch and the lead installs `.claude/` from the store, but the lead skill's narrowed caveat now claims more than holds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "116-128, 404",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new lead-only state files (`merge-conflict.<worker>`, `merge-index.<pid>`, and the reviewed `--resolved` copy) are not on worker_launch.rs's LEAD_ONLY list. So under a WORKER_ALLOWED_WRITES that reaches the state directory, a worker could rewrite the record to its new head and the trunk tip, or edit the reviewed copy before the --resolved run. The code itself only rules out handoffs/. Not reachable with the default settings.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "73-92",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "files_under in --resolved still does not refuse hard links (nlink > 1). The worker can read the state directory, so where the sandbox allows link() from an unwritable source (unverified on macOS Seatbelt; bubblewrap bind mounts should give EXDEV), it could hard-link the lead's fresh `cp -RP` copy into handoffs/ and rewrite it after review. A `metadata().nlink() > 1` refusal closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "110, 299-300, 379",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Several branches of worker-merge have no test: a non-default `GIT_TRUNK` / `WORKTREE_BRANCH_PREFIX`; the `origin has no {trunk} branch` error; `Merge::Failed` (\"the merge of … could not run\"); `--resolved` on a branch that already holds the trunk (returns 0 and ignores the flag); a non-UTF-8 changed path; the `dir == work` half of the --resolved state-directory check (add `refused(&fixture.work().display().to_string(), \"state directory\")` to `takes_from_the_resolved_directory_the_conflicts_and_nothing_else`); and `--ignore-submodules=dirty` on the changed-file diff.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "124-132",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `store.git` paragraph says objects enter the lead's store \"only by `git fetch`\", but worker-merge now writes there directly: `merge-tree --write-tree`, `hash-object -w`, `write-tree`, `commit-tree` and `update-ref refs/lead/<id>`. Say that the merge and its commit write their own objects and the `refs/lead/<id>` ref there.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "193-211, 452-458, 474",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Delete the `Taking` struct and turn `take` into a method on `Request`: `fn take(&self, id: &str, changed: &[&str], added: &[&str]) -> String`. `Taking` is built once (452-458), and its only reader is the one `take` call (474). Four of its five fields copy values `Request` already holds: `store` is `self.pinned.store()`, and `tree` and `logs` are `self.tree` and `self.logs`. The `head` param is `self.head`. Inside `take`, `taking.store` becomes `self.pinned.store()`, `taking.tree` and `taking.logs` become `self.tree` and `self.logs`, and `taking.changed` and `taking.added` become the params. The call becomes `self.take(&id, &changed, &added)`. This keeps the `logs` doc comment, which moves onto `Request.logs`. The generated shell command is the same bytes, so behavior, the link and moved-head guards, and performance are unchanged. Line delta: about -18 +2.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "585-614",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the `harness < taking.changed.len()` condition is not pinned.",
+      "refutation": "The validator traced it and found the condition pinned. In `the_printed_command_writes_nothing_under_claude_but_the_index`, the second merge changes only harness paths, because `.CLAUDE/upper` matches `of_the_harness` case-insensitively. Mutating the condition to `true` would emit `restore` with an empty pathspec list, which fails the `out.code == 0` assert at L605. `merge-take-same` (an empty changed set), the non-harness-only take tests and the mixed `commits_the_lead_s_resolution_of_every_conflict` cover each other mutant of both conditions."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 10.534040999999998,
+  "duration_ms": 934435,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 26344,
+    "cache_read": 437841,
+    "cache_creation": 87177,
+    "total": 551376
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 244,
+      "output": 255331,
+      "cache_read": 5962331,
+      "cache_creation": 682882,
+      "cost_usd": 9.9760032
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 16686,
+      "cache_read": 510208,
+      "cache_creation": 136026,
+      "cost_usd": 0.5580378
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff --quiet HEAD -- tools/hooks-rs/src/worker_merge.rs docs/workflow.md; echo $?"
+    }
+  ]
+}
