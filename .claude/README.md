@@ -208,12 +208,12 @@ To try a branch's edit, load an export of one commit, never a folder a session c
 ```bash
 test ! -e .git/commondir && git ls-remote origin refs/heads/main             # <base>; if missing here: git fetch origin refs/heads/main
 test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <sha>
-test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base>...<sha> # read it
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base> <sha> -- plugins/core .claude/skills/pr-ci-review/REVIEW.md # read it
 test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>
 claude --plugin-dir <export>/plugins/core
 ```
 
-A worker also writes the object store, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
+The diff compares the two trees, so no merge base a graft or the shallow file steers can empty it, and it covers just what the export holds. A worker also writes the object store and the shared git directory's grafts and attributes, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 
