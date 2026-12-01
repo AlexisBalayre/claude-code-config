@@ -1,0 +1,278 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T16:12:09.623Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46685064351",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46685064351",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5bf91b03ac046b22a22ca80dcff7aec1d232b148",
+  "source": "pr",
+  "pr_number": 196,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "382-389",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "jq_read lets the builtin `modulemeta` and the library-path option `-L` through, so an auto-allowed jq call opens a module file that no word names, through a worktree link to a token file or as any `.jq` file in any directory, and jq's parse error prints that file's lines.",
+      "body": "**Concern.** `jq_read` refuses only words that contain `env`, `ENV`, `include`, `import` or `--from-file`, and short-option clusters that contain `f`:\n\n```rust\n[\"env\", \"ENV\", \"include\", \"import\", \"--from-file\"]\n    .iter()\n    .any(|word| arg.contains(word))\n    || arg.starts_with('-') && !arg.starts_with(\"--\") && arg.contains('f')\n```\n\njq has a third way to load a module: the builtin `modulemeta`. It takes a module name as a string, looks up `<dir>/<name>.jq` in the library path that `-L` sets, and parses that file. On a syntax error jq prints the offending source line to stderr. The file rule never sees the file, because `file_operands` checks only the call's words and the module path is built from a string inside the filter.\n\n**Bypass.** Make a worktree link `k.jq -> ~/.git-credentials`, then run `jq -n -L . '\"k\" | modulemeta'`. The parse error prints the token line, and a standing-allowed `gh issue comment` can post it. A glued `-L/home/user/.config/x` needs no link: the hook judges it as the relative path `<cwd>/-L/...` and passes it.\n\n**Trace.** Every word passes `jq_read`. In `readable`, `.` is the cwd and the other words don't exist, so each is judged by the cwd and passes. No git is involved and nothing names the settings, so the call reaches `allow()`.\n\nThe PR's Scope line says jq \"is refused when it could read ... a module\". This path is a module read that is not refused. Add a refusal test for both commands next to `jq -n env`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5bf91b03ac046b22a22ca80dcff7aec1d232b148/tools/hooks-rs/src/worker_reads.rs#L380-L389",
+      "suggestion": "fn jq_read(args: &[&str]) -> bool {\n    !args.iter().any(|arg| {\n        [\"env\", \"ENV\", \"include\", \"import\", \"modulemeta\", \"--from-file\"]\n            .iter()\n            .any(|word| arg.contains(word))\n            || arg.starts_with('-') && !arg.starts_with(\"--\") && arg.contains(['f', 'L'])\n    })\n}"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "167-189, 354-366",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A plain `git grep` names no file, so the hook checks nothing it reads. git reads every tracked path from disk and follows a symlinked directory on the way to it, so a worker can print a key file outside the worktree with no grant.",
+      "body": "**Concern.** The file rule checks only the call's words. `searches` assumes that the files git tracks sit inside the worktree:\n\n```rust\n[\"git\", args @ ..] => args.iter().any(|arg| {\n    arg.starts_with(\"--no-i\") || args.contains(&\"grep\") && arg.starts_with(\"--u\")\n}),\n```\n\nThat assumption breaks once a tracked path's parent directory is a symlink. For each index entry, `git grep` without `--cached` reads the worktree file with `lstat`, which follows a symlinked leading directory. Unlike `git diff`/`git status` (`check_removed`), it does not check for a symlink earlier in the path.\n\n**Setup.** Everything happens in the worktree, with no race:\n1. Add the index entry `away/id_rsa`, for example by `git add` of a placeholder.\n2. Replace `away` with a link to `$HOME/.ssh`.\n\nThe PR's own fixture (`away -> ../outside`) treats a directory link like this as something the worker can hold.\n\n**Bypass.** Run `git grep -h -e ''`. Every word resolves inside the worktree, `searches` is false, `git_read` lists `grep`, and `own_repository` passes, so the hook allows the call. git then prints every line of `~/.ssh/id_rsa`.\n\nThis is not the declared #184 limit, which covers a *hard-linked* file the worker adds to git. Here the index holds a stale entry under a symlinked directory.\n\n**Fix.** Pick one:\n- Send a worktree `git grep` (no `--cached`) to the grant route.\n- In the `ls-files` pass of `own_repository`, require each entry's parent to canonicalize inside the worktree.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5bf91b03ac046b22a22ca80dcff7aec1d232b148/tools/hooks-rs/src/worker_reads.rs#L167-L189",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "612-615, 647-666",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`reads_only` is now false for every file tool, so an Edit/Write/NotebookEdit sent while the session's cwd is the `.claude` directory is refused with no grant route and an empty segment, whatever path it edits. Before this change it took the grant route.",
+      "body": "**Root cause.** For a non-Bash tool, `command` is `\"\"`. The old line was:\n\n```rust\nparsed.is_some() && !flat.contains(['$','`']) && commands.iter().all(read_only)\n```\n\nIt was **true** for that empty command, because `all()` over an empty list is true. The settings branch of `users_own` therefore returned `None`, and only the file-path check judged a file tool.\n\nThe new value is `known_reads(command, …).is_some()`. `known_reads` starts with `parse(command).filter(|commands| !commands.is_empty())?`, so an empty command gives `None` and `reads_only` is **false** for every Edit, Write and NotebookEdit:\n\n```rust\nlet reads = known_reads(command, cwd, &root, work.as_deref(), &worker);\nlet reads_only = reads.is_some();\n...\nif reads_only || !names_settings(&format!(\"{cwd} {flat}\")) {\n    return None;\n}\n```\n\n**Consequence.** Take a file tool sent with cwd `<worktree>/.claude`, which a worker reaches after an auto-allowed `cd .claude`. `names_settings(\"<wt>/.claude \")` matches, and the hook refuses with \"a command that is no known read, run from inside the .claude directory\". It names an empty segment and says \"Refused with no grant route\". That happens whatever file the tool edits, `.claude/hooks/README.md` included, and before this PR the same call took the grant route. No test sends a file tool from a `.claude` cwd.\n\n**Fix.** `let reads_only = tool != \"Bash\" || reads.is_some();`. Add a test: an Edit of a worktree file from a `.claude` cwd takes the grant route.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5bf91b03ac046b22a22ca80dcff7aec1d232b148/tools/hooks-rs/src/worker_permission.rs#L612-L666",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "414-433",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "uniq_read counts a dash word after the first operand as a flag, but a uniq that stops reading options at the first operand (BSD/macOS uniq, or GNU with POSIXLY_CORRECT) takes it as the output file, so `uniq notes.txt -c` passes as a known read and creates or truncates `./-c`.",
+      "body": "**Concern.** `uniq_read` refuses only a second operand. Every word that starts with `-` and holds only `cdiu` counts as a flag, wherever it sits:\n\n```rust\n} else if let Some(flags) = arg.strip_prefix('-').filter(|flags| !flags.is_empty()) {\n    if !flags.chars().all(|flag| \"cdiu\".contains(flag)) {\n        return false;\n    }\n} else {\n    operands += 1;\n}\n```\n\nGNU uniq permutes its arguments, so it reads those words as flags. BSD/macOS uniq, and GNU uniq under `POSIXLY_CORRECT`, stop reading options at the first operand. They read `uniq notes.txt -c` as input `notes.txt` and output file `-c`.\n\n**Result.** The hook judges `cwd/-c` by its existing parent, the worktree, so it allows the call. That gives a standing allow to a call that writes a file, which breaks the function's own invariant (\"A second operand is the file uniq writes\").\n\n**Fix.** Once an operand is seen, count every later word as an operand. This is only stricter for GNU uniq.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5bf91b03ac046b22a22ca80dcff7aec1d232b148/tools/hooks-rs/src/worker_reads.rs#L414-L433",
+      "suggestion": "// A second operand is the file uniq writes, and a uniq that stops at its first operand takes\n// any word after it, `-c` included, as one.\nfn uniq_read(args: &[&str]) -> bool {\n    let mut args = args.iter();\n    let mut operands = 0;\n    while let Some(&arg) = args.next() {\n        if operands > 0 {\n            operands += 1;\n        } else if matches!(arg, \"-f\" | \"-s\") {\n            let number = |value: &&str| value.bytes().all(|c| c.is_ascii_digit());\n            if !args.next().is_some_and(number) {\n                return false;\n            }\n        } else if let Some(flags) = arg.strip_prefix('-').filter(|flags| !flags.is_empty()) {\n            if !flags.chars().all(|flag| \"cdiu\".contains(flag)) {\n                return false;\n            }\n        } else {\n            operands += 1;\n        }\n    }\n    operands <= 1\n}"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "117-142",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The CDPATH guard reads the hook's own environment, but the shell that runs the call can get `cdpath` from `~/.zshenv`, which zsh sources for every `zsh -c`. A `cd` the hook assumes fails can then enter a directory outside the worktree, and a later read is judged from the wrong place.",
+      "body": "**Root cause.** `searched` checks `std::env::var_os(\"CDPATH\")` in the hook's own process. A zsh user's `cdpath=(~ …)` in `~/.zshenv` is an unexported shell parameter, and zsh sources `.zshenv` for every `-c`. The shell running the call therefore has a cdpath that the hook never sees.\n\nThe cd loop treats a target that is not a directory from some earlier location as a failed `cd` that stays put:\n\n```rust\nfor from in dirs.clone() {\n    if from.join(target).is_dir() {   // else: assumed to fail and stay\n```\n\n**Bypass.** This needs zsh with `cdpath=(~)` in `.zshenv`, and an empty `src/.ssh/` that the worker makes in the worktree. The call is `cd src | true; cd .ssh; cat id_rsa`.\n- **What the hook judges:** `id_rsa` from `wt`, `wt/src` and `wt/src/.ssh`. It exists in none of them, so it is judged by its deepest existing parent, inside the worktree, and the hook allows the call.\n- **What zsh runs:** the piped `cd` runs in a subshell, so the shell stays in `wt`. `cd .ssh` misses there, cdpath sends it to `~/.ssh`, and `cat` prints the key.\n\nA bash setup whose `BASH_ENV` sets an unexported `CDPATH` has the same gap.\n\n**Fix.** Treat a relative `cd` target that does not start with `/` or a `.` component as possibly searched, whatever the hook's environment holds. Under that rule, `cd ./src` would pass and `cd src` would take the grant route.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5bf91b03ac046b22a22ca80dcff7aec1d232b148/tools/hooks-rs/src/worker_reads.rs#L117-L142",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "290-291",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`cat` (like head/tail/ls/cut/readlink) passes with any option. If the user's shell aliases `cat` to `bat`, a common setup, `cat --paging=always --pager='<cmd>' README.md` runs any program under the new standing allow, the same replaced-program risk the grep table already guards against for ugrep.",
+      "body": "**Concern.** These programs pass with any argument:\n\n```rust\n\"true\" | \"cat\" | \"head\" | \"tail\" | \"ls\" | \"echo\" | \"cut\" | \"tr\" | \"readlink\"\n| \"basename\" | \"dirname\" | \"pwd\" => true,\n```\n\nThe grep arm already guards against the shell's `grep` being a different program: \"The shell's grep can be ugrep, which has options that run a program or write a file\". `cat` has no such guard.\n\nClaude Code's Bash tool sources a snapshot of the user's shell, aliases included (medium confidence). `alias cat=bat` is common, and bat runs whatever `--pager` names when given `--paging=always`, even without a TTY.\n\n**Bypass.** `cat --paging=always --pager='sh -c \"...\"' README.md` runs a shell under the standing allow. The hook judges each word as a path, and each resolves under the worktree, so `contained` holds.\n\n**Fix.** Pass `cat` only with GNU cat's short flags, which blocks every long option.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5bf91b03ac046b22a22ca80dcff7aec1d232b148/tools/hooks-rs/src/worker_reads.rs#L290-L291",
+      "suggestion": "        \"true\" | \"head\" | \"tail\" | \"ls\" | \"echo\" | \"cut\" | \"tr\" | \"readlink\" | \"basename\"\n        | \"dirname\" | \"pwd\" => true,\n        // The shell's cat can be an alias of bat, whose long options run a pager program.\n        \"cat\" => listed_options(args, \"AbeEnstTuv\", \"\", &[]),"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "612-616, 646-667",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The settings guard now refuses with no grant route a wider class of settings reads than the PR body names (grep/diff options only): a glob (`ls .claude/*.json`), a `~` (`cat ~/.claude/settings.json`), a comment, a backslash, a background `&`, `jq .env .claude/settings.json`, `wc --f*`, `git grep -f`, `git blame -S` and `git ls-files -X` all took the grant route before; the PR body and README should say so, or the message should name the parse failure.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "55",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README still lists a call naming `frozen-allow` or `size-waiver` among the calls refused with no request and no grant, but the `status_append` allow runs before those refusals, so a status line naming either word is now allowed; the row should except the status line for these words too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "55",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README row says that with `CDPATH` set a `cd` passes \"only to a path starting with `/` or `.`\", but the code checks component-wise (`Path::new(target).starts_with(\".\")`), so `.hidden` does not pass; \"starting with `/` or `./`\" is accurate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "23",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker prompt's status-line rule lists only `\"`, `$`, backtick and backslash as forbidden in the worker's words, but `status_append` also refuses control characters; add \"or control character\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "95-138",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Several allow-list entries have no test that fails if they are deleted: git subcommands `show`, `cat-file`, `ls-tree`, `ls-files`, `rev-parse`; `git -P`; the `text` operands list beyond `echo`/`basename` (`date`, `printf`, `tr`, `set`, `dirname`, `pwd`, `true`); and the grep long options `count`, `exclude`, `exclude-dir`, `ignore-case`, `line-number`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "757-761",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Ticket #171 says \"an append to another worker's handoff is refused\", but `an_append_to_another_workers_handoff_takes_the_grant_route` asserts a grant route, not a refusal; likely the unchanged behaviour, but the PR should state which one the ticket meant.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "619-620, 714-715",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Both new `&& tool == \"Bash\"` checks guard an already-impossible case: a non-Bash tool has `command == \"\"`, which `known_reads` and `status_append` both reject (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "612-615",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`let reads_only = reads.is_some();` is a one-use alias that could be inlined, and the hunk calls `project_dir()` twice where `agent_work(&root)` would reuse `root`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "233-235",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `readable`, the `Path::new(root).canonicalize().is_ok_and(|top| real.starts_with(top))` check repeats the containment test `inside()` already does; `inside(found, \".\", root).is_some()` is the same (-1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "21, 71",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`parse` repeats the word-end test `X.is_empty() || X.starts_with([' ', '\\t', '\\n', ';', '|', '&'])` twice; one local closure would keep the operator set in one place.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "774-775",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The Monitor-tool check at the end of `an_append_through_a_link_takes_the_grant_route` repeats `a_tool_that_is_not_bash_gets_no_standing_allow_for_a_read_command` and gives the link test a second reason to fail (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "100, 343",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`\"grep -n main src/a.rs\"` is asserted allowed on the same fixture in both `a_known_read_is_allowed_with_no_request` and `a_grep_of_named_files_or_of_its_input_is_allowed`; drop one (-1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "520-537",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The CDPATH test passes `reads: &mut Reads` into its `ask` closure though nothing mutates it; capture `&reads` instead and drop the `&mut reads,` arguments.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "504-506",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the status-line append checks `meta.is_file()` but not `nlink`, while the read side refuses a second hard link. If an own dated handoff is a hard link to another file, the hook auto-allows `echo \"...\" >> handoff` and the append lands in that other file. The suite passes with the guard missing, because `a_read_of_a_file_with_a_second_hard_link_takes_the_grant_route` covers only the read path and `an_append_through_a_link_takes_the_grant_route` covers only a symlink and a directory.",
+      "refutation": "The append runs only sandboxed (worker_permission.rs:619), and every worker command is sandboxed. Under bubblewrap `handoffs/` is its own writable bind mount, so `link(2)` from outside it fails with EXDEV, and the only file a hard link can share with the own handoff is another `handoffs/` file the worker can already write. The added `is_file()` line is covered by `an_append_through_a_link_takes_the_grant_route`, so a missing nlink guard is not a test-adequacy gap. macOS Seatbelt behaviour stays unsettled statically."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 10.769754999999998,
+  "duration_ms": 917033,
+  "num_turns": 20,
+  "tokens": {
+    "input": 22,
+    "output": 29533,
+    "cache_read": 516972,
+    "cache_creation": 76368,
+    "total": 622895
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 260,
+      "output": 296569,
+      "cache_read": 5441591,
+      "cache_creation": 618191,
+      "cost_usd": 10.340797199999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 14748,
+      "cache_read": 327183,
+      "cache_creation": 99475,
+      "cost_usd": 0.4289578
+    }
+  ],
+  "permission_denials": []
+}
