@@ -237,6 +237,36 @@ fn verifies_two_heads_side_by_side_each_in_a_directory_of_its_own() {
 }
 
 #[test]
+fn takes_over_the_checkout_entry_a_killed_run_left_in_the_store() {
+    let fixture = Fixture::new("lead-stale-entry");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let store = fixture.work.join("store.git").display().to_string();
+    let checkout = fixture.checkout().display().to_string();
+    let git_store = |args: &[&str]| {
+        let args = [&["--git-dir", &store, "worktree"], args].concat();
+        git_stdout(&fixture.main, &args)
+    };
+    let listed = git_store(&["list"]);
+    assert!(
+        !listed.contains(&checkout),
+        "an entry was left behind: {listed}"
+    );
+    // Locked, as a run killed during `worktree add` leaves it. The checkout deleted, then its
+    // parent too.
+    for gone in [fixture.checkout(), fixture.work.join("verify")] {
+        git_store(&["add", "-q", "--detach", "--lock", &checkout, &fixture.head]);
+        fs::remove_dir_all(&gone).expect("delete the checkout");
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "without {}: {}", gone.display(), out.text());
+    }
+}
+
+#[test]
 fn a_relative_state_directory_holds_the_stamp_and_the_build() {
     let fixture = Fixture::new("lead-relative-work");
     let mut command = fixture.command(&fixture.main, "verify", &fixture.head);

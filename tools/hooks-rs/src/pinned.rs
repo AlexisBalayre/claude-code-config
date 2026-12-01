@@ -267,6 +267,8 @@ impl Pinned {
             .command()
             .args(["worktree", "remove", "--force", "--force"])
             .arg(dir)
+            // The caller may stand in `dir`, now gone, where git cannot start.
+            .current_dir(&self.store)
             .status();
     }
 
