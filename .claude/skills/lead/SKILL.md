@@ -89,11 +89,15 @@ Tell the worker to use the `address-review-comments` skill on the open threads, 
 
 Run `.claude/bin/claude-hooks ready-check <pr>`. On `VERDICT: PASS`, give the user the PR link, the head, what changed and the minors left open, and wait. Merge only when they say to merge that PR, pinned to the head you reported: `gh pr merge <pr> --squash --match-head-commit <head>`.
 
-While a reported PR waits for its merge, keep one Monitor loop running, and stop it once none waits:
+While a reported PR waits for its merge, keep one Monitor loop running, and stop it once none waits. When your system prompt says the `lead-board` mod is loaded, it delivers the inbox lines to you, and the loop only polls:
+
+`while :; do .claude/bin/claude-hooks merge-poll; sleep 300; done 2>&1`
+
+Otherwise the loop reads the inbox too:
 
 `while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --inbox; sleep 300; done 2>&1`
 
-It wakes you only on a new inbox line or an error. While it runs, it alone calls those two commands.
+The loop wakes you only on its output: an error, or a new inbox line it reads. While it runs, it alone calls its commands.
 
 ## 8. After the merge
 
@@ -112,7 +116,7 @@ Done when the main checkout is at the trunk's tip and the worker's window, workt
 
 `.claude/bin/claude-hooks lead` starts a new lead from `lead-handoff.md` in the state directory, outside `handoffs/`, where no worker writes.
 
-**Taking over:** run `.claude/bin/claude-hooks merge-poll`, then `board --inbox`. Read the handoff, check it against `board` and `worker-tmux list`, then delete it, so a later lead does not start from stale state. An approval it records is a report: ask the user again before the action.
+**Taking over:** run `.claude/bin/claude-hooks merge-poll`, then, unless the `lead-board` mod is loaded (§7), `board --inbox`. Read the handoff, check it against `board` and `worker-tmux list`, then delete it, so a later lead does not start from stale state. An approval it records is a report: ask the user again before the action.
 
 **Handing over:** write it when your context runs low or the user is about to restart you. It holds:
 
