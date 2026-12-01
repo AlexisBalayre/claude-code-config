@@ -1,0 +1,164 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T22:08:51.211Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46755583209",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46755583209",
+  "actor": "AlexisBalayre",
+  "commit_sha": "78e4e9b26b58c1c50a0fc133ead03c6965cc8a53",
+  "source": "pr",
+  "pr_number": 218,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "435-439",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The record is replaced only by a later run that prints a command. A run that reports a conflict (exit 1), finds the branch already holds the trunk (exit 0, no command), or fails leaves the previous command allowed, and `worktree-remove` never deletes `merge-command.<name>`, so it outlives the worktree. The stale command guards itself (`git update-ref HEAD {head} {head}`), but the comment 'A later run replaces it' and the README claim more than the code does; removing the record at the start of the run, or rewording to 'A later run that prints a command replaces it', fixes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "437-439",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`worker-merge` finds the worktree by the issue number alone but names the record after the whole `<handle>-<N>` the lead typed; if that handle differs from the session's `AGENT_WORKER`, the merge succeeds and prints the command, but the worker's hook refuses it with nothing telling the lead (naming the session the command is recorded for in the report would surface it).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "276-285",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a later worker-merge run that is refused: the earlier record stays allowed, and nothing pins whether that is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "273-284",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "a_later_run_replaces_the_command_the_worker_may_run re-proves the allow/deny byte match with a second fixture, a take, a trunk move and a second merge. #217 asks only for allowed and changed-byte refused, which the first test covers. Cut it or fold the single `first`-is-denied assertion into the first test (-12 +0).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "640",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `!command.is_empty()` guard is unreachable. The record always holds a non-empty printed command, so an empty command can never equal it, and `read_to_string(...) == Some(command)` already fails for it (-1 +0).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "638-639",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment's second sentence, `Any other byte goes through the rules below`, restates the control flow, since the block falls through when the compare fails. The first sentence (state directory, sandbox cannot write) is the WHY and earns its place.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "610-611",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new call-site comment says what the chained entry is and who allows it, and the line already names `merge-command.{name}`. Only the per-worker WHY is missing: unlike LEAD_ONLY, the name is per worker, which is why it is chained separately rather than listed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "61",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker-merge row lists every exit-2 cause but omits the new one: a failed write of `merge-command.<handle>-<N>` goes through `map_err` in the `merge()` closure, so the hook cannot print the command at all.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "56",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker-permission row still opens with `Allows two kinds of sandboxed Bash call, both only when ... AGENT_GH_REPO`, then adds a third that applies `whatever the repository`; the lead-in count is now stale.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.127164799999999,
+  "duration_ms": 248144,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 12298,
+    "cache_read": 260168,
+    "cache_creation": 61858,
+    "total": 334338
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 112,
+      "output": 56325,
+      "cache_read": 1785867,
+      "cache_creation": 222710,
+      "cost_usd": 2.7832453999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 68,
+      "output": 10115,
+      "cache_read": 555584,
+      "cache_creation": 74830,
+      "cost_usd": 0.3439194
+    }
+  ],
+  "permission_denials": []
+}
