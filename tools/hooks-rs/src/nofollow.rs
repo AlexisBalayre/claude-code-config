@@ -3,6 +3,7 @@
 
 // openat, mkdirat and unlinkat have no safe std form.
 #![allow(unsafe_code)]
+use crate::plugin_export::shown;
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -104,14 +105,23 @@ impl Dir {
         }
     }
 
+    /// The path of `name` for a message: a worker picks some names, so it prints escaped.
+    fn printed(&self, name: &str) -> String {
+        self.path(&shown(name.as_bytes()))
+    }
+
     fn error(&self, name: &str, err: io::Error) -> String {
-        format!("{}: {err}", self.path(name))
+        format!("{}: {err}", self.printed(name))
     }
 
     /// The refusal of `name`, which is `what`. It asks for this whole directory to go: a path
     /// through it can be swapped for a link before anyone removes it.
     pub fn stray(&self, name: &str, what: &str) -> String {
-        format!("{} is {what}: remove all of {}", self.path(name), self.path)
+        format!(
+            "{} is {what}: remove all of {}",
+            self.printed(name),
+            self.path
+        )
     }
 
     fn not_a_file(&self, name: &str) -> String {

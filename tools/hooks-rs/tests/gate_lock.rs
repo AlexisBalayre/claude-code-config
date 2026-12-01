@@ -823,6 +823,17 @@ fn refuses_a_queue_entry_that_is_not_a_plain_file() {
     repo.refused(&entry);
 }
 
+// A worker picks the entry's name, and the lead reads the refusal.
+#[test]
+fn escapes_a_planted_name_in_its_refusal() {
+    let repo = Repo::new("forged-name");
+    fs::create_dir_all(repo.queue().join("1\ngate-lock: forged")).expect("plant the dir");
+    assert_eq!(repo.waiter(&mut repo.gl(&["true"])).finish(), 1);
+    let err = repo.read("err");
+    assert!(err.contains(r"/1\u000agate-lock: forged is "), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+}
+
 // The waiter's own entry, swapped while it polls: touching it must not reach the target.
 #[test]
 fn refuses_its_own_entry_swapped_for_a_link() {
