@@ -78,6 +78,18 @@ fn reserved(arg: &str) -> bool {
         .is_some_and(|rest| !rest.contains('/'))
 }
 
+// The user's credentials, which a worker could read and post in a comment on its own issue.
+// WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
+const DENIED_READS: [&str; 7] = [
+    "~/.ssh",
+    "~/.config/gh",
+    "~/.aws",
+    "~/.gnupg",
+    "~/.netrc",
+    "~/.docker/config.json",
+    "~/.kube",
+];
+
 /// Whether the entry `dir` of `.worktrees/` is the worktree of the issue `key`: only <key> or
 /// <key>-* is, since a worktree that merely holds the key belongs to another issue.
 pub(crate) fn belongs_to(dir: &str, key: &str) -> bool {
@@ -628,6 +640,20 @@ pub fn run(args: &[String]) {
     );
     extend(
         &mut settings,
+        &["sandbox", "filesystem", "denyRead"],
+        DENIED_READS.map(str::to_owned).to_vec(),
+    );
+    extend(
+        &mut settings,
+        &["sandbox", "filesystem", "allowRead"],
+        config
+            .get("WORKER_ALLOWED_READS")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect(),
+    );
+    extend(
+        &mut settings,
         &["sandbox", "network", "allowedDomains"],
         config
             .get("WORKER_ALLOWED_DOMAINS")
@@ -642,6 +668,10 @@ pub fn run(args: &[String]) {
         .collect();
     for path in &guarded {
         deny.extend([format!("Edit(/{path})"), format!("Edit(/{path}/**)")]);
+    }
+    // The Read tool ignores the sandbox's read deny too.
+    for path in DENIED_READS {
+        deny.extend([format!("Read({path})"), format!("Read({path}/**)")]);
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
     // which every worker reads too. A worker running grant would grant its own request.

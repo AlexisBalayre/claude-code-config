@@ -1,9 +1,6 @@
 mod common;
 
-use common::{
-    executable, git, hook, path_with, planted_submodule, planted_worktree, run, write, Output,
-    TempDir,
-};
+use common::{git, hook, planted_submodule, run, write, Output, TempDir};
 use std::path::{Path, PathBuf};
 
 const MESSAGE: &str = "src must not call forbidden_call (core.md)";
@@ -177,108 +174,25 @@ fn file_matching_the_path_but_not_the_content_is_silent() {
 }
 
 #[test]
-fn a_workers_redirected_common_dir_runs_none_of_its_git_config() {
-    let fixture = Fixture::new("planted");
-    let (tree, marker) = planted_worktree(&fixture.repo);
-    write(&tree.join("src/a.ts"), "forbidden_call(1);\n");
-    let checks = std::fs::read_to_string(fixture.tsv()).expect("read the checks");
-    write(&tree.join(".claude/spot-checks.tsv"), &checks);
-    let out = run(
-        hook("convention-spot-check")
-            .env("CLAUDE_PROJECT_DIR", &tree)
-            .env("AGENT_WORKER", "w5-1")
-            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
-        "{}",
-    );
-    assert_eq!(
-        out.code,
-        2,
-        "the pinned hook saw no finding: {}",
-        out.text()
-    );
-    assert!(!marker.exists(), "the hook ran the planted filter");
-}
-
-/// Run the hook as a worker in `tree`, pinned to the real repository's git dir.
-fn worker_spot_check(fixture: &Fixture, tree: &Path) -> Output {
-    run(
-        hook("convention-spot-check")
-            .env("CLAUDE_PROJECT_DIR", tree)
-            .env("AGENT_WORKER", "w5-1")
-            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git")),
-        "{}",
-    )
-}
-
-#[test]
-fn the_pin_follows_the_inherited_git_config_and_empties_fsmonitor() {
-    let fixture = Fixture::new("inherited-config");
-    write(&fixture.repo.join("src/a.ts"), "forbidden_call(1);\n");
-    let real = std::process::Command::new("sh")
-        .args(["-c", "command -v git"])
-        .output()
-        .expect("find git");
-    let real = String::from_utf8(real.stdout).expect("a utf-8 path");
-    let (bin, log) = (fixture.repo.join("../bin"), fixture.repo.join("../git.log"));
-    executable(
-        &bin.join("git"),
-        &format!(
-            "#!/bin/sh\nenv | grep '^GIT_CONFIG_' >> '{}'\nexec '{}' \"$@\"\n",
-            log.display(),
-            real.trim()
-        ),
-    );
-    run(
-        hook("convention-spot-check")
-            .env("CLAUDE_PROJECT_DIR", &fixture.repo)
-            .env("AGENT_WORKER", "w5-1")
-            .env("AGENT_GIT_COMMON_DIR", fixture.repo.join(".git"))
-            .env("PATH", path_with(&[&bin]))
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "user.name")
-            .env("GIT_CONFIG_VALUE_0", "inherited"),
-        "{}",
-    );
-    let seen = std::fs::read_to_string(&log).expect("the hook ran git");
-    for line in [
-        "GIT_CONFIG_COUNT=3",
-        "GIT_CONFIG_KEY_0=user.name",
-        "GIT_CONFIG_VALUE_0=inherited",
-        "GIT_CONFIG_KEY_1=core.hooksPath",
-        "GIT_CONFIG_VALUE_1=/dev/null",
-        "GIT_CONFIG_KEY_2=core.fsmonitor",
-        "GIT_CONFIG_VALUE_2=",
-    ] {
-        assert!(seen.lines().any(|seen| seen == line), "no {line} in {seen}");
-    }
-}
-
-#[test]
-fn a_worker_hook_skips_while_worktree_config_is_on() {
-    let fixture = Fixture::new("worktree-config");
-    let (tree, marker) = planted_worktree(&fixture.repo);
-    git(
-        &fixture.repo,
-        &["config", "extensions.worktreeConfig", "true"],
-    );
-    write(&tree.join("src/a.ts"), "forbidden_call(1);\n");
-    let checks = std::fs::read_to_string(fixture.tsv()).expect("read the checks");
-    write(&tree.join(".claude/spot-checks.tsv"), &checks);
-    let out = worker_spot_check(&fixture, &tree);
-    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
-    assert!(out.stderr.contains("skipped"), "stderr: {}", out.stderr);
-    assert!(!marker.exists(), "the hook ran the planted filter");
-}
-
-#[test]
 fn a_nested_repository_runs_none_of_its_git_config() {
     let fixture = Fixture::new("submodule");
     let marker = planted_submodule(&fixture.repo);
     write(&fixture.repo.join("src/a.ts"), "forbidden_call(1);\n");
-    let out = worker_spot_check(&fixture, &fixture.repo);
+    let out = fixture.spot_check("{}");
     assert_eq!(out.code, 2, "the hook saw no finding: {}", out.text());
     assert!(
         !marker.exists(),
         "the hook ran the nested repository's fsmonitor"
     );
+}
+
+#[test]
+fn a_worker_session_runs_no_check() {
+    let fixture = Fixture::with_violations("worker");
+    assert_silent(&run(
+        hook("convention-spot-check")
+            .env("CLAUDE_PROJECT_DIR", &fixture.repo)
+            .env("AGENT_WORKER", "w5-1"),
+        "{}",
+    ));
 }
