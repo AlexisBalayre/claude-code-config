@@ -355,6 +355,8 @@ impl Board {
                 || Unit::Worktree(name.to_owned()),
                 |(_, number)| Unit::Pr(*number),
             );
+            // A head this leaves missing shows as unknown or failed below.
+            self.pinned.fetch_local(head);
             let dirty = uncommitted(common, path);
             overlap.add(&unit, self.committed(head));
             overlap.add(&unit, dirty.clone());
@@ -459,7 +461,7 @@ pub fn run(args: &[String]) {
         .unwrap_or_else(|| "main".into());
     let work = work();
     let pinned = Pinned::new(Path::new(&common), &work)
-        .unwrap_or_else(|| fail("could not set up the pinned git directory".to_owned()));
+        .unwrap_or_else(|| fail("could not set up the lead's store".to_owned()));
     let trunk_id = pinned
         .origin_tip(&trunk)
         .and_then(|tip| tip.ok_or_else(|| format!("origin has no {trunk} branch")))
@@ -470,17 +472,9 @@ pub fn run(args: &[String]) {
     ])
     .unwrap_or_else(|error| fail(error));
     let prs = prs.as_array().map_or(&[][..], Vec::as_slice);
-    let missing: Vec<&str> = prs
-        .iter()
-        .filter_map(|pr| pr["headRefOid"].as_str())
-        .filter(|oid| !pinned.has_commit(oid))
-        .collect();
-    if !missing.is_empty() {
+    for head in prs.iter().filter_map(|pr| pr["headRefOid"].as_str()) {
         // A head this leaves missing shows as "merge failed" on its row.
-        let _ = git(
-            ".",
-            &[&["fetch", "--quiet", "origin"], missing.as_slice()].concat(),
-        );
+        pinned.obtain(head);
     }
 
     let board = Board {

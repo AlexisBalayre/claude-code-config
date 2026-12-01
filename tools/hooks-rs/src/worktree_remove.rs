@@ -75,11 +75,7 @@ impl Repo {
             }
         };
         oids.split_whitespace()
-            .find(|oid| {
-                (self.pinned.has_commit(oid)
-                    || git(".", &["fetch", "--quiet", "origin", oid]).is_some())
-                    && self.pinned.is_ancestor(tip, oid)
-            })
+            .find(|oid| self.pinned.obtain(oid) && self.pinned.is_ancestor(tip, oid))
             .map(str::to_owned)
     }
 
@@ -273,7 +269,7 @@ pub fn run(args: &[String]) {
     let pinned = agent_work(".")
         .and_then(|work| Pinned::new(&main.join(".git"), &work))
         .unwrap_or_else(|| {
-            eprintln!("could not set up the pinned git directory: set AGENT_WORK");
+            eprintln!("could not set up the lead's store: set AGENT_WORK");
             exit(1)
         });
     let repo = Repo {

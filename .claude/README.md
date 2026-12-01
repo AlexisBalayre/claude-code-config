@@ -56,14 +56,11 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 │
 ├── skills/                # Auto-discoverable knowledge + workflows (each is <name>/SKILL.md)
 │   ├── adapt-to-project/                                         # setup (run once per project)
-│   ├── pr-description/   pr-ci-review/                           # PR & review
-│   ├── address-review-comments/   review-retro/
+│   ├── pr-ci-review/   review-retro/                             # CI review
 │   ├── writing-for-agents/   ci-and-agent-config/                # agent config
-│   └── lead/   resolve-merge-conflicts/                          # worker sessions & git
+│   └── lead/                                                     # worker sessions
 │
 ├── agents/                # Custom subagents for specialized tasks
-│   ├── convention-checker.md      migration-reviewer.md          # proactive
-│   ├── security-reviewer.md       architecture-explainer.md
 │   ├── review-context.md          review-conventions.md          # dispatched by pr-ci-review
 │   ├── review-correctness.md      review-docs.md
 │   ├── review-maintainability.md  review-security.md
@@ -125,7 +122,7 @@ A rule that `@import`s a doc loads it at session start whatever its `paths:` say
 
 Skills are directories with a `SKILL.md` that Claude discovers automatically. Claude sees the description at session start (tiny context cost) and loads the full content when the skill is relevant.
 
-This repo ships **7 skills**, the ones bound to its own machinery (setup, PR & review, agent config); general engineering skills come from a companion plugin. The **[skill catalog](skills/README.md)** lists when each one fires and how to invoke it (auto-trigger, `/slash-command`, Claude-only, or manual-only).
+`.claude/skills/` holds the skills bound to this repository's own machinery (setup, CI review, workers, agent config), and the [`core` plugin](#6-plugins) holds the ones any project can use; general engineering skills come from a companion plugin. The **[skill catalog](skills/README.md)** lists when each one fires and how to invoke it (auto-trigger, `/slash-command`, Claude-only, or manual-only).
 
 **Frontmatter options:**
 - `name` — identifier and `/slash-command` name
@@ -144,10 +141,10 @@ Specialized AI workers that run in their own context window. Claude delegates to
 
 | Agent | Model | Tools | Purpose |
 |-------|-------|-------|---------|
-| `convention-checker` | Haiku | Read, Glob, Grep | Fast convention compliance audit |
-| `migration-reviewer` | Sonnet | Read, Glob, Grep | Schema change safety review |
-| `security-reviewer` | Opus | Read, Glob, Grep, Bash | Deep security analysis |
-| `architecture-explainer` | Sonnet | Read, Glob, Grep | Answer why/how architecture questions, grounded in `docs/` |
+| `core:convention-checker` | Haiku | Read, Glob, Grep | Fast convention compliance audit |
+| `core:migration-reviewer` | Sonnet | Read, Glob, Grep | Schema change safety review |
+| `core:security-reviewer` | Opus | Read, Glob, Grep, Bash | Deep security analysis |
+| `core:architecture-explainer` | Sonnet | Read, Glob, Grep | Answer why/how architecture questions, grounded in `docs/` |
 | `review-*` (8 agents) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `pr-ci-review` skill |
 | `comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner` Stop hook |
 
@@ -196,7 +193,32 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 
 **Catalog:** [`hooks/README.md`](hooks/README.md) — every hook, the event it fires on, and what it does.
 
-### 6. `settings.json` — Permissions & Hook Wiring
+### 6. Plugins
+
+`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install `core` as any project does:
+
+```bash
+claude plugin marketplace add AlexisBalayre/claude-code-config
+claude plugin install core@claude-code-config
+```
+
+A plugin can carry hooks and MCP servers, which run outside the sandbox. Install from GitHub, never from a checkout: Claude Code reads a local marketplace in place, so whatever a session writes under its `plugins/` loads in your next one. A merge reaches you once it raises the version and you run `claude plugin update core@claude-code-config`, or turn on auto-update.
+
+To try a branch's edit, load an export of one commit, never a folder a session can write. A worker writes the shared refs, so take the trunk's commit from the remote and turn replace refs off. From the main checkout, with `<export>` a new folder in your home directory:
+
+```bash
+test ! -e .git/commondir && git ls-remote origin refs/heads/main             # <base>; if missing here: git fetch origin refs/heads/main
+test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <sha>
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base>...<sha> # read it
+test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>
+claude --plugin-dir <export>/plugins/core
+```
+
+A worker also writes the object store, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
+
+A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
+
+### 7. `settings.json`: Permissions & Hook Wiring
 
 Shared project configuration. Contains:
 - **`permissions.allow`**: pre-approved tool patterns (the worktree, verify and gate-lock commands, git, MCP tools; `/adapt-to-project` adds the project's commands)

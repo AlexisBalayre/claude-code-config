@@ -1,0 +1,411 @@
+mod common;
+
+use common::{git, hook, run, write, Output, TempDir};
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+const MARKETPLACE: &str = ".claude-plugin/marketplace.json";
+const MANIFEST: &str = "plugins/core/.claude-plugin/plugin.json";
+const SKILL: &str = "plugins/core/skills/pr-description/SKILL.md";
+const NAMED: &str = "---\nname: pr-description\n---\nbody\n";
+const LINK: &str = "plugins/core/skills/pr-description/RULES.md";
+const SHIPPED: &str = ".claude-plugin/shipped.txt";
+
+fn manifest(version: &str) -> String {
+    format!("{{\"name\": \"core\", \"version\": \"{version}\"}}")
+}
+
+/// A repository whose first commit holds one valid plugin, with a link to a file outside it.
+struct Repo(TempDir);
+
+impl Repo {
+    fn empty(name: &str) -> Repo {
+        let repo = Repo(TempDir::new(name));
+        git(repo.0.path(), &["init", "-q", "r"]);
+        repo
+    }
+
+    fn new(name: &str) -> Repo {
+        let repo = Repo::empty(name);
+        repo.write(
+            MARKETPLACE,
+            r#"{"plugins": [{"name": "core", "source": "./plugins/core"}]}"#,
+        );
+        repo.write(MANIFEST, &manifest("1.2.0"));
+        repo.write(SHIPPED, "core/skills/pr-description\n");
+        repo.write(SKILL, NAMED);
+        repo.write("shared/RULES.md", "rules\n");
+        symlink("../../../../shared/RULES.md", repo.dir().join(LINK)).expect("link the rules");
+        repo.commit();
+        repo
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.0.path().join("r")
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        write(&self.dir().join(path), text);
+    }
+
+    fn commit(&self) {
+        git(&self.dir(), &["add", "-A"]);
+        git(&self.dir(), &["commit", "-qm", "next", "--allow-empty"]);
+    }
+
+    fn check(&self, base: &str) -> Output {
+        run(
+            hook("check-plugins")
+                .args([base, "HEAD"])
+                .current_dir(self.dir()),
+            "",
+        )
+    }
+
+    /// Commit what was written and assert that the check fails with `problem`.
+    fn fails_with(&self, problem: &str) {
+        self.commit();
+        let out = self.check("HEAD^1");
+        assert_eq!(out.code, 1, "{problem}: {}", out.text());
+        assert!(out.stderr.contains(problem), "{problem}: {}", out.stderr);
+    }
+
+    fn passes(&self, case: &str) {
+        self.commit();
+        let out = self.check("HEAD^1");
+        assert_eq!(out.code, 0, "{case}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn this_repository_passes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = run(
+        hook("check-plugins")
+            .args(["HEAD", "HEAD"])
+            .current_dir(root),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn passes_a_new_plugin_and_a_change_outside_it() {
+    let repo = Repo::new("plugins-new");
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    repo.write("README.md", "text\n");
+    repo.passes("a file outside the plugin");
+}
+
+#[test]
+fn a_changed_plugin_must_raise_its_version() {
+    let stale = "plugins/core changed: raise its version above 1.2.0";
+    let rows = [
+        ("own-file", SKILL, "---\nname: pr-description\n---\nnew\n"),
+        ("link-target", "shared/RULES.md", "new rules\n"),
+        ("added-file", "plugins/core/README.md", "text\n"),
+    ];
+    for (case, path, text) in rows {
+        let repo = Repo::new(&format!("plugins-bump-{case}"));
+        repo.write(path, text);
+        repo.fails_with(stale);
+        repo.write(MANIFEST, &manifest("1.10.0"));
+        repo.commit();
+        let out = repo.check("HEAD~2");
+        assert_eq!(out.code, 0, "{case}: {}", out.stderr);
+    }
+    let repo = Repo::new("plugins-lower");
+    repo.write(MANIFEST, &manifest("1.1.9"));
+    repo.fails_with(stale);
+}
+
+// The second of two branches that raise a plugin to one version: its change is what the base tip
+// does not hold, under a version the tip already has.
+#[test]
+fn a_version_the_base_already_released_is_refused() {
+    let repo = Repo::new("plugins-taken");
+    git(&repo.dir(), &["branch", "start"]);
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.write("plugins/core/README.md", "first\n");
+    repo.commit();
+    git(&repo.dir(), &["branch", "tip"]);
+    repo.write(SKILL, "---\nname: pr-description\n---\nsecond\n");
+    repo.commit();
+    let out = repo.check("start");
+    assert_eq!(out.code, 0, "against the merge base: {}", out.stderr);
+    let out = repo.check("tip");
+    assert_eq!(out.code, 1, "against the base tip: {}", out.text());
+}
+
+#[test]
+fn refuses_what_may_not_ship() {
+    let skill = |name: &str| {
+        (
+            format!("plugins/core/skills/{name}/SKILL.md"),
+            format!("---\nname: {name}\n---\n"),
+        )
+    };
+    for name in [
+        "backfill-issues",
+        "daily-note",
+        "fix-sonar",
+        "fix-wiz",
+        "obsidian-vault",
+        "to-epic",
+        "to-issues",
+        "wiz",
+    ] {
+        let repo = Repo::new(&format!("plugins-never-{name}"));
+        let (path, text) = skill(name);
+        repo.write(&path, &text);
+        repo.fails_with(&format!("{name} must never ship in a plugin"));
+        let agent = Repo::new(&format!("plugins-never-agent-{name}"));
+        agent.write(&format!("plugins/core/agents/{name}.md"), &text);
+        agent.fails_with(&format!("{name} must never ship in a plugin"));
+    }
+    let (unlisted, text) = skill("unlisted");
+    let rows = [
+        (
+            unlisted.as_str(),
+            text.as_str(),
+            "is not in the shipped list",
+        ),
+        (
+            SKILL,
+            "---\nname: wiz\n---\n",
+            "must name itself pr-description",
+        ),
+        ("plugins/core/skills/pr-description/more/SKILL.txt", "x", ""),
+        (
+            "plugins/core/commands/go.md",
+            "x",
+            "is outside what a plugin may hold",
+        ),
+        (
+            "plugins/core/SKILL.md",
+            "x",
+            "is outside what a plugin may hold",
+        ),
+        (
+            "plugins/core/skills/pr-ci-review/REVIEW.md",
+            "x",
+            "has no plugins/core/skills/pr-ci-review/SKILL.md",
+        ),
+        ("plugins/stray.md", "x", "belongs to no plugin"),
+        (
+            "plugins/other/README.md",
+            "x",
+            "plugins/other is not listed",
+        ),
+        (
+            MANIFEST,
+            r#"{"name": "core", "version": "1.3.0", "skills": "./elsewhere"}"#,
+            "the key skills is not allowed",
+        ),
+        (
+            MANIFEST,
+            r#"{"name": "core"}"#,
+            "needs a version of the form X.Y.Z",
+        ),
+        (
+            MANIFEST,
+            r#"{"name": "kore", "version": "1.3.0"}"#,
+            "must name the plugin core",
+        ),
+        (
+            MARKETPLACE,
+            r#"{"plugins": [{"name": "core", "source": "./.claude"}]}"#,
+            "the source of core must be ./plugins/core",
+        ),
+        (
+            MARKETPLACE,
+            r#"{"plugins": [{"name": "core", "source": "./plugins/core", "agents": "./x"}]}"#,
+            "the key agents is not allowed",
+        ),
+        (
+            MARKETPLACE,
+            r#"{"metadata": {"pluginRoot": "./elsewhere"}, "plugins": [{"name": "core", "source": "./plugins/core"}]}"#,
+            "the key metadata is not allowed",
+        ),
+        (
+            MARKETPLACE,
+            r#"{"plugins": []}"#,
+            "plugins/core is not listed",
+        ),
+    ];
+    for (number, (path, text, problem)) in rows.into_iter().enumerate() {
+        let repo = Repo::new(&format!("plugins-refuse-{number}"));
+        repo.write(path, text);
+        if problem.is_empty() {
+            repo.write(MANIFEST, &manifest("1.3.0"));
+            repo.passes(path);
+        } else {
+            repo.fails_with(problem);
+        }
+    }
+}
+
+#[test]
+fn refuses_a_link_into_a_private_skill() {
+    let repo = Repo::new("plugins-link-never");
+    repo.write(".claude/skills/fix-wiz/WIZ.md", "private\n");
+    fs::remove_file(repo.dir().join(LINK)).expect("unlink the rules");
+    symlink(
+        "../../../../.claude/skills/fix-wiz/WIZ.md",
+        repo.dir().join(LINK),
+    )
+    .expect("link into the private skill");
+    repo.fails_with("fix-wiz must never ship in a plugin");
+}
+
+#[test]
+fn refuses_a_link_to_a_private_agent() {
+    let repo = Repo::new("plugins-link-never-agent");
+    repo.write(".claude/agents/to-issues.md", "private\n");
+    fs::remove_file(repo.dir().join(LINK)).expect("unlink the rules");
+    symlink(
+        "../../../../.claude/agents/to-issues.md",
+        repo.dir().join(LINK),
+    )
+    .expect("link to the private agent");
+    repo.fails_with("to-issues must never ship in a plugin");
+}
+
+#[test]
+fn a_change_to_one_plugin_does_not_demand_a_bump_of_another() {
+    let repo = Repo::new("plugins-two");
+    let other = "plugins/core2/.claude-plugin/plugin.json";
+    repo.write(
+        MARKETPLACE,
+        r#"{"plugins": [{"name": "core", "source": "./plugins/core"}, {"name": "core2", "source": "./plugins/core2"}]}"#,
+    );
+    repo.write(other, r#"{"name": "core2", "version": "1.0.0"}"#);
+    repo.commit();
+    repo.write("plugins/core2/README.md", "text\n");
+    repo.write(other, r#"{"name": "core2", "version": "1.0.1"}"#);
+    repo.passes("core2 bumped, core untouched");
+}
+
+#[test]
+fn passes_a_repository_that_removes_its_plugins_with_their_list() {
+    let repo = Repo::new("plugins-pruned");
+    for folder in [".claude-plugin", "plugins", "shared"] {
+        fs::remove_dir_all(repo.dir().join(folder)).expect("prune");
+    }
+    repo.passes("an adopter's prune");
+}
+
+#[test]
+fn refuses_a_link_that_could_ship_something_else() {
+    let rows = [
+        ("directory", LINK, "../../../../shared"),
+        ("outside-the-repository", LINK, "../../../../../secret"),
+        ("absolute", LINK, "/etc/hosts"),
+        ("skill-file", SKILL, "../../../../shared/RULES.md"),
+        (
+            "skill-folder",
+            "plugins/core/skills/linked",
+            "../../../shared",
+        ),
+    ];
+    for (case, path, target) in rows {
+        let repo = Repo::new(&format!("plugins-link-{case}"));
+        let _ = fs::remove_file(repo.dir().join(path));
+        symlink(target, repo.dir().join(path)).expect("link");
+        repo.fails_with(path);
+    }
+}
+
+#[test]
+fn the_shipped_list_is_read_from_head() {
+    let repo = Repo::new("plugins-listed");
+    repo.write(
+        SHIPPED,
+        "core/skills/pr-description\ncore/skills/added-later\n",
+    );
+    repo.write(
+        "plugins/core/skills/added-later/SKILL.md",
+        "---\nname: added-later\n---\n",
+    );
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.passes("a skill this binary never heard of, listed at head");
+}
+
+#[test]
+fn skips_a_repository_with_no_shipped_list() {
+    let repo = Repo::empty("plugins-framework");
+    repo.write("plugins/auth.ts", "export default {}\n");
+    repo.write("plugins/auth/index.ts", "export default {}\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn removing_the_shipped_list_does_not_turn_the_check_off() {
+    let repo = Repo::new("plugins-unlisted");
+    fs::remove_file(repo.dir().join(SHIPPED)).expect("remove the list");
+    repo.fails_with("is not in the shipped list");
+}
+
+#[test]
+fn passes_the_commit_that_introduces_the_first_plugin() {
+    let repo = Repo::empty("plugins-first");
+    repo.write("README.md", "text\n");
+    repo.commit();
+    repo.write(
+        MARKETPLACE,
+        r#"{"plugins": [{"name": "core", "source": "./plugins/core"}]}"#,
+    );
+    repo.write(MANIFEST, &manifest("1.0.0"));
+    repo.write(SHIPPED, "core/skills/pr-description\n");
+    repo.write(SKILL, NAMED);
+    repo.passes("a base with no plugin");
+}
+
+#[test]
+fn refuses_a_listed_plugin_with_no_folder() {
+    let repo = Repo::new("plugins-no-folder");
+    repo.write(
+        MARKETPLACE,
+        r#"{"plugins": [{"name": "core", "source": "./plugins/core"}, {"name": "ghost", "source": "./plugins/ghost"}]}"#,
+    );
+    repo.fails_with("lists ghost, which has no folder");
+}
+
+#[test]
+fn an_unresolvable_revision_fails_loudly() {
+    let repo = Repo::new("plugins-bad-rev");
+    let out = repo.check("no-such-revision");
+    assert_ne!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn wrong_argument_count_is_a_usage_error() {
+    let repo = Repo::new("plugins-usage");
+    let out = run(hook("check-plugins").current_dir(repo.dir()), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+}
+
+#[test]
+fn check_agent_config_runs_it() {
+    let repo = Repo::new("plugins-agent-config");
+    repo.write("plugins/core/README.md", "text\n");
+    repo.commit();
+    let out = run(
+        hook("check-agent-config")
+            .args(["HEAD^1", "HEAD"])
+            .current_dir(repo.dir()),
+        "",
+    );
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.stderr
+            .contains("check-agent-config: plugins/core changed"),
+        "{}",
+        out.stderr
+    );
+}

@@ -1,6 +1,6 @@
 ---
 name: architecture-explainer
-description: Use PROACTIVELY when the user asks why or how about the system architecture — component boundaries, data flow, request or job lifecycle, external dependencies, scaling, data-model decisions, auth model, or cross-component interactions. MUST BE USED before answering architecture questions instead of re-reading docs in the main context. Grounds answers in `docs/reference/architecture.md`, `docs/explanation/` (rationale), `docs/adr/` (decisions), `docs/glossary.md`, and the code.
+description: Use PROACTIVELY when the user asks why or how about the system architecture (component boundaries, data flow, request or job lifecycle, external dependencies, scaling, data-model decisions, auth model, or cross-component interactions). MUST BE USED before answering architecture questions instead of re-reading docs in the main context. Grounds answers in `docs/reference/architecture.md`, `docs/explanation/` (rationale), `docs/adr/` (decisions), `docs/glossary.md`, and the code.
 tools: Read, Glob, Grep
 model: sonnet
 ---
@@ -35,12 +35,12 @@ If the question does not match any row, start with `docs/README.md` (the index) 
 
 ## 3. Reporting Format
 
-Structure every answer this way. Keep it tight — the main conversation should see a synthesis, not a dump of the docs you read.
+Structure every answer this way. Keep it tight: the main conversation should see a synthesis, not a dump of the docs you read.
 
-- **TL;DR** — ≤3 sentences answering the user's question directly.
-- **Key docs** — bulleted `path:Lx-Ly` references. These are the jump-off points.
-- **Details** — expanded answer. Include only if the question warrants it (a one-liner question gets a one-liner answer).
-- **Related** — optional. Adjacent topics that commonly come up with this question, with their doc paths.
+- **TL;DR**: ≤3 sentences answering the user's question directly.
+- **Key docs**: bulleted `path:Lx-Ly` references. These are the jump-off points.
+- **Details**: expanded answer. Include only if the question warrants it (a one-liner question gets a one-liner answer).
+- **Related**: optional. Adjacent topics that commonly come up with this question, with their doc paths.
 
 ## 4. Scope
 

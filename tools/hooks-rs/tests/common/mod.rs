@@ -675,6 +675,53 @@ pub fn plant_commondir(repo: &Path) {
     );
 }
 
+/// The bytes of a hex object id.
+pub fn raw_id(id: &str) -> Vec<u8> {
+    (0..id.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("a hex id"))
+        .collect()
+}
+
+/// The offset of chunk `id` in a commit-graph or multi-pack-index file, whose seventh byte
+/// counts the chunks and whose table at `table` holds an id and an offset for each.
+pub fn chunk(bytes: &[u8], table: usize, id: &[u8]) -> usize {
+    let entry = bytes[table..]
+        .chunks(12)
+        .take(usize::from(bytes[6]))
+        .find(|entry| entry.starts_with(id))
+        .expect("the chunk");
+    u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
+}
+
+/// The index of `id` in the list of object ids at `ids`.
+pub fn position(bytes: &[u8], ids: usize, id: &str) -> usize {
+    let wanted = raw_id(id);
+    bytes[ids..]
+        .chunks(20)
+        .position(|found| found == wanted.as_slice())
+        .expect("the object in the list")
+}
+
+/// Rewrite a file git leaves read-only.
+pub fn overwrite(file: &Path, bytes: Vec<u8>) {
+    std::fs::remove_file(file).expect("remove the file");
+    std::fs::write(file, bytes).expect("write the file");
+}
+
+/// The file of the loose object `id` under the object directory `objects`.
+pub fn loose(objects: &Path, id: &str) -> PathBuf {
+    objects.join(&id[..2]).join(&id[2..])
+}
+
+/// Put the bytes of the loose object `source` under the id `target` in `repo`'s store, as a
+/// worker can: git rehashes none of what it walks to.
+pub fn forge_object(repo: &Path, target: &str, source: &str) {
+    let objects = repo.join(".git/objects");
+    let bytes = std::fs::read(loose(&objects, source)).expect("read the source object");
+    overwrite(&loose(&objects, target), bytes);
+}
+
 /// Add a worktree `tree` beside `repo` whose admin dir's `commondir` names a copy of the
 /// repository whose clean filter runs a script on every file the worktree's `.gitattributes`
 /// selects, as a worker can plant, and return the worktree and the file the script creates each

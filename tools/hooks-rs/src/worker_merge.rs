@@ -327,12 +327,9 @@ pub fn run(args: &[String]) {
     }
 
     let work = agent_work(&main).unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    let pinned = Pinned::new(&common, &work)
-        .unwrap_or_else(|| refuse("could not set up the pinned git directory"));
-    // Every refusal exits the process, which would skip the scratch directory's removal.
-    let merged = merge(&pinned, &tree, &env, &trunk, branch, worker);
-    drop(pinned);
-    match merged {
+    let pinned =
+        Pinned::new(&common, &work).unwrap_or_else(|| refuse("could not set up the lead's store"));
+    match merge(&pinned, &tree, &env, &trunk, branch, worker) {
         Ok((code, report)) => {
             println!("{report}");
             exit(code)
@@ -356,6 +353,11 @@ fn merge(
         .ok_or_else(|| format!("origin has no {trunk} branch"))?;
     let commit = format!("refs/heads/{branch}^{{commit}}");
     let head = read(tree, env, &["rev-parse", "--verify", &commit])?;
+    if !pinned.fetch_local(&head) {
+        return Err(format!(
+            "could not copy commit {head} into the lead's store"
+        ));
+    }
     let at = format!("origin/{trunk} {}", sha7(&tip));
     if pinned.is_ancestor(&tip, &head) {
         return Ok((0, format!("{branch} already holds {at}")));
@@ -413,6 +415,9 @@ fn merge(
         ));
     }
 
+    if !pinned.deliver(&tip) {
+        return Err(format!("could not copy {at} into the repository"));
+    }
     let subject = format!("Merge origin/{trunk} into {branch}");
     let trailer = format!("Agent-Session: {worker}");
     // The checks above see no renames, so the merge must not either: one into .claude/ would

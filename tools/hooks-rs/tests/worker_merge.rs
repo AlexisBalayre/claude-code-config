@@ -138,6 +138,16 @@ fn merges_origin_s_trunk_with_the_session_trailer_and_pushes_nothing() {
 }
 
 #[test]
+fn refuses_a_branch_it_cannot_copy_into_the_lead_s_store() {
+    let fixture = Fixture::new("merge-uncopied");
+    let blob = git_stdout(&fixture.tree, &["rev-parse", "HEAD:g"]);
+    let (fan, rest) = blob.split_at(2);
+    let object = fixture.main.join(".git/objects").join(fan).join(rest);
+    fs::remove_file(object).expect("remove the blob");
+    fixture.assert_refused("into the lead's store");
+}
+
+#[test]
 fn says_so_when_the_branch_already_holds_the_trunk() {
     let fixture = Fixture::new("merge-current");
     assert_eq!(fixture.merge().code, 0);
