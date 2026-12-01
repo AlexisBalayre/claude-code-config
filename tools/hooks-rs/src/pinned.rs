@@ -315,7 +315,7 @@ impl Pinned {
                 &[".gitignore"],
             )?;
             let manifests = listed(&["--cached", "--others"], &MANIFESTS)?;
-            let hiding: String = ignored
+            let hiding: Vec<String> = ignored
                 .split_terminator('\0')
                 .filter(|file| {
                     let folder = Path::new(file).parent().unwrap_or(Path::new(""));
@@ -325,7 +325,9 @@ impl Pinned {
                 })
                 .map(|file| format!("{file}\n"))
                 .collect();
-            Some(changed + &run(&["ls-files", "--others", "--exclude-standard"])? + &hiding)
+            Some(
+                changed + &run(&["ls-files", "--others", "--exclude-standard"])? + &hiding.concat(),
+            )
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);
