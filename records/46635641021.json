@@ -1,0 +1,84 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T11:23:15.714Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46635641021",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46635641021",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1837c18d67fc1abda108ca92f2caaa181c8768e2",
+  "source": "pr",
+  "pr_number": 157,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ff2feb5669efbc67ba8a13cf0d80a99bf246f259",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "100-104",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/merge_poll.rs",
+      "line": "216-224",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The test writes the gh stub with `write(..)` followed by an inline `std::fs::set_permissions(.., from_mode(0o755)).expect(\"chmod the gh stub\")` (lines 216-224). That repeats `common::executable(path, text)` (tools/hooks-rs/tests/common/mod.rs:130-136). Its doc comment reads: \"Write an executable script at `path`, for a stub on PATH or an installed git hook.\" lead_pin.rs:81 and worktree_remove.rs:38 already use it for `bin/gh` stubs. Import `executable` in place of `write` for this stub and drop the manual chmod. After that, `write` is still needed by `serve`, and `PermissionsExt` is still needed by `an_inbox_it_cannot_read_gets_no_line`, so both imports stay. This cites core.md §Altitude/YAGNI and AGENTS.md 'match their patterns exactly'. The rule text is guidance-grade, so it stays a nit.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5692830999999999,
+  "duration_ms": 46701,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 3604,
+    "cache_read": 194056,
+    "cache_creation": 35989,
+    "total": 233659
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 3604,
+      "cache_read": 194056,
+      "cache_creation": 35989,
+      "cost_usd": 0.39884319999999995
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 3592,
+      "cache_read": 124524,
+      "cache_creation": 48811,
+      "cost_usd": 0.1704399
+    }
+  ],
+  "permission_denials": []
+}
