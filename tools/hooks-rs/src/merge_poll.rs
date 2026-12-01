@@ -51,7 +51,7 @@ fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
                 && !seen
                     .split_inclusive('\n')
                     .any(|line| line.ends_with('\n') && line.starts_with(&key)))
-                .then(|| (number, clean(&format!("{key}{branch} {sha}")) + "\n"))
+            .then(|| (number, clean(&format!("{key}{branch} {sha}")) + "\n"))
         })
         .collect();
     if new.is_empty() {
