@@ -137,6 +137,17 @@ pub fn run(args: &[String]) {
             ))
         }
     }
+    // The rest of the state directory is the one place the worker's sandbox denies it.
+    if !copy
+        .parent()
+        .is_some_and(|parent| lies_under(parent, &work))
+    {
+        refuse(&format!(
+            "{} is not below the state directory {}; stage the copy there",
+            copy.display(),
+            work.display()
+        ))
+    }
     let mut files = Vec::new();
     files_under(&copy, &copy, &mut files);
     files.sort();

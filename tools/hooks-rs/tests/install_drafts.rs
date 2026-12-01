@@ -217,6 +217,20 @@ fn refuses_to_run_inside_a_worktree() {
 }
 
 #[test]
+fn refuses_a_copy_not_below_the_state_directory() {
+    let fixture = Fixture::new("drafts-copy-elsewhere");
+    let elsewhere = fixture.work.with_file_name("elsewhere");
+    let drafts = elsewhere.join("drafts");
+    write(&drafts.join(SKILL), "unread\n");
+    let link = fixture.work.join("looks-staged");
+    symlink(&elsewhere, &link).expect("plant the link");
+    for copy in [&drafts, &link.join("drafts"), &fixture.work] {
+        let out = run(&mut fixture.command(copy), "");
+        fixture.assert_refused(out, "is not below the state directory");
+    }
+}
+
+#[test]
 fn refuses_an_extra_argument() {
     let fixture = Fixture::new("drafts-extra-arg");
     let mut command = fixture.command(&fixture.copy);
