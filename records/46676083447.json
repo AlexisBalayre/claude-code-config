@@ -1,0 +1,173 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T15:24:42.567Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46676083447",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46676083447",
+  "actor": "AlexisBalayre",
+  "commit_sha": "68966aae48adf432f57315b428c6d422e66db47d",
+  "source": "pr",
+  "pr_number": 170,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "182-193, 210-225",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Two different paths in the tree can land on one file on disk, and nothing refuses that. On macOS's default case-insensitive disk, a branch can add a lookalike name that sorts after a trunk file, such as `plugins/core/skills/<x>/skill.md` next to `SKILL.md`, or `plugins/core/.claude-plugin/plugin.jſon` next to `plugin.json`. tar then extracts it over the trunk file. The diff shows a stray new file and says the real file is unchanged, but Claude Code loads the new bytes from the real path. A `plugin.json` carrying `hooks` or `mcpServers` runs code outside the sandbox. Crafted tree entries named `.` cause the same mismatch: `resolve` counts them as directory levels, but the disk drops them, so a link that passes the check can still point above `<dir>`.",
+      "body": "**Two different tree paths can land on one file on disk, so the export can hold bytes the diff does not show at that path.**\n\n`check_links` treats every path `ls-tree` returns as a separate place on disk, and `resolve` counts each part of the link's own path as one directory level ([plugin_export.rs#L182-L193](https://github.com/AlexisBalayre/claude-code-config/blob/68966aae48adf432f57315b428c6d422e66db47d/tools/hooks-rs/src/plugin_export.rs#L182-L193), [#L210-L225](https://github.com/AlexisBalayre/claude-code-config/blob/68966aae48adf432f57315b428c6d422e66db47d/tools/hooks-rs/src/plugin_export.rs#L210-L225)). The filesystem tar writes to can merge two names that git keeps apart. Two cases reach this.\n\n1. **Case or Unicode folding on macOS.** APFS is case-insensitive by default, and the repo says workers run macOS (`.claude/skills/ci-and-agent-config/SKILL.md`, and `worker_merge.rs`: \"Any case, as macOS folds it\").\n   - `git archive` writes entries in byte order, and bsdtar replaces an existing file by default.\n   - Say a branch adds `plugins/core/skills/<x>/skill.md` next to the trunk's `SKILL.md`. `s` (0x73) sorts after `S`, so the new file is extracted second and replaces `SKILL.md`.\n   - Or the branch adds `plugin.j` + U+017F (long s) + `on` next to `.claude-plugin/plugin.json`. Unicode case folding maps U+017F to `s`, so it replaces the manifest, and a manifest's `hooks` and `mcpServers` run outside the sandbox.\n   - Either way, the diff says `plugin.json` / `SKILL.md` is unchanged and shows only a new, oddly named file, while Claude Code loads the hidden bytes from the real path.\n   - This needs only a normal commit, and none of the residuals the docs accept (the trunk's own attributes, `.git/info/attributes`, user config, an object-store swap) covers it.\n\n2. **Tree entries named `.` (any OS).** A worker can write the shared object store, so it can build a tree, without running fsck, that holds a link at `plugins/core/./x` with target `../../../plugins/core/y`.\n   - `resolve` pops `.`, `core` and `plugins`, gets `plugins/core/y`, which is in `files`, and accepts the link.\n   - On disk the link sits at `<dir>/plugins/core/x`, so it points at `<dir>/../plugins/core/y`, outside the export.\n   - git's tree reader rejects only an empty name or a bad mode (`hasDot` is an fsck check), so `ls-tree` and `git archive` both emit the entry.\n\n**Fix:** `check_links` already walks every exported path. Have it also refuse:\n- any path that is not ASCII;\n- any path with an empty, `.` or `..` part;\n- any two paths that are equal once lowercased (a `HashSet` of `path.to_ascii_lowercase()`).",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "166-235",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test that a branch exports when the trunk already holds a .gitattributes the branch leaves unchanged: a mutant that refuses any .gitattributes present in the tree (not only a differing one) is caught only if some test's trunk has none, and every success test's trunk has none, so over-refusal on a real trunk (this repo's own) is unpinned. Add: commit `.gitattributes` with `*.md text` on main, push it, branch from it, edit a.md, and assert code 0 plus the new text in stdout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "187-188",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only mode 100644 targets are ever used in link tests, so narrowing `head.starts_with(b\"100\")` to `b\"100644\"` passes the suite while falsely refusing a link to an executable file. Add a case where a link under plugins/core points at `../skills/s/run.sh`-style 100755 file (an in-export relative target) and assert the export succeeds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "229-255",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every folder test passes an absolute path; a relative `<dir>` (the common human invocation, e.g. `../trial` from the checkout, or a bare `trial`, which must be refused as inside the checkout) exercises the `parent.as_os_str().is_empty()` -> \".\" fallback and is untested, so removing that filter (canonicalize of \"\" errors) passes the suite. Add a test calling `export_from(&main, &sha, Path::new(\"trial\"))` expecting `is inside the checkout`, and one with a `../trial` relative path expecting code 0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "194-196",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `cat-file blob` failure branch (`unread`) and git's grafts/commit-graph/midx pin are untested here: only replace refs and commondir are exercised, so dropping the grafts, commit-graph or midx switches in the pin would pass this suite. Check the pin's own tests cover them; otherwise add a `.git/info/grafts` case beside `a_replace_ref_does_not_change_the_export`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "51-55",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `split_once('\\t').filter(..)?.0` chain that finds the trunk line in `ls-remote` output can be `.lines().find_map(|line| line.strip_suffix(format!(\"\\t{head}\").as_str()))`, keeping the exact-name check and its comment (-2 +1 lines, one closure fewer).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "81, 190",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`rsplit(..).next().unwrap_or(path)` and `.unwrap_or(head)` can never fall back, since `rsplit` always yields at least one item; drop the dead fallbacks (core.md §Altitude, no unreachable defensiveness).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "60-83",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`export_with_tar` rebuilds the same command as `export_from` (`hook(\"plugin-export\")`, the two args, `current_dir`, `PWD`); a shared private command builder would leave `export_with_tar` adding only the `PATH` env (about -1 net line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": null,
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Ticket #162's Design says whether `git archive` honours `--attr-source`/`GIT_ATTR_SOURCE` is something \"a test settles\", but no test in the suite exercises either; the PR body's git 2.54 result is not kept as a test, so a future git that starts honouring it goes unnoticed.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.657306799999999,
+  "duration_ms": 717222,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 22289,
+    "cache_read": 392272,
+    "cache_creation": 67086,
+    "total": 481665
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 156,
+      "output": 174337,
+      "cache_read": 2786519,
+      "cache_creation": 389991,
+      "cost_usd": 6.1958807999999985
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 13378,
+      "cache_read": 225540,
+      "cache_creation": 122008,
+      "cost_usd": 0.461426
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff --stat 2220301d1af5293b6f155ee93d4f57216461f141..HEAD; grep -n \"\" /dev/null; git show HEAD:tools/hooks-rs/src/plugin_export.rs | grep -n \"^fn\\|^pub fn\\|^const\\|^static\" "
+    }
+  ]
+}
