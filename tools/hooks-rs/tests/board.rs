@@ -83,11 +83,142 @@ fn reads_github_once_for_the_list_and_once_per_pr() {
         [
             graphql(1).as_str(),
             graphql(2).as_str(),
-            "pr list --state open --limit 100 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body",
+            "pr list --state open --limit 100 --json number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body,isCrossRepository",
             "pr view 1 --json reviews",
             "pr view 2 --json reviews",
         ]
     );
+}
+
+/// The snapshot the board leaves for the workers' window tree.
+fn snapshot(fixture: &LeadRepo) -> Value {
+    let path = fixture.tmp.path().join("work/board-prs.json");
+    let text = std::fs::read_to_string(path).expect("the snapshot");
+    serde_json::from_str(&text).expect("the snapshot is JSON")
+}
+
+#[test]
+fn keeps_each_issues_newest_pr_and_its_state_with_the_time() {
+    let fixture = LeadRepo::new("board-snapshot");
+    let branch = |number: u64, name: &str| {
+        let mut pr = ready_pr(number, &fixture.head);
+        pr["headRefName"] = json!(name);
+        pr
+    };
+    let mut fork = branch(9, "feature/issue-4");
+    fork["isCrossRepository"] = json!(true);
+    fixture.serve(
+        &[
+            // The newest between two older ones: neither the first nor the last listed wins.
+            branch(5, "feature/issue-2"),
+            branch(8, "feature/issue-2-follow-up"),
+            branch(3, "feature/issue-2-old"),
+            branch(1, "feature/issue-1"),
+            branch(6, "feature/issue-3x"),
+            branch(7, "topic"),
+            fork,
+        ],
+        &clean_state(),
+    );
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let out = fixture.board(&[]);
+    let kept = snapshot(&fixture);
+    assert!(kept["at"].as_u64().is_some_and(|at| at >= before), "{kept}");
+    assert_eq!(
+        kept["prs"],
+        json!({
+            "1": {"number": 1, "state": "ready"},
+            "2": {"number": 8, "state": "ready"},
+        }),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn the_snapshot_reads_issues_under_the_configured_branch_prefix() {
+    let fixture = LeadRepo::new("board-snapshot-prefix");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "WORKTREE_BRANCH_PREFIX=wip\n",
+    );
+    let branch = |number: u64, name: &str| {
+        let mut pr = ready_pr(number, &fixture.head);
+        pr["headRefName"] = json!(name);
+        pr
+    };
+    fixture.serve(
+        &[
+            branch(1, "wip/issue-1"),
+            branch(2, "feature/issue-2"),
+            branch(3, "wip/issue-"),
+        ],
+        &clean_state(),
+    );
+    let out = fixture.board(&[]);
+    assert_eq!(
+        snapshot(&fixture)["prs"],
+        json!({"1": {"number": 1, "state": "ready"}}),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_snapshot_that_cannot_be_written_warns_and_the_board_still_prints() {
+    let fixture = LeadRepo::new("board-snapshot-unwritable");
+    std::fs::create_dir_all(fixture.tmp.path().join("work/board-prs.json.tmp"))
+        .expect("block the temporary file");
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains("#1 ") && out.stderr.contains("keeps its older PR states"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn keeps_the_state_a_pr_waits_in() {
+    let rollup = |description: &str, status: &str, conclusion: &str, resolved: &[bool]| {
+        with_checks(
+            head_state("SUCCESS", description, resolved),
+            json!([check_run("CI", "test", status, conclusion)]),
+        )
+    };
+    let clean = "no blocking issues";
+    let failed = rollup(clean, "COMPLETED", "FAILURE", &[]);
+    let pending = rollup(clean, "IN_PROGRESS", "", &[]);
+    let findings = rollup("2 important finding(s)", "COMPLETED", "SUCCESS", &[]);
+    let unresolved = rollup(clean, "COMPLETED", "SUCCESS", &[false]);
+    for (test, state, draft, shown) in [
+        ("snap-draft", clean_state(), true, "draft"),
+        ("snap-draft-red", failed.clone(), true, "CI failed"),
+        ("snap-failed", failed, false, "CI failed"),
+        ("snap-pending", pending, false, "CI pending"),
+        ("snap-findings", findings, false, "2 important"),
+        ("snap-open", unresolved, false, "open"),
+        ("snap-unread", Value::Null, false, "unknown"),
+    ] {
+        let fixture = LeadRepo::new(test);
+        let mut pr = ready_pr(1, &fixture.head);
+        pr["isDraft"] = json!(draft);
+        fixture.serve(&[pr], &state);
+        let out = fixture.board(&[]);
+        let kept = snapshot(&fixture);
+        assert_eq!(kept["prs"]["1"]["state"], shown, "{test}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn the_inbox_read_leaves_the_snapshot_alone() {
+    let fixture = LeadRepo::new("board-snapshot-inbox");
+    fixture.board(&["--inbox"]);
+    assert!(!fixture.tmp.path().join("work/board-prs.json").exists());
 }
 
 #[test]
