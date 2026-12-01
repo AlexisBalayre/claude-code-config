@@ -41,6 +41,17 @@ fn an_unlisted_gh_refusal_names_the_command_that_spells_it() {
 }
 
 #[test]
+fn an_unlisted_gh_refusal_of_an_unsplittable_call_names_the_whole_call() {
+    let command = "$(which gh) pr view 5 # it's";
+    let verdict = bash("wpr-gh-whole", command);
+    assert_names(
+        &verdict,
+        "gh in a shape the push gate does not list",
+        command,
+    );
+}
+
+#[test]
 fn a_settings_refusal_names_the_command_that_is_no_known_read() {
     let verdict = bash(
         "wpr-settings",
@@ -144,25 +155,37 @@ fn a_no_checkout_refusal_names_the_call() {
 fn a_grant_route_refusal_says_no_standing_allow_matched() {
     let verdict = bash("wpr-grant", "cargo publish");
     assert!(!verdict.id().is_empty(), "{}", verdict.message);
-    let opening = "worker-permission: rule: no standing allow (a gh issue call on the own issue, a push of the own branch, known reads, a status line in the own handoff): this call needs the user's go";
+    let opening = "worker-permission: rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go";
     assert!(verdict.message.starts_with(opening), "{}", verdict.message);
 }
 
+/// Assert the refusal of a rule that matched no text of the call opens with that rule.
+fn assert_names_only(verdict: &Verdict, rule: &str) {
+    let opening = format!("worker-permission: rule: {rule}. ");
+    assert_eq!(verdict.behavior, "deny");
+    assert!(verdict.message.starts_with(&opening), "{}", verdict.message);
+}
+
 #[test]
-fn a_refusal_that_matched_no_text_of_the_call_still_names_its_rule() {
-    let lead = Lead::new("wpr-state");
-    let misnamed = lead.ask_as("lead", lead.tmp.path(), "Read", json!({}));
-    let unreadable = verdict(&run(&mut lead.hook(WORKER), "{not json"));
+fn a_worker_name_refusal_names_its_rule() {
+    let lead = Lead::new("wpr-name");
+    let verdict = lead.ask_as("lead", lead.tmp.path(), "Read", json!({}));
+    assert_names_only(&verdict, "worker name");
+}
+
+#[test]
+fn a_request_payload_refusal_names_its_rule() {
+    let lead = Lead::new("wpr-payload");
+    let verdict = verdict(&run(&mut lead.hook(WORKER), "{not json"));
+    assert_names_only(&verdict, "request payload");
+}
+
+#[test]
+fn a_request_record_refusal_names_its_rule() {
+    let lead = Lead::new("wpr-record");
     write(&lead.state(), "a file where the directory should be\n");
-    let unrecorded = lead.bash(lead.tmp.path(), "cargo publish");
-    for (verdict, rule) in [
-        (misnamed, "worker name"),
-        (unreadable, "request payload"),
-        (unrecorded, "request record"),
-    ] {
-        let opening = format!("worker-permission: rule: {rule}. ");
-        assert!(verdict.message.starts_with(&opening), "{}", verdict.message);
-    }
+    let verdict = lead.bash(lead.tmp.path(), "cargo publish");
+    assert_names_only(&verdict, "request record");
 }
 
 #[test]
@@ -172,8 +195,7 @@ fn a_state_directory_refusal_names_its_rule() {
     hook.env_remove("AGENT_WORK");
     let input = json!({"tool_name": "Read", "tool_input": {}, "cwd": lead.tmp.path()});
     let verdict = verdict(&run(&mut hook, &input.to_string()));
-    let opening = "worker-permission: rule: state directory. ";
-    assert!(verdict.message.starts_with(opening), "{}", verdict.message);
+    assert_names_only(&verdict, "state directory");
 }
 
 #[test]
@@ -195,6 +217,40 @@ fn a_segment_of_200_characters_is_kept_whole() {
 fn a_segment_of_201_characters_is_cut() {
     let verdict = bash("wpr-201", &format!("op read {}", "a".repeat(193)));
     let segment = format!("op read {}...{}", "a".repeat(90), "a".repeat(99));
+    assert_names(&verdict, "a secrets tool", &segment);
+}
+
+#[test]
+fn an_escape_across_the_head_cut_is_left_out_whole() {
+    let command = format!("op read {}\u{202e}{}", "a".repeat(88), "a".repeat(200));
+    let verdict = bash("wpr-cut-head", &command);
+    let segment = format!("op read {}...{}", "a".repeat(88), "a".repeat(99));
+    assert_names(&verdict, "a secrets tool", &segment);
+}
+
+#[test]
+fn an_escape_across_the_tail_cut_is_left_out_whole() {
+    let command = format!("op read {}\u{202e}{}", "a".repeat(200), "a".repeat(95));
+    let verdict = bash("wpr-cut-tail", &command);
+    let segment = format!("op read {}...{}", "a".repeat(90), "a".repeat(95));
+    assert_names(&verdict, "a secrets tool", &segment);
+}
+
+#[test]
+fn escapes_that_end_and_start_at_the_cuts_are_kept() {
+    let command = format!(
+        "op read {}\u{202e}{}\u{202e}{}",
+        "a".repeat(84),
+        "a".repeat(200),
+        "a".repeat(93)
+    );
+    let verdict = bash("wpr-cut-kept", &command);
+    let escape = concat!('\\', "u202e");
+    let segment = format!(
+        "op read {}{escape}...{escape}{}",
+        "a".repeat(84),
+        "a".repeat(93)
+    );
     assert_names(&verdict, "a secrets tool", &segment);
 }
 

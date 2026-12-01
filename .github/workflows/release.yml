@@ -1,15 +1,17 @@
 name: Release
 
-# Tags and publishes a release when a merge to the trunk warrants one:
-# `claude-hooks next-version` reads the Conventional Commit subjects since the last
-# vX.Y.Z tag, and a range of docs, chore, test or refactor commits releases
-# nothing. No file is committed back, so the trunk stays PR-only. The release
-# carries a claude-hooks binary per platform; a PR that edits this file builds
-# them too, so the build is proven before the merge that first publishes.
+# Tags and publishes a release only when someone runs this workflow on the trunk.
+# Without a version input, `claude-hooks next-version` reads the Conventional Commit
+# subjects since the last vX.Y.Z tag, and a range of docs, chore, test or refactor
+# commits releases nothing. No file is committed back, so the trunk stays PR-only.
+# The release carries a claude-hooks binary per platform; a PR that edits this file
+# builds them too, so the build is proven before the next release.
 on:
-  push:
-    # GIT_TRUNK of .claude/project.env; a workflow cannot read that file here.
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish (vX.Y.Z); empty counts it from the commits since the last tag
+        type: string
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -17,8 +19,8 @@ on:
 permissions:
   contents: read
 
-# One release at a time, across all three jobs. A waiting run that a newer one
-# replaces loses nothing: the newer run's range holds its commits.
+# One release at a time, across all three jobs. GitHub keeps one waiting run: a newer
+# one cancels it, and with it any version it was given.
 concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
@@ -44,10 +46,34 @@ jobs:
 
       - name: Next version
         id: next
+        env:
+          VERSION: ${{ inputs.version }}
         # An assignment, not an echo argument: it takes the command's exit status, so -e fails
         # the job on an error instead of publishing nothing on a green run.
         run: |
-          next=$(tools/hooks-rs/target/debug/claude-hooks next-version)
+          # GIT_TRUNK of .claude/project.env; a workflow cannot read that file here.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "ERROR: releases are cut from main, not $GITHUB_REF." >&2
+            exit 1
+          fi
+          if [ -z "$VERSION" ]; then
+            next=$(tools/hooks-rs/target/debug/claude-hooks next-version)
+          elif [[ ! $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: the version '$VERSION' is not vX.Y.Z." >&2
+            exit 1
+          elif git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "ERROR: the tag $VERSION already exists." >&2
+            exit 1
+          else
+            # next-version's own guard, which this path skips: a re-run of an old run must not
+            # publish a commit a later release holds.
+            released=$(git tag --contains HEAD --list 'v[0-9]*.[0-9]*.[0-9]*')
+            if [ -n "$released" ]; then
+              echo "ERROR: this commit is already released: ${released//$'\n'/ }." >&2
+              exit 1
+            fi
+            next=$VERSION
+          fi
           echo "next=$next" >>"$GITHUB_OUTPUT"
 
   build:
@@ -100,7 +126,7 @@ jobs:
   release:
     name: Release
     needs: [version, build]
-    if: github.event_name == 'push' && needs.version.outputs.next != ''
+    if: github.event_name == 'workflow_dispatch' && needs.version.outputs.next != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -121,19 +147,35 @@ jobs:
       - name: Tag and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
         run: |
-          # A re-run of failed jobs reuses the first attempt's version, which a later release, or an
-          # older run re-run since, may have moved: recount from the tags as they are now. The
-          # binaries carry no version, so the recount is safe to publish.
-          # An artifact download drops the executable bit.
-          hooks="$RUNNER_TEMP/dist/claude-hooks-linux-x86_64"
-          chmod +x "$hooks"
-          next=$("$hooks" next-version)
+          next=$VERSION
           if [ -z "$next" ]; then
-            echo "Nothing left to release for this commit: the tags moved since the build."
-            exit 0
+            # A re-run of failed jobs reuses the first attempt's version, which a later release, or
+            # an older run re-run since, may have moved: recount from the tags as they are now. The
+            # binaries carry no version, so the recount is safe to publish.
+            # An artifact download drops the executable bit.
+            hooks="$RUNNER_TEMP/dist/claude-hooks-linux-x86_64"
+            chmod +x "$hooks"
+            next=$("$hooks" next-version)
+            if [ -z "$next" ]; then
+              echo "Nothing left to release for this commit: the tags moved since the build."
+              exit 0
+            fi
           fi
-          # The pushed commit, not the branch: a later merge may already be the tip.
-          gh release create "$next" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          # gh would publish on an existing tag, ignoring --target.
+          if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+            echo "ERROR: the tag $next already exists." >&2
+            exit 1
+          fi
+          # A re-run of failed jobs skips the version job: a later release may hold this commit.
+          released=$(git tag --contains HEAD --list 'v[0-9]*.[0-9]*.[0-9]*')
+          if [ -n "$released" ]; then
+            echo "ERROR: this commit is already released: ${released//$'\n'/ }." >&2
+            exit 1
+          fi
+          # The run's commit, not the branch: a later merge may already be the tip. --latest, or
+          # a version below an older release would leave latest/download on that one's binaries.
+          gh release create "$next" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --generate-notes "$RUNNER_TEMP"/dist/claude-hooks-*
           echo "### Released \`$next\`" >>"$GITHUB_STEP_SUMMARY"

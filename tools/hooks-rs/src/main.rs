@@ -110,6 +110,7 @@ fn main() {
         "worker-fence" => worker_fence::run(),
         "worker-permission" => worker_permission::run(),
         "worker-launch" => worker_launch::run(rest),
+        "launch-tick" => worker_launch::tick(rest),
         "worker-merge" => worker_merge::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         "source-check" => source_check::run(),
