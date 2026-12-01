@@ -196,6 +196,27 @@ fn a_worktree_that_changes_the_keys_is_not_a_match() {
 }
 
 #[test]
+fn a_changed_dependency_key_alone_installs_again() {
+    let fixture = Fixture::new("deps-key-change");
+    fixture.green(&fixture.main);
+    write(&fixture.main.join("other-lock"), "v1\n");
+    let mut text = profile();
+    for (from, to) in [
+        (
+            "DEPS_DIRS=node_modules",
+            "DEPS_DIRS='node_modules web/node_modules'",
+        ),
+        ("DEPS_LOCKFILES=lock", "DEPS_LOCKFILES='lock other-lock'"),
+    ] {
+        text = text.replace(from, to);
+        write(&fixture.main.join(".claude/project.env"), &text);
+        fixture.clear_log();
+        fixture.green(&fixture.main);
+        assert_eq!(fixture.log(), "install clean\n", "{to}");
+    }
+}
+
+#[test]
 fn a_failed_install_runs_again_and_leaves_main_uncloned() {
     let fixture = Fixture::new("deps-failed");
     let broken = profile().replace(INSTALL, "echo tried >>\"$LOG\"; false");
