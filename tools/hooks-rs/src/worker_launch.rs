@@ -18,6 +18,9 @@ const SESSION: &str = "workers";
 // and its claude arguments.
 const QUEUE: &str = "launch-queue.txt";
 
+// Set by a tick on the launch it spawns: the tick holds the queue's lock and removes the line.
+const TICKED: &str = "AGENT_LAUNCH_TICKED";
+
 // Options that would name the session, resume or join another one (whose name could be the
 // lead's), or start it outside the worktree its sandbox profile is built for.
 const RESERVED: [&str; 13] = [
@@ -209,14 +212,21 @@ fn write_queue(path: &Path, launches: &[Vec<String>]) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Return the locked queue when `launch` may start now, else append it and return None.
-fn hold_or_append(
-    work: &Path,
-    cap: Option<usize>,
-    launch: &[String],
-) -> Result<Option<File>, String> {
+/// Remove `name`'s line from the queue.
+fn dequeue(path: &Path, name: &str) -> Result<(), String> {
+    let mut waiting = queued(path)?;
+    let before = waiting.len();
+    waiting.retain(|launch| launch[0] != name);
+    if waiting.len() < before {
+        write_queue(path, &waiting)?;
+    }
+    Ok(())
+}
+
+/// Append `launch` to the queue and return true when as many workers run as the cap allows.
+// The caller holds the queue's lock.
+fn append_at_cap(work: &Path, cap: Option<usize>, launch: &[String]) -> Result<bool, String> {
     let path = work.join(QUEUE);
-    let held = lock_queue(&path)?;
     let mut waiting = queued(&path)?;
     let name = &launch[0];
     if waiting.iter().any(|other| &other[0] == name) {
@@ -233,10 +243,10 @@ fn hold_or_append(
             println!(
                 "{name}: queued, as {running} workers run and the cap is {cap}; launch-tick starts it"
             );
-            return Ok(None);
+            return Ok(true);
         }
     }
-    Ok(Some(held))
+    Ok(false)
 }
 
 /// Start the queued launches, oldest first, while fewer workers run than `WORKER_CAP`.
@@ -266,11 +276,23 @@ pub fn tick(args: &[String]) {
     };
     let exe = std::env::current_exe().unwrap_or_else(|_| exit(2));
     let trees = format!("{}/.worktrees/", main.display());
+    let no_session = "no tmux session workers (tmux's own error is above)";
+    let open = tmux.windows().unwrap_or_else(|| refuse(no_session));
     let (mut next, mut failed) = (0, false);
+    // A worker with a window already runs, and its line would start it again once that closes.
+    waiting.retain(|launch| {
+        let runs = open.contains(&launch[0]);
+        if runs {
+            eprintln!("launch-tick: {}: dropped, it already runs", launch[0]);
+            failed = true;
+        }
+        !runs
+    });
+    if failed {
+        write_queue(&path, &waiting).unwrap_or_else(|error| refuse(&error));
+    }
     while next < waiting.len() {
-        let running = tmux
-            .running()
-            .unwrap_or_else(|| refuse("no tmux session workers (tmux's own error is above)"));
+        let running = tmux.running().unwrap_or_else(|| refuse(no_session));
         if let Some(cap) = cap.filter(|&cap| running >= cap) {
             let left = waiting.len();
             println!("launch-tick: {running} workers run and the cap is {cap}; {left} queued");
@@ -289,6 +311,7 @@ pub fn tick(args: &[String]) {
             let started = Command::new(&exe)
                 .arg("worker-launch")
                 .args(launch)
+                .env(TICKED, "1")
                 .status()
                 .is_ok_and(|status| status.success());
             if !started {
@@ -401,6 +424,22 @@ pub fn run(args: &[String]) {
         command
     };
 
+    // Before the window check and held until this process ends, so no tick and no other launch
+    // opens this window or takes the slot meanwhile. A tick's child runs under the tick's lock.
+    let queue_path = Path::new(&work).join(QUEUE);
+    let held = if std::env::var_os(TICKED).is_some() {
+        None
+    } else {
+        match lock_queue(&queue_path) {
+            Ok(file) => Some(file),
+            Err(error) if queue => refuse(&error),
+            Err(error) => {
+                eprintln!("worker-launch: warning: {error}");
+                None
+            }
+        }
+    };
+
     // Before the worktree: a refused launch then leaves none behind.
     let windows = tmux()
         .args(["list-windows", "-t", &format!("={SESSION}"), "-F", "#W"])
@@ -507,15 +546,9 @@ pub fn run(args: &[String]) {
         }
     }
 
-    // Held until this process ends, so no tick and no other --queue takes the same slot.
-    let _held = if queue {
-        match hold_or_append(Path::new(&work), cap, args).unwrap_or_else(|error| refuse(&error)) {
-            Some(held) => Some(held),
-            None => return,
-        }
-    } else {
-        None
-    };
+    if queue && append_at_cap(Path::new(&work), cap, args).unwrap_or_else(|error| refuse(&error)) {
+        return;
+    }
 
     let git_dir = format!("{root}/.git");
     // git follows `commondir`, in the git dir or a worktree's admin dir, and the admin dir's
@@ -765,6 +798,12 @@ pub fn run(args: &[String]) {
         // Its name would refuse the relaunch.
         let _ = tmux().args(["kill-window", "-t", &pane]).status();
         exit(1)
+    }
+    // A line left behind would start this worker again once its window closes.
+    if held.is_some() {
+        if let Err(error) = dequeue(&queue_path, name) {
+            eprintln!("worker-launch: warning: {name} may still be queued: {error}");
+        }
     }
     // A window claude leaves later closes, as tmux's own do: a dead one would refuse the
     // relaunch, and worker-tmux would reach a pane nothing runs in.
