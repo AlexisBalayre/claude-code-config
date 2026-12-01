@@ -269,6 +269,19 @@ fn the_printed_command_keeps_work_it_would_overwrite() {
 }
 
 #[test]
+fn the_printed_command_keeps_an_ignored_file_in_its_way() {
+    let fixture = Fixture::new("merge-take-ignored");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.main.join(".git/info/exclude"), "h\n");
+    write(&fixture.tree.join("h"), "worker\n");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    let text = fs::read_to_string(fixture.tree.join("h")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
 fn the_printed_command_stops_on_a_moved_head() {
     let fixture = Fixture::new("merge-take-moved");
     let merged = fixture.merged();
@@ -380,39 +393,33 @@ fn refuses_a_resolution_where_nothing_conflicts() {
     fixture.assert_refused_with(&["w-1", "--resolved", &dir], "no conflict");
 }
 
-/// Merge `tip` with plain git in the worktree, read `h`, and put the worktree back.
-fn plain_merge_reads(fixture: &Fixture, tip: &str) -> String {
-    let head = fixture.head();
-    let out = run(
-        git_command(&fixture.tree).args(["merge", "-q", "--no-edit", tip]),
-        "",
-    );
-    assert_eq!(out.code, 0, "{}", out.text());
-    let text = fs::read_to_string(fixture.tree.join("h")).expect("the merged file");
-    git(&fixture.tree, &["reset", "-q", "--hard", &head]);
-    text
-}
-
-fn assert_merges_the_trunk_s_h(fixture: &Fixture) {
-    let merged = fixture.merged();
-    assert_eq!(
-        fixture.in_store(&["cat-file", "-p", &format!("{}:h", merged.id)]),
-        "trunk"
-    );
-}
-
 #[test]
 fn a_forged_trunk_object_does_not_change_the_merge() {
     let fixture = Fixture::new("merge-forged");
-    let tip = fixture.tip();
+    fixture.move_trunk("f", "1\n2\n3\n4\n5\n");
+    fixture.merge_and_take();
+    // Both sides edit `f`, so the merge has to read the trunk's blob.
+    fixture.commit_in_tree("f", "ours\n2\n3\n4\n5\n");
+    let tip = fixture.move_trunk("f", "1\n2\n3\n4\ntheirs\n");
     git(&fixture.tree, &["fetch", "-q", "origin", "main"]);
-    write(&fixture.tree.join("planted"), "planted\n");
-    let planted = git_stdout(&fixture.tree, &["hash-object", "-w", "planted"]);
-    fs::remove_file(fixture.tree.join("planted")).expect("remove the source");
-    let blob = git_stdout(&fixture.tree, &["rev-parse", &format!("{tip}:h")]);
+    write(&fixture.tree.join("source"), "1\n2\n3\n4\nplanted\n");
+    let planted = git_stdout(&fixture.tree, &["hash-object", "-w", "source"]);
+    fs::remove_file(fixture.tree.join("source")).expect("remove the source");
+    let blob = git_stdout(&fixture.tree, &["rev-parse", &format!("{tip}:f")]);
     forge_object(&fixture.main, &blob, &planted);
-    assert_eq!(plain_merge_reads(&fixture, &tip), "planted\n");
-    assert_merges_the_trunk_s_h(&fixture);
+    let head = fixture.head();
+    let merge = ["merge-tree", "--write-tree", &head, &tip];
+    let plain = git_stdout(&fixture.tree, &merge);
+    let plain = format!("{}:f", plain.lines().next().expect("a tree"));
+    assert_eq!(
+        git_stdout(&fixture.tree, &["cat-file", "-p", &plain]),
+        "ours\n2\n3\n4\nplanted"
+    );
+    let merged = fixture.merged();
+    assert_eq!(
+        fixture.in_store(&["cat-file", "-p", &format!("{}:f", merged.id)]),
+        "ours\n2\n3\n4\ntheirs"
+    );
 }
 
 #[test]
@@ -436,7 +443,11 @@ fn a_planted_commit_graph_does_not_change_the_merge() {
         "",
     );
     assert_ne!(entry.code, 0, "plain git did not take the planted graph");
-    assert_merges_the_trunk_s_h(&fixture);
+    let merged = fixture.merged();
+    assert_eq!(
+        fixture.in_store(&["cat-file", "-p", &format!("{}:h", merged.id)]),
+        "trunk"
+    );
 }
 
 #[test]
