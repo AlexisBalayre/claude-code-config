@@ -1,0 +1,206 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T08:39:04.682Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46607486523",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46607486523",
+  "actor": "AlexisBalayre",
+  "commit_sha": "620f23aaccb594dd6ed6a6d37b338109930a3fe6",
+  "source": "pr",
+  "pr_number": 150,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/README.md",
+      "line": "205-212",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Users are told to read a branch's diff and then load it with `--plugin-dir`, which runs its hooks outside the sandbox. But the diff is taken against the local `main` ref, and a sandboxed worker can move that ref. So the code you read is not necessarily the code that loads. The `lead` skill already has the correct form (`ls-remote` base and `GIT_NO_REPLACE_OBJECTS=1`); this recipe skips it.",
+      "body": "**The diff you read may not cover the code `--plugin-dir` loads.**\n\nThe new \"try a branch's edit\" recipe is the only step where a worker's code gets loaded with full trust: the paragraph above it says a plugin's hooks run outside the sandbox. Reading the diff is the only control, and that diff is built from refs a worker can write:\n\n```bash\ntest ! -e .git/commondir && git rev-parse feature/issue-<N>                  # <sha>\ntest ! -e .git/commondir && git diff main...<sha>                            # read it\ntest ! -e .git/commondir && git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>\nclaude --plugin-dir <export>/plugins/core\n```\n\nThe repo already says a worker can write the shared git directory's refs. `.claude/skills/lead/SKILL.md` §3 says: \"A worker can write the refs of the shared git directory, so `origin/<trunk>` holds only its word\". `docs/workflow.md` says the same. `lead` works around this by taking `<base>` from `git ls-remote origin refs/heads/<trunk>` and prefixing git commands with `GIT_NO_REPLACE_OBJECTS=1`.\n\nHere is how the gap can be used:\n\n1. The worker commits M, which plants `plugins/core/hooks/...`, then commits a harmless B on top.\n2. It points `refs/heads/main` at M.\n3. `git diff main...B` now shows only B's change.\n4. `git archive B` still exports M's hook, and `--plugin-dir` runs it unsandboxed.\n\nA replace ref (`refs/replace/<sha>`) added before the diff and removed before the archive has the same effect.\n\nThis also makes the new claim in [docs/explanation/security-model.md L17](https://github.com/AlexisBalayre/claude-code-config/blob/620f23aaccb594dd6ed6a6d37b338109930a3fe6/docs/explanation/security-model.md#L17) untrue as written: \"A branch's copy loads only as an export of a commit whose diff was read\".\n\n**Fix:** take `<base>` from `git ls-remote origin refs/heads/main` and `<sha>` from `git rev-parse refs/heads/feature/issue-<N>`. Prefix the `diff` and `archive` commands with `GIT_NO_REPLACE_OBJECTS=1`, as `lead` §\"The trunk's commit\" does.\n\nThe same root cause sits in `docs/workflow.md` L65 (`git diff main...feature/issue-<N>`), but that line predates this PR.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/620f23aaccb594dd6ed6a6d37b338109930a3fe6/.claude/README.md#L205-L212>",
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "165",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The adopter install step uses `claude plugin install core --marketplace AlexisBalayre/claude-code-config`. As far as I know, Claude Code's `plugin install` has no `--marketplace` option, and it never adds a marketplace. The PR's own .claude/README.md section 6 uses the working pair instead: `claude plugin marketplace add AlexisBalayre/claude-code-config`, then `claude plugin install core@claude-code-config`.",
+      "body": "**The adopter's install line most likely fails, and it disagrees with this PR's own instructions.**\n\nThe adopter's setup step 2 and the plugin's own README both say to run:\n\n```bash\nclaude plugin install core --marketplace AlexisBalayre/claude-code-config\n```\n\nNothing in the repo uses or documents a `--marketplace` option. The only other install line in the tree uses `claude plugin install <plugin>@<marketplace>`. The PR's own `.claude/README.md` §6 uses two steps:\n\n```bash\nclaude plugin marketplace add AlexisBalayre/claude-code-config\nclaude plugin install core@claude-code-config\n```\n\n`claude-code-config` there matches the `name` in `.claude-plugin/marketplace.json`.\n\nOn a fresh machine, the one-line form either stops on an unknown option or finds no `core`, because the marketplace was never added. In an adopted project, `adapt-to-project` step 7 has already deleted the local `.claude-plugin/` and `plugins/`, so the adopter ends up with none of the three skills or four agents. The PR body says this line \"is untested before the merge\". The CLI's internals cannot be read in CI, so confidence is medium. Either way, one form everywhere removes the disagreement.\n\nSites:\n- [README.md L163-L166](https://github.com/AlexisBalayre/claude-code-config/blob/620f23aaccb594dd6ed6a6d37b338109930a3fe6/README.md#L163-L166)\n- [plugins/core/README.md L5-L7](https://github.com/AlexisBalayre/claude-code-config/blob/620f23aaccb594dd6ed6a6d37b338109930a3fe6/plugins/core/README.md#L5-L7)",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/adapt-to-project/SKILL.md",
+      "line": "69",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Step 7 tells the agent to always delete the whole `plugins/` folder in an adopted project. That folder is the project's own when the template was copied into an existing repo that already had one.",
+      "body": "**The new prune row can delete a project's own `plugins/` folder.**\n\n```\n| This template's own marketplace: `.claude-plugin/`, `plugins/` | always in an adopted project, which installs `core` from the `AlexisBalayre/claude-code-config` marketplace; ... |\n```\n\nThe README Quickstart copies `.claude AGENTS.md CLAUDE.md docs setup.sh` (plus `.github tools` if wanted) into an existing repo, and never `plugins/` or `.claude-plugin/`. The author made the same point earlier in this PR. So after a Quickstart adoption, any `plugins/` present belongs to the project: a framework, CMS or build-tool plugin tree.\n\nThe row still says to delete it \"always\" and calls it the template's. The confirmation step does not catch this either: this PR narrowed it to \"a keep-or-delete table for every skill and agent under `.claude/`\", and `plugins/` is not under `.claude/`.\n\nThe code already handles this case: commit 3f48efe skips a repo without `shipped.txt` \"so a framework's plugins/ directory is left alone\". This row is the only place that assumes otherwise.\n\n**Fix:** apply the row only when the repo holds this template's `.claude-plugin/marketplace.json` (a \"Use this template\" copy). In that case delete `.claude-plugin/` and `plugins/core/`, never the rest of `plugins/`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/620f23aaccb594dd6ed6a6d37b338109930a3fe6/.claude/skills/adapt-to-project/SKILL.md#L69>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "79-137",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A `.claude-plugin/shipped.txt` line naming a component that no longer exists is never refused. Only the direction component-to-list is checked (`shipped.contains(&format!(\"{plugin}/{kind}/{name}\")...)`), never list-to-tree. So when a PR deletes a skill or agent and leaves its line, a later PR can re-add a component under that name without touching shipped.txt, which breaks the doc comment's promise that shipping one 'shows in a diff'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "96, 105-128",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only an exact `SKILL.md` defines a skill, so a `skill.md` (file or link to any tracked non-NEVER file, e.g. an unlisted skill) beside a shipped skill passes unchecked, and on a case-insensitive filesystem (macOS) it overwrites the real `SKILL.md` at checkout; refuse paths under `plugins/` that collide when lowercased, or match `SKILL.md` case-insensitively.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "211-212",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`git archive` keeps symlinks, so a committed link like `plugins/core/hooks -> <a worktree path>` survives the export and lets a worker fill its target after the diff was read; check that every link in `<export>` resolves inside `<export>` before `claude --plugin-dir`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "143-167",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment says a NEVER name is refused even when the shipped list names it, but every NEVER test uses `Repo::new`, whose list omits the name; add a test that lists `core/skills/wiz` in shipped.txt and still expects \"wiz must never ship in a plugin\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "168-185",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Version parsing is pinned only by a missing version; add rows for `1.2` and `1.2.3.4` expecting the X.Y.Z message, so a mutant that pads or truncates versions fails the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "168-185",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a non-`.md` file under `agents/` (e.g. `plugins/core/agents/x.txt`), so dropping the `ends_with(\".md\")` guard would ship it as an agent with the suite still green; add a row expecting \"is outside what a plugin may hold\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "3",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The headline count \"7 skills\" was true before this PR moved three skills into `plugins/core/`; the table the PR edited now lists 6 under `skills/`, so update the headline to match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "58, 72",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comments `// path to mode` and `// plugin to the files its symlinks point at` restate the type of the line below and carry no WHY (`docs/conventions/core.md` §Comments); delete them or say why the map is shaped that way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "250-272",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`refuses_a_link_into_a_private_skill` and `refuses_a_link_to_a_private_agent` share one body and differ only in path and name; fold them into a two-row table (about -12 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.085143300000001,
+  "duration_ms": 473364,
+  "num_turns": 19,
+  "tokens": {
+    "input": 16,
+    "output": 21258,
+    "cache_read": 467378,
+    "cache_creation": 91136,
+    "total": 579788
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 204,
+      "output": 117858,
+      "cache_read": 4308864,
+      "cache_creation": 450707,
+      "cost_usd": 5.746691800000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 9220,
+      "cache_read": 312735,
+      "cache_creation": 85964,
+      "cost_usd": 0.3384515
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"**/@anthropic-ai/claude-code/package.json\",\"path\":\"/home/runner\"}"
+    },
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"**/@anthropic-ai/claude-code/package.json\",\"path\":\"/usr\"}"
+    }
+  ]
+}
