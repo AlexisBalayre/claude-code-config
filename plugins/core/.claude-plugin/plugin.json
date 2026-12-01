@@ -1,7 +1,7 @@
 {
   "name": "core",
-  "version": "1.0.0",
-  "description": "PR descriptions, merge conflicts, review comments, and four proactive review agents.",
+  "version": "1.0.1",
+  "description": "PR descriptions, merge conflicts, review comments, three proactive review agents, and an architecture explainer.",
   "author": { "name": "AlexisBalayre" },
   "repository": "https://github.com/AlexisBalayre/claude-code-config",
   "license": "MIT"

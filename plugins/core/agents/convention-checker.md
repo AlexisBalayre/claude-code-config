@@ -21,6 +21,8 @@ Map each file path to the convention docs that govern it:
 
 Read `docs/conventions/core.md` plus every mapped area doc for each file under review. **Those documents are the authoritative spec; do not rely on memorized rules.** Apply the universal rules from `core.md` and the area-specific obligations from the mapped docs to every file. A section still marked `TODO(adapt)` states no rule; do not flag against it.
 
+**Quote means read.** Open the rule you cite and take its exact text from this tree, with file and line, before it appears in a finding. A rule recalled from memory is where false findings come from. Leave whatever the project's formatter, linter, typechecker or a hook already catches: that is noise, not a finding.
+
 ## 3. Pattern Matching
 
 Read 2-3 existing files in the same directory to identify and verify local structural patterns (e.g., specific dependency-injection styles or error-handling blocks).
@@ -30,5 +32,6 @@ Read 2-3 existing files in the same directory to identify and verify local struc
 For each violation, provide:
 
 - **Location:** `path/to/file:L123`
-- **Rule Violated:** The specific guideline from the convention doc.
+- **Rule Violated:** The clause, quoted verbatim, with its doc and line.
+- **Grade:** `must` when the clause is MUST/NEVER-grade; `nit` when it is guidance (prefer, default, should, consider).
 - **Corrective Action:** A concise description or snippet showing the required fix.
