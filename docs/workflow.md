@@ -45,7 +45,7 @@ This matters more with an agent in the loop:
 | Worktree creation | `claude-hooks worktree-create` | `.claude/bin/claude-hooks worktree-create <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`, unless [the gates install](#dependencies-at-the-gates). |
 | Worktree removal | `claude-hooks worktree-remove` | `.claude/bin/claude-hooks worktree-remove <name>...` keeps a worktree with uncommitted or untracked files (ignored ones go with it), a detached HEAD, or a branch outside `<prefix>/` (`WORKTREE_BRANCH_PREFIX`). It deletes the branch once a PR merged into `GIT_TRUNK` shipped its tip, along with `origin`'s copy while that is still at the tip, or once `origin`'s copy holds every commit. `--merged` does the same for every worktree whose tip a merged PR shipped, and keeps the rest. |
 | Quality gate | `claude-hooks quality-checks` | On every `Stop`, runs `FORMAT_FIX_CMD` and `LINT_CMD` (from `.claude/project.env`) on the dirty files of the session's checkout or worktree; blocks on a lint failure. An empty key skips that check. In a worker session it runs nothing: the worker runs both inside its sandbox, and `verify` lints. |
-| Push gate | `claude-hooks verify`, `claude-hooks pre-push` | `.claude/bin/claude-hooks verify` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs` or `setup.sh`, on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches either. `setup.sh` installs the git hooks, which run the binary of the checkout they fire in and refuse the commit or push when it has none, and fetches the hooks binary built from the checkout's `tools/hooks-rs` (or builds it with cargo when no release matches; re-run it after a pull that changes the crate), which `worktree-create` copies into each new worktree. |
+| Push gate | `claude-hooks verify`, `claude-hooks pre-push` | `.claude/bin/claude-hooks verify` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs` or a file its tests read ([hooks README](../.claude/hooks/README.md)), on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches one of these. `setup.sh` installs the git hooks, which run the binary of the checkout they fire in and refuse the commit or push when it has none, and fetches the hooks binary built from the checkout's `tools/hooks-rs` (or builds it with cargo when no release matches; re-run it after a pull that changes the crate), which `worktree-create` copies into each new worktree. |
 | First push and merge | `claude-hooks push-gate` | Asks the user before a push that can create a branch on `origin` and before a `gh` call that can merge. |
 | Context survival | `claude-hooks post-compact-state` | Re-injects the session's directory, the project checkout's branch, worktrees and open PRs after compaction. |
 | Visibility | `claude-hooks statusline` | Shows the active worktree branch, context usage, and cost in the statusline. |
@@ -82,12 +82,14 @@ One race stays open. `git worktree remove` checks for uncommitted files by runni
 By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`, `show`, `add`, `commit`, `checkout`, `merge`), and so is whatever runs git there for you: a git-aware shell prompt or an editor. In the main checkout, the worker can write the index too, so `status`, a `diff` against the index or the working tree, and a prompt that runs them can reach a nested repository it planted. Read the branch from the lead's own store instead, after checking that `.git/commondir` does not exist and `extensions.worktreeConfig` is off:
 
 ```sh
-.claude/bin/claude-hooks store feature/issue-<N>                  # prints <store>, <base> and <head>
-test ! -e .git/commondir && git ls-remote origin refs/heads/main  # must print <base>
+test ! -e .git/commondir &&
+  test "$(git config --file .git/config --bool --default false extensions.worktreeConfig)" = false &&
+  .claude/bin/claude-hooks store feature/issue-<N> &&
+  git ls-remote origin refs/heads/main  # must print <base>
 git --git-dir <store> diff <base>...<head>
 ```
 
-When `<base>` is not the SHA `ls-remote` prints, the diff can hide a change the merge makes: run `worker-merge` (below) while the worker waits, then `store` again.
+`store` prints `<store>`, `<base>` and `<head>`. A `<base>` that is the empty tree (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) means the branch shares no commit with the trunk: stop there. When `<base>` is otherwise not the SHA `ls-remote` prints, the diff can hide a change the merge makes: run `worker-merge` (below) while the worker waits, and run these commands again once it exits 0 or the worker has committed its resolution.
 
 For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout while the worker waits: it makes the checks below itself, never pushes, and leaves a conflict for the worker. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
 
@@ -139,7 +141,14 @@ gh label create "Needs Conflict Resolution" --color B60205
 
 ## Releases
 
-`.github/workflows/release.yml` releases on its own: after each merge to the trunk, `claude-hooks next-version` reads the commit subjects since the last `vX.Y.Z` tag and the workflow tags that commit and publishes a GitHub release with generated notes and a `claude-hooks` binary per platform, built first so a release never lacks them. The PR title is the squash commit's subject, so it decides the version:
+A merge publishes nothing: `.github/workflows/release.yml` releases only when you run it on the trunk, from the Actions tab or with one of:
+
+```bash
+gh workflow run release.yml --ref main                     # the version counted since the last tag
+gh workflow run release.yml --ref main -f version=v1.2.3   # this version instead
+```
+
+The run tags the trunk commit it started on and publishes a GitHub release, marked latest, with generated notes and a `claude-hooks` binary per platform, built first so a release never lacks them. Without the `version` input, `claude-hooks next-version` reads the commit subjects since the last `vX.Y.Z` tag. The PR title is the squash commit's subject, so it decides the version:
 
 | Since the last tag | Next version |
 | :--- | :--- |
@@ -148,7 +157,9 @@ gh label create "Needs Conflict Resolution" --color B60205
 | `fix` or `perf` | patch |
 | anything else (`docs`, `chore`, `test`, `refactor`, `ci`, a revert) | no release |
 
-Mark a PR that removes or renames a file adopters copy with `!` and say what to do in its body: the generated notes link the PR, and they are the upgrade guide. The trunk name in the workflow's `branches:` follows `GIT_TRUNK`.
+The `version` input (`vX.Y.Z`) sets the number outright, whatever the range holds. The run refuses one that is not `vX.Y.Z` or whose tag exists, and a commit a release tag already contains, so a re-run of an old run cannot publish over a later release. A run from another branch fails. Until a release, a merged change to `tools/hooks-rs` has no binary to fetch, so `setup.sh` builds it with cargo.
+
+Mark a PR that removes or renames a file adopters copy with `!` and say what to do in its body: the generated notes link the PR, and they are the upgrade guide. The trunk name in the workflow's `refs/heads/` check follows `GIT_TRUNK`.
 
 ## Dispatching agents into worktrees
 
