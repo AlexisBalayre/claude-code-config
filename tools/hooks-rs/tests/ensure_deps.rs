@@ -1,6 +1,8 @@
 mod common;
 
-use common::{executable, git, git_stdout, hook, path_with, run, write, Output, TempDir};
+use common::{
+    executable, git, git_command, git_stdout, hook, path_with, run, write, Output, TempDir,
+};
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
@@ -337,6 +339,40 @@ fn a_worktree_install_passes_a_cache_that_ignores_itself() {
 }
 
 #[test]
+fn a_worktree_install_refuses_a_submodule_that_is_not_empty() {
+    let fixture = Fixture::new("deps-submodule");
+    let at = fixture.wt.join("vendor/ui");
+    fs::create_dir_all(&at).expect("the submodule's folder");
+    let link = format!("160000,{},vendor/ui", head(&fixture.wt));
+    git(
+        &fixture.wt,
+        &["update-index", "--add", "--cacheinfo", &link],
+    );
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    // No listing of the tree looks inside it.
+    write(&at.join("package.json"), "{}\n");
+    refused(&install(), "vendor/ui");
+    fs::remove_dir_all(&at).expect("remove the folder");
+    write(&at, "x\n");
+    refused(&install(), "vendor/ui");
+    fs::remove_file(&at).expect("remove the file");
+    let empty = fixture.tmp.path().join("empty");
+    fs::create_dir(&empty).expect("a folder outside the tree");
+    symlink(&empty, &at).expect("link the submodule's path");
+    refused(&install(), "vendor/ui");
+    assert_eq!(fixture.log(), "");
+
+    // Missing, then empty as `git worktree add` leaves it.
+    fs::remove_file(&at).expect("remove the link");
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    fs::create_dir(&at).expect("the empty folder");
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
 fn an_uncommitted_lockfile_or_profile_is_to_be_committed_first() {
     let fixture = Fixture::new("deps-uncommitted");
     let asked = |file: &str| {
@@ -431,6 +467,12 @@ fn waits_for(fixture: &Fixture, lock: fs::File) {
     let (ended, out) = while_held(fixture, lock, "ensure-deps", 1);
     assert!(!ended, "{}", out.text());
     assert_eq!(out.code, 0, "{}", out.text());
+    // A run that waits says on what: anything that opens the folder can hold its lock.
+    assert!(
+        out.stderr.contains("waiting for the lock on"),
+        "{}",
+        out.text()
+    );
 }
 
 #[test]
@@ -705,4 +747,45 @@ fn the_stop_hook_never_installs_and_skips_lint_instead() {
         "ensure-deps",
     );
     assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn the_stop_hook_never_installs_a_differing_worktree() {
+    let fixture = Fixture::new("deps-stop-differs");
+    write(&fixture.wt.join("a.ts"), "let a\n");
+    commit_lock(&fixture.wt, "v2\n");
+    refused(
+        &fixture.call(&fixture.wt, &["quality-checks"]),
+        "differ from the main checkout's",
+    );
+    assert_eq!(fixture.log(), "");
+    assert_eq!(pkg(&fixture.wt), "");
+}
+
+#[test]
+fn pre_commit_warns_while_a_merge_or_a_cherry_pick_is_under_way() {
+    for stopped in ["merge", "cherry-pick"] {
+        let fixture = Fixture::new(&format!("deps-{stopped}"));
+        for (dir, text) in [(&fixture.main, "let a\n"), (&fixture.wt, "let b\n")] {
+            write(&dir.join("a.ts"), text);
+            git(dir, &["add", "a.ts"]);
+            git(dir, &["commit", "-qm", "a"]);
+        }
+        commit_lock(&fixture.wt, "v2\n");
+        let out = git_command(&fixture.wt)
+            .args([stopped, "main"])
+            .output()
+            .expect("run git");
+        assert!(!out.status.success(), "{stopped} must conflict");
+        write(&fixture.wt.join("a.ts"), "let c\n");
+        git(&fixture.wt, &["add", "a.ts"]);
+        let out = fixture.call(&fixture.wt, &["pre-commit"]);
+        assert_eq!(out.code, 0, "{stopped}: {}", out.text());
+        assert!(
+            out.stdout.contains("WARNING: Dependencies"),
+            "{stopped}: {}",
+            out.text()
+        );
+        assert_eq!(fixture.log(), "lint\n");
+    }
 }
