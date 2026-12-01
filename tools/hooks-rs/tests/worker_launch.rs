@@ -668,6 +668,24 @@ fn each_kubeconfig_entry_is_read_denied_and_an_empty_one_adds_nothing() {
 }
 
 #[test]
+fn a_colon_splits_no_store_variable_but_kubeconfig() {
+    let fixture = Fixture::new("deny-moved-colon");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("GNUPGHOME", "/moved/a:/moved/b");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.push("/moved/a:/moved/b".to_owned());
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+}
+
+#[test]
 fn a_relative_later_kubeconfig_entry_refuses_before_any_worktree_or_tmux_call() {
     let fixture = Fixture::new("deny-kubeconfig-relative");
     let mut command = fixture.command(&["w5-1"]);
