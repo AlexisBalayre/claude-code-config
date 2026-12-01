@@ -1,0 +1,162 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T17:42:44.534Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46705023306",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46705023306",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a1677f2be98fb40c71869271c8319c5d7961838c",
+  "source": "pr",
+  "pr_number": 198,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "125-139",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The copy-dir check refuses only two places: the issue's own worktree and `handoffs/`. Several other places are also writable from a worker's sandbox or tools, and the check misses them all: the main checkout's whole `.git` (worker_launch.rs:632), every `WORKER_ALLOWED_WRITES` path (worker_launch.rs:633-638), every other issue's worktree, the sandbox's shared temp area, and a copy dir that contains `handoffs/` or the worktree, since `lies_under` only tests copy-under-holder. If the lead stages and reads the copy in one of those places, a worker can rewrite a file after the lead reads it and before install-drafts runs, and the lead, outside the sandbox, installs unread content into protected `.claude/` files.",
+      "body": "**The copy-dir check lists two unsafe places instead of requiring the one safe place.**\n\nThe check refuses a copy only when it resolves under `handoffs/` or under the issue's worktree:\n\n```rust\nfor (holder, name) in [\n    (work.join(\"handoffs\"), \"handoffs/\"),\n    (tree.clone(), \"the worktree\"),\n] {\n    if lies_under(&copy, &holder) {\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a1677f2be98fb40c71869271c8319c5d7961838c/tools/hooks-rs/src/install_drafts.rs#L125-L139\n\nA worker's sandbox can write other places too, and a copy staged in any of them passes this check:\n- **The main checkout's `.git`.** `worker_launch.rs:570` sets `git_dir = format!(\"{root}/.git\")`, and `:632` puts the whole of it in `allowWrite`. Only the admin subdirs are denied (`:605-609`).\n- **Each `WORKER_ALLOWED_WRITES` path** (`worker_launch.rs:633-638`).\n- **`/tmp` and `/private/tmp`.** `.claude/worker/worker-settings.json` puts them in `allowWrite`. A sandboxed lead's `$TMPDIR` is under `/tmp`, so a lead that stages in its temp dir is the likeliest way to stray.\n\nThe lead skill only requires the worker to wait for the install itself: \"Read that copy against the files it replaces, get the user's word on it, then, with the worker waiting, install that same copy\". The worker can still run between the lead's read and the install. That gap is outside the limit you declared, which covers only the race between a check and its write. In that gap a worker can rewrite a file in a copy staged in one of the places above. The lead, running outside the sandbox, then installs content nobody approved into the worktree's protected `.claude/` files. A lead that stages where the skill says (the state directory outside `handoffs/`) is safe. This check is there to catch the lead that strays, and it misses the likeliest ways to stray. (Two depth-lens reviewers raised the same deny-list gap independently.)\n\n**Fix:** require the place the skill names, and keep the existing loop for its messages. After the loop, refuse a copy whose parent does not lie under the state directory, for example `if !copy.parent().is_some_and(|parent| lies_under(parent, &work)) { refuse(...) }`. Put it after the loop, not before: `refuses_a_copy_that_resolves_under_the_worktree` asserts the \"is under the worktree\" message for copies outside `work`. The fixture already stages at `work.join(\"staged\")` (`tests/install_drafts.rs:29`), so the other tests keep passing. The README row for `install-drafts` would also need to name the new refusal.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "33-36",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`files_under` refuses symlinks and special files in the copy but accepts a regular file with a second hard link. `entry.file_type()` reports `is_file()` for a hard-linked file, so the `nlink > 1` test that `check_target` applies to targets through `is_link` never runs on the copy's files. The doc comment (\"A link in the copy is refused, as it would install a file nobody read\") and the README row (\"a copy holding a link\") claim more than the code checks. A copy staged with `mv` rather than `cp -RP` could carry a file the worker hard-linked from its worktree and can still rewrite after the lead read it. Fix: take `symlink_metadata()` on each entry and refuse on `is_link(&found)` next to the existing non-file/non-dir branch.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "154",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`refuses_a_link_in_the_copy` plants the link only at the top level of the copy, and so does the special-file test. A regression that stopped `files_under` recursing into a subdirectory's links would pass. A `refuses_a_link_deep_in_the_copy` test that plants a symlink at `copy/.claude/skills/zz` would pin the recursion.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "219",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a `<copy-dir>` argument that does not exist or that is a regular file. Both should exit 2 and leave the worktree untouched. One test looping over `work/absent` and a plain file, asserting exit 2 and an unchanged `.claude/hooks/README.md`, would pin both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "201",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only a non-empty `AGENT_WORKER` is tested. The guard is `is_some_and(!is_empty)`, so an empty `AGENT_WORKER=` must still allow the install. A regression that dropped the emptiness check would lock out a lead whose environment exports the variable empty. A variant of `refuses_a_worker_session` with `.env(\"AGENT_WORKER\", \"\")` that asserts exit 0 would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "90-93, 168-179",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`holds` has one caller (line 161) and its body is `Ok(fs::read(file)? == bytes)`. Its `#[cfg(test)]` module only tests that one-liner. core.md §Altitude rules out a helper with a single caller, so inline the read-back at line 161 and delete the helper and its test module (about -15 +1 lines). The read-back check itself stays.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "151-153",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`if let Some(parent) = to.parent()` guards a case that cannot happen. `to` is `tree.join(file)` with `file` a non-empty relative path, so `parent()` is always `Some`. core.md §Altitude says to delete defensiveness no input can reach. Replace the branch with `to.parent().expect(...)` (-1 to -2 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer ran a `gh pr diff` with a path filter, which the CI Bash lock denies. It then did not review main.rs, worker_launch.rs or worker_merge.rs, and only listed test names in tests/install_drafts.rs, so it never checked those files for Altitude cuts or duplicate tests."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not read tools/hooks-rs/tests/install_drafts.rs, so it never audited the new test file against docs/conventions/testing.md. The qa reviewer did cover testing conventions for that file."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.488597400000001,
+  "duration_ms": 325898,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 17318,
+    "cache_read": 325759,
+    "cache_creation": 57287,
+    "total": 400378
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 162,
+      "output": 74879,
+      "cache_read": 1845883,
+      "cache_creation": 239918,
+      "cost_usd": 3.238855600000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 7900,
+      "cache_read": 160213,
+      "cache_creation": 61861,
+      "cost_usd": 0.24974180000000004
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 198 -- tools/hooks-rs/src/worker_merge.rs tools/hooks-rs/src/main.rs"
+    }
+  ]
+}
