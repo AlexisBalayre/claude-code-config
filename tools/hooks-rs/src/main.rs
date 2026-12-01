@@ -7,6 +7,7 @@ mod check_plugins;
 mod comment_pruner;
 mod common;
 mod convention_spot_check;
+mod ensure_deps;
 mod frozen_paths;
 mod gate_lock;
 mod git_safety;

@@ -158,6 +158,17 @@ fn runs_the_install_command_in_the_new_worktree() {
 }
 
 #[test]
+fn leaves_the_install_to_ensure_deps_when_both_deps_keys_are_set() {
+    let fixture = fixture("lazy-install");
+    write(
+        &fixture.clone.join(".claude/project.env"),
+        "INSTALL_CMD='touch installed'\nDEPS_LOCKFILES=lock\nDEPS_DIRS=node_modules\n",
+    );
+    create(&fixture, "x");
+    assert!(!fixture.clone.join(".worktrees/x/installed").exists());
+}
+
+#[test]
 fn copies_the_hooks_binary_into_the_new_worktree_executable() {
     let fixture = fixture("binary");
     create(&fixture, "x");
