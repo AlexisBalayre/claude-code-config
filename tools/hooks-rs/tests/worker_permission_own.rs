@@ -397,7 +397,6 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
             "git diff scripts/secrets.mjs",
             "bash scripts/push-ssm-secrets.test.sh",
             "node --test scripts/secrets.test.mjs",
-            "grep -rn ssm scripts/",
             "gh pr create --body 'run pnpm secrets:dev:set'",
             "git commit -F - <<'EOF'\nop run stays with the user\nEOF",
             "bash -c 'op run -- x'",
@@ -425,9 +424,17 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
             "sh -ec 'cat docs/secrets-notes.md'",
             "bash -lc 'grep -rn JWT_SECRET .env.example'",
             "gcloud compute instances list --filter name=secrets-box",
-            "ls vault",
         ],
     );
+    assert_allowed(&lead, &["grep -rn ssm scripts/", "ls vault"]);
+}
+
+/// Assert each Bash call is a known read that only names the word, so it needs no one's go.
+fn assert_allowed(lead: &Lead, commands: &[&str]) {
+    for command in commands {
+        let verdict = lead.bash(lead.tmp.path(), command);
+        assert_eq!(verdict.behavior, "allow", "command: {command:?}");
+    }
 }
 
 #[test]
@@ -446,9 +453,14 @@ fn a_gh_read_that_only_names_merge_takes_the_grant_route() {
             "gh api graphql -f query='query($n:Int!){repository{pullRequest(number:$n){title}}}' -F n=5",
             "gh pr create --title \"auth token rotation\"",
             "echo through ${x}",
+            "git merge origin/main",
+        ],
+    );
+    assert_allowed(
+        &lead,
+        &[
             "echo through the api --input flag",
             "echo a high auth token count",
-            "git merge origin/main",
         ],
     );
 }
@@ -634,7 +646,6 @@ fn a_git_use_of_the_settings_that_can_write_has_no_grant_route() {
             "git restore .claude/settings.json",
             "git apply .claude/settings.json",
             "git rm .claude/settings.json",
-            "git status -s .claude/settings.json",
             "git -C /w show HEAD:.claude/settings.json",
             "git -c core.pager=sh log -1 .claude/settings.json",
             "git show HEAD:.claude/settings.json --output=x",
@@ -666,6 +677,7 @@ fn a_known_read_of_the_settings_takes_the_grant_route() {
             "git -c core.pager=cat log -1 -- .claude/settings.json",
             "git --no-pager show HEAD:.claude/settings.json",
             "git -P show HEAD:.claude/settings.json",
+            "git status -s .claude/settings.json",
         ],
     );
 }

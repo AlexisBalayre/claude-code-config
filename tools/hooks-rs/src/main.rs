@@ -36,6 +36,7 @@ mod worker_fence;
 mod worker_launch;
 mod worker_merge;
 mod worker_permission;
+mod worker_reads;
 mod worker_tmux;
 mod worktree_create;
 mod worktree_remove;
