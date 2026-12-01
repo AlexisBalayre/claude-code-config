@@ -310,6 +310,40 @@ fn a_relaunch_refreshes_a_binary_that_is_not_the_launchers() {
 }
 
 #[test]
+fn a_relaunch_leaves_a_binary_that_matches_the_launchers() {
+    let fixture = Fixture::new("fresh-binary");
+    fixture.worktree("issue-1-own");
+    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+    // Held open, so a replacement cannot take the old file's inode number.
+    let old = File::open(&copy).expect("open the copy");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.stderr.contains("refreshed"), "{}", out.stderr);
+    let inode = |found: std::io::Result<std::fs::Metadata>| found.expect("stat a copy").ino();
+    assert_eq!(inode(copy.metadata()), inode(old.metadata()), "replaced");
+}
+
+#[test]
+fn a_refresh_that_cannot_write_refuses_the_launch() {
+    let fixture = Fixture::new("read-only-bin");
+    fixture.worktree("issue-1-own");
+    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+    executable(&copy, "#!/bin/sh\n");
+    let bin = copy.parent().expect("a bin directory");
+    let mode = |mode| {
+        std::fs::set_permissions(bin, std::fs::Permissions::from_mode(mode)).expect("chmod bin")
+    };
+    mode(0o555);
+    let out = fixture.launch(&["w5-1"]);
+    // Restored before any assertion, so the fixture can be removed.
+    mode(0o755);
+    refused(&fixture, &out);
+    let named = format!("{}: ", copy.display());
+    assert!(out.stderr.contains(&named), "{}", out.stderr);
+    assert_eq!(fixture.record(&copy), "#!/bin/sh\n");
+}
+
+#[test]
 fn a_relaunch_installs_a_missing_binary_and_its_directories() {
     for (name, gone) in [("no-binary", "bin/claude-hooks"), ("no-claude-dir", "")] {
         let fixture = Fixture::new(name);
@@ -1388,6 +1422,10 @@ fn a_start_directory_reached_through_a_link_refuses() {
     let out = fixture.launch(&["w5-15"]);
     refused(&fixture, &out);
     assert!(out.stderr.contains("through a link"), "{}", out.stderr);
+    assert!(
+        !Path::new(&elsewhere).join(".claude").exists(),
+        "wrote through the link"
+    );
 }
 
 #[test]
