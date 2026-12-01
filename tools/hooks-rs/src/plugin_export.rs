@@ -2,6 +2,7 @@
 
 use crate::common::{anchor_here, main_pin, pin, Config};
 use crate::pinned;
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -89,6 +90,8 @@ fn export(args: &[String]) -> Result<(), String> {
         ));
     }
 
+    check_links(&main, sha)?;
+
     let archive = git(
         &main,
         &[&["archive", sha.as_str()][..], &PATHS[..]].concat(),
@@ -100,14 +103,83 @@ fn export(args: &[String]) -> Result<(), String> {
 
     println!(
         "exported {sha} to {target}\n\
-         read what it changes before you load it:\n  \
-         test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff {base} {sha} -- {paths}\n\
-         then: claude --plugin-dir {target}/{plugin}",
+         what it changes in {paths} since origin's {trunk}, {base}:",
         target = target.display(),
         paths = PATHS.join(" "),
-        plugin = PATHS[0],
+    );
+    // Run here, so that it reads git as the archive did, from any folder of the checkout.
+    let shown = pinned::git()
+        .current_dir(&main)
+        .args(["diff", &base, sha, "--"])
+        .args(PATHS)
+        .status();
+    if !shown.is_ok_and(|status| status.success()) {
+        return Err(format!(
+            "git diff failed: do not load {} before you have read it",
+            target.display()
+        ));
+    }
+    let plugin = format!("{}/{}", target.display(), PATHS[0]);
+    println!(
+        "once you have read it: claude --plugin-dir '{}'",
+        plugin.replace('\'', r"'\''")
     );
     Ok(())
+}
+
+/// Refuse a link in the exported paths of `sha` unless its target is leading `../` steps and
+/// then the plain path of a file there. Any other could reach a file that changes after the diff
+/// is read, through a link outside the export too.
+fn check_links(main: &Path, sha: &str) -> Result<(), String> {
+    let unread = || format!("cannot read the tree of {sha}");
+    let args = [&["ls-tree", "-r", "-z", sha, "--"][..], &PATHS[..]].concat();
+    let listed = git(main, &args).ok_or_else(unread)?;
+    let mut files = HashSet::new();
+    let mut links = Vec::new();
+    // Each entry is `<mode> <type> <id>\t<path>`.
+    for entry in listed.split(|&byte| byte == 0) {
+        let Some(tab) = entry.iter().position(|&byte| byte == b'\t') else {
+            continue;
+        };
+        let (head, path) = (&entry[..tab], &entry[tab + 1..]);
+        if head.starts_with(b"100") {
+            files.insert(path);
+        } else if head.starts_with(b"120000 ") {
+            let id = head.rsplit(|&byte| byte == b' ').next().unwrap_or(head);
+            links.push((path, String::from_utf8_lossy(id).into_owned()));
+        }
+    }
+    for (path, id) in links {
+        let target = git(main, &["cat-file", "blob", &id]).ok_or_else(unread)?;
+        if !resolve(path, &target).is_some_and(|found| files.contains(found.as_slice())) {
+            return Err(format!(
+                "refused, since the link {} points at {}, not by a relative path to a file the \
+                 export holds",
+                String::from_utf8_lossy(path),
+                String::from_utf8_lossy(&target)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The path `target` names from the link at `link`, when it is leading `../` steps that stay in
+/// the tree and then plain names.
+fn resolve(link: &[u8], target: &[u8]) -> Option<Vec<u8>> {
+    let slash = |&byte: &u8| byte == b'/';
+    let mut path: Vec<&[u8]> = link.split(slash).collect();
+    path.pop();
+    let mut names = target.split(slash).peekable();
+    while names.next_if(|&name| name == b"..").is_some() {
+        path.pop()?;
+    }
+    for name in names {
+        if matches!(name, b"" | b"." | b"..") {
+            return None;
+        }
+        path.push(name);
+    }
+    Some(path.join(&b'/'))
 }
 
 /// The path `dir` names, once it is a folder that is empty or still to make, outside the

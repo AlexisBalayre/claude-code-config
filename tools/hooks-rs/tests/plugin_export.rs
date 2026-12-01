@@ -141,8 +141,9 @@ fn a_clean_branch_exports_what_git_archive_writes() {
     );
     assert_eq!(exported[LINK], format!("link ../../../../{REVIEW}"));
     assert_eq!(exported.len(), 4, "{exported:?}");
-    let diff = format!("git diff {base} {sha} -- plugins/core {REVIEW}");
-    assert!(out.stdout.contains(&diff), "{}", out.stdout);
+    let since = format!("since origin's main, {base}:");
+    assert!(out.stdout.contains(&since), "{}", out.stdout);
+    assert!(out.stdout.contains("-agent\n+edited\n"), "{}", out.stdout);
 }
 
 #[test]
@@ -245,17 +246,80 @@ fn a_replace_ref_does_not_change_the_export() {
         files(&repo.out())["plugins/core/agents/a.md"],
         "file false agent\n"
     );
+    assert!(!out.stdout.contains("+swapped"), "{}", out.stdout);
 }
 
 #[test]
-fn a_run_from_a_subfolder_exports_the_whole_plugin() {
+fn a_run_from_a_subfolder_exports_the_whole_plugin_and_shows_its_diff() {
     let repo = Repo::new("subfolder");
-    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    write(&repo.main().join("plugins/core/agents/a.md"), "edited\n");
+    let sha = repo.commit("edit");
 
     let out = repo.export_from(&repo.main().join("plugins"), &sha, &repo.out());
 
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(files(&repo.out()), repo.archived(&sha));
+    assert!(out.stdout.contains("-agent\n+edited\n"), "{}", out.stdout);
+}
+
+#[test]
+fn the_plugin_folder_to_load_is_quoted_for_a_shell() {
+    let repo = Repo::new("quoted");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    let root = repo.tmp.path().canonicalize().expect("resolve the folder");
+
+    let out = repo.export_from(&repo.main(), &sha, &root.join("it's here"));
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    let line = format!(
+        r"claude --plugin-dir '{}/it'\''s here/plugins/core'",
+        root.display()
+    );
+    assert!(out.stdout.contains(&line), "{}", out.stdout);
+}
+
+/// Commit a link at `plugins/core/agents/b.md` to `target`, and check the export refuses it.
+fn refuses_a_link(test: &str, target: &str) {
+    let repo = Repo::new(test);
+    symlink(target, repo.main().join("plugins/core/agents/b.md")).expect("add the link");
+    let sha = repo.commit("link");
+
+    refused(&repo.export(&sha), "the link plugins/core/agents/b.md");
+
+    assert!(!repo.out().exists(), "the export folder was made");
+}
+
+#[test]
+fn an_absolute_link_is_refused() {
+    refuses_a_link("absolute", "/etc/hosts");
+}
+
+#[test]
+fn a_link_that_climbs_out_of_the_export_is_refused() {
+    // One step above the root, then the path of a file the export holds.
+    refuses_a_link("climbs", "../../../../plugins/core/agents/a.md");
+}
+
+#[test]
+fn a_link_to_a_file_the_export_does_not_hold_is_refused() {
+    refuses_a_link("unheld", "../../../outside.txt");
+}
+
+#[test]
+fn a_link_to_a_link_is_refused() {
+    refuses_a_link("chain", "../skills/pr-ci-review/REVIEW.md");
+}
+
+#[test]
+fn an_origin_whose_only_match_is_a_suffix_of_the_trunk_is_refused() {
+    let repo = Repo::new("suffix");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    let origin = repo.tmp.path().join("origin");
+    git(&origin, &["update-ref", "refs/heads/refs/heads/main", &sha]);
+    git(&origin, &["update-ref", "-d", "refs/heads/main"]);
+
+    refused(&repo.export(&sha), "origin has no branch main");
+    assert!(!repo.out().exists(), "the export folder was made");
 }
 
 #[test]
