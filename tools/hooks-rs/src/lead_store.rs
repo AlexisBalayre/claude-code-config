@@ -36,7 +36,9 @@ impl Lead {
         };
         // For its checks alone: a pin would follow the gates into the store's checkout.
         main_pin(&main).unwrap_or_else(|reason| refuse(command, &reason));
+        // Absolute, since `verify` moves into its checkout.
         let work = agent_work(&main)
+            .and_then(|work| std::path::absolute(work).ok())
             .unwrap_or_else(|| refuse(command, "no state directory: set AGENT_WORK"));
         let common = main.join(".git");
         let pinned = Pinned::new(&common, &work)
