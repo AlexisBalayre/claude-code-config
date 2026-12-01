@@ -70,6 +70,8 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 ├── worker/                # Templates claude-hooks worker-launch and workers fill
 │   ├── worker-prompt.md           worker-settings.json
 │
+├── mods/lead-board/       # Claude Code mod claude-hooks lead loads: PR board pane, inbox delivery
+│
 ├── bin/claude-hooks       # Deterministic hooks, one subcommand each (gitignored; setup.sh)
 │   ├── quality-checks             # Stop: format/lint the dirty files of the session's tree
 │   ├── convention-spot-check      # Stop: spot-checks.tsv scan (blocks once)
