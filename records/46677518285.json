@@ -1,0 +1,124 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T15:26:40.043Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46677518285",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46677518285",
+  "actor": "AlexisBalayre",
+  "commit_sha": "514ae3cb0a03d6c22683ace8a84565db9dbf8096",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Now that the whole worktree `.claude/` is write-denied, the protected-files handoff (worker drafts a file, lead copies it with `cp -RP`, refuses any copy that holds a link, then installs it) is the only route for any `.claude/` change. That handoff carries only regular-file contents. It has no route for a symlink (the `.claude/rules/<area>-conventions.md` links that `check-agent-config` requires), a deletion, or a rename. Before this PR a worker could make all three with sandboxed Bash, and a ticket that adds or retires a conventions area or removes a skill now has no documented path.",
+      "body": "**After this change, a link, deletion or rename under `.claude/` has no way to get from a worker to the lead.**\n\nThe deny now covers all of `<worktree>/.claude` ([worker_launch.rs L584-594](https://github.com/AlexisBalayre/claude-code-config/blob/514ae3cb0a03d6c22683ace8a84565db9dbf8096/tools/hooks-rs/src/worker_launch.rs#L584-L594)). That leaves the protected-files handoff as the only route for a `.claude/` change, and the handoff only carries regular files:\n\n- The worker prompt says to draft each file \"whole\" ([worker-prompt.md L10](https://github.com/AlexisBalayre/claude-code-config/blob/514ae3cb0a03d6c22683ace8a84565db9dbf8096/.claude/worker/worker-prompt.md#L10)).\n- The lead copies drafts with `cp -RP` and must \"refuse a copy that holds a link\" ([SKILL.md L58](https://github.com/AlexisBalayre/claude-code-config/blob/514ae3cb0a03d6c22683ace8a84565db9dbf8096/.claude/skills/lead/SKILL.md#L58)).\n\n**Where it breaks:**\n\n1. **Rules links.** `rules_drift` requires `.claude/rules/<area>-conventions.md` to be a symlink to `../../docs/conventions/<area>.md` for every conventions doc with `paths:`. It also flags a link left behind after `paths:` is removed ([check_agent_config.rs L64-90](https://github.com/AlexisBalayre/claude-code-config/blob/514ae3cb0a03d6c22683ace8a84565db9dbf8096/tools/hooks-rs/src/check_agent_config.rs#L64-L90)). So a ticket that adds or retires a conventions area needs a link created or removed.\n   - Before this PR, the worker's sandboxed `ln -s` into `.claude/rules/` was allowed: the old list did not cover `rules/`, and the `worker-permission` regex does not match that shape ([worker_permission.rs L650](https://github.com/AlexisBalayre/claude-code-config/blob/514ae3cb0a03d6c22683ace8a84565db9dbf8096/tools/hooks-rs/src/worker_permission.rs#L650)).\n   - Now the sandbox refuses it, and the handoff cannot carry it.\n2. **A branch-side deletion or rename** under the newly covered entries (`rules/`, `worker/`, `README.md` and the rest). §3's only deletion step, \"Leftover file\", covers just a file the trunk deleted.\n   - Committing the change through git objects alone doesn't get around this: `worker-merge` refuses a `.claude/` path in the branch's diff that is not installed on disk ([worker_merge.rs L379-395](https://github.com/AlexisBalayre/claude-code-config/blob/514ae3cb0a03d6c22683ace8a84565db9dbf8096/tools/hooks-rs/src/worker_merge.rs#L379-L395)).\n\n**Correction from validation:** skills and agents were already refused in a worker before this PR, as the PR body says. Removing a skill is therefore not a regression introduced here. The regression is limited to the paths this PR newly denies.\n\n**Possible fix:** add one sentence to lead §3 **Files**: the worker names each `.claude/` link (with its exact target), deletion or rename in its request, and the lead makes it by hand in the worktree on the user's word. Mirror that in the worker prompt's **Protected files** bullet: such changes are named to the lead, not drafted.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "463",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When `worker-merge` exits 1 with conflicts under `.claude/`, its report still says they sit \"where the worker's sandbox may stop it\". The lead skill §3 **Trunk merge** (SKILL.md L59) still hands every conflicting file to the worker \"to resolve and commit\". With the whole directory denied, the worker can never write the resolution itself: it must draft the resolved file under `handoffs/<name>-protected/` for the lead to install, then `git add` and commit. That route works, since `git add` writes only the index, but neither text says so. Suggest \"where the worker's sandbox stops it; the worker drafts the resolution for you to install\" in the report, and the same in §3.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "593",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The launch refuses a `start` reached through a link (L532-537) but does not check `{start}/.claude` the same way. The code's own comment says the sandbox follows links, so if `<start>/.claude` is a symlink at launch, the deny lands on the link's target, not on the link. The link itself sits in the writable worktree root, so a worker can replace it with a directory or link of its own. That puts the hooks, the status line and `.claude/bin/claude-hooks` under its control, and they run outside the sandbox. The L539 check reads through the link, so it passes if the target holds the right binary. This can only happen when `.claude` is already a link at launch. The likely source is a reused worktree where a worker under the old list renamed `.claude` away, which the old file-level denies allowed. worker-merge already refuses a `.claude` entry that differs from the branch's commit, so a committed symlink cannot reach disk that way. Suggestion: refuse when `{start}/.claude` is a symlink (`symlink_metadata().file_type().is_symlink()`), as is done for `start`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new row says the worktree's `.claude/` holds \"the instructions its sessions load\", and names only `docs/conventions/`, `AGENTS.md` and `CLAUDE.md` as still writable. The deny covers only the root `<worktree>/.claude`. A `.claude/` directory nested elsewhere in the worktree (e.g. `src/.claude/skills/x/SKILL.md`) is still writable from sandboxed Bash, and so is a nested `CLAUDE.md`. As far as I know, Claude Code finds skills in nested `.claude/skills/` when the session works on files in that subdirectory. A skill's frontmatter `hooks` would then run outside the sandbox. The file tools are not a way in: per the worker prompt, they already refuse writes below any `.claude` directory. The Bash gap predates this PR, but the row now reads as a full list. Suggestion: name nested `.claude/` directories and nested `CLAUDE.md` files beside `AGENTS.md`/`CLAUDE.md` in the row's list of what stays open.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "354-365",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewritten test `the_own_worktrees_claude_directory_is_write_denied_whole` duplicates two tests that already cover it. Delete it for -12 +0.\n - `guarded()` now includes `<tree>/.claude`, and `deny_write_is_each_sibling_worktree_and_the_guarded_paths` compares the whole sandbox denyWrite list to it. That covers the sandbox entry.\n - `each_write_deny_has_an_edit_deny_and_the_own_worktree_has_none` (L444-460) loops over `guarded(\"issue-1-own\")` and asserts both `Edit(/{path})` and `Edit(/{path}/**)`. Those are the exact two rules this test checks.\n - The old per-file test was also partly redundant. This change swaps its contents but keeps the redundancy.\n - The behavior is pinned without it, so no coverage is lost.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.3214457,
+  "duration_ms": 430839,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 15670,
+    "cache_read": 412110,
+    "cache_creation": 56109,
+    "total": 483907
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 172,
+      "output": 75300,
+      "cache_read": 4010838,
+      "cache_creation": 303737,
+      "cost_usd": 3.9958676
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 9101,
+      "cache_read": 380171,
+      "cache_creation": 78574,
+      "cost_usd": 0.3255781
+    }
+  ],
+  "permission_denials": []
+}
