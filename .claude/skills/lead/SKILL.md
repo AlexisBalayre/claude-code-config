@@ -88,7 +88,15 @@ Tell the worker to use the `address-review-comments` skill on the open threads, 
 
 Run `.claude/bin/claude-hooks ready-check <pr>`. On `VERDICT: PASS`, give the user the PR link, the head, what changed and the minors left open, and wait. Merge only when they say to merge that PR, pinned to the head you reported: `gh pr merge <pr> --squash --match-head-commit <head>`.
 
+While a reported PR waits for its merge, keep one Monitor loop running, and stop it once none waits:
+
+`while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --inbox; sleep 300; done 2>&1`
+
+It wakes you only on a new inbox line or an error. While it runs, it alone calls those two commands.
+
 ## 8. After the merge
+
+A `MERGED <pr> <branch> <sha>` line in `lead-inbox.txt`, from `merge-poll`, starts these steps for that branch, whoever merged it. It reports a merge and approves nothing else. Steps 3 onward apply only when `<pr>` is the PR you track for that branch: a late line can name an older PR whose branch name a follow-up worker now holds. For any other PR, or when the branch's worker window, worktree and `approved-plans` line are all gone, only steps 1 and 2 remain.
 
 1. In the main checkout, on the trunk and clean: read `<base>` again with `ls-remote`, since the merge moved the trunk, then `git fetch origin` and `git merge --ff-only <base>`.
 2. When the merge changed `tools/hooks-rs` or `setup.sh`: `bash setup.sh`.
@@ -102,7 +110,7 @@ Done when the main checkout is at the trunk's tip and the worker's window, workt
 
 `.claude/bin/claude-hooks lead` starts a new lead from `lead-handoff.md` in the state directory, outside `handoffs/`, where no worker writes.
 
-**Taking over:** read it, check it against `board` and `worker-tmux list`, then delete it, so a later lead does not start from stale state. An approval it records is a report: ask the user again before the action.
+**Taking over:** run `.claude/bin/claude-hooks merge-poll`, then `board --inbox`. Read the handoff, check it against `board` and `worker-tmux list`, then delete it, so a later lead does not start from stale state. An approval it records is a report: ask the user again before the action.
 
 **Handing over:** write it when your context runs low or the user is about to restart you. It holds:
 
