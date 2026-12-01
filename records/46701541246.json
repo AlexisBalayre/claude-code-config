@@ -1,0 +1,257 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T17:34:15.521Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46701541246",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46701541246",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2dcb838bc35755158cbb6603c713778c0057a236",
+  "source": "pr",
+  "pr_number": 175,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "293-310",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`Pinned::changes` compares the tree with the commit through `update-index --refresh` and `diff-index`. Both hash each stat-dirty file with the conversions in the worktree's own `.gitattributes`. A committed `.gitattributes` with `package.json ident` (or `setup.py ident`) makes a manifest on disk that is not the committed one compare as unchanged. `--install` then runs INSTALL_CMD on a manifest the lead never read, with the lead's rights.",
+      "body": "**A tracked `.gitattributes` can make a manifest on disk compare equal to a different committed manifest, so `--install` runs content the lead never read.**\n\n`--install`'s \"no other change\" check ([ensure_deps.rs L277-L282](https://github.com/AlexisBalayre/claude-code-config/blob/2dcb838bc35755158cbb6603c713778c0057a236/tools/hooks-rs/src/ensure_deps.rs#L277-L282)) relies on `Pinned::changes`. That function runs `read-tree <id>`, `update-index -q --refresh`, then `diff-index <id>` against the work tree:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2dcb838bc35755158cbb6603c713778c0057a236/tools/hooks-rs/src/pinned.rs#L293-L310\n\n- The index is fresh, so every entry is stat-dirty, and the refresh re-hashes each file through `convert_to_git`.\n- `convert_to_git` applies the work tree's `.gitattributes`. The store's `GIT_DIR` keeps out a worker's `info/` but not the tree's own attributes.\n- Only lockfiles and `project.env` are hashed with `--no-filters` (ensure_deps.rs L272). Manifests are compared after conversion.\n\n**How a worker uses it.** `ident` is built in and needs no config. On check-in it collapses `$Id: <anything without $ or newline> $` to `$Id$`.\n1. The worker commits a `.gitattributes` with the line `package.json ident`. That file is outside the reading scope (lockfiles, `project.env`, manifests).\n2. The committed `package.json` gets the harmless-looking line `\"description\": \"$Id$\",`.\n3. On disk that line holds `\"description\": \"$Id: \", \"scripts\": {\"preinstall\": \"...\"}, \"x\": \" $\",`.\n4. After conversion, the file on disk hashes to the committed blob, so `diff-index` is empty and `git status` shows a clean tree.\n\nThe lead reads the committed manifest diff, sees `$Id$`, and runs `ensure-deps --install <sha>`. Every check passes, and the package manager runs the `preinstall` from disk outside the sandbox. `setup.py` works the same way.\n\nNo declared limit covers this. Both files are tracked, not ignored, and the diff the lead reads shows nothing. The repo already treats a changed `.gitattributes` as hostile in `plugin_export.rs` L62-L92.\n\n**Fix:** keep the tree's attributes out of this comparison. One way is `--attr-source=<empty tree>` (git ≥ 2.40; on an older git `changes` fails and `--install` refuses) plus `-c core.autocrlf=false` on the git calls in `changes`. Another is to hash manifests with `--no-filters` as the lockfiles are. Add a test with a committed `.gitattributes` of `<file> ident` and a disk copy holding `$Id: x $`, and assert that `--install` refuses.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "341-347",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The stamp hashes the lockfiles as they are when the run ends, not as they were when checked. A lockfile that changes while a clone or install is running gets stamped as installed, though it was never compared with main's and never installed.",
+      "body": "**`record()` stamps the lockfile state from the end of the run, not the state that was checked.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2dcb838bc35755158cbb6603c713778c0057a236/tools/hooks-rs/src/ensure_deps.rs#L341-L347\n\n`sync` reads the lockfiles' state several times:\n- at L332;\n- in `matches_main` (L71);\n- in the `behind` test (L363);\n- again in `record()` (L342).\n\nBetween the checks and the record come `clone_all` (L364) or `install` (L391), which can take seconds to minutes. The run holds the tree's flock, but git and editors in that tree don't take it. So a `git pull`, `git checkout` or editor save during that time gets stamped as installed.\n\nThe trigger needs no worker. docs/workflow.md asks the user to run an install in the main checkout after a pull that changes the lockfiles. If they pull or switch branch again while that long `INSTALL_CMD` runs, main's stamp records lockfiles the install never read. The same happens in the lead's own worktree during a Stop or gate clone.\n\nThe bad stamp stays:\n- the next gate takes it as current (L333-L338) and does nothing;\n- in the main checkout it also passes `behind` (L362-L363), so worktrees whose lockfiles match the new state clone main's stale folders.\n\nAn `INSTALL_CMD` that rewrites the lockfile itself is not affected: verify's second `clean()` refuses that case.\n\n**Fix:** compute the state once, under the lock, before the checks, and stamp that value. In `record()`, if `state(top, config)` no longer equals it, leave the `installing` stamp and return an error such as \"the lockfiles changed during the run; run it again\".",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "46-64",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "When `SOURCE_EXTENSIONS` covers the lockfile or a manifest's extension (`json`, `toml`, `yaml`), pre-commit refuses the very commit that `ensure-deps` tells the user to make. A non-worker session cannot commit a lockfile change at all.",
+      "body": "**When the lockfile counts as a source file, pre-commit refuses the commit that the install requires.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2dcb838bc35755158cbb6603c713778c0057a236/tools/hooks-rs/src/pre_commit.rs#L46-L64\n\npre-commit runs `ensure_deps::ensure(&config, Mode::Gate)` whenever a staged file matches `SOURCE_EXTENSIONS`. Outside a worker, a merge or a cherry-pick, it exits 1 on any `Err`. In a `.worktrees/` tree whose lockfile differs from main's, `sync` returns `unread(...)`. With the lockfile staged, `unread` tells the user to commit the lockfile first, on its own ([ensure_deps.rs L234-L245](https://github.com/AlexisBalayre/claude-code-config/blob/2dcb838bc35755158cbb6603c713778c0057a236/tools/hooks-rs/src/ensure_deps.rs#L234-L245)). docs/workflow.md says the same and adds \"with no source file staged, `pre-commit` passes\".\n\nThat escape fails when the lockfile or manifest is itself a source. For example, a Prettier or biome project sets `SOURCE_EXTENSIONS=\"ts tsx js json\"` and `DEPS_LOCKFILES=package-lock.json`, or adds `yaml` with `pnpm-lock.yaml`.\n1. In the lead's own `.worktrees/` tree, the user stages only `package.json` and `package-lock.json`, as told.\n2. Both match the source pattern, so `ensure` runs.\n3. `unread` reports the staged lockfile as not committed, and pre-commit exits 1.\n4. `--install <commit id>` needs that commit first (`as_committed`), so the user is stuck in a loop. The only way out is `git commit --no-verify`, which nothing documents.\n\nThe default `SOURCE_EXTENSIONS` doesn't hit this, but `project.env` asks projects to fill every key, and adding `json`, `yaml` or `toml` is common. A prior round raised the same root cause for `setup.py` with `py`.\n\n**Fix:** in pre-commit, leave `DEPS_LOCKFILES` entries, `.claude/project.env` and package manifests out of the staged set that triggers `ensure`. Alternatively, only warn when the staged set includes one of them, since that commit is the step that makes `--install` possible.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "169-174",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The clone fails outright when any DEPS_DIRS folder is missing from main. An install can legitimately leave such a folder out, and `record()` already expects that. Every matching worktree then falls back to a full install, and the Stop hook skips format and lint.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "364-373",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When INSTALL_CMD is empty (a clone-only setup), a failed clone returns Ok without a message, and so does a worktree lockfile that differs from main's. The gate then lints and tests with dependency folders that are missing, or half swapped and stamped `installing`, and nothing explains the failures that follow.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "329-336, 360-364",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The lead trusts the main checkout's stamp (`<main>/.git/deps-stamp`), which a sandboxed worker can write: worker_launch.rs puts main's .git in allowWrite and denies only hooks, config, info and other worktrees' admin folders. A deleted or forged stamp makes the lead's own worktrees clone main's out-of-date folders, or makes a gate in the main checkout skip the install after a pull. A FIFO at that path hangs the lead's verify and pre-commit, because `made_for` uses `fs::read_to_string` after the lock. Keep main's stamp where workers cannot write, or read it with O_NOFOLLOW and O_NONBLOCK and accept only a regular file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "352-357, 390-391",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`--install` checks the tree in `as_committed`, then runs INSTALL_CMD on the live tree. Only the advice to close the worker session guards the gap between them. A detached sandboxed process (`setsid nohup ...`) can outlive the session, watch for `installing` in the readable deps-stamp, and rewrite a manifest or drop an `.npmrc` before the package manager reads it. Require that no process still holds files in the tree, or install in a store checkout the worker cannot write and move the folders in.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "335-353",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `hiding` and `filled` path lists come from `ls-files -z` and are printed raw to the lead's terminal (ensure_deps.rs L280 and L421). A worker picks those names, so one can carry ESC or control sequences, such as an OSC 52 clipboard write or text that hides the refusal. Escape each path before printing, as `plugin_export.rs`'s `shown` does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "333-344",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hiding check in `changes()` cannot see a manifest inside a nested, non-submodule repository. For example, a worker adds a self-ignoring `examples/.gitignore` (`*`), runs `git init` in `examples/evil/` and writes a `package.json` there. `ls-files --others` reports `examples/evil/` as one entry, so no manifest is found and `--install` passes, while an `examples/*` workspace glob still installs the package. To close it, treat an `--others` entry ending in `/`, or an untracked symlink, in the `.gitignore`'s folder as hiding.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "39-46",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "verify runs its first `clean()` before `ensure`, so it does not wait for the tree's lock. If a pre-commit or Stop clone is running in the same worktree, verify sees that clone's untracked `.<folder>.deps-staging` and exits with \"a dirty tree is never stamped\", even though the docs say a gate waits for the other run. Re-running verify clears it, and it never stamps wrongly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "270-282",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers the branch in `as_committed` where `store.changes(...)` returns `None` (\"git could not compare the tree with commit\"). If that branch were changed to `Ok(())`, a tree that cannot be checked would install, and no test would fail. Add a test that breaks the store comparison and asserts that `--install <sha>` refuses.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "336-338",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins what `--install <sha>` does in the main checkout. It ignores the sha there and installs. A test with a stale or invalid sha would show any later change to that behaviour.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "32-35",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The Source paragraph's list of the binary's subcommands (`check-dashes`, ... `verify`, `store`, ...) still leaves out the new `ensure-deps` subcommand that main.rs now registers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "55",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Line delta -1 +1. The added `std::env::var_os(\"AGENT_WORKER\").is_some_and(|worker| !worker.is_empty())` is the same expression as `crate::common::in_worker()` (common.rs:284-286), which quality_checks.rs already imports. Call `in_worker()` instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "306-308",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Line delta -3. The `if !lazy(config) { return Ok(()); }` at the top of `sync` can never fire: its only production caller, `ensure` (L397-399), has already returned when `!lazy(config)`, and the unit-test fixtures always set both keys. Delete it and keep the check in `ensure`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "431-445",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Line delta -15 +4. The unit-test module builds its own `git` helper from `Command::new(\"git\")`, although `crate::common::git(dir, args)` (common.rs:309) already runs git in a folder and reports failure. Wrap that helper with the same `-c` settings and assert `is_some()`. The only loss is git's stderr when a fixture command fails.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "51-63",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "pre-commit only warns during a merge or cherry-pick, but a revert in progress (`REVERT_HEAD`) has the same problem and no exemption.",
+      "refutation": "The exemption for merge and cherry-pick rests on their refusing a partial commit (\"cannot do a partial commit during a merge / cherry-pick\"), so the lockfile cannot get its own commit there. git does not set that mode from REVERT_HEAD, so mid-revert `git commit -- <lockfile> <manifest>` works with no source file staged, and pre-commit passes. That is the documented remedy. A revert therefore has the way out that merge and cherry-pick lack."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "review-qa audited test adequacy only at the level of test names and did not read the bodies of tools/hooks-rs/tests/ensure_deps.rs, so the check of what each test asserts was not done. It also did not cite testing.md."
+    },
+    {
+      "component": "quality",
+      "description": "review-quality read the diff only up to line 1079 of 1812. It did not read the rest of tests/ensure_deps.rs or tests/worktree_create.rs, and testing.md was not injected, so the test files were not audited against it."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 9.326604499999998,
+  "duration_ms": 880545,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 29092,
+    "cache_read": 473056,
+    "cache_creation": 76849,
+    "total": 579015
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 254,
+      "output": 230823,
+      "cache_read": 5664153,
+      "cache_creation": 597168,
+      "cost_usd": 8.966693600000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 7098,
+      "cache_read": 235059,
+      "cache_creation": 106146,
+      "cost_usd": 0.3599109
+    }
+  ],
+  "permission_denials": []
+}
