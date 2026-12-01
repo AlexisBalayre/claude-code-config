@@ -1,0 +1,208 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T16:10:25.308Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46686425886",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46686425886",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3760dbbc92f5a8d4060880df1b5c731754390e5f",
+  "source": "pr",
+  "pr_number": 170,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "294-298, 56-60, 65-101, 158-172",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every git read plugin-export makes (rev-parse, diff-tree, ls-tree, cat-file, archive, diff) goes to the shared object store, which workers can write, and git does not rehash on read. A forged pack needs no race. It can give the trunk's base tree the branch's `.gitattributes` blob, which empties the attributes refusal. It can also swap a blob the trunk and the branch share, so the diff omits it while the export writes it. The docs accept object-store writes as a residual risk, and the old manual steps had the same exposure. The crate's `pinned::Pinned` store (fsck'd fetch into the lead's own repo via `origin_tip`/`obtain`) would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "231-240",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`written_as_named` accepts printable-ASCII parts ending in `.` or a space, or holding `\\ : * ? \" < > |`. On a FAT, exFAT, NTFS or SMB `<dir>`, `plugins/core/agents/a.md.` is written over `a.md` while the diff lists two files, and the lowercase collision check misses the pair. This is unreachable on the documented home-folder target (ext4/APFS), but it is a gap against the stated rule 'a path a disk could write under another name'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "229-242",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only the multibyte U+017F test pins the printable-ASCII bound `b' '..=b'~'`. A mutant that widens it to accept control bytes (0x1b, 0x7f) passes the suite, and no test covers an empty part. Add a test like `a_control_byte_in_a_name_is_refused` that commits `a\\u{1b}b` and expects `could write plugins/core/a\\u001bb elsewhere`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "206-217",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The only accepted link in the tests is the fixture link to a 100644 file. These mutants all pass: restricting `files` to `100644`, requiring at least one `../` in `resolve`, or accepting folders as targets. Add tests for a link to a 100755 file, a sibling target with no `..`, and `refuses_a_link(\"folder\", \"../skills\")`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "43-46",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test sets `GIT_TRUNK`, so a mutant that always uses `main` passes, and the attributes check would then compare against the wrong base. Add a test that pushes a `develop` trunk, writes `GIT_TRUNK=develop` to `.claude/project.env`, and asserts the diff header names origin's develop. Also check that an empty value falls back to main.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "265-291",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Three `<dir>` paths have no test: a relative `<dir>` (the `.` parent fallback), an existing empty folder (the `canonicalize` branch), and a path with no file name such as `x/..`. Add a relative export from the tmp folder, a clean export into a pre-created empty folder, and a relative `main/export` refused as inside the checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "22-24, 48-49, 111-116",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Still untested: the wrong argument count (usage), an `ls-remote` failure (for example after `git remote set-url origin ../gone`), and the diff-failure 'do not load' message. The grafts, commit-graph and midx pins also lack tests here; only the replace-ref pin is exercised.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "536-551",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`the_stderr_of_the_diff_is_escaped` and `the_stderr_of_every_git_call_is_escaped` (L553-566) cover the same path: `print_stderr` through the local `git()` helper. Delete the diff-stderr test (-17 lines). The ls-remote test still pins the escape.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "60-64, 113-126, 645-661",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The plugin-export command (arg sha, arg dir, current_dir, env PWD) is built three times: in export_from, in export_with_tar and inline in the_tar_settings_of_the_shell_do_not_change_the_export. One `Repo::command(cwd, sha, dir) -> Command` would let each caller add only its own env (about -10 +6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "155-170",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`show_diff` has one caller (L111), which AGENTS.md §Altitude rules out without a second caller. Inline its args and its git call at L111 and keep the `ok_or_else` message (-6 lines). This was raised in an earlier round and is still present.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "217",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In §6, 'A branch that adds a file with a non-ASCII name to those paths is refused.' repeats the sentence before it, which already requires each part of a path to be printable ASCII. Delete it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "17",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The plugin row repeats nearly all of .claude/README.md §6 (escaping rules, pinned git, every name refusal), and the README's own plugin-export table row lists the refusals a third time. Cut the row's guard to one clause that links §6, so §6 stays the one place that lists the details.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "210-228",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Issue #162's Design says `--attr-source` is used 'if `git archive` honours it, which a test settles'. No test in the tree runs `git archive` with `--attr-source` or `GIT_ATTR_SOURCE`. The fallback refusal rests on the PR body's prose ('in a test on git 2.54'), so a later git that honours the option would go unnoticed.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.003639299999999,
+  "duration_ms": 398371,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 20724,
+    "cache_read": 305814,
+    "cache_creation": 67284,
+    "total": 393834
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 144,
+      "output": 150990,
+      "cache_read": 2591830,
+      "cache_creation": 388769,
+      "cost_usd": 5.684439
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 9565,
+      "cache_read": 211748,
+      "cache_creation": 80923,
+      "cost_usd": 0.3192003
+    }
+  ],
+  "permission_denials": []
+}
