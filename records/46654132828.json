@@ -1,0 +1,237 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T13:25:23.848Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46654132828",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46654132828",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ee1d4a828c237e34fcdec2297fea91c81b197c2c",
+  "source": "pr",
+  "pr_number": 175,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "185-242",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The stamp and the staging folder live in the worktree's git admin directory, which the worker can write to. `fs::write` follows a symlink the worker leaves at `deps-stamp`. So when the lead runs `ensure-deps` in that worktree, the unsandboxed lead truncates or creates any file it can write. The documented `ensure-deps --install` reaches this unconditionally.",
+      "body": "**Concern.** Under the lead, `pin_repository` calls `worktree_pin`, which sets `GIT_DIR` to the worktree's admin dir. So `git rev-parse --absolute-git-dir` (L185) returns `<main>/.git/worktrees/<id>`, and `stamp = git_dir.join(\"deps-stamp\")`. `docs/workflow.md` says the worker can write that directory, and `worker_launch.rs` grants write to `.git`, denying only `commondir` and `gitdir`.\n\n`fs::write` opens with `O_CREAT|O_TRUNC` and follows a symlink in the last path component. A worker plants `deps-stamp -> ~/.bashrc`, or `~/.claude/settings.json`, or a dangling link to create a new file. The lead then reads the lockfile diff, which cannot show a file in `.git/worktrees/<id>/`, and runs the documented `ensure-deps --install`:\n- L242 `fs::write(&stamp, \"installing\\n\")` overwrites the target before `INSTALL_CMD` runs, so a failed install still clobbers it.\n- On success, `record()` (L206) writes the SHA and each `DEPS_DIRS` entry through the same link. The worker chooses those entries.\n- The Gate path's `record()` after a clone (L219) reaches it the same way.\n\n**Same cause, medium confidence.** `deps-staging` sits in the same directory. A worker can swap it for a symlink after `create_dir_all` (L123). The clone and the `old-{i}` rename (L150) then write into a directory the worker picks.\n\n**Fix.**\n- Never open the stamp through a link: remove whatever is at the path, then create it with `OpenOptions::new().write(true).create_new(true)`. `O_EXCL` refuses any symlink, dangling ones included.\n- Put staging somewhere the worker cannot write.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/src/ensure_deps.rs#L185-L242\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/src/ensure_deps.rs#L115-L155",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "256-275",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`ensure-deps --install` runs the worktree's own `INSTALL_CMD` against the lockfiles as they are on disk at that moment. It does not check that the tree is clean, that `HEAD` is the commit the lead read, or that the files on disk are that commit's. `docs/workflow.md` tells the lead to read a worker branch only from the lead's store (`git --git-dir <store> diff <base>...<head>`), because git commands in the worktree are unsafe. That means the lead reads committed content while `--install` installs working-tree content.",
+      "body": "**Concern.** In `Mode::Install`, `sync` skips the stamp check (L191) and the comparison with main (L211), then runs `install(top, &command)`. The command comes from the worktree's own `Config::load(\".\")`, and the install reads whatever is on disk. The refusal (L230-L234) tells the lead to \"Read the diff, then run … `ensure-deps --install`\". Under the documented procedure the lead reads the *committed* diff from the store, so what was read and what installs can differ, with no live worker needed:\n- A worker leaves a modified `pnpm-lock.yaml`, or a modified `INSTALL_CMD` in `.claude/project.env`, uncommitted. Nothing on the `--install` path checks `clean()`.\n- A worker can hide a change behind a `skip-worktree` bit in the index, which it writes. That also defeats `verify`'s `clean()`.\n- The `which runs: {command}` line is printed when the gate refuses, and `--install` never re-checks it.\n\n**Fix.** Make `--install` take the full commit id the lead read. Refuse unless `HEAD` is that commit and each listed lockfile and `.claude/project.env` on disk is byte-for-byte that commit's blob. Read the blobs through the pinned git rather than `status`, since the worker writes the index. Have the refusal print `ensure-deps --install <HEAD>`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/src/ensure_deps.rs#L256-L275",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "114-155, 217",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The clone is staged in the tree's git directory and then moved into the worktree with fs::rename. In a worker's Linux (bubblewrap) sandbox those two folders are separate writable bind mounts, so rename fails with EXDEV and the clone never happens there. The worker's gates then fall back to INSTALL_CMD, which fails in a sandbox with no registry access.",
+      "body": "**What goes wrong.** In a worker, `pin_repository` returns early, so `git_dir` is `<main>/.git/worktrees/<id>` and staging is `<main>/.git/worktrees/<id>/deps-staging` (L217). `clone_then_swap` then moves folders between staging and `<tree>/<dir>` with `fs::rename` (L150-L152). Linux's `rename(2)` returns `EXDEV` between two mount points, even when both are on the same filesystem.\n\n**Why it reaches a worker.** `worker_launch.rs` (L387-L398) gives the sandbox `.git` as its own `allowWrite` entry, next to the worktree. Bubblewrap bind-mounts each writable path separately. The worker's `pre-commit` and `verify` run inside that sandbox.\n\n**Consequence.** On a Linux worker in a lazy project whose lockfile matches main, `clone_all` returns Err on every attempt, even on btrfs or XFS where the reflink itself works. `pre-commit` and `verify` then fall through to `install()` (L242-L243), which fails without registry access (the PR's `docs/workflow.md` says so). The error names the install, not the clone. macOS (Seatbelt) is not affected.\n\n**Fix.** Stage the clone next to its destination inside the tree (for example `<parent of dir>/.<name>.deps-staging`, removed on every path), so the rename stays within one mount. Keep it out of reach of the symlink swap raised separately for the admin dir.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/src/ensure_deps.rs#L114-L155\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/src/worker_launch.rs#L387-L398",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "49-52",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "pre-commit runs `ensure` in `Mode::Gate` with no exception for workers. Inside a worker's sandbox, a tree that cannot be cloned triggers `INSTALL_CMD`. If the sandbox blocks the registry, that fails and every commit with staged sources is refused. Before this PR the same commit went through and lint ran.",
+      "body": "**Concern.** A worker's `git commit` fires pre-commit inside its sandbox. Worker worktrees never had dependencies installed: `worker_launch.rs` (L299) calls `create()`, which does not install. In Gate mode, `sync` installs whenever cloning is not possible:\n- on ext4 (no reflink);\n- for a virtualenv (`pyvenv.cfg`), which covers the `.venv` / `uv.lock` example `project.env` suggests;\n- on every Linux worker, because of the staging-rename `EXDEV` failure raised separately.\n\nWithout `WORKER_ALLOWED_DOMAINS`, that install fails, so pre-commit prints `INSTALL_CMD failed` and exits 1. Today such a worker commits fine when its `LINT_CMD` needs no project dependencies. A worker branch that changes a lockfile is refused as unread, and its only way past is `--install`, which hits the same sandbox limit.\n\nThe Stop hook already skips workers (`quality_checks.rs` L52). pre-commit has no matching branch.\n\n**Fix.** Give pre-commit the same worker exception, for example clone-only (`Mode::Stop`) in a worker and lint without blocking on a dependency refusal, or document that a lazy project needs the worker sandbox keys.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/src/pre_commit.rs#L49-L52",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "115-155",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Nothing serializes two `ensure-deps` runs on one tree. They share a fixed `deps-staging` path and swallow a failed cleanup, so a mixed or nested clone can be recorded as in sync.",
+      "body": "**Root cause.** `sync` takes no lock (`gate_lock` is used only in `lead_store.rs`). Every run on a tree shares `git_dir/deps-staging` and `deps-stamp`. `clone_all` discards the result of `let _ = fs::remove_dir_all(staging);` (L122, L125) and then calls `create_dir_all`, which accepts a staging directory that already exists. Nothing re-checks a stamp once `record()` writes it, so a bad interleaving sticks: every later gate sees a current stamp, and only `ensure-deps --install` recovers.\n\n**Reachable interleavings.** Overlapping runs happen with a Stop hook during a background commit or verify, two sessions in one tree, or the lead's `--install` while a live worker commits.\n1. **Nested clone.** B removes staging, A recreates it and starts `cp -a` into `staging/0`, and B's `create_dir_all` succeeds. B's `cp -a main/node_modules staging/0` then finds `staging/0` and copies *into* it as `staging/0/node_modules`. The swap renames that into place and `record()` stamps it, leaving `node_modules/node_modules/...` behind a current stamp.\n2. **Swap under a running install.** A Gate run falls back to `install` into `node_modules`. A concurrent run's swap renames that folder to `old-0` and deletes staging, removing the half-written install under the package manager. Whichever `record()` runs last stamps the mixture.\n\n**Fix.** Take an exclusive `flock` on a file in `git_dir` for the length of `sync`. Refuse a staging directory that survives cleanup: return any `remove_dir_all` error other than NotFound, and use `fs::create_dir` rather than `create_dir_all`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/src/ensure_deps.rs#L115-L155",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "107-135, 233-258, 352-365",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The integration tests branch on `clones()`. On a typical CI runner (ext4/overlay, no reflink), the real `cp --reflink=always` always fails and every \"clone\" test falls back to the install branch. The assertions are written so that a failed clone and \"clone never attempted\" look the same.",
+      "body": "**Concern.** `.github/workflows/hooks-rs.yml` runs the tests on `ubuntu-24.04`, which has no reflink, so `clones()` (L19-L29) is false in CI and `matched()` expects `\"installed\\n\"`. Each of these mutants of `src/ensure_deps.rs` stays green:\n- Replace `clone_all(...)` with `Err`, or delete the clone branch. `a_matching_lockfile_clones_the_main_checkouts_folders`, `a_removed_folder_comes_back` and `a_main_checkout_without_the_folder_installs` still pass.\n- Delete the `pyvenv.cfg` check (L139). `a_virtualenv_is_installed_not_cloned` still passes.\n- Force `behind = false`. `a_main_checkout_whose_folders_are_behind_its_lockfile_is_not_cloned` still passes.\n- `the_stop_hook_clones_before_it_lints` takes its refusal branch, which a skipped clone also produces.\n\nNothing in CI shows that a successful clone puts main's content in the worktree, writes the stamp and skips the install. Nothing pins the swap and rollback order (every folder cloned before any swap) either. Ticket #159 asks for a test of \"clone on match\".\n\n**Fix.** `sync` already takes a `Cloner`. Add unit tests in `src/ensure_deps.rs` that inject a cloner copying with plain `cp -a`. Assert that:\n- a matching worktree gets main's `node_modules/pkg` and the install never ran;\n- a main folder with `pyvenv.cfg` installs instead;\n- a main stamp whose first line is stale installs instead;\n- a failing second folder leaves the first folder untouched.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ee1d4a828c237e34fcdec2297fea91c81b197c2c/tools/hooks-rs/tests/ensure_deps.rs#L107-L135",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "211, 236-240",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A main checkout whose dependencies were installed by hand has no deps-stamp. Every Stop with dirty source files there skips format and lint with \"not installed for its lockfiles\", because anchor returns (main, None) and so no clone is tried. Its first verify or pre-commit also re-runs INSTALL_CMD there. A worktree treats that same stamp-less main as trusted (\"No stamp means main was installed by hand, which is trusted\"), but the main checkout does not trust itself. The impact is small because edits on the trunk are against policy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "102-112",
+      "area": "perf",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "On a Linux filesystem that cannot reflink (ext4, the usual default), `cp -a --reflink=always` doesn't stop at the first file. GNU `cp` reports the clone failure for each file and keeps walking, so it rebuilds the whole tree of empty files in `deps-staging`, which `clone_all` then deletes. The Stop hook never writes a stamp on that path, so every Stop with dirty source files in a lazy worktree repeats this full walk until a `verify` or commit installs. With a large `node_modules` that can approach the hook's 60 s timeout, only to print \"not installed\". Probing one file with `--reflink=always` first, or running `cp` with `--attributes-only` on a single file before the folder copy, would make the failure fast.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "149-162",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The differing-lockfile refusal in a `.worktrees/` tree is tested only for `ensure-deps` and `verify`; `pre-commit` (with a staged source) and `quality-checks` (the Stop hook) in a mismatching worktree are untested, so a regression letting either install without `--install` would pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "32-35",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The \"Source\" paragraph's list of subcommands the binary serves (`added-lines`, `check-dashes`, ... `verify`, `store`, ...) omits the new `ensure-deps` subcommand that `main.rs` now registers; add it to the list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "65-72",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "§Dependencies at the gates does not say that `verify` now refuses a tree the install dirtied (\"verify: INSTALL_CMD changed the tree; commit what it changed...\"); add that to the Limits list or the `project.env` comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "18, 115-135, 177, 253, 277-333",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `Cloner` alias and the `cloner` param threaded through `sync`, `clone_all` and `clone_then_swap` exist only so the one in-file unit test can inject a failing cloner; production always passes `clone_folder` (about -60 lines if cut, though note the qa finding would give the seam more callers).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "252, 266-270",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`run()` resolves `git rev-parse --show-toplevel`, changes into it, then `ensure` resolves the same toplevel again at L252; passing `top` through, or calling `sync` directly, drops the second lookup (about -4 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "178-180, 249-251",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`sync` repeats `ensure`'s `!lazy(config)` early return, and `ensure` is its only production caller; drop the one in `sync` (-3), keeping the one in `ensure` that spares non-lazy projects the git call.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "93-95",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "worktree-create now skips the install in a lazy project, but `ensure_deps` checks whether an install has been read against the main checkout's files, not the trunk's. Every fresh worktree made after a merged lockfile change is refused as unread until the main checkout is pulled.",
+      "refutation": "Comparing against the main checkout is the ticket's declared design (\"When the worktree's lockfile matches the main checkout's, ensure-deps clones…\"; a `.worktrees/` mismatch refuses and names `ensure-deps --install`). A main checkout behind origin/<trunk> is that decided mismatch, with `--install` as the decided way out, and docs/workflow.md's Limits says \"After a pull that changes them, install there.\""
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "211-224",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "In a `.worktrees/` tree, a lockfile match is followed by a clone attempt. If the clone fails, the code falls through to `INSTALL_CMD` with `unread == false`. That install reads the tree again, after the comparison, and it also reads lockfiles the comparison never looked at. So a worker can get an unread install three ways.",
+      "refutation": "The fallback install after a failed clone is the ticket's decided behaviour (\"Where neither is available, it falls back to an install\"). Every gate run in a worker's tree runs with the worker's own rights: pre-commit and verify run inside its sandbox, and quality_checks returns at once for AGENT_WORKER (L52-54). So the install grants nothing the worker lacks. The only documented lead-run command there is `--install` (Install mode skips this branch at L211), which the separate `--install` finding covers."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.523551299999998,
+  "duration_ms": 643827,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 27064,
+    "cache_read": 429686,
+    "cache_creation": 71792,
+    "total": 528560
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 186,
+      "output": 157371,
+      "cache_read": 3095550,
+      "cache_creation": 398883,
+      "cost_usd": 5.977064999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 13663,
+      "cache_read": 451723,
+      "cache_creation": 145832,
+      "cost_usd": 0.5464863000000001
+    }
+  ],
+  "permission_denials": []
+}
