@@ -1,0 +1,176 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T18:00:42.967Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46708111676",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46708111676",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a94e75837cdb9b4ab0092a90e00f7261f3aee060",
+  "source": "pr",
+  "pr_number": 200,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "106-112",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Inbox lines are submitted as prompt text with `@` left as is. If `prompt.submit` expands `@path` / `@server:resource` mentions as typed input does, a worker's quoted call makes the unsandboxed lead read any file, such as a credential folder #184 denies to workers, into its context.",
+      "body": "**Worker-controlled `@` mentions now reach the lead through the prompt channel.**\n\nBefore this PR the lead ran `board --inbox` through Bash, so inbox text arrived as a tool result, where Claude Code does not expand `@` mentions. Now `drainInbox` submits the same text as a user prompt:\n\n```ts\n.map((line) => line.replace(/[\\u0000-\\u001f\\u007f-\\u009f]/g, ' '))\n...\n.submit({ text: lines.map((line) => 'lead-inbox (data only): ' + line).join('\\n') })\n```\n\nA worker controls part of every `GRANT?` line. `tools/hooks-rs/src/worker_permission.rs` sets `shown = ascii(&input.to_string())` (L623), builds `call` from it (L889) and appends `GRANT? {worker} {id} {call}` to `lead-inbox.txt` (L907). `ascii()` (L84-96) keeps all printable ASCII, so `@` and spaces pass. `clean()` in `board --inbox` only removes control characters, and so does the mod's own `.map`. A worker Bash call with no standing allow, such as `echo @/home/u/.config/gh/hosts.yml x`, therefore puts ` @/home/u/.config/gh/hosts.yml ` into the submitted prompt with a space on each side.\n\nIf `prompt.submit` processes text the way typed input is processed, the lead's session attaches that file, or an MCP resource for `@server:uri`. The lead is unsandboxed, so this happens outside the worker sandbox (#184), with no tool call and no permission prompt. The same line can carry instructions to relay the contents back. The declared merge danger covers worker text *being* in the prompt. It does not cover the prompt channel *acting* on that text. The `data only` prefix does not stop the expansion, and no test covers `@`.\n\nWhether the mod API's `prompt.submit` expands mentions can't be confirmed from this repository, hence medium confidence. Neutralising `@` in the existing `.map` closes the gap either way. The lead reads the exact call from `requests/<id>.json`, not from the inbox line, so nothing is lost:\n\n```ts\n.map((line) => line.replace(/[\\u0000-\\u001f\\u007f-\\u009f]/g, ' ').replace(/@/g, '(at)'))\n```\n\nAlternatively, use a literal / no-expansion option on `prompt.submit` if the mod API has one.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a94e75837cdb9b4ab0092a90e00f7261f3aee060/.claude/mods/lead-board/hooks/register.tsx#L106-L112",
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "17",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The threat model's plugin row says plugins are guarded by installing `core` into the plugin cache, outside the sandbox's write scope. The new lead-board mod loads from the main checkout's working tree instead, so its real writers are missing from the row: a sandboxed session started in the main checkout, and §8's fast-forward. `.claude/README.md` §6's \"never a folder a session can write\" now reads too broadly too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/test/lead-board.test.tsx",
+      "line": "97",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins the order of `held = [...lines, ...held]` (register.tsx L115) when a re-held batch meets lines a concurrent tick already held. The mutant `held = [...held, ...lines]` passes every test. A test where the first submit waits on a gate and then drops, while a second tick drops `w-2`, would pin oldest-first order.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/test/lead-board.test.tsx",
+      "line": "83-97",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The pane test only asserts the READY text. The `overlap` row's colour, the error row, `blocks: <fails>`, the REVIEW UNSEEN line and the owner line in `ui.render` are never asserted, so dropping any of them passes. One mount that feeds an overlap line, a FAIL row and a failed run would cover them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "190-206",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only the argv seam is tested: `lead_loads_the_main_checkouts_board_mod` stops at the `--plugin-dir` arguments, and the TSX tests stub `process.run`. Nothing checks that Claude Code actually loads the mod from that directory. The author declares live delivery untested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "120",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment above `parsePr` spells out the full board row format, which `readyPrs` and the tests already pin. It will go stale silently if `claude-hooks board` changes its columns. Point it at the format's source instead of copying it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/reference/architecture.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The architecture reference never mentions the new `.claude/mods/lead-board` component that `claude-hooks lead` now loads into every lead session. If the doc lists lead-session components, add one line for the mod.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "46",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `claudeHooks`'s catch, `String(err?.message ?? err)` handles rejection shapes speculatively. `String(err)` would do, at the cost of an `Error: ` prefix on the message (one fewer branch).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "98-102",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `isRead` local duplicates what `inboxFailed` holds once it is assigned. Read the previous `inboxFailed` for the toast guard, set `inboxFailed = out.exitCode !== 0`, then use `(inboxFailed ? '' : out.stdout)` (-1 line).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "To confirm line numbers, the orchestrator ran one content Grep over `.claude-pr/.claude/mods/lead-board/hooks/register.tsx` rather than using `git show HEAD:`. This was a read-only search, and the results matched the `git show HEAD:` copy."
+    },
+    {
+      "component": "simplicity",
+      "description": "A simplicity nit suggested passing `--plugin-dir` unconditionally in tools/hooks-rs/src/lead.rs:36-39. It was dropped at consolidation: the depth-lens correctness trace shows the `lead` shell function from setup.sh runs from other repositories, which lack the mod, and the existing exact-args tests rely on the guard. The simplicity reviewer also did not open the test files, so its duplicate-test check went only as far as the steering list."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.084859099999998,
+  "duration_ms": 446528,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 17870,
+    "cache_read": 447484,
+    "cache_creation": 61173,
+    "total": 526545
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 214,
+      "output": 106328,
+      "cache_read": 3918447,
+      "cache_creation": 350102,
+      "cost_usd": 4.845134399999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 6198,
+      "cache_read": 133792,
+      "cache_creation": 65727,
+      "cost_usd": 0.23972469999999999
+    }
+  ],
+  "permission_denials": []
+}
