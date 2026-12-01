@@ -75,7 +75,10 @@ fn matches_main(tree: &Path, config: &Config, main: &Path) -> bool {
 pub(crate) fn declares(config: &Config, file: &str) -> bool {
     file == ".claude/project.env"
         || is_manifest(file)
-        || list(config, KEYS[0]).iter().any(|lock| lock == file)
+        // git names a staged file without the `./` a key may write.
+        || list(config, KEYS[0])
+            .iter()
+            .any(|lock| lock.strip_prefix("./").unwrap_or(lock) == file)
 }
 
 /// Refuse a folder whose replacement could lose tracked work or write outside the tree.
@@ -365,7 +368,13 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
                 Some(head) => as_committed(&main, top, config, head),
                 None => Err("in a .worktrees tree, --install must name the commit".to_owned()),
             };
-            read.map_err(|why| unread(top, config, &why))?;
+            // The stamp's state was read first: it must still be that of the files just checked.
+            read.and_then(|()| {
+                let same = state(top, config) == wanted;
+                same.then_some(())
+                    .ok_or_else(|| "the lockfiles changed while they were checked".to_owned())
+            })
+            .map_err(|why| unread(top, config, &why))?;
         } else if matches_main(top, config, &main) {
             // Main's own run, which changes the folders, holds its tree exclusively.
             let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
