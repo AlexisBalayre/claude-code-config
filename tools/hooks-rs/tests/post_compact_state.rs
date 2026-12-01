@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, hook, run, write, Output, TempDir};
+use common::{executable, git, hook, path_with, run, write, Output, TempDir};
 use serde_json::json;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -165,4 +165,45 @@ fn project_dir_outside_a_git_tree_is_silent() {
     let out = run(&mut fixture.hook("plain"), "{}");
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert_eq!(format!("{}{}", out.stdout, out.stderr), "");
+}
+
+#[test]
+fn a_workers_pin_follows_the_inherited_git_config_and_empties_fsmonitor() {
+    let fixture = Fixture::new("pin");
+    let common_dir = fixture.root.join("main/.git");
+    let (bin, log) = (fixture.root.join("logbin"), fixture.root.join("git.log"));
+    executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\nenv | grep -E '^GIT_(CONFIG|COMMON)_' >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            fixture.root.join("bin/git").display()
+        ),
+    );
+    let out = run(
+        fixture
+            .hook("main")
+            .env("AGENT_WORKER", "w5-1")
+            .env("AGENT_GIT_COMMON_DIR", &common_dir)
+            .env("PATH", path_with(&[&bin]))
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "user.name")
+            .env("GIT_CONFIG_VALUE_0", "inherited"),
+        "{}",
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let seen = std::fs::read_to_string(&log).expect("the hook ran git");
+    let pinned_dir = format!("GIT_COMMON_DIR={}", common_dir.display());
+    for line in [
+        pinned_dir.as_str(),
+        "GIT_CONFIG_COUNT=3",
+        "GIT_CONFIG_KEY_0=user.name",
+        "GIT_CONFIG_VALUE_0=inherited",
+        "GIT_CONFIG_KEY_1=core.hooksPath",
+        "GIT_CONFIG_VALUE_1=/dev/null",
+        "GIT_CONFIG_KEY_2=core.fsmonitor",
+        "GIT_CONFIG_VALUE_2=",
+    ] {
+        assert!(seen.lines().any(|seen| seen == line), "no {line} in {seen}");
+    }
 }
