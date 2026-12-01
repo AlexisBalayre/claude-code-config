@@ -7,6 +7,7 @@ mod check_plugins;
 mod comment_pruner;
 mod common;
 mod convention_spot_check;
+mod ensure_deps;
 mod frozen_paths;
 mod gate_lock;
 mod git_safety;
@@ -71,6 +72,7 @@ fn main() {
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),
+        "ensure-deps" => ensure_deps::run(rest),
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "store" => lead_store::store(rest),

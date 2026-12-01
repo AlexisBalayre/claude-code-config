@@ -169,7 +169,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 
 | Hook | Event | What it does |
 |------|-------|-------------|
-| `quality-checks` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; runs nothing in a worker session; typecheck and tests live in `.claude/bin/claude-hooks verify`) |
+| `quality-checks` | Stop | `FORMAT_FIX_CMD`/`LINT_CMD` on the dirty files of the session's checkout or worktree (blocks on a lint failure; runs nothing in a worker session; typecheck and tests live in `.claude/bin/claude-hooks verify`). With `DEPS_LOCKFILES` and `DEPS_DIRS` set, `worktree-create` installs nothing, and this hook, `verify` and `pre-commit` first run the step `claude-hooks ensure-deps`, which clones the main checkout's dependency folders on a lockfile match; this hook only clones, and `pre-commit` in a worker, mid-merge or mid-cherry-pick only warns when the step fails, and skips lint with a warning when only lockfiles, `project.env` or package manifests are staged ([Dependencies at the gates](../docs/workflow.md#dependencies-at-the-gates)) |
 | `convention-spot-check` | Stop | Run `spot-checks.tsv` over changed files; blocks once, silent on the re-run |
 | `comment-pruner` | Stop | Dispatch the `comment-pruner` subagent when the session added net-new comments |
 | `git-safety` | PreToolUse(Bash) | Block `rm -rf`, `git reset --hard`, force push, `checkout -b` on main, push to main |
