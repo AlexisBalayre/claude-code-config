@@ -1,0 +1,205 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T14:45:07.067Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46668865072",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46668865072",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6ec0f0e7f681f694d0b392035847d3e401da9f2f",
+  "source": "pr",
+  "pr_number": 175,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ee1d4a828c237e34fcdec2297fea91c81b197c2c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "185-242",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "256-275",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "114-155, 217",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_commit.rs",
+      "line": "49-52",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "115-155",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "107-135, 233-258, 352-365",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "216-236",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`as_committed` looks up the committed lockfile and `project.env` in the main checkout's `.git/objects`. A worker sandbox can write there, and git does not check an object's hash when it reads it. So the commit id the lead read can point to a different tree in that store, with a different lockfile.",
+      "body": "**Concern.** `as_committed` compares `git hash-object --no-filters -- <path>` on disk with `git --no-replace-objects rev-parse --verify <head>:<path>`. Under `worktree_pin` that lookup goes through `GIT_COMMON_DIR=<main>/.git`, the shared object store. `worker_launch.rs` (L387, denies at L360-L376) leaves `objects/` writable by the worker, since it needs that to commit. Ordinary git reads do not rehash the loose or packed objects they read; `.claude/skills/lead/SKILL.md` L62 says the same (\"ordinary git reads do not rehash what they take from it\"). `--no-replace-objects` closes only the replace-ref route.\n\n**Reachable with the worker closed:**\n1. The worker commits C with an honest lockfile. The lead copies C into its own store (`store`/`verify <head>`), whose fetch checks every hash.\n2. The worker rewrites the loose object for C or a tree on the path, or adds a pack that serves C, so that `C:<lockfile>` names another blob. It writes that blob's content to disk and leaves HEAD at C.\n3. The lead reads the honest diff from its store (`Pinned::fetch` returns early, since `holds(C)`), closes the worker, and runs `ensure-deps --install C`. HEAD is C, and the tampered `C:<lockfile>` matches the disk, so `INSTALL_CMD` runs a lockfile the lead never read, outside the sandbox.\n\n**Fix.** Resolve `<head>:<path>` in the lead's store (the one the diff was read from, filled with `fsckObjects`), for example via `pinned::Pinned::fetch_local(head)` and then `store.read([\"rev-parse\", \"--verify\", …])`, not in the shared `.git/objects`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6ec0f0e7f681f694d0b392035847d3e401da9f2f/tools/hooks-rs/src/ensure_deps.rs#L216-L236",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "203-236, 293-299",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "In a `.worktrees/` tree with a lockfile change that is not committed, the command the gate prints always fails. `unread` names the current `HEAD` (`git(top, &[\"rev-parse\", \"HEAD\"])`). `as_committed` then compares the lockfile on disk with that `HEAD`'s blob (`if !unlinked(top, &path) || on_disk != committed`), which cannot match while the change is uncommitted. The refusal goes back through `unread`, so it prints the same command again. Before the delta, a bare `--install` unblocked this. In a non-worker session, pre-commit with staged source files now refuses the commit, and the printed fix refuses too.",
+      "body": "**Concern.** `matches_main` reads the lockfiles from disk (`state`, L44), so an uncommitted lockfile change sets `differs`, and `unread` prints `ensure-deps --install <HEAD>`. That command runs `as_committed`, whose `hash-object` of the disk file cannot equal `HEAD:<lockfile>` while the change is uncommitted. The error is wrapped by `unread` again (L299), so it prints the identical command. A bare `--install` is now refused at L297; before the delta it worked (`anchor(top)?.filter(|_| mode != Mode::Install)`).\n\n**Where it bites.** Adding a dependency in your own worktree is the common case: run the package manager, then commit the lockfile with the code that uses it. AGENTS.md puts every non-worker session in `.worktrees/<name>`. There, `pre_commit.rs` L49-L57 refuses with `exit(1)` once a source file is staged, and staging the lockfile in the same commit does not help, since `HEAD` still lacks it. The Stop hook (`quality_checks.rs` L90-L92) prints the same failing command. The only way out, committing the lockfile alone first, is not mentioned in the message or in `docs/workflow.md`.\n\n**Fix direction.** When a lockfile or `.claude/project.env` on disk differs from `HEAD`, have `unread` say to commit them first rather than print a command certain to fail. Separately, decide whether a non-worker pre-commit should refuse the commit that makes those files committed.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6ec0f0e7f681f694d0b392035847d3e401da9f2f/tools/hooks-rs/src/ensure_deps.rs#L203-L236\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6ec0f0e7f681f694d0b392035847d3e401da9f2f/tools/hooks-rs/src/pre_commit.rs#L49-L57",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "131-138, 269, 300-306",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`let _turn = lock(&git_dir, mode != Mode::Stop)?;` locks only the worktree's own git directory. The clone reads main's folders and main's stamp without main's lock, so it can capture main's folder in the middle of an install and record it as current.",
+      "body": "**Concern.** The new lock serializes runs within one tree but not between a worktree and the main checkout it clones from. Main's own `sync` holds `LOCK_EX` on `main/.git` while it writes `installing` and runs `INSTALL_CMD`. A worktree's run holds only `.git/worktrees/<id>`. It reads `main.join(\".git/deps-stamp\")` (L302-L303) and then runs `clone_all(&main, …)` (L304) with nothing excluding main's install between them:\n\n```rust\nlet _turn = lock(&git_dir, mode != Mode::Stop)?;\n...\nlet behind = made_for(&main.join(\".git/deps-stamp\"))\n    .is_some_and(|text| text.lines().next() != Some(&state(top, config)));\nif !behind && clone_all(&main, top, &stamp, &dirs, cloner).is_ok() {\n    return record();\n}\n```\n\n**Reachable paths.**\n- The worktree reads a current stamp, then main's gate (after a pull) or `ensure-deps --install` in main rewrites `node_modules` while the reflink copy walks it.\n- **New in this delta:** `write_stamp` (L131-L138) does `remove_file` and then `create_new`. A worktree reading between the two sees no stamp, which L301 trusts (\"installed by hand\"), right as main starts an install. The old `fs::write` truncated in place, and an empty first line counted as behind.\n\nEither way the worktree's `record()` stamps the partial copy with `state(top)`, and later gates trust it until a lockfile changes or someone runs `--install`.\n\n**Fix.** Hold a shared `flock` on `main/.git` from the stamp read until the clone ends (non-blocking in Stop mode). Main's run already takes `LOCK_EX` there, so each waits for the other. Write the stamp to a temp file and rename it over the old one, so no reader ever sees it missing.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6ec0f0e7f681f694d0b392035847d3e401da9f2f/tools/hooks-rs/src/ensure_deps.rs#L300-L306\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6ec0f0e7f681f694d0b392035847d3e401da9f2f/tools/hooks-rs/src/ensure_deps.rs#L131-L138",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "174-180",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The swap now deletes the old folder before the rename (`clear(&to)?; fs::rename(staging(&to), &to)?;`). That delete is a recursive `remove_dir_all`, not an O(1) rename aside, so a killed or failed run leaves a half-deleted dependency folder.",
+      "body": "**Concern.** Before this delta, the swap renamed the old folder aside (`fs::rename(&to, staging.join(format!(\"old-{i}\")))`), renamed the clone in, and deleted the old copy afterwards. Now:\n\n```rust\nwrite_stamp(stamp, \"installing\\n\")?;\nfor dir in dirs {\n    let to = top.join(dir);\n    clear(&to)?;\n    fs::rename(staging(&to), &to)?;\n}\n```\n\n`clear` is `fs::remove_dir_all`. For a real `node_modules` (100k+ files) that takes seconds, between the old folder and the new one.\n- **Stop hook timeout (60 s).** `quality_checks.rs` L90 reaches this clone whenever the stamp is stale and the tree matches main. A kill there used to land in the post-swap cleanup, with `node_modules` whole. Now it lands mid-delete, leaving `node_modules` half gone with no message until the next gate. The session's own commands fail with missing modules meanwhile.\n- **`clear` failing partway** (a read-only subfolder) leaves the folder half deleted. With an empty `INSTALL_CMD`, `sync` reaches `if command.is_empty() { return Ok(()); }` (L311) and reports success.\n\nThe `installing` stamp stops later runs from trusting the folder, but does not repair the tree.\n\n**Fix.** Keep the rename-aside on the same mount: rename `to` to a sibling such as `.<name>.deps-old`, rename the staging folder in, and delete the old copy in `clone_all`'s cleanup loop beside the staging cleanup.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6ec0f0e7f681f694d0b392035847d3e401da9f2f/tools/hooks-rs/src/ensure_deps.rs#L174-L180",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "174-175",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the `write_stamp(stamp, \"installing\\n\")` calls are not pinned by any test.",
+      "body": "**Concern.** Deleting the new `write_stamp(stamp, \"installing\\n\")?` before the swap loop in `clone_then_swap` (L175) leaves every test green. The stamp matters only when a swap step (`clear(&to)` or `fs::rename`) fails after every clone succeeded, and no test induces that:\n- `a_failing_second_folder_leaves_the_first_alone` fails the cloner, which returns at L172, before the stamp.\n- `a_staging_path_that_cannot_be_removed_installs` fails at `clear(&staging(&to))?` (L171), also before it.\n- No clone test asserts the stamp after a swap or that a stale stamp is replaced mid-swap.\n\nThe same holds on the ubuntu CI runner (no reflink) for the `write_stamp` before `install()` at L329-L331. Only `a_failed_install_runs_again_and_leaves_main_uncloned` depends on it, and only where the clone succeeds (APFS).\n\n**Missing test.** Next to `a_failing_second_folder_leaves_the_first_alone`: a `Trees` fixture with a current stamp that equals the wanted state, and a cloner that copies the first folder and then makes the second destination unremovable (or a file), so `clear(&to)` fails after the first swap. Assert that `.git/worktrees/x/deps-stamp` reads `installing\\n` and that the next `sync` installs rather than trusting the folders.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6ec0f0e7f681f694d0b392035847d3e401da9f2f/tools/hooks-rs/src/ensure_deps.rs#L174-L180",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "117-120, 162-180",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A `DEPS_DIRS` that lists the same folder twice (`node_modules node_modules/`) or a folder inside another (`node_modules node_modules/.vite`) now always fails to clone, which the old numbered staging slots handled. In the duplicate case, `staging()` gives both entries `.node_modules.deps-staging`. The second clone replaces the first, and the second swap's `clear(&to)` deletes the folder the first swap just put in place before `rename` fails with ENOENT. In the nested case, the outer swap's `clear(&top/node_modules)` deletes the inner entry's staging folder `node_modules/..vite.deps-staging`, so its rename fails. Either way `clone_all` errors after \"installing\" is written. Every gate then falls back to a full `INSTALL_CMD`. With an empty `INSTALL_CMD`, line 311 returns `Ok(())` with `node_modules` deleted (duplicate case) or missing `.vite` (nested case). Rejecting entries that repeat or contain one another in `check_folder` would avoid it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "221-234",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`as_committed` checks only the lockfiles and `project.env` against the commit, so the lead never reads untracked or uncommitted files that the install command still reads. Examples are an `.npmrc` with `node-options=--require ./x.js`, a `.yarnrc.yml` with `yarnPath`, or a `.pnpmfile.cjs`, which `pnpm install` runs. A worker can leave such a file behind before it is closed, and `INSTALL_CMD` then runs that code outside the sandbox. This is wider than the \"package manifests are not checked\" exclusion, because no committed diff ever shows these files. Requiring a clean tree under the pin before installing would close it for files git can see, and would cover manifests too: no output from `git status --porcelain --untracked-files=all`. A config file listed in `.gitignore` would still get through, so `docs/workflow.md` L61 should say the install also reads such files.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "293-299, 349",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Outside `.worktrees/`, `ensure-deps --install <commit id>` ignores the commit id. When `anchor` returns `(main, None)` or `None`, the `if let Mode::Install(head) = mode` branch is never entered, so the install runs even when `HEAD` is not the named commit, and nothing says the id went unchecked. Nothing is lost there, since the main checkout and worktrees kept elsewhere are installed by gates anyway. Still, a user who names a commit expects the check or a refusal, not a silent install.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "218-223",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `!unlinked(top, &path)` check in `as_committed` (ensure_deps.rs L231) is not pinned: the symlinked-lockfile test links `lock` to a file holding `v2`, and `git hash-object` already hashes the link's target path, so `on_disk != committed` refuses it without `unlinked`. A case where a parent directory is the link (`DEPS_LOCKFILES=sub/lock`, `sub` linked to a directory holding an identical `lock`) would pin it, or show the check is dead.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "162-180",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "When the lead runs a Gate in a worker's tree while the worker session is still live, the clone goes to a path the worker can write. `clear(&staging(&to))` and then `cloner(&from, &staging(&to))` are two separate steps on that path. A worker that swaps in a link between them makes the lead's `cp -a --reflink=always` write main's folder into any directory the worker picks, outside the sandbox. `clear(&to)` and `fs::rename(staging(&to), &to)` then act through parent folders that were only checked once, at `check_folder` (line 264).",
+      "refutation": "No documented flow runs a lead Gate in a live worker's tree. The lead's `verify <head>` takes `lead_store::verify` in a fresh checkout (verify.rs L26-27). `quality_checks` runs in the lead's own tree and returns at once for a worker session (L52-53). `worker-merge` never calls ensure-deps. The lead skill allows git in a worker's worktree only through `worker-merge` (SKILL.md L62). The one documented lead action there, `--install`, requires the worker session closed and never clones (the `Mode::Install` branch at L294). The swap window also predates the delta: staging in `.git/worktrees/<id>/deps-staging` was worker-writable too, and a prior round raised it."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.370930099999997,
+  "duration_ms": 593453,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 23065,
+    "cache_read": 418744,
+    "cache_creation": 84963,
+    "total": 526786
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 150,
+      "output": 115234,
+      "cache_read": 2662048,
+      "cache_creation": 366368,
+      "cost_usd": 4.9244186
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 13668,
+      "cache_read": 401400,
+      "cache_creation": 107843,
+      "cost_usd": 0.44651150000000017
+    }
+  ],
+  "permission_denials": []
+}
