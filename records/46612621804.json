@@ -1,0 +1,194 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T09:08:38.187Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46612621804",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46612621804",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9e849b4fd846ad8680b5ca4546e0924633ca1765",
+  "source": "pr",
+  "pr_number": 157,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "98",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A `MERGED` line starts §8 (including `worker-tmux stop` and `worktree-remove`) for its branch whatever its PR number is. The line can show up long after the merge (for example after the lead merged and stopped the loop), and worker-launch always reuses the branch `feature/issue-<N>`, so a late line for an old PR can stop a live worker that was relaunched on the same issue.",
+      "body": "**A late `MERGED` line can make the lead stop a live worker.**\n\n§8 runs its steps on `<branch>` and never checks that `<pr>` is the PR the lead is tracking for that branch:\n\n> A `MERGED <pr> <branch> <sha>` line in `lead-inbox.txt`, from `merge-poll`, starts these steps for that branch, whoever merged it. [...] When the branch's worker window, worktree and `approved-plans` line are all gone, only steps 1 and 2 remain.\n\nNothing makes the line arrive soon after the merge:\n- In §7's main path the lead merges with `gh pr merge` itself and runs §8 straight away.\n- No PR waits any more, so the loop added at line 90 (\"stop it once none waits\") can stop before its next `merge-poll`.\n- `merge_poll.rs` keeps no record outside the inbox. The line for that PR therefore lands at the next loop start or the next takeover, which now runs `merge-poll` too. That can be days later.\n\nBy then the branch name may be in use again:\n- `worker-launch` always builds `refs/heads/<prefix>/issue-<N>` (`tools/hooks-rs/src/worker_launch.rs:253-258`, via `worktree_create.rs:43`).\n- A follow-up worker on the same issue, launched after §8 removed the first worktree, holds the same branch.\n\nWhen the late line arrives:\n- The window, the worktree and the `approved-plans` line all exist again, so the \"only steps 1 and 2\" shortcut does not apply.\n- Step 3 runs `worker-tmux stop <name>` on the live worker.\n- `worktree-remove` without `--merged` removes any clean worktree (`worktree_remove.rs:198-211`).\n- Step 4 can drop the new worker's plan approval.\n\nThe declared first-run batch of up to 100 old PRs, and a cut inbox, reach the same outcome. That goes beyond the extra reporting the PR body accepts.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9e849b4fd846ad8680b5ca4546e0924633ca1765/.claude/skills/lead/SKILL.md#L90-L98",
+      "suggestion": "A `MERGED <pr> <branch> <sha>` line in `lead-inbox.txt`, from `merge-poll`, starts these steps for that branch, whoever merged it. It reports a merge and approves nothing else. Steps 3 onward apply only when `<pr>` is the PR you track for that branch; for any other PR, or when the branch's worker window, worktree and `approved-plans` line are all gone, only steps 1 and 2 remain."
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "101",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `board --inbox` paragraph still says the inbox holds only \"the requests `worker-permission` announces\". It now also holds `merge-poll`'s `MERGED` lines, and the new paragraph a few lines below contradicts it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "115-117",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README's list of exit-2 cases leaves out the `pinned::common_dir` refusal (run outside the repository, or a planted `commondir`), which merge_poll.rs:87 also turns into exit 2 with nothing written.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/merge_poll.rs",
+      "line": "50",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Nothing asserts the `--json number,headRefName,mergeCommit,state,isCrossRepository` field list: the stub ignores it, so dropping `isCrossRepository` or `state` from the real query passes (fork or closed PRs would then slip through against real gh).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "28",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Untested: gh printing valid JSON that is not a list (e.g. `{}`) must fail with 'printed no list' and write nothing; a revert to treating it as empty passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "53",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Untested: an empty PR list should leave no inbox file and exit 0; the `new.is_empty()` early return could be removed (creating an empty inbox) and no test fails.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "58",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Edge not traced to a break: if the existing inbox ends without a trailing newline, the first appended line is glued onto it, so it no longer starts with `MERGED <pr> ` and that PR is re-reported every run. Untested, and the code does not guard it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/merge_poll.rs",
+      "line": "151",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unreadable-inbox test sets mode 0o200 and relies on the read failing, which fails when CI runs as root (root ignores mode bits) and leaves the inbox at 0o600 only if the assert is reached; also the `usage` exit 2 for extra args is untested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "10",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The plain `//` comment under the `///` doc comment claims 'no crash can part a line from it', which the code does not guarantee. It also hangs off the `poll` signature as a second comment block.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/merge_poll.rs",
+      "line": "126",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_gh_failure_writes_no_line` pins two failure modes (gh exits non-zero, gh prints malformed JSON) in one test. docs/conventions/testing.md says 'One reason to fail per test'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "21",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`state` is requested in `--json` and re-checked as `pr[\"state\"] == \"MERGED\"`, but `--state merged` already guarantees it, so the check is unreachable. Drop `state` from the field list and the condition (-2 +0).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "94",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `or_default` closure for `GIT_TRUNK` and `WORKTREE_BRANCH_PREFIX` is now copied four times: `worker_merge.rs:269`, `worktree_create.rs:37`, `worktree_remove.rs`, and here. The cwd-not-in-`.worktrees` check plus `common_dir`/`main` setup (`merge_poll.rs:80-87`) also repeats `board.rs:444-452` and `push_check.rs`. Move both onto `Config` and `pinned`, for example `Config::get_or(key, default)`. The net delta is about -4 here and more once the siblings adopt it. It is a nit because the siblings already share this shape.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.207920599999999,
+  "duration_ms": 305918,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 16944,
+    "cache_read": 385128,
+    "cache_creation": 51997,
+    "total": 454087
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 144,
+      "output": 60591,
+      "cache_read": 2282455,
+      "cache_creation": 218854,
+      "cost_usd": 2.919147999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 8163,
+      "cache_read": 150036,
+      "cache_creation": 76830,
+      "cost_usd": 0.2887726
+    }
+  ],
+  "permission_denials": []
+}
