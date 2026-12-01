@@ -369,6 +369,67 @@ fn the_printed_command_keeps_ignored_files_under_a_directory_that_becomes_a_file
     assert_eq!(text, "worker\n");
 }
 
+#[test]
+fn the_printed_command_keeps_an_ignored_file_added_to_an_existing_directory() {
+    let fixture = Fixture::new("merge-take-ignored-nested");
+    fixture.move_trunk("d/x", "x\n");
+    fixture.merge_and_take();
+    fixture.move_trunk("d/y", "y\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.main.join(".git/info/exclude"), "d/y\n");
+    write(&fixture.tree.join("d/y"), "worker\n");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    let text = fs::read_to_string(fixture.tree.join("d/y")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
+fn the_printed_command_reads_an_added_name_as_no_glob() {
+    let fixture = Fixture::new("merge-take-glob-added");
+    fixture.move_trunk("i*", "trunk\n");
+    write(&fixture.main.join(".git/info/exclude"), "ix\n");
+    write(&fixture.tree.join("ix"), "worker\n");
+    fixture.merge_and_take();
+    let text = fs::read_to_string(fixture.tree.join("ix")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
+fn the_printed_command_fetches_nothing_in_a_submodule() {
+    let fixture = Fixture::new("merge-take-submodule");
+    let lib = fixture.tmp.path().join("lib");
+    git(fixture.tmp.path(), &["init", "-q", "lib"]);
+    commit(&lib, "x", "one\n");
+    let gitlink = || {
+        let id = git_stdout(&lib, &["rev-parse", "HEAD"]);
+        let entry = format!("160000,{id},sub");
+        git(
+            &fixture.other,
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+    };
+    gitlink();
+    let modules = "[submodule \"sub\"]\n\tpath = sub\n\turl = ../lib\n";
+    fixture.move_trunk(".gitmodules", modules);
+    fixture.merge_and_take();
+    git(
+        &fixture.tree,
+        &["clone", "-q", &lib.display().to_string(), "sub"],
+    );
+    git(&fixture.main, &["config", "submodule.sub.url", "../lib"]);
+    let marker = fixture.tmp.path().join("ran");
+    let planted = format!("touch '{}'; git-upload-pack", marker.display());
+    let nested = fixture.tree.join("sub");
+    git(&nested, &["config", "remote.origin.uploadpack", &planted]);
+    commit(&lib, "x", "two\n");
+    gitlink();
+    fixture.move_trunk("h2", "h2\n");
+    fixture.merge_and_take();
+    assert!(!marker.exists());
+}
+
 /// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
 #[test]
 fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
