@@ -311,6 +311,95 @@ fn a_link_to_a_link_is_refused() {
 }
 
 #[test]
+fn the_diff_escapes_what_a_terminal_would_hide_or_reorder() {
+    let repo = Repo::new("escaped");
+    let text = "\u{1b}[8mhidden\u{202e}\ttab\r\n";
+    write(&repo.main().join("plugins/core/agents/a.md"), text);
+    let sha = repo.commit("hidden");
+
+    let out = repo.export(&sha);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    let shown = r"+\u001b[8mhidden‮\u0009tab\u000d";
+    assert!(out.stdout.contains(shown), "{}", out.stdout);
+    assert!(
+        !out.stdout.contains(['\u{1b}', '\u{202e}', '\t', '\r']),
+        "{:?}",
+        out.stdout
+    );
+}
+
+#[test]
+fn the_diff_shows_the_text_whatever_attributes_and_config_say() {
+    for (test, attributes, key, value) in [
+        ("binary", "* -diff\n", "core.quotePath", "true"),
+        ("textconv", "* diff=hide\n", "diff.hide.textconv", "true"),
+        ("external", "", "diff.external", "true"),
+        ("color", "", "color.ui", "always"),
+    ] {
+        let repo = Repo::new(test);
+        let main = repo.main();
+        write(&main.join("plugins/core/agents/a.md"), "edited\n");
+        let sha = repo.commit("edit");
+        // Untracked, so the two trees the refusal compares do not hold it.
+        write(&main.join("plugins/core/.gitattributes"), attributes);
+        git(&main, &["config", key, value]);
+
+        let out = repo.export(&sha);
+
+        assert_eq!(out.code, 0, "{test}: {}", out.text());
+        assert!(
+            out.stdout.contains("\n-agent\n+edited\n"),
+            "{test}: {}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn a_refusal_escapes_the_names_the_branch_chose() {
+    let repo = Repo::new("escaped-refusal");
+    let main = repo.main();
+    write(&main.join("\u{1b}[8m/.gitattributes"), "*.md text\n");
+    let attributes = repo.commit("attributes");
+    git(&main, &["checkout", "-q", "-B", "feature", "main"]);
+    symlink("\u{1b}[2K", main.join("plugins/core/\u{202e}")).expect("add the link");
+    let link = repo.commit("link");
+
+    for (sha, shown) in [
+        (attributes, r"\u001b[8m/.gitattributes"),
+        (link, r"the link plugins/core/‮ points at \u001b[2K,"),
+    ] {
+        let out = repo.export(&sha);
+        refused(&out, shown);
+        assert!(
+            !out.stderr.contains(['\u{1b}', '\u{202e}']),
+            "{:?}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn the_tar_settings_of_the_shell_do_not_change_the_export() {
+    let repo = Repo::new("tar-env");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    let mut command = hook("plugin-export");
+    command
+        .arg(&sha)
+        .arg(repo.out())
+        .current_dir(repo.main())
+        .env("PWD", repo.main())
+        .env("TAPE", repo.tmp.path().join("no-such.tar"))
+        .env("TAR_OPTIONS", "--exclude=a.md");
+
+    let out = run(&mut command, "");
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(files(&repo.out()), repo.archived(&sha));
+}
+
+#[test]
 fn an_origin_whose_only_match_is_a_suffix_of_the_trunk_is_refused() {
     let repo = Repo::new("suffix");
     let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);

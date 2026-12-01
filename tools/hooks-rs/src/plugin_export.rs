@@ -2,6 +2,7 @@
 
 use crate::common::{anchor_here, main_pin, pin, Config};
 use crate::pinned;
+use crate::worker_permission::ascii;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -80,7 +81,7 @@ fn export(args: &[String]) -> Result<(), String> {
             let name = path.rsplit(|&byte| byte == b'/').next().unwrap_or(path);
             name.eq_ignore_ascii_case(b".gitattributes")
         })
-        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .map(|path| ascii(&String::from_utf8_lossy(path)))
         .collect();
     if !attributes.is_empty() {
         return Err(format!(
@@ -107,24 +108,42 @@ fn export(args: &[String]) -> Result<(), String> {
         target = target.display(),
         paths = PATHS.join(" "),
     );
-    // Run here, so that it reads git as the archive did, from any folder of the checkout.
-    let shown = pinned::git()
-        .current_dir(&main)
-        .args(["diff", &base, sha, "--"])
-        .args(PATHS)
-        .status();
-    if !shown.is_ok_and(|status| status.success()) {
-        return Err(format!(
-            "git diff failed: do not load {} before you have read it",
+    show_diff(&main, &base, sha).ok_or_else(|| {
+        format!(
+            "cannot show the diff: do not load {} before you have read it",
             target.display()
-        ));
-    }
+        )
+    })?;
     let plugin = format!("{}/{}", target.display(), PATHS[0]);
     println!(
         "once you have read it: claude --plugin-dir '{}'",
         plugin.replace('\'', r"'\''")
     );
     Ok(())
+}
+
+/// Print what `sha` changes in the exported paths since `base`, as the text of the files whatever
+/// attributes or config say, each character outside printable ASCII escaped: a terminal can hide
+/// or reorder a line that holds one.
+fn show_diff(main: &Path, base: &str, sha: &str) -> Option<()> {
+    let args = [
+        "diff",
+        "--no-color",
+        "--text",
+        "--no-textconv",
+        "--no-ext-diff",
+        base,
+        sha,
+        "--",
+    ];
+    let diff = git(main, &[&args[..], &PATHS[..]].concat())?;
+    let mut out = std::io::stdout().lock();
+    for line in diff.split_inclusive(|&byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        // Not println!, which panics once a pipe's reader has quit.
+        writeln!(out, "{}", ascii(&String::from_utf8_lossy(line))).ok()?;
+    }
+    Some(())
 }
 
 /// Refuse a link in the exported paths of `sha` unless its target is leading `../` steps and
@@ -155,8 +174,8 @@ fn check_links(main: &Path, sha: &str) -> Result<(), String> {
             return Err(format!(
                 "refused, since the link {} points at {}, not by a relative path to a file the \
                  export holds",
-                String::from_utf8_lossy(path),
-                String::from_utf8_lossy(&target)
+                ascii(&String::from_utf8_lossy(path)),
+                ascii(&String::from_utf8_lossy(&target))
             ));
         }
     }
@@ -225,9 +244,10 @@ fn git(main: &Path, args: &[&str]) -> Option<Vec<u8>> {
 
 fn unpack(archive: &[u8], target: &Path) -> std::io::Result<()> {
     let mut tar = Command::new("tar")
-        .arg("-x")
-        .arg("-C")
+        // Without -f, tar reads the archive TAPE names.
+        .args(["-x", "-f", "-", "-C"])
         .arg(target)
+        .env_remove("TAR_OPTIONS")
         .stdin(Stdio::piped())
         .spawn()?;
     let written = tar
