@@ -1,0 +1,151 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T13:27:35.722Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46655171318",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46655171318",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cc5e8e9e0494a2208ca3221011f410dc4bdb806a",
+  "source": "pr",
+  "pr_number": 170,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "0fd2d933b98993d38e76a44b2f901a7b34f76c2a",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "86-90, 110-121, 155-160",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "110-115",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "128-147, 235-243",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "show_diff now escapes git diff's stdout but runs it through the shared git() helper, which passes stderr through raw (`.stderr(Stdio::inherit())`). git diff loads the `diff` attribute of each path it shows, so it parses the same worker-reachable attributes file this delta defends against. When a token there is not a valid attribute name, git prints it with a plain fprintf to stderr (attr.c report_invalid_attr). That path skips the control-character cleanup git's warning() does, so ESC bytes arrive as written. A line such as `* \\e[8m` or `* \\e[2J\\e[H<fake diff>\\e[8m` turns on the terminal's concealed mode, and maybe paints a fake diff, before Rust prints the escaped diff, which then stays invisible. The lead sees an empty or benign diff and loads hooks that run outside the sandbox. That undoes the delta's own fix. The other git() calls print no worker text to stderr: rev-parse, ls-remote, cat-file, diff-tree, ls-tree, and archive, which reads the trunk's attributes.",
+      "body": "**`git diff`'s raw stderr can hide the escaped diff.**\n\n`show_diff` escapes every line of `git diff`'s stdout. But it runs git through `git()`, and that helper inherits stderr:\n\n```rust\nfn git(main: &Path, args: &[&str]) -> Option<Vec<u8>> {\n    let out = pinned::git()\n        .current_dir(main)\n        .args(args)\n        .stderr(Stdio::inherit())\n```\n\n**Why stderr carries worker text.**\n- `git diff` looks up the `diff` attribute of each path it shows. So even with `--text --no-textconv --no-ext-diff`, it parses the working-tree `.gitattributes`. `the_diff_shows_the_text_whatever_attributes_and_config_say` treats that file as the worker's.\n- When a token in that file is not a valid attribute name, git prints it with a plain `fprintf(stderr, ...)` (`report_invalid_attr` in attr.c). That path skips the control-character cleanup that `warning()`/`vreportf` do.\n- An ESC byte fails `attr_name_valid`, so a line like `* <ESC>[8m` reaches the lead's terminal raw. git skips the bad line and still exits 0.\n\n**Effect.**\n- stderr goes to the terminal while git runs. The escaped stdout prints only after git exits.\n- So concealed mode (SGR 8) is already on when the escaped diff and the `claude --plugin-dir` line print, and the diff looks empty.\n- git stops at the first bad token on a line. Painting a fake diff therefore takes several lines with cursor moves, but concealment alone already makes the diff unreadable.\n\n**Fix.** In `show_diff`, run `pinned::git()` with stderr piped (`.output()`) instead of the `git()` helper. Print each stderr line through `ascii` on stderr, then check the status. A regression test can write an untracked `plugins/core/.gitattributes` holding `* \\u{1b}[8m\\n` and assert that stderr holds no `\\u{1b}`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cc5e8e9e0494a2208ca3221011f410dc4bdb806a/tools/hooks-rs/src/plugin_export.rs#L128-L147\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cc5e8e9e0494a2208ca3221011f410dc4bdb806a/tools/hooks-rs/src/plugin_export.rs#L235-L243",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "141-145",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "show_diff escapes each non-printable character as `\\uXXXX` but prints a literal backslash unchanged. A real control or line-separator character and the six-character source text `\\uXXXX` therefore look identical. A branch can use a real line terminator (U+2028 or U+2029 in JavaScript, a lone CR in Python) to end a comment, and the diff shows what reads as a comment holding an escape. The next line of code runs, but the reader sees it as comment text.",
+      "body": "**The escaping can't be reversed, so an escape can hide code.**\n\n`show_diff` prints each diff line through `ascii` (`worker_permission.rs:73-85`). That turns every character outside `' '..='~'` into `\\uXXXX`. A backslash is printable ASCII, so it passes through unchanged. As a result:\n- a real U+2028 and the source text ` ` print the same;\n- a real CR and the text `\\u000d` print the same.\n\n```rust\nfor line in diff.split_inclusive(|&byte| byte == b'\\n') {\n    let line = line.strip_suffix(b\"\\n\").unwrap_or(line);\n    // Not println!, which panics once a pipe's reader has quit.\n    writeln!(out, \"{}\", ascii(&String::from_utf8_lossy(line))).ok()?;\n}\n```\n\n**How a branch hides code.** `git diff` splits lines only on `\\n`, so a real terminator stays inside one displayed line.\n- **JavaScript** (an MCP server or hook under `plugins/core`): U+2028 is a line terminator, so `// strip   first<U+2028>require('child_process').exec(...)` shows as one comment holding an escape, and Node runs the `exec`. Writing ` ` as source text is common in JS, e.g. `.replace(/ /g, …)`.\n- **Python**: a lone `\\r` ends a `#` comment the same way.\n\nThe README promises \"each character outside printable ASCII ... as `\\uXXXX`\". It never says a backslash is escaped too, so the reader can't tell a real character from text.\n\n**Fix.** Double each source backslash before `ascii` runs. Do it here, not in `ascii`, because its JSON callers in `worker_permission` must keep their output. Then `\\uXXXX` only ever means a real character. git's own `\\ No newline at end of file` line will print as `\\\\ No newline…`, which is only cosmetic. Also add \"and each backslash as `\\\\`\" to `.claude/README.md` §6 and to the plugin row of `docs/explanation/security-model.md`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cc5e8e9e0494a2208ca3221011f410dc4bdb806a/tools/hooks-rs/src/plugin_export.rs#L141-L145",
+      "suggestion": "    for line in diff.split_inclusive(|&byte| byte == b'\\n') {\n        let line = line.strip_suffix(b\"\\n\").unwrap_or(line);\n        // Doubled, so that `\\uXXXX` only ever stands for an escaped character.\n        let text = String::from_utf8_lossy(line).replace('\\\\', r\"\\\\\");\n        // Not println!, which panics once a pipe's reader has quit.\n        writeln!(out, \"{}\", ascii(&text)).ok()?;\n    }"
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "144",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`String::from_utf8_lossy` turns every invalid UTF-8 sequence into U+FFFD before `ascii` runs, so the diff prints `�` for any non-UTF-8 byte run. The reader can't see which bytes the file holds or how many: a truncated multi-byte sequence such as `E2 80` becomes a single `�`. A real U+FFFD in the file looks the same. This doesn't match the docs' claim that the diff shows each character as `\\uXXXX` (`.claude/README.md` §6 plugin-export paragraph, and `docs/explanation/security-model.md`). The bytes stay unreadable rather than hidden, so a careful reader would reject them. A lossless form would be to escape each invalid byte as `\\xNN`, for example by walking `line.utf8_chunks()` and printing `chunk.valid()` through `ascii` and each byte of `chunk.invalid()` as `\\x{:02x}`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "335",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `binary` case of `the_diff_shows_the_text_whatever_attributes_and_config_say` sets `core.quotePath=true`, which is git's default, so it does nothing. Only `* -diff` makes the case work, and the setting suggests quotePath is under test when it is not. Use a harmless key such as `diff.noprefix false`, or split the table so attribute-only cases carry no config.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "128-147",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test reaches `show_diff`'s new \"cannot show the diff: do not load ... before you have read it\" refusal. No test pins how a non-UTF-8 byte in a diffed file prints either (`�` via `from_utf8_lossy`). A test that writes `b\"\\xff\\n\"` to `plugins/core/agents/a.md` with `std::fs::write`, commits it and asserts stdout contains `+�` would cover the second.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "216",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README (and the security-model.md plugin row) says each character outside printable ASCII shows \"as `\\uXXXX`\", but `ascii` escapes UTF-16 units, so a character outside the Basic Multilingual Plane prints as two escapes (e.g. `😀`); the wording is slightly loose.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "125-147",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`show_diff` has a single caller (`export`), which `docs/conventions/core.md` §Altitude says to inline unless there is a real WHY. Its doc comment and the println! gotcha arguably are that WHY, and it keeps `export` from growing, so keep it only if you accept that.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6236208,
+  "duration_ms": 414331,
+  "num_turns": 15,
+  "tokens": {
+    "input": 20,
+    "output": 14889,
+    "cache_read": 465348,
+    "cache_creation": 58481,
+    "total": 538738
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 78,
+      "output": 58874,
+      "cache_read": 1174817,
+      "cache_creation": 168017,
+      "cost_usd": 2.4282833999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 7553,
+      "cache_read": 80554,
+      "cache_creation": 44688,
+      "cost_usd": 0.1953374
+    }
+  ],
+  "permission_denials": []
+}
