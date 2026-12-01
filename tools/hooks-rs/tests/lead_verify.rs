@@ -331,15 +331,21 @@ fn takes_the_base_from_origin_though_the_tracking_ref_names_the_head() {
     assert!(fixture.ran_the_crate_tests(), "{:?}", fixture.calls());
 }
 
-// A git that, when a fetch fails, waits up to 60 s for the fetch of a second run to fail too,
-// then removes $LOCK. $PPID is the run, one per run.
+// A git that, when a fetch fails, waits up to 60 s for the fetch of a second run to fail too.
+// One of the two then removes $LOCK, once: a retry may hold a lock of that name next.
+// $PPID is the run, one per run.
 const LOCKED_FETCH_GIT: &str = "#!/bin/bash
 \"$REAL_GIT\" \"$@\"
 status=$?
 if [ $status != 0 ] && [[ \" $* \" == *\" fetch \"* ]]; then
   touch \"$MEET/$PPID\"
   for _ in $(seq 600); do
-    [ \"$(ls \"$MEET\" | wc -l)\" -ge 2 ] && rm -f \"$LOCK\" && break
+    [ -e \"$MEET.removed\" ] && break
+    if [ \"$(ls \"$MEET\" | wc -l)\" -ge 2 ] && mkdir \"$MEET.claim\" 2>/dev/null; then
+      rm -f \"$LOCK\"
+      touch \"$MEET.removed\"
+      break
+    fi
     sleep 0.1
   done
 fi
