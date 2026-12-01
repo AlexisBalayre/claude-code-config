@@ -36,11 +36,22 @@ fn deny(message: &str) -> ! {
 // The segment is the worker's own text, so it is escaped like every text of the call, and cut
 // from its middle: a match of the merge words can run across the whole input.
 fn named(rule: &str, segment: &str) -> String {
-    let mut segment = ascii(segment);
-    if segment.len() > 200 {
-        segment = format!("{}...{}", &segment[..98], &segment[segment.len() - 99..]);
+    let mut shown = ascii(segment);
+    if shown.len() > 200 {
+        // Where each character's text ends, so that neither cut splits an escape.
+        let ends: Vec<usize> = segment
+            .chars()
+            .scan(0, |end, c| {
+                *end += ascii(c.encode_utf8(&mut [0; 4])).len();
+                Some(*end)
+            })
+            .collect();
+        let head = ends.iter().rfind(|end| **end <= 98).map_or(0, |end| *end);
+        let tail = ends.iter().find(|end| **end >= shown.len() - 99);
+        let tail = tail.map_or(shown.len(), |end| *end);
+        shown = format!("{}...{}", &shown[..head], &shown[tail..]);
     }
-    format!("rule: {rule}; segment: {segment}")
+    format!("rule: {rule}; segment: {shown}")
 }
 
 /// The issue number in a worker name `<handle>-<N>`, or None for any other name.
@@ -897,5 +908,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("rule: request record. could not record the request");
     }
-    deny(&format!("rule: no standing allow (a gh issue call on the own issue, a push of the own branch): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }

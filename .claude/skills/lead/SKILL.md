@@ -41,7 +41,7 @@ Done when the worker has the approval and its branch is listed.
 
 ## 2. Grants
 
-A refused worker call reaches you with a request id, by message and in `lead-inbox.txt`.
+A refused worker call reaches you with a request id, by message and in `lead-inbox.txt`. An id the worker withdraws is not put to the user, though its inbox line stays.
 
 1. `.claude/bin/claude-hooks grant show <id>`.
 2. Put that record to the user: the call, its directory and the `watched` files. The record is what runs; the worker's account of it is only its reason. When the call runs a script that is neither watched nor in the checkout, say that the grant does not bind it.
@@ -67,7 +67,7 @@ A worker can write the git files of its worktree and some of the main checkout's
 
 A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs`, `setup.sh`, `.claude/settings.json`, `.claude/worker/` or `.github/workflows/hooks-rs.yml` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
 
-1. `.claude/bin/claude-hooks store <branch>` copies the branch and origin's trunk into the lead's store and prints `<store>`, `<base>` (where the branch left the trunk) and `<head>`. `<base>` must be the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout: short of that tip, a head can have two merge bases, and a diff from the one `store` picks can hide a change the merge makes. Otherwise run `worker-merge <name>` (§3), and once the worker has taken it, start this step again. Read the whole of `git --git-dir <store> diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
+1. `.claude/bin/claude-hooks store <branch>` copies the branch and origin's trunk into the lead's store and prints `<store>`, `<base>` (where the branch left the trunk) and `<head>`. `<base>` must be the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout: short of that tip, a head can have two merge bases, and a diff from the one `store` picks can hide a change the merge makes. A `<base>` that is the empty tree (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) means the branch shares no commit with the trunk: take that to the user. When `<base>` otherwise differs, run `worker-merge <name>` (§3), and once the worker has taken its commit, start this step again. Read the whole of `git --git-dir <store> diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
 2. `.claude/bin/claude-hooks verify <head>`, with the full id. It checks `<head>` out of the store into the state directory, installs with `INSTALL_CMD`, and runs the gates there with the main checkout's `project.env`.
 3. A green counts only while `store <branch>` still prints that head; another head goes back to step 1. Report the green tree, or the `verify: red:` line, to the worker.
 

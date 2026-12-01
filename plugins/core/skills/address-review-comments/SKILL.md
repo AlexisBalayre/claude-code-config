@@ -40,7 +40,7 @@ Done when each needs-a-decision thread has its options and a recommendation.
 
 ### 4. Checkpoint
 
-If anything went through step 3, present a per-thread summary (the concern, the options considered, the decision reached, and the concrete change or an explicit "leave as-is" with rationale) and get the user's sign-off before implementing; in a worker, the summary goes to the user through the lead (`agent-workflow` §1 Approvals), and you implement on the relayed answer. When every thread was already settled, skip straight to implementation.
+If anything went through step 3, present a per-thread summary (the concern, the options considered, the decision reached, and the concrete change or an explicit "leave as-is" with rationale) and get the user's sign-off before implementing; in a worker, the summary goes to the user through the lead, and you implement on the relayed answer. When every thread was already settled, skip straight to implementation.
 
 ### 5. Implement
 
@@ -50,9 +50,9 @@ Done when each agreed change is committed and nothing else changed.
 
 ### 6. Reply and resolve
 
-In a worker session, push per `agent-workflow` §4 and post only the replies `agent-workflow` §6 lists; that section also says which threads you resolve and which stay open for the user.
+In a worker session, push as your worker prompt says; the user's approvals below come to you through the lead. In a solo or lead session, ask the user whether to commit/push.
 
-In a solo or lead session, ask the user whether to commit/push. A bot thread gets no reply: the one post is REVIEW.md §2's code-evidence answer to an important the user challenges. A human reviewer's thread gets only the reply the user approves. After the push, set each thread's state:
+In every session, a bot thread gets no reply: the one post is REVIEW.md §2's code-evidence answer to an important the user challenges. A human reviewer's thread gets only the reply the user approves. After the push, set each thread's state:
 
 - **Addressed by a change**, or **agreed, no change needed**: resolve the thread (GraphQL `resolveReviewThread`).
 - **Conceded challenge** (the finding was a false positive): resolve; the user's 👎 on the bot's comment is the record (REVIEW.md §2).
