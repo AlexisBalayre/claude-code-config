@@ -30,7 +30,7 @@ Proof: <test|check|removal>: <evidence>
 The Why stays on the ticket: the PR links it and never restates it. The Goal line's closing word follows the [tracker rule](#body-rules).
 
 > **Setup:** the tracker steps use an issue-tracker MCP server (`mcp__linear-server__*` tool
-> names are placeholders: swap them for your tracker's tools). The ticket prefix (`<KEY>`) comes
+> names are placeholders: use your tracker's tools in their place). The ticket prefix (`<KEY>`) comes
 > from `TRACKER_ISSUE_PREFIX` in `.env`. No tracker? Skip step 2, drop the ticket id and the
 > closing word everywhere, and write `## Done` from the plan's acceptance criteria.
 
@@ -112,7 +112,7 @@ Communicate *what changed and why* at a glance, specific enough that a reviewer 
   | `perf`     | Performance improvement                     |
 
   Mixed diff: pick the user-visible win, mention the rest in What changed.
-- **`<scope>`**: optional but usually present. Lowercase kebab, naming the component or area touched. Common scopes in this repo: <!-- TODO(adapt): list the repo's scopes, e.g. `api`, `web`, `db`, `auth`, `tooling`, `deps`, `adr`, `skills` -->. Multi-scope `(api,db)` only when both are non-trivial. Drop the scope when the change is repo-wide.
+- **`<scope>`**: optional but usually present. Lowercase kebab, naming the component or area touched. Use the scopes the project's `AGENTS.md` lists, else those its `git log` already uses. Multi-scope `(api,db)` only when both are non-trivial. Drop the scope when the change is repo-wide.
 - **`<summary>`**: imperative present tense, lowercase first word, no trailing period. Proper nouns keep their case (`PostgreSQL`, `GitHub`, `ADR-0014`); double quotes around identifiers are fine.
 - **`(<KEY>-NNN)`**: most specific tracker id (slice over epic); drop entirely if none. Follow-ups with no ticket: `(follow-up to #NNNN)`.
 

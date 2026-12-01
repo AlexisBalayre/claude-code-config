@@ -1,4 +1,5 @@
 use crate::added_lines::git_loud;
+use crate::check_plugins;
 use crate::common::pin_repository;
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
@@ -176,6 +177,10 @@ pub fn run(args: &[String]) {
     // On every run, whatever the range: it costs two directory reads.
     for drift in rules_drift() {
         eprintln!("check-agent-config: {drift}");
+        failures += 1;
+    }
+    for problem in check_plugins::problems(base, head).unwrap_or_else(|code| exit(code)) {
+        eprintln!("check-agent-config: {problem}");
         failures += 1;
     }
 

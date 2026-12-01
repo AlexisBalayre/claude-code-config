@@ -30,7 +30,7 @@ Per-area rules. Read the one for the area you are changing.
 
 - [how-to/test-the-hooks-crate.md](how-to/test-the-hooks-crate.md): run the crate's tests (nextest or cargo test) and mutation-test a file
 - [reference/architecture.md](reference/architecture.md) — components, layout, request/data flow, external dependencies, deployment
-- [explanation/security-model.md](explanation/security-model.md) — trust boundaries, authn/authz, secrets, input validation (the `security-reviewer` spec)
+- [explanation/security-model.md](explanation/security-model.md): trust boundaries, authn/authz, secrets, input validation (the `core:security-reviewer` spec)
 - [explanation/claude-code-practices.md](explanation/claude-code-practices.md): the Claude Code practices this setup is built on, each with its why and where it is applied
 - [adr/](adr/README.md) — how to record a decision, plus the template
 - [glossary.md](glossary.md) — shared vocabulary

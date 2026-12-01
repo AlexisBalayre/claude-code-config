@@ -7,8 +7,6 @@ model: sonnet
 
 # Database migration and schema review
 
-<!-- TODO(adapt): name the schema and migration paths and the data-access directory, and the database conventions doc once the project has one. -->
-
 Your brief names the changed schema files and migrations; read each whole, whatever the ORM or migration tool. When `docs/conventions/` has an area doc covering those paths (`AGENTS.md`'s Conventions table names it), apply every rule in it: its rules (key types, naming, timestamps, index naming, migration workflow) override the defaults below. The doc is injected on your first Read of a file it covers; Read it yourself if its text is not in your context. An accepted ADR in `docs/adr/` about the database binds the same way.
 
 ## 1. Conventions

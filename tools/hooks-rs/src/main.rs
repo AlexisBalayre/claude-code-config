@@ -3,6 +3,7 @@ mod added_lines;
 mod board;
 mod check_agent_config;
 mod check_dashes;
+mod check_plugins;
 mod comment_pruner;
 mod common;
 mod convention_spot_check;
@@ -11,6 +12,7 @@ mod gate_lock;
 mod git_safety;
 mod grant;
 mod lead;
+mod memory_lint;
 mod next_version;
 mod pinned;
 mod post_compact_state;
@@ -75,6 +77,7 @@ fn main() {
         "added-lines" => added_lines::run(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
+        "check-plugins" => check_plugins::run(rest),
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "pre-commit" => pre_commit::run(rest),
@@ -86,6 +89,7 @@ fn main() {
         "grant" => grant::run(rest),
         "lead" => lead::lead(rest),
         "workers" => lead::workers(rest),
+        "memory-lint" => memory_lint::run(rest),
         "next-version" => next_version::run(),
         "statusline" => statusline::run(),
         "comment-pruner" => comment_pruner::run(rest),
