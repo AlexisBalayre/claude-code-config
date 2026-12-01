@@ -295,6 +295,20 @@ fn a_worktree_install_reads_the_commit_from_the_leads_store() {
 }
 
 #[test]
+fn a_worktree_install_accepts_a_lockfile_key_written_with_a_dot_slash() {
+    let fixture = Fixture::new("deps-dot-slash");
+    let env = fixture.wt.join(".claude/project.env");
+    let keys = fs::read_to_string(&env).expect("read project.env");
+    write(
+        &env,
+        &keys.replace("DEPS_LOCKFILES=lock", "DEPS_LOCKFILES=./lock"),
+    );
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
 fn a_worktree_install_refuses_a_tree_with_changes_or_untracked_files() {
     let fixture = Fixture::new("deps-unclean");
     let read = commit_lock(&fixture.wt, "v2\n");
@@ -793,9 +807,13 @@ fn pre_commit_skips_lint_for_a_commit_of_dependency_files_alone() {
     let fixture = Fixture::new("deps-declared");
     let json = profile()
         .replace("SOURCE_EXTENSIONS=ts", "SOURCE_EXTENSIONS='ts json env'")
-        .replace("DEPS_LOCKFILES=lock", "DEPS_LOCKFILES='lock ./deps.json'");
+        .replace(
+            "DEPS_LOCKFILES=lock",
+            "DEPS_LOCKFILES='lock deps.json ./dots.json'",
+        );
     write(&fixture.wt.join(".claude/project.env"), &json);
     write(&fixture.wt.join("deps.json"), "{}\n");
+    write(&fixture.wt.join("dots.json"), "{}\n");
     write(&fixture.wt.join("packages/a/package.json"), "{}\n");
     git(&fixture.wt, &["add", "-A"]);
     let out = fixture.call(&fixture.wt, &["pre-commit"]);
