@@ -658,6 +658,57 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
+const CREDENTIALS: [&str; 7] = [
+    "~/.ssh",
+    "~/.config/gh",
+    "~/.aws",
+    "~/.gnupg",
+    "~/.netrc",
+    "~/.docker/config.json",
+    "~/.kube",
+];
+
+#[test]
+fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
+    let fixture = Fixture::new("deny-read");
+    fixture.worktree("issue-1");
+    fixture.project_env("WORKER_ALLOWED_READS=\"\"\n");
+    let settings = fixture.settings(&["w5-1"]);
+    let filesystem = &settings["sandbox"]["filesystem"];
+    assert_eq!(
+        strings(&filesystem["denyRead"]),
+        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+    );
+    assert_eq!(filesystem["allowRead"], json!([]));
+    let deny = strings(&settings["permissions"]["deny"]);
+    for path in CREDENTIALS {
+        for rule in [format!("Read({path})"), format!("Read({path}/**)")] {
+            assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+        }
+    }
+}
+
+#[test]
+fn allow_read_is_the_projects_own_paths_and_lifts_no_deny_rule() {
+    let fixture = Fixture::new("allow-read-project");
+    fixture.worktree("issue-1");
+    fixture.project_env("WORKER_ALLOWED_READS=\"~/.ssh/known_hosts ~/.config/gh/hosts.yml\"\n");
+    let settings = fixture.settings(&["w5-1"]);
+    let filesystem = &settings["sandbox"]["filesystem"];
+    assert_eq!(
+        strings(&filesystem["allowRead"]),
+        ["~/.config/gh/hosts.yml", "~/.ssh/known_hosts"]
+    );
+    assert_eq!(
+        strings(&filesystem["denyRead"]),
+        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+    );
+    let deny = strings(&settings["permissions"]["deny"]);
+    for rule in ["Read(~/.ssh/**)", "Read(~/.config/gh/**)"] {
+        assert!(deny.contains(&rule.to_owned()), "no {rule} in {deny:?}");
+    }
+}
+
 #[test]
 fn no_command_leaves_the_sandbox() {
     let fixture = Fixture::new("excluded");
