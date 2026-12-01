@@ -1,0 +1,111 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T14:12:49.508Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46663886405",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46663886405",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4c7bbe9dd51cd3106d4524c38d38596655787c98",
+  "source": "pr",
+  "pr_number": 170,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "cc5e8e9e0494a2208ca3221011f410dc4bdb806a",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "128-147, 235-243",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "141-145",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "264-286",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the scoped writer thread in `unpack` is covered by no test that fails if it is reverted. The comment reads \"Beside the wait, which drains stderr: a tar blocked on that pipe stops reading.\"",
+      "body": "**Test adequacy: no test fails if the writer thread in `unpack` is reverted.**\n\nThis fix moves the archive write onto a scoped thread, so that `wait_with_output` drains tar's newly piped stderr while the write runs:\n\n```rust\nstd::thread::scope(|scope| {\n    // Beside the wait, which drains stderr: a tar blocked on that pipe stops reading.\n    let writer = scope.spawn(|| stdin.map_or(Ok(()), |mut stdin| stdin.write_all(archive)));\n    let out = tar.wait_with_output()?;\n```\n\n**The mutant the suite passes:** write `archive` on the main thread, then call `tar.wait_with_output()`, with no thread.\n- That version deadlocks when tar fills its stderr pipe (about 64 KB) before it has read the whole archive. tar blocks on stderr and stops reading stdin, and the parent's `write_all` blocks on the full stdin pipe.\n- No test reaches that state:\n  - `Repo::new` commits only a few small files, so every archive fits in the pipe buffer.\n  - `the_stderr_of_tar_is_escaped` uses a fake tar that prints 4 bytes and exits without reading stdin.\n  - `the_tar_settings_of_the_shell_do_not_change_the_export` runs the real tar on the same small archive.\n\n**A test that closes the gap.** The fake tar floods stderr before it reads stdin, and the archive is larger than the pipe buffer. Under the mutant the test hangs. Check that the file lies under `PATHS` and that a fake tar exiting 0 lets the export finish.\n\n```rust\n#[test]\nfn tar_may_fill_its_stderr_before_it_reads_the_archive() {\n    let repo = Repo::new(\"tar-flood\");\n    // Over the 64 KiB pipe buffer, so the archive's write blocks until tar reads.\n    write(&repo.main().join(\"plugins/core/agents/big.md\"), &\"x\".repeat(300_000));\n    let sha = repo.commit(\"big\");\n    let bin = repo.tmp.path().join(\"bin\");\n    executable(\n        &bin.join(\"tar\"),\n        \"#!/bin/sh\\nhead -c 200000 /dev/zero | tr '\\\\0' e >&2\\ncat >/dev/null\\n\",\n    );\n    let path = std::env::var(\"PATH\").expect(\"a PATH\");\n    let mut command = hook(\"plugin-export\");\n    command\n        .arg(&sha)\n        .arg(repo.out())\n        .current_dir(repo.main())\n        .env(\"PWD\", repo.main())\n        .env(\"PATH\", format!(\"{}:{path}\", bin.display()));\n\n    let out = run(&mut command, \"\");\n\n    assert_eq!(out.code, 0, \"{}\", out.text());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4c7bbe9dd51cd3106d4524c38d38596655787c98/tools/hooks-rs/src/plugin_export.rs#L264-L286",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "216",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README's new sentence \"The names in its refusals ... show the same way\" claims more than the code does. Only the `.gitattributes` and link refusals pass their names through `shown` (`plugin_export.rs` lines 84 and 200-201). These refusals still print raw: the missing-trunk refusal prints `base` from `ls-remote` (line 58), the \"not the full id\" refusal prints `sha` (line 40), and the `new_folder` and `anchor_here` refusals print `dir` and `main` paths. Either narrow the sentence to \"the file names in its refusals\" or escape those values too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "393-422",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_stderr_of_the_diff_is_escaped` and `the_stderr_of_every_git_call_is_escaped` test the same path, the `print_stderr` call in `git()`, and reverting `git()` to inherited stderr fails both. The diff test only adds that `show_diff` goes through `git()`. Fold the two together, or keep the diff test deliberately as the one extra call site.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8139926000000002,
+  "duration_ms": 211788,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 10526,
+    "cache_read": 354752,
+    "cache_creation": 56938,
+    "total": 422230
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 48,
+      "output": 31265,
+      "cache_read": 662979,
+      "cache_creation": 127875,
+      "cost_usd": 1.5682768
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 8677,
+      "cache_read": 143023,
+      "cache_creation": 57835,
+      "cost_usd": 0.24571580000000004
+    }
+  ],
+  "permission_denials": []
+}
