@@ -2202,6 +2202,51 @@ fn a_queue_write_that_fails_leaves_the_queue_as_it_was() {
 }
 
 #[test]
+#[allow(unsafe_code)]
+fn a_queue_write_cut_short_keeps_the_queue_and_removes_the_new_file() {
+    use std::os::unix::process::CommandExt;
+    let fixture = Fixture::new("write-short");
+    fixture.worktree("issue-1");
+    write(&fixture.root.join("windows"), "w5-1\n");
+    let queue = format!("[\"w5-1\"]\n[\"w5-2\",\"{}\"]\n", "x".repeat(4096));
+    fixture.enqueue(&queue);
+    let mut command = fixture.verb("launch-tick", &[]);
+    // SAFETY: signal and setrlimit are async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            // Ignored, so a write past the limit fails instead of killing the process.
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let limit = libc::rlimit {
+                rlim_cur: 1024,
+                rlim_max: 1024,
+            };
+            match libc::setrlimit(libc::RLIMIT_FSIZE, &limit) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            }
+        })
+    };
+    let out = run(&mut command, "");
+    assert_eq!((out.code, fixture.queue()), (2, queue), "{}", out.text());
+    assert!(!fixture.work.join("launch-queue.txt.new").exists());
+}
+
+#[test]
+fn a_queue_that_cannot_be_read_is_refused_and_kept() {
+    let fixture = Fixture::new("queue-not-text");
+    fixture.capped(1, 1);
+    fixture.worktree("issue-1");
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let path = fixture.work.join("launch-queue.txt");
+    let queue: &[u8] = b"[\"w5-2\"]\n\xff\n";
+    std::fs::write(&path, queue).expect("write the queue");
+    for out in [fixture.launch(&["--queue", "w5-1"]), fixture.tick()] {
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert_eq!(std::fs::read(&path).expect("read the queue"), queue);
+    }
+}
+
+#[test]
 fn a_tick_drops_a_launch_whose_window_is_open_even_at_the_cap() {
     let fixture = Fixture::new("tick-open");
     fixture.capped(1, 1);

@@ -416,3 +416,31 @@ pub fn agent_work(dir: impl AsRef<Path>) -> Option<PathBuf> {
             .join(checkout),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A descriptor flock rejects: a socket's on macOS, a path-only one on Linux.
+    #[cfg(target_os = "macos")]
+    fn unlockable() -> File {
+        let (socket, _) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+        File::from(std::os::fd::OwnedFd::from(socket))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn unlockable() -> File {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open("/")
+            .expect("a path-only descriptor")
+    }
+
+    #[test]
+    fn a_lock_the_file_cannot_take_is_an_error_not_a_held_lock() {
+        let locked = lock_within(&unlockable(), Duration::ZERO);
+        assert!(locked.is_err(), "{locked:?}");
+    }
+}
