@@ -6,15 +6,15 @@ bloats the main conversation.
 ## Proactive agents
 
 Claude dispatches these automatically when the trigger matches (each is described "Use
-PROACTIVELY"); you can also force one — e.g. "run the security-reviewer on these changes."
-They are read-only (no edits).
+PROACTIVELY"); you can also force one, e.g. "run core:security-reviewer on these changes".
+They are read-only (no edits) and ship in the [`core` plugin](../../plugins/core/README.md).
 
 | Agent | When to use | Model · tools |
 | :---- | :---------- | :------------ |
-| `convention-checker` | Before a commit, or after editing ≥3 source files. Fast audit against `docs/conventions/*`. | Haiku · Read/Glob/Grep |
-| `migration-reviewer` | After editing a schema definition or a migration (any ORM or migration tool), before committing. Checks the project's database conventions, backwards compatibility (expand/contract), locking, backfills, reversibility, and index safety. | Sonnet · Read/Glob/Grep |
-| `security-reviewer` | After editing auth, API endpoints or handlers, socket handlers, forms, or secret handling. Checks injection, broken access control, secrets exposure, OWASP Top 10 against `docs/explanation/security-model.md`. | Opus · Read/Glob/Grep/Bash |
-| `architecture-explainer` | A why/how question about component boundaries, data flow, or cross-component interactions. Answers grounded in `docs/reference/architecture.md`, `docs/explanation/`, `docs/adr/`, and code, never invented. | Sonnet · Read/Glob/Grep |
+| `core:convention-checker` | Before a commit, or after editing ≥3 source files. Fast audit against `docs/conventions/*`. | Haiku · Read/Glob/Grep |
+| `core:migration-reviewer` | After editing a schema definition or a migration (any ORM or migration tool), before committing. Checks the project's database conventions, backwards compatibility (expand/contract), locking, backfills, reversibility, and index safety. | Sonnet · Read/Glob/Grep |
+| `core:security-reviewer` | After editing auth, API endpoints or handlers, socket handlers, forms, or secret handling. Checks injection, broken access control, secrets exposure, OWASP Top 10 against `docs/explanation/security-model.md`. | Opus · Read/Glob/Grep/Bash |
+| `core:architecture-explainer` | A why/how question about component boundaries, data flow, or cross-component interactions. Answers grounded in `docs/reference/architecture.md`, `docs/explanation/`, `docs/adr/`, and code, never invented. | Sonnet · Read/Glob/Grep |
 
 ## Dispatched agents
 
