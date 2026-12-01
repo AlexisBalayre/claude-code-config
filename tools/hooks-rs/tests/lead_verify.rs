@@ -187,6 +187,22 @@ fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
 }
 
 #[test]
+fn a_relative_state_directory_holds_the_stamp_and_the_build() {
+    let fixture = Fixture::new("lead-relative-work");
+    let mut command = fixture.command(&fixture.main, "verify", &fixture.head);
+    let out = run(command.env("AGENT_WORK", "../work"), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.stamps().lines().count(), 1);
+    let target = format!(" to {}", fixture.work.join("verify/target").display());
+    let calls = fixture.calls();
+    assert!(
+        calls.iter().any(|call| call.ends_with(&target)),
+        "{calls:?}"
+    );
+    assert!(!fixture.checkout().exists(), "the checkout was left behind");
+}
+
+#[test]
 fn takes_the_base_from_origin_though_the_tracking_ref_names_the_head() {
     let fixture = Fixture::new("lead-planted-ref");
     let tracking = "refs/remotes/origin/main";
