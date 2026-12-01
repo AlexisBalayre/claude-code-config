@@ -1,0 +1,174 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T17:47:45.943Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46706345352",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46706345352",
+  "actor": "AlexisBalayre",
+  "commit_sha": "68795a75973d326c8fa2291bb0c3396dce4e9003",
+  "source": "pr",
+  "pr_number": 197,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "251-265",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no test leaves a stale `queue.txt.new` from a crashed rewrite, so changing `File::create` to `create_new`, or dropping the stale-file overwrite, passes the suite.",
+      "body": "**Test adequacy:** nothing pins `write_queue` overwriting a stale `launch/queue.txt.new` that a crashed rewrite left behind. That is the state the write-then-rename design produces after a crash.\n\n```rust\nlet next = path.with_file_name(QUEUE_NEXT);\nFile::create(&next)\n```\n\nThe tests touch `queue.txt.new` in only two ways:\n- `a_queue_write_that_fails_leaves_the_queue_as_it_was` creates it as a **directory**. That fails under `File::create` and under `create_new` alike.\n- `a_queue_write_cut_short_keeps_the_queue_and_removes_the_new_file` asserts the file is absent after a short write.\n\nSwapping `File::create` for `File::options().write(true).create_new(true).open(&next)` therefore passes the whole suite. Under that mutant, a leftover `.new` would make the next tick or queued launch refuse. The `remove_file` in the error path would then delete the file, so the refusal happens once before it heals itself.\n\nThis PR is a fix, so the gap is worth pinning. A test beside the other write tests in `tools/hooks-rs/tests/worker_launch.rs` would do it; adjust the queue assertion to what the tick leaves:\n\n```rust\n#[test]\nfn a_new_queue_file_left_by_a_crash_is_overwritten() {\n    let fixture = Fixture::new(\"write-stale-new\");\n    fixture.worktree(\"issue-1\");\n    write(&fixture.root.join(\"windows\"), \"w5-1\\n\");\n    fixture.enqueue(\"[\\\"w5-1\\\"]\\n[\\\"w5-2\\\"]\\n\");\n    write(&fixture.work.join(\"launch/queue.txt.new\"), \"[\\\"stale\\\"]\\n\");\n    let out = fixture.tick();\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert!(!fixture.queue().contains(\"stale\"), \"{}\", fixture.queue());\n    assert!(!fixture.work.join(\"launch/queue.txt.new\").exists());\n}\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/68795a75973d326c8fa2291bb0c3396dce4e9003/tools/hooks-rs/src/worker_launch.rs#L251-L265>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "244-245",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The write_queue comment's \"The caller holds the queue's lock, so one name for the new file does.\" is still garbled, so its WHY is lost (core.md §Comments). It could say \"...so no other writer uses the fixed `queue.txt.new`.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "327-328",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "lock_within's doc comment \"retrying for `wait` while another process holds it: false when one still does.\" is hard to parse. It could say \"Lock `file` exclusively until it is closed, retrying for `wait`; return false if another process still holds it then.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "59",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The launch-tick row's \"exits 2 when it cannot or the lock is still held after 30 s\" leaves \"cannot\" without an object. It could say \"when it cannot open the lock file, or the lock is still held after 30 s\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "559-577",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The send lock's File::open/lock_within tuple and three-arm match repeat eprintln!+exit(1) in both failure arms. One `let Ok((_, true)) = ... else { ... }` with a single message would do it (about -6 +2 lines). Keep the binding so the fd stays open.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "28",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`QUEUE_NEXT` has one caller, write_queue. Inlining `path.with_file_name(\"queue.txt.new\")` removes the constant (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "246-266",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "write_queue and worker_tree.rs:59-62 each write a temp file and rename it over the target. A shared write_atomic in common.rs would have two callers, but the saving is small (about -4 net) because write_queue adds sync_all and cleanup.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "428-449",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "About 22 lines of cfg-gated `unlockable()` fixtures serve a single unit test of lock_within's Err branch. The test is platform-specific, and an integration test of the Unusable path in worker_launch could cover the branch instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "59-62",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "board-prs.json is rewritten through board-prs.json.tmp and renamed over itself at the top of the state directory, where it is denied to workers by itself (LEAD_ONLY). This PR's own launch/ comment says such a rename drops a running Linux worker's deny, so a worker could then forge PR states in the lead's `w` tree. The code came from #190, not this PR. Moving the snapshot under a directory denied whole would close it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "327-345",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `lock_within` returning true after the holder releases mid-wait is pinned by no test, so a loop that sleeps out the whole wait and then returns `Ok(false)` passes the suite.",
+      "refutation": "`a_launch_looks_for_a_window_only_once_it_holds_the_queue_lock` (tests/worker_launch.rs:2248-2269) takes the queue lock and starts the launch on a thread. It drops the lock after 1 s and asserts the launch reached the window check (\"a w5-1 window is already open\"), for both a plain and a --queue launch. The never-succeeds mutant would refuse with \"is still locked after 30 s\", so this test fails it."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9271458999999993,
+  "duration_ms": 254102,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 14027,
+    "cache_read": 328558,
+    "cache_creation": 51136,
+    "total": 393735
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 98,
+      "output": 41809,
+      "cache_read": 1788177,
+      "cache_creation": 223765,
+      "cost_usd": 2.4664404
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 60,
+      "output": 13363,
+      "cache_read": 363930,
+      "cache_creation": 116225,
+      "cost_usd": 0.4607055
+    }
+  ],
+  "permission_denials": []
+}
