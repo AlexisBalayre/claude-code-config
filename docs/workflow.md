@@ -42,7 +42,7 @@ This matters more with an agent in the loop:
 | Mechanism | File | What it guarantees |
 | :-------- | :--- | :----------------- |
 | Branch protection | `claude-hooks git-safety` | Blocks `git checkout -b` on the trunk, blocks pushes to the trunk, blocks `git reset --hard` and `rm -rf`. |
-| Worktree creation | `claude-hooks worktree-create` | `.claude/bin/claude-hooks worktree-create <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`. |
+| Worktree creation | `claude-hooks worktree-create` | `.claude/bin/claude-hooks worktree-create <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`, unless [the gates install](#dependencies-at-the-gates). |
 | Worktree removal | `claude-hooks worktree-remove` | `.claude/bin/claude-hooks worktree-remove <name>...` keeps a worktree with uncommitted or untracked files (ignored ones go with it), a detached HEAD, or a branch outside `<prefix>/` (`WORKTREE_BRANCH_PREFIX`). It deletes the branch once a PR merged into `GIT_TRUNK` shipped its tip, along with `origin`'s copy while that is still at the tip, or once `origin`'s copy holds every commit. `--merged` does the same for every worktree whose tip a merged PR shipped, and keeps the rest. |
 | Quality gate | `claude-hooks quality-checks` | On every `Stop`, runs `FORMAT_FIX_CMD` and `LINT_CMD` (from `.claude/project.env`) on the dirty files of the session's checkout or worktree; blocks on a lint failure. An empty key skips that check. In a worker session it runs nothing: the worker runs both inside its sandbox, and `verify` lints. |
 | Push gate | `claude-hooks verify`, `claude-hooks pre-push` | `.claude/bin/claude-hooks verify` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs` or `setup.sh`, on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches either. `setup.sh` installs the git hooks, which run the binary of the checkout they fire in and refuse the commit or push when it has none, and fetches the hooks binary built from the checkout's `tools/hooks-rs` (or builds it with cargo when no release matches; re-run it after a pull that changes the crate), which `worktree-create` copies into each new worktree. |
@@ -50,6 +50,25 @@ This matters more with an agent in the loop:
 | Context survival | `claude-hooks post-compact-state` | Re-injects the session's directory, the project checkout's branch, worktrees and open PRs after compaction. |
 | Visibility | `claude-hooks statusline` | Shows the active worktree branch, context usage, and cost in the statusline. |
 | `CLAUDE.md` | repo root | States the rule in always-on context: PRs only, worktrees only, never the trunk. |
+
+## Dependencies at the gates
+
+With `DEPS_LOCKFILES` and `DEPS_DIRS` both set in `.claude/project.env`, `worktree-create` installs nothing. `claude-hooks ensure-deps` runs instead before `verify`'s gates, before `pre-commit`'s lint and before the `Stop` hook's format and lint; run it yourself before any other command that needs the dependencies. It does nothing while the folders it last made are there and the keys, `INSTALL_CMD` and the lockfiles are unchanged. It records that in the tree's git directory.
+
+Otherwise:
+
+- **A worktree under `.worktrees/` that matches the main checkout** (same keys, `INSTALL_CMD` and lockfile contents) gets copy-on-write clones of the main checkout's folders: `clonefile` on APFS, a reflink on btrfs or XFS. It runs `INSTALL_CMD` instead when the filesystem cannot clone, a folder is missing from the main checkout or holds a virtualenv (`pyvenv.cfg`), or the main checkout's last `ensure-deps` was for other lockfiles or failed.
+- **A worktree under `.worktrees/` that differs** is never installed by a gate, since an install runs the new packages' scripts. The gate fails and prints the command. Read the lockfile and `project.env` diff, then run `.claude/bin/claude-hooks ensure-deps --install` in that worktree.
+- **The main checkout, or a worktree kept elsewhere,** runs `INSTALL_CMD`.
+- **The `Stop` hook** only clones. Where an install is due it skips format and lint, without blocking, and prints the command.
+
+Each folder must be ignored by git, hold no tracked file and be reached through no link. A worker's sandbox reaches no package registry, so an install there fails unless `WORKER_ALLOWED_DOMAINS` and `WORKER_ALLOWED_WRITES` allow it.
+
+Limits:
+
+- The lead running `verify` in a worker's worktree removes its dependency folders first: the worker can edit both them and the record. `ensure-deps` then makes them again.
+- A main checkout that ran no `ensure-deps` is trusted to match its lockfiles. After a pull that changes them, install there.
+- A clone keeps absolute paths its files hold: pnpm's `node_modules/.bin` shims still name the main checkout.
 
 ## Commands in a worker's worktree
 

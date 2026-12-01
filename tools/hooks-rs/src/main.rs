@@ -78,6 +78,7 @@ fn main() {
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),
+        "ensure-deps" => ensure_deps::run(rest),
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "pre-commit" => pre_commit::run(rest),

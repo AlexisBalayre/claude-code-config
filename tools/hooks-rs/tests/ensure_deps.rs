@@ -182,6 +182,34 @@ fn a_linked_lockfile_in_a_worktree_is_not_a_match() {
 }
 
 #[test]
+fn a_worktree_that_changes_the_keys_is_not_a_match() {
+    let fixture = Fixture::new("deps-keys");
+    for (key, value) in [
+        ("echo installed", "echo other"),
+        ("DEPS_LOCKFILES=lock", "DEPS_LOCKFILES=.gitignore"),
+    ] {
+        let text = profile().replace(key, value);
+        write(&fixture.wt.join(".claude/project.env"), &text);
+        refused(&fixture.ensure(&fixture.wt), "ensure-deps --install");
+    }
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_failed_install_runs_again_and_leaves_main_uncloned() {
+    let fixture = Fixture::new("deps-failed");
+    let broken = profile().replace(INSTALL, "echo tried >>\"$LOG\"; false");
+    write(&fixture.main.join(".claude/project.env"), &broken);
+    write(&fixture.wt.join(".claude/project.env"), &broken);
+    for _ in 0..2 {
+        refused(&fixture.ensure(&fixture.main), "INSTALL_CMD failed");
+    }
+    refused(&fixture.ensure(&fixture.wt), "INSTALL_CMD failed");
+    assert_eq!(fixture.log(), "tried\ntried\ntried\n");
+    assert!(!fixture.wt.join("node_modules").exists());
+}
+
+#[test]
 fn a_virtualenv_is_installed_not_cloned() {
     let fixture = Fixture::new("deps-venv");
     write(&fixture.main.join("node_modules/pyvenv.cfg"), "home = /x\n");

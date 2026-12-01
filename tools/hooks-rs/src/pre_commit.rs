@@ -1,6 +1,7 @@
 use crate::added_lines::git_loud;
 use crate::check_dashes;
 use crate::common::{git, grep, Config};
+use crate::ensure_deps::{self, Mode};
 use std::process::{exit, Command, Stdio};
 
 const BLOCKED_PATHS: [&str; 2] = ["docs/plans/", "docs/scratch/"];
@@ -45,6 +46,10 @@ pub fn run(_args: &[String]) {
         let files = git(".", &staged).unwrap_or_default();
         let source: Vec<&str> = files.lines().filter(|file| grep(file, &pattern)).collect();
         if !source.is_empty() {
+            if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
+                println!("ERROR: Dependencies are not ready: {reason}");
+                exit(1)
+            }
             println!("Running lint: {lint}");
             let passed = Command::new("sh")
                 .args(["-c", &format!("{lint} \"$@\""), "_"])
