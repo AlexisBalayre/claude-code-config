@@ -535,11 +535,15 @@ fn the_diff_escapes_what_a_terminal_would_hide_or_reorder() {
 
 #[test]
 fn the_diff_shows_the_text_whatever_attributes_and_config_say() {
-    for (test, attributes, key, value) in [
-        ("binary", "* -diff\n", "diff.noprefix", "false"),
-        ("textconv", "* diff=hide\n", "diff.hide.textconv", "true"),
-        ("external", "", "diff.external", "true"),
-        ("color", "", "color.ui", "always"),
+    for (test, attributes, config) in [
+        ("binary", "* -diff\n", None),
+        (
+            "textconv",
+            "* diff=hide\n",
+            Some(("diff.hide.textconv", "true")),
+        ),
+        ("external", "", Some(("diff.external", "true"))),
+        ("color", "", Some(("color.ui", "always"))),
     ] {
         let repo = Repo::new(test);
         let main = repo.main();
@@ -547,7 +551,9 @@ fn the_diff_shows_the_text_whatever_attributes_and_config_say() {
         let sha = repo.commit("edit");
         // Untracked, so the two trees the refusal compares do not hold it.
         write(&main.join("plugins/core/.gitattributes"), attributes);
-        git(&main, &["config", key, value]);
+        if let Some((key, value)) = config {
+            git(&main, &["config", key, value]);
+        }
 
         let out = repo.export(&sha);
 
@@ -909,7 +915,10 @@ fn a_diff_that_cannot_be_shown_says_not_to_load_the_export() {
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("cannot show the diff"), "{stderr}");
+    assert!(
+        stderr.contains("cannot show the diff: do not load"),
+        "{stderr}"
+    );
 }
 
 #[test]

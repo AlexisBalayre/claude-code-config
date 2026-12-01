@@ -40,10 +40,9 @@ fn export(args: &[String]) -> Result<(), String> {
         return Err(format!("{sha} is not the full id of a commit here"));
     }
 
-    let mut trunk = Config::load(&main).get("GIT_TRUNK");
-    if trunk.is_empty() {
-        trunk = "main".into();
-    }
+    let trunk = Some(Config::load(&main).get("GIT_TRUNK"))
+        .filter(|trunk| !trunk.is_empty())
+        .unwrap_or_else(|| "main".into());
     let head = format!("refs/heads/{trunk}");
     // From origin itself: a worker can rewrite the local refs.
     let listed = pinned_out(&main, &["ls-remote", "origin", &head])
@@ -264,7 +263,8 @@ fn resolve(link: &[u8], target: &[u8]) -> Option<Vec<u8>> {
 
 /// The path `dir` names, once it is a folder that is empty or still to make, outside the
 /// checkout `main`, whose files a session can write. A session can write some folders outside
-/// it too, such as its scratch ones, which pass: a new folder in the user's home is the safe one.
+/// it too, such as its scratch ones, which pass: pick one no session can write, such as a new
+/// folder directly in the user's home.
 fn new_folder(dir: &Path, main: &Path) -> Result<PathBuf, String> {
     let shown = dir.display();
     let target = match dir.symlink_metadata() {

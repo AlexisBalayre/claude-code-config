@@ -399,11 +399,12 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
         &repo.dir(),
         &["update-ref", "refs/remotes/origin/main", "HEAD"],
     );
-    // Two neighbours of the paths that do run them.
+    // Neighbours of the paths that do run them.
     repo.commit(&[
         ("docs/a.md", "text\n"),
         (".claude/settings.json.orig", "{}\n"),
         (".claude/worker.md", "text\n"),
+        (".github/workflows/other.yml", "on: push\n"),
     ]);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
