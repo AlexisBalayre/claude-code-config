@@ -25,8 +25,8 @@ pub fn git() -> Command {
 pub enum Merge {
     /// The id of the merged tree.
     Clean(String),
-    /// The conflicting paths, space separated.
-    Conflicts(String),
+    /// The id of the merged tree, which holds the conflict markers, and the conflicting paths.
+    Conflicts(String, Vec<String>),
     Failed,
 }
 
@@ -97,7 +97,8 @@ impl Pinned {
         })
     }
 
-    fn command(&self) -> Command {
+    /// git on the store, with none of the repository's config.
+    pub fn command(&self) -> Command {
         let mut command = git();
         for setting in STORE {
             command.args(["-c", setting]);
@@ -175,20 +176,8 @@ impl Pinned {
     /// `-c` options carrying the settings in `REMOTE_KEYS` that git reads in the repository
     /// and not in the store: its own, and those a conditional include adds there.
     fn origin_options(&self) -> Vec<String> {
-        let list = |dir: &Path| -> Vec<String> {
-            let out = git()
-                .args(["config", "--null", "--get-regexp", REMOTE_KEYS])
-                .env("GIT_DIR", dir)
-                .env("GIT_COMMON_DIR", dir)
-                .output();
-            let out = out.map(|out| out.stdout).unwrap_or_default();
-            String::from_utf8_lossy(&out)
-                .split_terminator('\0')
-                .map(str::to_owned)
-                .collect()
-        };
-        let mut shared = list(&self.store);
-        list(&self.common)
+        let mut shared = settings(&self.store, REMOTE_KEYS);
+        let added = settings(&self.common, REMOTE_KEYS)
             .into_iter()
             // Passed a second time, an HTTP header would be sent twice.
             .filter(|entry| match shared.iter().position(|seen| seen == entry) {
@@ -197,9 +186,14 @@ impl Pinned {
                     false
                 }
                 None => true,
-            })
-            .flat_map(|entry| ["-c".to_owned(), entry.replacen('\n', "=", 1)])
-            .collect()
+            });
+        as_options(added)
+    }
+
+    /// `-c` options carrying the repository's settings whose names match `pattern`, for a call
+    /// on the store. A worker cannot write the config they come from.
+    pub fn repo_options(&self, pattern: &str) -> Vec<String> {
+        as_options(settings(&self.common, pattern).into_iter())
     }
 
     fn fetch_origin(&self, id: &str) -> bool {
@@ -212,34 +206,6 @@ impl Pinned {
     /// Copy the commit `id` from origin, or from the repository when origin does not give it.
     pub fn obtain(&self, id: &str) -> bool {
         self.fetch_origin(id) || self.fetch_local(id)
-    }
-
-    /// Copy the commit `id`, which the store holds, into the repository its workers write, for a
-    /// git that runs there.
-    pub fn deliver(&self, id: &str) -> bool {
-        if crate::common::refuse_worktree_config(&self.common).is_err() {
-            return false;
-        }
-        // For the objects alone: FETCH_HEAD, a ref or its reflog would be written through a
-        // symlink a worker put there, into any file the lead can write.
-        git()
-            .arg("-C")
-            .arg(&self.main)
-            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
-            .args(["fetch", "--quiet", "--no-write-fetch-head", "--refmap="])
-            .args([
-                "--no-tags",
-                "--no-recurse-submodules",
-                "--no-auto-maintenance",
-            ])
-            .arg(&self.store)
-            .arg(format!("refs/lead/{id}"))
-            // Named outright, so a `commondir` planted since `common_dir` ran is not read.
-            .env("GIT_DIR", &self.common)
-            .env("GIT_COMMON_DIR", &self.common)
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
     }
 
     pub fn store(&self) -> &Path {
@@ -279,22 +245,49 @@ impl Pinned {
 
     /// Merge `rev` into `trunk` in memory.
     pub fn merge(&self, trunk: &str, rev: &str) -> Merge {
-        let args = ["merge-tree", "--write-tree", "--name-only", trunk, rev];
-        let Ok(out) = self.command().args(args).output() else {
+        self.merge_tree(&[], &[], '\n', trunk, rev)
+    }
+
+    /// `merge` with rename detection off, so that no side's edit lands on another path, with
+    /// the trunk's attributes, and with each conflicting path as it is, unquoted.
+    pub fn merge_without_renames(&self, ours: &str, trunk: &str) -> Merge {
+        // A bare repository reads no `.gitattributes` unasked, so a `-merge` file would merge by
+        // lines; an older git ignores `attr.tree`. The renames setting stands in for
+        // `merge-tree -X`, which is younger than `--write-tree`.
+        let attributes = format!("attr.tree={trunk}");
+        let config = ["-c", "merge.renames=false", "-c", &attributes];
+        self.merge_tree(&config, &["-z"], '\0', ours, trunk)
+    }
+
+    fn merge_tree(
+        &self,
+        config: &[&str],
+        options: &[&str],
+        end: char,
+        ours: &str,
+        theirs: &str,
+    ) -> Merge {
+        let mut command = self.command();
+        command
+            .args(config)
+            .args(["merge-tree", "--write-tree", "--name-only"])
+            .args(options)
+            .args([ours, theirs]);
+        let Ok(out) = command.output() else {
             return Merge::Failed;
         };
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let mut lines = stdout.lines();
-        // Exit 1 means a conflict only when the first line is the merged tree's id: git also
+        let mut fields = stdout.split(end);
+        // Exit 1 means a conflict only when the first field is the merged tree's id: git also
         // exits 1, with no id, on a rev it cannot merge.
-        let tree = lines
+        let tree = fields
             .next()
             .filter(|tree| tree.len() >= 40 && tree.bytes().all(|b| b.is_ascii_hexdigit()));
         match (out.status.code(), tree) {
             (Some(0), Some(tree)) => Merge::Clean(tree.to_owned()),
-            (Some(1), Some(_)) => {
-                let paths: Vec<&str> = lines.take_while(|line| !line.is_empty()).collect();
-                Merge::Conflicts(paths.join(" "))
+            (Some(1), Some(tree)) => {
+                let paths = fields.take_while(|path| !path.is_empty());
+                Merge::Conflicts(tree.to_owned(), paths.map(str::to_owned).collect())
             }
             _ => Merge::Failed,
         }
@@ -330,6 +323,26 @@ impl Pinned {
         }
         Ok(Some(tip))
     }
+}
+
+/// The entries `name\nvalue` of the repository `dir` whose names match `pattern`.
+fn settings(dir: &Path, pattern: &str) -> Vec<String> {
+    let out = git()
+        .args(["config", "--null", "--get-regexp", pattern])
+        .env("GIT_DIR", dir)
+        .env("GIT_COMMON_DIR", dir)
+        .output();
+    let out = out.map(|out| out.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&out)
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect()
+}
+
+fn as_options(entries: impl Iterator<Item = String>) -> Vec<String> {
+    entries
+        .flat_map(|entry| ["-c".to_owned(), entry.replacen('\n', "=", 1)])
+        .collect()
 }
 
 /// A sandbox that binds over a missing denied path can leave an empty file at `path`, where a

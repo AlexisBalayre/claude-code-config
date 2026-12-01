@@ -1,8 +1,9 @@
 mod common;
 
 use common::{
-    chunk, forge_object, git, git_command, git_stdout, head_state, hook, overwrite, path_with,
-    plant_commondir, position, raw_id, ready_pr, review, run, with_checks, write, LeadRepo,
+    chunk, forge_graph_tree, forge_object, git, git_command, git_stdout, head_state, hook,
+    overwrite, path_with, plant_commondir, position, ready_pr, review, run, with_checks, write,
+    LeadRepo,
 };
 use serde_json::{json, Value};
 
@@ -509,17 +510,6 @@ fn a_planted_commit_graph_does_not_change_the_merge_verdict() {
         &trunk,
     );
     assert_plant_fools_only_plain_git(&fixture);
-}
-
-/// Replace the tree the commit-graph file `graph` records for `commit`.
-fn forge_graph_tree(graph: &std::path::Path, commit: &str, tree: &str) {
-    let mut bytes = std::fs::read(graph).expect("read the commit-graph");
-    // The chunk table follows an 8-byte header.
-    let (ids, data) = (chunk(&bytes, 8, b"OIDL"), chunk(&bytes, 8, b"CDAT"));
-    // A commit's data is its tree's id, two parents and a date: 36 bytes.
-    let at = data + position(&bytes, ids, commit) * 36;
-    bytes[at..at + 20].copy_from_slice(&raw_id(tree));
-    overwrite(graph, bytes);
 }
 
 /// Point the multi-pack-index `index`'s entry for `object` at the packed data of `other`.
