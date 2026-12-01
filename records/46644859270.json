@@ -1,0 +1,218 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T12:29:38.592Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46644859270",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46644859270",
+  "actor": "AlexisBalayre",
+  "commit_sha": "74cd87e9d4dea30ecb60c8db9f9b47c45a4a1649",
+  "source": "pr",
+  "pr_number": 170,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "92-109, 154-169",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The export unpacks the commit's symlinks as they are, so a link in plugins/core can point into the worker's worktree. claude --plugin-dir then loads live, worker-writable files, and the diff the lead reads shows only the link's target path.",
+      "body": "**The export can load files a worker can still write.** The export is meant to be a frozen copy of one commit, \"never a folder a session can write\" (`.claude/README.md` §6). But `git archive` writes a tree entry of mode 120000 as a tar symlink, and `unpack` passes it to `tar -x -C <dir>` unchanged. Nothing in `export` or `new_folder` checks link entries or their targets:\n\n```rust\nlet archive = git(\n    &main,\n    &[&[\"archive\", sha.as_str()][..], &PATHS[..]].concat(),\n)\n...\nlet mut tar = Command::new(\"tar\")\n    .arg(\"-x\")\n    .arg(\"-C\")\n    .arg(target)\n```\n\n**Attack path.** A sandboxed worker commits `plugins/core/hooks/hooks.json` (or a directory such as `plugins/core/hooks`, or a skill folder) as a symlink with an absolute target inside its own worktree, e.g. `/home/u/repo/.worktrees/issue-N/plugins/core/hooks/hooks.json`. It needs no `.gitattributes` and no object-store tricks, so every refusal passes. tar creates the link, and `claude --plugin-dir <export>/plugins/core` follows it into the worktree. The worker can rewrite that file after the lead reads the diff, and its hooks or MCP servers then run outside the sandbox.\n\nThe printed diff does show the entry, as `new file mode 120000` with the target path as its only line. So the lead approves a path string, not the content that will run. Links are also routine in this plugin (the `REVIEW.md` link the tests mirror), so one does not stand out. None of the declared residuals in §6 or `docs/explanation/security-model.md` mentions links.\n\nCode: https://github.com/AlexisBalayre/claude-code-config/blob/74cd87e9d4dea30ecb60c8db9f9b47c45a4a1649/tools/hooks-rs/src/plugin_export.rs#L92-L109 and https://github.com/AlexisBalayre/claude-code-config/blob/74cd87e9d4dea30ecb60c8db9f9b47c45a4a1649/tools/hooks-rs/src/plugin_export.rs#L154-L169\n\n**Fix.** After unpacking, walk `target` and refuse any symlink whose canonical path does not start with `target`. `target` is already canonical from `new_folder`, so the trunk's own relative `REVIEW.md` link, which resolves inside the export, keeps working. Add a test where the branch commits `plugins/core/agents/b.md` as a symlink to an absolute path outside the export and assert the command refuses it.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "101-109",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The export reads git with commit-graph and multi-pack-index off, but the diff it tells the user to read keeps both on. A worker can plant either file, so the diff the user reads can show a different tree than the one exported.",
+      "body": "**The diff the lead reads and the export can see different trees.** Every git call the export makes goes through `pinned::git()` (`tools/hooks-rs/src/pinned.rs` L14-20). That call adds `--no-replace-objects -c core.commitGraph=false -c core.multiPackIndex=false` and `GIT_GRAFT_FILE=/dev/null`, because \"A worker can write the shared object store\" (`pinned.rs` L1-3). The command the export prints for the one remaining review step turns off only replace refs:\n\n```rust\ntest ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff {base} {sha} -- {paths}\n```\n\n`worker_launch.rs` L360 guards only `.git/hooks`, `.git/config` and `.git/info`, so a worker can write `.git/objects/info/commit-graph` (or a multi-pack-index). `git diff A B` loads each commit from the commit-graph when one exists (`revision.c` `get_reference` → `lookup_commit_in_graph`) and takes its root tree from the graph (`repo_get_commit_tree` → `get_commit_tree_in_graph`). A planted graph can therefore map `<sha>` to the trunk's own tree, and the printed diff comes out empty. `git archive` runs pinned and reads the real commit object, so it exports the branch's actual plugin. No race is needed: the two reads differ every time.\n\nThe declared residual (\"a worker also writes the object store\") covers tampering that both reads see alike. Here the PR's own code has the pin that closes the gap and applies it to the export side only.\n\nThe same command is in the PR's `.claude/README.md` §6 block (the `git diff <base> <sha>` line marked \"read it\"), and `docs/explanation/security-model.md` L17 relies on this read (\"only after reading what that commit changes … as a diff of the two trees\").\n\nCode: https://github.com/AlexisBalayre/claude-code-config/blob/74cd87e9d4dea30ecb60c8db9f9b47c45a4a1649/tools/hooks-rs/src/plugin_export.rs#L101-L109\n\n**Fix.** Print the same view the export uses, in both the printed line and the README line: `GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null git --no-replace-objects -c core.commitGraph=false -c core.multiPackIndex=false diff {base} {sha} -- {paths}`. Alternatively, have the command run the diff through `pinned::git()` and print its output itself.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "23-29, 101-109",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Run from a subdirectory of the main checkout, plugin-export succeeds but prints a diff command whose relative pathspecs and `.git/commondir` test only work from the checkout root, so the diff the user is told to read comes out empty.",
+      "body": "**The command accepts a run from any subdirectory of the main checkout, but the line it prints only works from the checkout's root.**\n\n`anchor_here()` ends in `anchor(&cwd)`, which walks up the cwd's ancestors to the first one holding a `.git` directory (`tools/hooks-rs/src/common.rs` L167-171). So from `plugins/` inside the main checkout, `export` gets `main` = the root and `tree = None`, passes the worktree gate and writes the export. The test `a_run_from_a_subfolder_exports_the_whole_plugin` (`tests/plugin_export.rs` L251-259) relies on that. The command then prints:\n\n```\ntest ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff {base} {sha} -- plugins/core .claude/skills/pr-ci-review/REVIEW.md\n```\n\nPasted where the user is, that line fails in two ways:\n\n1. `git diff` resolves pathspecs against the current directory, so they become `plugins/plugins/core` and so on, which match nothing. A tree-to-tree diff with unmatched pathspecs exits 0 and prints nothing, which is exactly what a branch that changes nothing looks like. The user then runs `claude --plugin-dir <export>/plugins/core` and loads hooks and MCP servers they never saw.\n2. `test ! -e .git/commondir` checks `plugins/.git/commondir`, which never exists, so the guard always passes.\n\nCode: https://github.com/AlexisBalayre/claude-code-config/blob/74cd87e9d4dea30ecb60c8db9f9b47c45a4a1649/tools/hooks-rs/src/plugin_export.rs#L23-L29 and https://github.com/AlexisBalayre/claude-code-config/blob/74cd87e9d4dea30ecb60c8db9f9b47c45a4a1649/tools/hooks-rs/src/plugin_export.rs#L101-L109\n\n**Fix.** Anchor the printed line at the checkout: prefix it with `cd {main} &&`, using the canonical `main`, or use `:/`-rooted pathspecs plus an absolute `{main}/.git/commondir`. Either keeps subfolder runs working. The other option is to refuse any cwd other than `main`, but that also means changing the subfolder test.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "48-53",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Nothing fails if the `*name == head` filter is dropped. `git ls-remote origin refs/heads/main` also matches a ref such as `refs/heads/refs/heads/main`, and without the filter the code would take that ref's commit as the trunk. A branch author could then pick a trunk whose tree has no `.gitattributes` difference. The \"origin has no branch\" refusal is not tested at all. It is the same branch. Mutant the suite passes: `find_map(|line| line.split_once('\\t').map(|(id, _)| id))`.",
+      "body": "**Test adequacy: no test pins the exact-name filter on `ls-remote` output.**\n\n```rust\n// The pattern matches by suffix, so only the exact name counts.\nlet base = String::from_utf8_lossy(&listed)\n    .lines()\n    .find_map(|line| Some(line.split_once('\\t').filter(|(_, name)| *name == head)?.0))\n```\n\nEvery origin in `tests/plugin_export.rs` holds exactly one ref, `refs/heads/main` (pushed in `Repo::new`, L38). So `ls-remote` always returns one line, and the mutant `find_map(|line| line.split_once('\\t').map(|(id, _)| id))` passes the whole suite. `the_trunk_comes_from_origin_not_from_a_local_ref` moves only local refs. No test asserts `origin has no branch`.\n\nThe filter guards the trunk choice the `.gitattributes` refusal compares against. `ls-remote origin refs/heads/main` also lists `refs/heads/a/refs/heads/main` (which sorts first) or `refs/heads/refs/heads/main`. Without the filter, the code would take a commit the pusher of that ref chose as the trunk.\n\nCode: https://github.com/AlexisBalayre/claude-code-config/blob/74cd87e9d4dea30ecb60c8db9f9b47c45a4a1649/tools/hooks-rs/src/plugin_export.rs#L48-L53\n\nMissing test (not run, since this review was static):\n\n```rust\n#[test]\nfn an_origin_whose_only_match_is_a_suffix_of_the_trunk_is_refused() {\n    let repo = Repo::new(\"suffix\");\n    let sha = git_stdout(&repo.main(), &[\"rev-parse\", \"HEAD\"]);\n    let origin = repo.tmp.path().join(\"origin\");\n    git(&origin, &[\"update-ref\", \"refs/heads/refs/heads/main\", &sha]);\n    git(&origin, &[\"update-ref\", \"-d\", \"refs/heads/main\"]);\n\n    refused(&repo.export(&sha), \"origin has no branch main\");\n    assert!(!repo.out().exists(), \"the export folder was made\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "101-109",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The printed `claude --plugin-dir {target}/plugins/core` puts the canonical target in unquoted, so a path with a space or shell metacharacter (e.g. a macOS home folder such as `/Users/First Last`) breaks the command when pasted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "97-99",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "If `tar` fails partway (disk full, a killed tar), `<dir>` is left created and partly written; every check runs before `create_dir_all`, so a failed tar is the only way to leave a partial export, and the rerun then refuses with \"is not an empty folder\" and does not say the folder is that half-written export.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "113-140",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "new_folder refuses only a <dir> inside the checkout, yet its doc says that is where a session can write. Every sandboxed session can also write `/tmp/claude` (and its own `$TMPDIR`, `~/.claude/debug`, `~/.npm/_logs`), so an export there can be filled or raced by a worker after the diff is read, e.g. a symlink planted at the not-yet-made name before create_dir_all. The README's 'a new folder in your home directory' is the only thing keeping it out; either also refuse the known shared sandbox root (/tmp/claude) or make the doc comment and the README say why the home directory is required.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "104",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The diff the lead is told to read prints branch content raw through the pager (LESS=FRX passes SGR sequences), so a worker can hide part of a hook line with an escape such as `ESC[8m` (concealed text); the base README had the same `git diff` step. Printing `git diff --no-color ... | cat -v`, or having the tool print the diff with control bytes escaped, closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "117-122",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test exports into an existing empty `<dir>`, so the `dir.canonicalize()` branch of `new_folder` is unpinned: a mutant using `dir.to_owned()` there would let an empty symlink pointing into the checkout through.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "20-23, 41-47, 125-135",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Smaller refusals have no test: the wrong argument count (`usage:`), an `ls-remote origin` failure, a `GIT_TRUNK` override, and the \"names no new folder\" or missing-parent errors; one `refused(&run(&mut hook(\"plugin-export\"), \"\"), \"usage\")` covers the first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "46-53",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `ls-remote` exact-name parse (with its suffix-match comment) duplicates `Pinned::origin_tip` in `tools/hooks-rs/src/pinned.rs:312-316`; a shared `tip_of(listed, head)` helper in `pinned.rs` called from both would remove the copy (about -4 lines net).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "211-217",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "§6 uses `<base>` in the code block before the paragraph below defines it, and the comment \"the line plugin-export printed, its <base> filled in\" asks the reader to retype a line the tool already printed; say \"run the diff line plugin-export printed\" and drop the placeholder line, or define `<base>` first. The paragraph also repeats the security-model row (ls-remote trunk, replace refs off, the merge-base sentence) and the code comment's export-subst/filter explanation, which could be cut to the refusals and the remedy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "17",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In the Plugin boundary row, \"refuses a commit whose tree differs from that trunk's in a `.gitattributes`, which `git archive` applies\" leaves \"which\" ambiguous (the commit or the file), and the refusal covers the whole tree, so \"in a `.gitattributes` anywhere in the tree\" would be exact.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "60-63",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Ticket #162's Design says whether `git archive` honours `--attr-source` is something \"a test settles\", but no test runs `git archive` with `--attr-source` or `GIT_ATTR_SOURCE`; the git 2.54 result lives only in the PR body, the code comment and the README. The fallback refusal the Design prescribes is what ships, so behaviour matches.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.017146300000002,
+  "duration_ms": 592982,
+  "num_turns": 19,
+  "tokens": {
+    "input": 16,
+    "output": 28478,
+    "cache_read": 406620,
+    "cache_creation": 76280,
+    "total": 511394
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 146,
+      "output": 141332,
+      "cache_read": 2688081,
+      "cache_creation": 391640,
+      "cost_usd": 5.551880200000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 14176,
+      "cache_read": 319231,
+      "cache_creation": 116598,
+      "cost_usd": 0.4652661
+    }
+  ],
+  "permission_denials": []
+}
