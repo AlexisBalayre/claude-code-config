@@ -144,6 +144,35 @@ fn allows_urls_and_anchors_in_the_index() {
 }
 
 #[test]
+fn reads_a_titled_link_by_its_target() {
+    let index = "- [A](a.md  \"t\")\n- [B](b.md \"the 'b' note\")\n- [C](c.md 'see (c)')\n";
+    let tmp = memory(
+        "titled",
+        &[
+            ("MEMORY.md", index),
+            ("a.md", &note("a", "x")),
+            ("b.md", &note("b", "x")),
+            ("c.md", &note("c", "x")),
+        ],
+    );
+    assert_report(tmp.path(), 0, &[]);
+}
+
+#[test]
+fn reads_an_angle_bracket_target_without_its_brackets() {
+    let index = "- [A]( <my note.md>)\n- [B](<b (2).md> \"t\")\n- [U](<https://example.com>)\n";
+    let tmp = memory(
+        "angled",
+        &[
+            ("MEMORY.md", index),
+            ("my note.md", &note("a", "x")),
+            ("b (2).md", &note("b", "x")),
+        ],
+    );
+    assert_report(tmp.path(), 0, &[]);
+}
+
+#[test]
 fn allows_a_link_to_a_file_outside_the_memory_files() {
     let tmp = memory(
         "other-file",
