@@ -142,17 +142,20 @@ impl Pinned {
         if self.holds(id) {
             return true;
         }
-        let _ = self
-            .command()
-            .arg("-C")
-            .arg(&self.main)
-            .args(options)
-            .args(["fetch", "--quiet", "--no-write-fetch-head", "--no-tags"])
-            .args(["--no-recurse-submodules", "--no-auto-maintenance"])
-            .args(source)
-            .arg(format!("+{id}:refs/lead/{id}"))
-            .status();
-        self.holds(id)
+        // A second try: another run's fetch of `id` can hold the lock of its ref.
+        (0..2).any(|_| {
+            let _ = self
+                .command()
+                .arg("-C")
+                .arg(&self.main)
+                .args(options)
+                .args(["fetch", "--quiet", "--no-write-fetch-head", "--no-tags"])
+                .args(["--no-recurse-submodules", "--no-auto-maintenance"])
+                .args(source)
+                .arg(format!("+{id}:refs/lead/{id}"))
+                .status();
+            self.holds(id)
+        })
     }
 
     /// Copy the commit `id` from the repository its workers write, as for a commit not pushed.
