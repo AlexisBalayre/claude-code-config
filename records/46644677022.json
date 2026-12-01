@@ -1,0 +1,154 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T12:22:23.818Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46644677022",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46644677022",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8b5c0735ae98f26a574041f28f74bed39257325d",
+  "source": "pr",
+  "pr_number": 165,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_refusal.rs",
+      "line": "152-166",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the new `rule: state directory.` refusal prefix at `worker_permission.rs` line 733 has no test; dropping the prefix leaves the suite green, despite the PR's claim of a test per refusal kind.",
+      "body": "**Test adequacy: the `state directory` refusal has no test.**\n\nThis PR changes `deny(\"no state directory: ...\")` to `deny(\"rule: state directory. ...\")` at [`worker_permission.rs:734`](https://github.com/AlexisBalayre/claude-code-config/blob/8b5c0735ae98f26a574041f28f74bed39257325d/tools/hooks-rs/src/worker_permission.rs#L733-L734). No test in `tools/hooks-rs/tests/` checks that message, so the suite still passes if the prefix is reverted. The Done list says there is \"a test per refusal kind\". The loop at [`worker_permission_refusal.rs:152-166`](https://github.com/AlexisBalayre/claude-code-config/blob/8b5c0735ae98f26a574041f28f74bed39257325d/tools/hooks-rs/tests/worker_permission_refusal.rs#L152-L166) covers `worker name`, `request payload` and `request record`, but not this one.\n\nI checked every other `rule:` refusal, and each has a test except `hook pattern`, which a test cannot reach because its regex text is fixed.\n\n**How a test can reach this branch:**\n- `Lead::hook` always sets `AGENT_WORK` (`tests/common/mod.rs:242`).\n- `isolated()` already calls `env_clear` and leaves `HOME` unset.\n- `agent_work` (`src/common.rs:381-395`) returns `None` when `AGENT_WORK` is unset and `HOME` is unset (or the project dir is not a git checkout).\n\nSo `lead.hook(WORKER).env_remove(\"AGENT_WORK\")`, fed a call that gets past the earlier refusals (a `Read`, for example), reaches line 734. Assert that the message starts with `worker-permission: rule: state directory. `.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "38-44",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A cut segment comes out 203 characters long (100 + `...` + 100), not the 200 the PR and README state, and the cut can split a `\\uXXXX` escape into two meaningless fragments (output stays ASCII; only readability suffers).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "571-576",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The merge-rule segment is taken from JSON text that is already ASCII-escaped and then has backslashes and quotes stripped, so an escaped character shows as a bare `u202e` and the segment shows the JSON text without its quotes rather than the call as typed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "679",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In the settings refusal, `commands.iter().find(|words| !read_only(words))?` makes the refusal depend on code that only builds the message: a `None` there would fall through to the grant route. That cannot happen today, since `!reads_only` guarantees a non-read command exists, but falling back to `command` with `unwrap_or_else` would keep the refusal whatever the lookup finds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "897",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The grant-route message lists the standing allows as \"a gh issue call on the own issue, a push of the own branch\". The hook also allows a read of any issue in `AGENT_GH_REPO` and a consumed grant, so the text a worker reads to decide what to rewrite understates what is allowed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_refusal.rs",
+      "line": "168-174",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The truncation test uses only a 400-character segment, so mutating `> 200` to `>= 200` or `> 199` still passes. Cases of exactly 200 characters (kept whole) and 201 (cut) would pin the boundary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_refusal.rs",
+      "line": "176-181",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Escaping of the named segment is tested for one bidi character (`\\u{202e}`) and, incidentally, a newline. A double quote, backslash, tab or carriage return, or a non-BMP character in a segment is not pinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "541-543",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The rewrapped `names_merge` doc comment line (\"the size waiver, if it does. It reads the input's JSON, so a mention in any field counts: a false refusal costs\") runs well past its neighbours' width. rustfmt leaves comments alone, so re-wrap the paragraph by hand.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6155634,
+  "duration_ms": 216754,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 13778,
+    "cache_read": 344105,
+    "cache_creation": 48084,
+    "total": 405983
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 100,
+      "output": 43677,
+      "cache_read": 1306243,
+      "cache_creation": 199208,
+      "cost_usd": 2.2754806
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 9411,
+      "cache_read": 346548,
+      "cache_creation": 84492,
+      "cost_usd": 0.3400828
+    }
+  ],
+  "permission_denials": []
+}
