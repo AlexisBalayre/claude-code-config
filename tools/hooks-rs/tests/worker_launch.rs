@@ -291,6 +291,20 @@ fn a_relaunch_refuses_a_worktree_with_no_binary() {
 }
 
 #[test]
+fn a_relaunch_refuses_a_worktree_whose_claude_directory_is_a_link() {
+    let fixture = Fixture::new("linked-claude");
+    fixture.worktree("issue-1-own");
+    let tree = fixture.tree("issue-1-own");
+    let claude = format!("{tree}/.claude");
+    let moved = format!("{tree}/moved");
+    std::fs::rename(&claude, &moved).expect("move .claude");
+    std::os::unix::fs::symlink(&moved, &claude).expect("link .claude");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("is a link"), "{}", out.stderr);
+}
+
+#[test]
 fn a_relaunch_refuses_a_worktree_whose_settings_still_run_the_shell_hooks() {
     for (name, settings) in [
         (
