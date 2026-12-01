@@ -1,6 +1,7 @@
 use crate::common::{admin_dir, agent_work, git, Config};
 use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_branches, PR_FIELDS};
+use crate::worker_tree;
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -207,7 +208,8 @@ impl Board {
         }
     }
 
-    fn pr_row(&self, pr: &Value) -> (String, Vec<Notice>) {
+    /// The PR's row, its state word for the workers' window tree, and who to tell of a review.
+    fn pr_row(&self, pr: &Value) -> (String, String, Vec<Notice>) {
         let number = pr["number"].as_u64().unwrap_or_default();
         let head = pr["headRefOid"].as_str().unwrap_or_default();
         // gh pr list keeps a PR's oldest 100 reviews and pr view pages them all, so the rounds
@@ -243,6 +245,16 @@ impl Board {
             (failed, 0) => format!("CI {failed} failed"),
             (0, pending) => format!("CI {pending} pending"),
             (failed, pending) => format!("CI {failed} failed, {pending} pending"),
+        };
+        // The tree has room for one word: what most needs a hand comes first.
+        let word = match report.importants {
+            _ if state.is_err() => "unknown".to_owned(),
+            _ if report.failed > 0 => "CI failed".to_owned(),
+            _ if pr["isDraft"] == true => "draft".to_owned(),
+            _ if report.pending > 0 => "CI pending".to_owned(),
+            Some(count) if count > 0 => format!("{count} important"),
+            _ if failing.is_empty() => "ready".to_owned(),
+            _ => "open".to_owned(),
         };
         let stale = report.newest.as_ref().is_some_and(|(_, oid)| oid != head);
         let review = match (report.rounds, report.importants) {
@@ -310,7 +322,7 @@ impl Board {
             self.merge(head),
             self.statuses.owner(&format!(r"#{number}\b")),
         );
-        (row, notices)
+        (row, word, notices)
     }
 
     /// The files `rev` changed since it left the trunk, less those the trunk now holds the
@@ -500,6 +512,17 @@ pub fn run(args: &[String]) {
             })
         })
         .collect();
+    let prefix = Some(Config::load(main).get("WORKTREE_BRANCH_PREFIX"))
+        .filter(|prefix| !prefix.is_empty())
+        .unwrap_or_else(|| "feature".into());
+    let words = prs
+        .iter()
+        .zip(&pr_rows)
+        .map(|(pr, (_, word, _))| (pr, word.as_str()));
+    // The board is whole without it: only the tree shows what it holds.
+    if let Err(error) = worker_tree::save(&work, &prefix, words) {
+        eprintln!("board: the window tree keeps its older PR states: {error}");
+    }
     let mut overlap = Overlap::default();
     let mut pr_branches = Vec::new();
     for pr in prs {
@@ -512,7 +535,7 @@ pub fn run(args: &[String]) {
     }
 
     println!("INFO trunk: origin/{trunk} {}", sha7(&board.trunk));
-    for (row, _) in &pr_rows {
+    for (row, _, _) in &pr_rows {
         println!("{}", clean(row));
     }
     for row in board.worktree_rows(&common, &pr_branches, &mut overlap) {
@@ -535,7 +558,7 @@ pub fn run(args: &[String]) {
         .create(true)
         .open(sent_file)
         .unwrap_or_else(|error| fail(format!("{sent_file}: {error}")));
-    for [worker, key, message] in pr_rows.into_iter().flat_map(|(_, notices)| notices) {
+    for [worker, key, message] in pr_rows.into_iter().flat_map(|(_, _, notices)| notices) {
         if !sent.insert(key.clone()) {
             continue;
         }

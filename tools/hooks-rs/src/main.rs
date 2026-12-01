@@ -39,6 +39,7 @@ mod worker_merge;
 mod worker_permission;
 mod worker_reads;
 mod worker_tmux;
+mod worker_tree;
 mod worktree_create;
 mod worktree_remove;
 
@@ -50,9 +51,7 @@ fn main() {
     // `.git` file and its admin dir's `commondir`: a repository found through them could hold a
     // core.fsmonitor, hook or diff driver that git would run here. push-gate keeps the worker's
     // view, since it checks the config the worker's own push will use and runs nothing from it.
-    const PINNED: [&str; 7] = [
-        "comment-pruner",
-        "convention-spot-check",
+    const PINNED: [&str; 5] = [
         "frozen-paths",
         "git-safety",
         "post-compact-state",
@@ -66,15 +65,6 @@ fn main() {
         std::env::set_var("GIT_COMMON_DIR", &common);
         for (key, value) in common::neutral_config() {
             std::env::set_var(key, value);
-        }
-        // With this extension on, git also reads the worktree's own config.worktree. Only these
-        // two run git that refreshes the index, and as Stop hooks they skip rather than exit 2,
-        // which would loop the worker.
-        if ["comment-pruner", "convention-spot-check"].contains(&name)
-            && !common::worktree_config_off(&common)
-        {
-            eprintln!("claude-hooks {name}: skipped, since extensions.worktreeConfig is on or unreadable in {common} and worker config could run here");
-            std::process::exit(0)
         }
     }
     match name {
