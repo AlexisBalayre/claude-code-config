@@ -1,0 +1,120 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T11:58:16.792Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46640951887",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46640951887",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ded943fb1e48164d49402d2df9817b4b2e3537d5",
+  "source": "pr",
+  "pr_number": 167,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "68",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "§4 step 1's \"run `worker-merge <name>` (§3), then start this step again\" reads as an immediate restart whatever the exit code; on exit 1 (conflict) the branch ref does not move and a second `worker-merge` refuses with exit 2 until the worker commits its resolution, so say \"once it exits 0 or the worker has committed its resolution, start this step again\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "62-67",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Line 62 says to read the branch \"after checking that `.git/commondir` does not exist and `extensions.worktreeConfig` is off\", but the snippet runs `store` first and the `test ! -e .git/commondir &&` guard covers only the `ls-remote` line; `store` pins itself (`main_pin`), so it is safe, but the snippet's order does not match the prose.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "65",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The inline comment `# prints <store>, <base> and <head>` restates what `store` does, against core.md §Comments (\"explains WHY ... never WHAT\"); `# must print <base>` on the next line carries the check and can stay.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "68",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In §4 step 1, \"short of that tip\" and the following \"Otherwise\" make the reader infer that the branch is short of the tip exactly when `<base>` differs from the `ls-remote` SHA; stating it as \"When `<base>` differs, ...\" is easier to follow. Neither the skill nor the guide says what to do when `store` prints the empty tree as `<base>` (no common commit), which this check now always fails.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "66",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The by-hand guard `test ! -e .git/commondir && git ls-remote origin refs/heads/main` checks only `.git/commondir`, not `extensions.worktreeConfig`, though line 62 requires both; with the extension on, `ls-remote` would read a worker-writable `.git/config.worktree` (e.g. `core.sshCommand`). `store` refuses first in the new sequence and the old `git diff main...` line had the same one-sided guard, so this predates the PR (which narrows it).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6242854,
+  "duration_ms": 166782,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 8988,
+    "cache_read": 196757,
+    "cache_creation": 40862,
+    "total": 246617
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 26864,
+      "cache_read": 579628,
+      "cache_creation": 129358,
+      "cost_usd": 1.4227575999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 5711,
+      "cache_read": 201408,
+      "cache_creation": 49690,
+      "cost_usd": 0.20152780000000003
+    }
+  ],
+  "permission_denials": []
+}
