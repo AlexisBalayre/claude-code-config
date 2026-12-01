@@ -12,6 +12,7 @@ mod gate_lock;
 mod git_safety;
 mod grant;
 mod lead;
+mod lead_store;
 mod memory_lint;
 mod next_version;
 mod pinned;
@@ -80,6 +81,7 @@ fn main() {
         "check-plugins" => check_plugins::run(rest),
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
+        "store" => lead_store::store(rest),
         "pre-commit" => pre_commit::run(rest),
         "pre-push" => pre_push::run(rest),
         "ready-check" => ready_check::run(rest),

@@ -138,15 +138,6 @@ pub fn run(args: &[String]) {
                 .to_owned()
         })
         .unwrap_or_default();
-    let lock = format!("{common_dir}/gate-lock");
-    let (pid_file, label_file) = (format!("{lock}/pid"), format!("{lock}/label"));
-    let c = |s: &str| CString::new(s).unwrap_or_default();
-    // Every mkdir failure below reads as contention, so a lock that can never be made (git older
-    // than 2.31 prints --path-format back, an unwritable .git) would wait forever.
-    if unsafe { libc::access(c(&common_dir).as_ptr(), libc::W_OK) } != 0 {
-        eprintln!("gate-lock: cannot create {lock}");
-        exit(1);
-    }
     // A detached HEAD has no branch: name it by its short sha.
     let label = std::env::var("GATE_LOCK_LABEL")
         .ok()
@@ -154,7 +145,20 @@ pub fn run(args: &[String]) {
         .or_else(|| git(".", &["branch", "--show-current"]).filter(|branch| !branch.is_empty()))
         .or_else(|| git(".", &["rev-parse", "--short", "HEAD"]))
         .unwrap_or_default();
+    hold(&common_dir, label, args)
+}
 
+/// Run `args` under the gate lock of the repository `common_dir`, and exit with its status.
+pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
+    let lock = format!("{common_dir}/gate-lock");
+    let (pid_file, label_file) = (format!("{lock}/pid"), format!("{lock}/label"));
+    let c = |s: &str| CString::new(s).unwrap_or_default();
+    // Every mkdir failure below reads as contention, so a lock that can never be made (git older
+    // than 2.31 prints --path-format back, an unwritable .git) would wait forever.
+    if unsafe { libc::access(c(common_dir).as_ptr(), libc::W_OK) } != 0 {
+        eprintln!("gate-lock: cannot create {lock}");
+        exit(1);
+    }
     // A command run under the lock (verify inside a held lock, any nested gate-lock call) passes
     // straight through. A leaked GATE_LOCK_HELD only counts while its pid is alive and is the
     // lock's holder, so it cannot skip the queue.
