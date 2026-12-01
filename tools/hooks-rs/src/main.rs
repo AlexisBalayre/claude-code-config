@@ -18,6 +18,7 @@ mod memory_lint;
 mod merge_poll;
 mod next_version;
 mod pinned;
+mod plugin_export;
 mod post_compact_state;
 mod pre_commit;
 mod pre_push;
@@ -97,6 +98,7 @@ fn main() {
         "workers" => lead::workers(rest),
         "memory-lint" => memory_lint::run(rest),
         "next-version" => next_version::run(),
+        "plugin-export" => plugin_export::run(rest),
         "statusline" => statusline::run(),
         "comment-pruner" => comment_pruner::run(rest),
         "convention-spot-check" => convention_spot_check::run(),
