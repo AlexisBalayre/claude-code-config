@@ -1,5 +1,6 @@
 use crate::added_lines::git_loud;
-use crate::common::{agent_work, git, Config};
+use crate::common::{agent_work, git, main_pin, Config};
+use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, valid_name};
@@ -13,6 +14,8 @@ use std::time::Duration;
 const USAGE: &str = "usage: claude-hooks worker-launch [--queue] <handle>-<N> [claude args...]";
 
 const SESSION: &str = "workers";
+
+const TITLE_WAIT: Duration = Duration::from_secs(5);
 
 // In the state directory: one launch a line, oldest first, as a JSON array of the worker's name
 // and its claude arguments.
@@ -40,12 +43,14 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 13] = [
+const LEAD_ONLY: [&str; 15] = [
     "lead-handoff.md",
     "requests",
     "grants",
     "grants.log",
     "approved-plans",
+    "board-prs.json",
+    "board-prs.json.tmp",
     "lead-inbox.txt",
     "lead-inbox.read",
     "launch-queue.txt",
@@ -77,6 +82,18 @@ fn reserved(arg: &str) -> bool {
         .strip_prefix('/')
         .is_some_and(|rest| !rest.contains('/'))
 }
+
+// The user's credentials, which a worker could read and post in a comment on its own issue.
+// WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
+const DENIED_READS: [&str; 7] = [
+    "~/.ssh",
+    "~/.config/gh",
+    "~/.aws",
+    "~/.gnupg",
+    "~/.netrc",
+    "~/.docker/config.json",
+    "~/.kube",
+];
 
 /// Whether the entry `dir` of `.worktrees/` is the worktree of the issue `key`: only <key> or
 /// <key>-* is, since a worktree that merely holds the key belongs to another issue.
@@ -631,6 +648,20 @@ pub fn run(args: &[String]) {
     );
     extend(
         &mut settings,
+        &["sandbox", "filesystem", "denyRead"],
+        DENIED_READS.map(str::to_owned).to_vec(),
+    );
+    extend(
+        &mut settings,
+        &["sandbox", "filesystem", "allowRead"],
+        config
+            .get("WORKER_ALLOWED_READS")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect(),
+    );
+    extend(
+        &mut settings,
         &["sandbox", "network", "allowedDomains"],
         config
             .get("WORKER_ALLOWED_DOMAINS")
@@ -645,6 +676,10 @@ pub fn run(args: &[String]) {
         .collect();
     for path in &guarded {
         deny.extend([format!("Edit(/{path})"), format!("Edit(/{path}/**)")]);
+    }
+    // The Read tool ignores the sandbox's read deny too.
+    for path in DENIED_READS {
+        deny.extend([format!("Read({path})"), format!("Read({path}/**)")]);
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
     // which every worker reads too. A worker running grant would grant its own request.
@@ -816,4 +851,28 @@ pub fn run(args: &[String]) {
         eprintln!("worker-launch: the {SESSION} session gets no state badges or keys: {error}");
     }
     println!("{name}: started in {start}, pane {pane}");
+    // Read once, here: the `w` tree that shows it opens with no network call.
+    let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
+    // gh runs git to pick the repository, and the worker is already live: hold that git to the
+    // main checkout's, as merge-poll does.
+    let found = main_pin(&main).and_then(|pin| {
+        for (key, value) in pin {
+            std::env::set_var(key, value);
+        }
+        // The queue stays locked until this launch exits.
+        gh_json_within(&view, TITLE_WAIT)
+    });
+    match found {
+        // tmux reads an argument's closing `;` as the end of its command.
+        Ok(found) => {
+            let title = found["title"].as_str().unwrap_or_default();
+            let _ = tmux()
+                .args(["set-option", "-w", "-t", &pane, "@worker_title"])
+                .arg(title.trim_end_matches(';'))
+                .status();
+        }
+        Err(error) => {
+            eprintln!("worker-launch: no issue title for {name}'s line in the `w` tree: {error}")
+        }
+    }
 }
