@@ -82,7 +82,7 @@ pub fn neutral_config() -> GitEnv {
 /// Whether the repository `common` reads no per-worktree config, which a worker writes and no
 /// variable turns off. Read by path, since that config could say "false" itself. Only a clean
 /// "false" or an unset key (exit 1) counts.
-pub fn worktree_config_off(common: &str) -> bool {
+fn worktree_config_off(common: &str) -> bool {
     Command::new("git")
         .env("GIT_DIR", common)
         .env("GIT_COMMON_DIR", common)
@@ -284,10 +284,14 @@ pub fn worktree_pin(main: &Path, tree: &Path) -> Result<GitEnv, String> {
     Ok(env)
 }
 
+pub fn in_worker() -> bool {
+    std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty())
+}
+
 /// Pin this run's git calls to the repository the current directory's path names, or exit 1
 /// with the reason it cannot. A worker session keeps its own view: it runs inside the sandbox.
 pub fn pin_repository(command: &str) {
-    if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+    if in_worker() {
         return;
     }
     let found = anchor_here().and_then(|found| match found {
