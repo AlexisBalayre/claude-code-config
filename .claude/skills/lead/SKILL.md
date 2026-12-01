@@ -53,28 +53,28 @@ A refusal with no request id is the user's own to run: hand them the exact comma
 
 A worker cannot write parts of `.claude/`.
 
-**The trunk's commit.** A worker can write the refs of the shared git directory, so `origin/<trunk>` holds only its word. In §3 to §5 and §8, `<base>` is the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout (when that commit is missing, `git fetch origin refs/heads/<trunk>`), and `<head>` is `git rev-parse refs/heads/<branch>`. Prefix every git and verify command on them with `GIT_NO_REPLACE_OBJECTS=1`: replace refs are the worker's to write too.
+**The trunk's commit.** A worker can write the refs of the shared git directory, so `origin/<trunk>` holds only its word. In §3 and §8, `<base>` is the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout (when that commit is missing, `git fetch origin refs/heads/<trunk>`). Prefix every git command on it with `GIT_NO_REPLACE_OBJECTS=1`: replace refs are the worker's to write too. §4 and §5 read the lead's own store instead.
 
 - **Files:** the worker drafts them under `handoffs/<name>-protected/` in the state directory, which it can still rewrite. First copy the drafts, without following links (`cp -RP`), to a directory of the state directory outside `handoffs/`, and refuse a copy that holds a link. Read that copy against the files it replaces, get the user's word on it, then install that same copy into the worktree.
 - **Trunk merge:** when the worker reports that it failed on a protected path and is waiting, run `.claude/bin/claude-hooks worker-merge <name>`. On exit 0, give the worker the new head; on 1, the conflicting files, to resolve and commit; on 2, the reason. When it lists files under `.claude/` that differ on disk from the branch's commit, the branch holds a change nobody installed: take any you did not copy in to the user.
 - **Leftover file:** a worker's merge that completed with `warning: unable to unlink` left a file the trunk deleted. Once `git ls-tree <base> -- <path>` prints nothing, delete it.
 
-A worker can write the git files of its worktree and some of the main checkout's, and git config found through them can run commands in your shell. Read a worker's branch from the main checkout, and run git inside its worktree only through `worker-merge`, which pins it, and through verify, which runs git too. Before verify, check that the worktree's `.git` file reads `gitdir: <main checkout>/.git/worktrees/<worktree>`, that the `commondir` file in that directory reads `../..`, and that `<main checkout>/.git/commondir` does not exist; anything else goes to the user. These checks narrow the risk without closing it. The worker can rewrite those files and refs after them, and it writes the object store too: ordinary git reads do not rehash what they take from it, so a planted object or commit graph can change what a pinned `<base>` or `<head>` shows, merges or verifies while every check passes. The pin guards against a moved ref only. §3 to §5 and §8 therefore do not hold against a hostile worker: tell the user so before the first time you rely on them in a session.
+A worker can write the git files of its worktree and some of the main checkout's, and git config found through them can run commands in your shell. Read a worker's branch through `store` (§4), and run git inside its worktree only through `worker-merge`, which pins it. The worker writes the shared object store too: ordinary git reads do not rehash what they take from it, so a planted object or commit graph can change what the merge of `worker-merge` takes or what §8 fast-forwards to while every check passes. §3's merge and §8 therefore do not hold against a hostile worker: tell the user so before the first time you rely on them in a session.
 
 ## 4. Verify for a worker
 
 A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs` or `setup.sh` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
 
-1. Note `<head>`, then read the whole of `git diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
-2. Ignored files are the worker's too, and no diff shows them: where the project's commands run installed dependencies, reinstall them first. Verify takes its own base from `refs/remotes/origin/<trunk>`, and a green from a moved one can skip gates: `git for-each-ref refs/remotes/origin/<trunk> refs/tags/origin/<trunk> refs/heads/origin/<trunk>` must list only the first, at `<base>`. `git fetch origin` repairs a stale one; anything else goes to the user. Then, in the worktree, run the main checkout's binary by its full path, with a build directory the worker cannot write: `GIT_NO_REPLACE_OBJECTS=1 CARGO_TARGET_DIR=<state directory>/verify-target <main checkout>/.claude/bin/claude-hooks verify`.
-3. A green counts only when its `of <head>` is the head you noted; another head goes back to step 1. Report the green tree, or the `verify: red:` line, to the worker.
+1. `.claude/bin/claude-hooks store <branch>` copies the branch and origin's trunk into the lead's store and prints `<store>`, `<base>` (where the branch left the trunk) and `<head>`. Read the whole of `git --git-dir <store> diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
+2. `.claude/bin/claude-hooks verify <head>`, with the full id. It checks `<head>` out of the store into the state directory, installs with `INSTALL_CMD`, and runs the gates there with the main checkout's `project.env`.
+3. A green counts only while `store <branch>` still prints that head; another head goes back to step 1. Report the green tree, or the `verify: red:` line, to the worker.
 
 ## 5. Audit before a push
 
-Read everything the push and the PR publish: `git log <base>..<head>`, `git diff <base>...<head>`, and the PR title, body or reply text. Assume the repository is public and any config the work was ported from is private.
+Read everything the push and the PR publish, with `<store>`, `<base>` and `<head>` from `store <branch>` (§4): `git --git-dir <store> log <base>..<head>`, `git --git-dir <store> diff <base>...<head>`, and the PR title, body or reply text. Assume the repository is public and any config the work was ported from is private.
 
 - **Leaks:** home and private paths; email addresses; tokens and keys; organisation, product and person names; ticket keys; content from handoffs, grants or requests.
-- **Dashes:** `.claude/bin/claude-hooks check-dashes <base>...<head>` covers the diff; read the messages and PR text for em and en dashes.
+- **Dashes:** `GIT_DIR=<store> .claude/bin/claude-hooks check-dashes <base>...<head>` covers the diff; read the messages and PR text for em and en dashes.
 
 Done when every added line, message and PR text is read and each hit is fixed or ruled fine by the user.
 
