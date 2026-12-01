@@ -1,26 +1,55 @@
 // kill, signal and the handler's cleanup have no safe std form.
 #![allow(unsafe_code)]
-use crate::common::{git, git_command, kill0, pin_repository};
+use crate::common::{git, git_command, kill0, pin_repository, Config};
 use std::ffi::CString;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::Path;
 use std::process::{exit, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-struct Paths {
-    entry: CString,
+/// The files of one slot's lock. Each slot admits one command.
+struct Slot {
+    dir: String,
+    pid_file: String,
+    label_file: String,
+}
+
+impl Slot {
+    /// Slots count from 1, and the first keeps the name `gate-lock`, so a binary that knows no
+    /// slots shares it.
+    fn new(common_dir: &str, number: usize) -> Slot {
+        let dir = match number {
+            1 => format!("{common_dir}/gate-lock"),
+            _ => format!("{common_dir}/gate-lock.{number}"),
+        };
+        Slot {
+            pid_file: format!("{dir}/pid"),
+            label_file: format!("{dir}/label"),
+            dir,
+        }
+    }
+}
+
+struct SlotPaths {
     pid: CString,
     label: CString,
     lock: CString,
+}
+
+struct Paths {
+    entry: CString,
+    slots: Vec<SlotPaths>,
     me: String,
 }
 
 // The signal handler reads these, so they are built once, before it is installed.
 static PATHS: OnceLock<Paths> = OnceLock::new();
-static HOLDING: AtomicBool = AtomicBool::new(false);
+/// The number of the slot this process holds, 0 for none.
+static HOLDING: AtomicUsize = AtomicUsize::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -92,11 +121,12 @@ fn cleanup() {
     let Some(paths) = PATHS.get() else { return };
     unsafe {
         libc::unlink(paths.entry.as_ptr());
-        if !HOLDING.load(Ordering::SeqCst) {
+        let held = HOLDING.load(Ordering::SeqCst).checked_sub(1);
+        let Some(slot) = held.and_then(|index| paths.slots.get(index)) else {
             return;
-        }
+        };
         let mut buf = [0u8; 32];
-        let fd = libc::open(paths.pid.as_ptr(), libc::O_RDONLY);
+        let fd = libc::open(slot.pid.as_ptr(), libc::O_RDONLY);
         if fd < 0 {
             return;
         }
@@ -104,9 +134,9 @@ fn cleanup() {
         libc::close(fd);
         let holder = &buf[..n.max(0) as usize];
         if holder.strip_suffix(b"\n").unwrap_or(holder) == paths.me.as_bytes() {
-            libc::unlink(paths.pid.as_ptr());
-            libc::unlink(paths.label.as_ptr());
-            libc::rmdir(paths.lock.as_ptr());
+            libc::unlink(slot.pid.as_ptr());
+            libc::unlink(slot.label.as_ptr());
+            libc::rmdir(slot.lock.as_ptr());
         }
     }
 }
@@ -124,6 +154,52 @@ extern "C" fn on_signal(sig: libc::c_int) {
         libc::signal(sig, libc::SIG_DFL);
         libc::raise(sig);
     }
+}
+
+const MAX_SLOTS: usize = 64;
+
+/// `GATE_SLOTS`, how many commands one lock runs at once; 1 when it is empty.
+pub fn slots(config: &Config) -> Result<usize, String> {
+    let value = config.get("GATE_SLOTS");
+    if value.is_empty() {
+        return Ok(1);
+    }
+    let number = value.parse().ok();
+    number
+        .filter(|n| (1..=MAX_SLOTS).contains(n))
+        .ok_or_else(|| {
+            format!("GATE_SLOTS must be a number from 1 to {MAX_SLOTS}, or empty (got '{value}')")
+        })
+}
+
+/// The slot of the lock this process runs under, as `hold` told it; the first outside any.
+pub fn held_slot() -> usize {
+    let number = std::env::var("GATE_SLOT").ok().and_then(|n| n.parse().ok());
+    number.unwrap_or(1)
+}
+
+/// Clear the lock a dead or killed holder left in `slot`, and say whether it did.
+fn clear_stale(slot: &Slot) -> bool {
+    let holder = read(&slot.pid_file).unwrap_or_default();
+    if holder.is_empty() {
+        // No pid for over a minute: a holder killed between mkdir and the pid write, or between
+        // the release's unlink and rmdir.
+        if now() - mtime(&slot.dir) <= 60 {
+            return false;
+        }
+        eprintln!("gate-lock: clearing an empty lock left by a killed holder");
+    } else {
+        // Re-read before clearing: the holder may have released and another run taken it.
+        if alive(&holder, &slot.pid_file) || read(&slot.pid_file).as_deref() != Some(&holder) {
+            return false;
+        }
+        let label = read(&slot.label_file).unwrap_or_default();
+        eprintln!("gate-lock: taking over the stale lock of pid {holder} ({label})");
+        let _ = fs::remove_file(&slot.pid_file);
+    }
+    let _ = fs::remove_file(&slot.label_file);
+    let _ = fs::remove_dir(&slot.dir);
+    true
 }
 
 pub fn run(args: &[String]) {
@@ -145,13 +221,19 @@ pub fn run(args: &[String]) {
         .or_else(|| git(".", &["branch", "--show-current"]).filter(|branch| !branch.is_empty()))
         .or_else(|| git(".", &["rev-parse", "--short", "HEAD"]))
         .unwrap_or_default();
-    hold(&common_dir, label, args)
+    // The main checkout's file, so that every caller of the lock counts the same slots.
+    let main = Path::new(&common_dir).parent().unwrap_or(Path::new(""));
+    let count = slots(&Config::load(main)).unwrap_or_else(|reason| {
+        eprintln!("gate-lock: {reason}");
+        exit(2)
+    });
+    hold(&common_dir, count, label, args)
 }
 
-/// Run `args` under the gate lock of the repository `common_dir`, and exit with its status.
-pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
-    let lock = format!("{common_dir}/gate-lock");
-    let (pid_file, label_file) = (format!("{lock}/pid"), format!("{lock}/label"));
+/// Run `args` under one of the `count` slots of the gate lock of the repository `common_dir`,
+/// and exit with its status.
+pub fn hold(common_dir: &str, count: usize, label: String, args: &[String]) -> ! {
+    let lock = Slot::new(common_dir, 1).dir;
     let c = |s: &str| CString::new(s).unwrap_or_default();
     // Every mkdir failure below reads as contention, so a lock that can never be made (git older
     // than 2.31 prints --path-format back, an unwritable .git) would wait forever.
@@ -161,12 +243,14 @@ pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
     }
     // A command run under the lock (verify inside a held lock, any nested gate-lock call) passes
     // straight through. A leaked GATE_LOCK_HELD only counts while its pid is alive and is the
-    // lock's holder, so it cannot skip the queue.
+    // holder of the slot GATE_SLOT names, so it cannot skip the queue. That slot may be past
+    // `count`, which a caller can read from another project.env.
     let held = std::env::var("GATE_LOCK_HELD").unwrap_or_default();
+    let held_pid_file = Slot::new(common_dir, held_slot()).pid_file;
     if !held.is_empty()
         && !args.is_empty()
-        && read(&pid_file).as_deref() == Some(&held)
-        && alive(&held, &pid_file)
+        && read(&held_pid_file).as_deref() == Some(&held)
+        && alive(&held, &held_pid_file)
     {
         let err = Command::new(&args[0]).args(&args[1..]).exec();
         eprintln!("gate-lock: exec: {}: {err}", args[0]);
@@ -182,11 +266,17 @@ pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
     // Seconds: arrivals within one second queue by pid.
     let entry_name = format!("{}-{me}", now());
     let entry = format!("{queue}/{entry_name}");
+    let slots: Vec<Slot> = (1..=count)
+        .map(|number| Slot::new(common_dir, number))
+        .collect();
+    let paths = slots.iter().map(|slot| SlotPaths {
+        pid: c(&slot.pid_file),
+        label: c(&slot.label_file),
+        lock: c(&slot.dir),
+    });
     let _ = PATHS.set(Paths {
         entry: c(&entry),
-        pid: c(&pid_file),
-        label: c(&label_file),
-        lock: c(&lock),
+        slots: paths.collect(),
         me: me.clone(),
     });
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -203,7 +293,7 @@ pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
     }
 
     let mut last_notice = 0;
-    loop {
+    let number = loop {
         let _ = fs::File::options()
             .create(true)
             .truncate(false)
@@ -211,45 +301,37 @@ pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
             .open(&entry)
             .and_then(|file| file.set_modified(SystemTime::now()));
         let ahead = count_ahead(&queue, &entry_name);
-        // The pid write is part of the acquire: it fails when a waiter cleared the fresh lock as
-        // empty. The label goes in first, so a waiter that reads the pid finds the label too.
-        if ahead == 0
-            && fs::create_dir(&lock).is_ok()
-            && fs::write(&label_file, format!("{label}\n")).is_ok()
-            && fs::write(&pid_file, format!("{me}\n")).is_ok()
-        {
-            break;
+        // Only the head takes a slot, so slots go in arrival order. The pid write is part of the
+        // acquire: it fails when a waiter cleared the fresh lock as empty. The label goes in
+        // first, so a waiter that reads the pid finds the label too.
+        let free = slots.iter().position(|slot| {
+            ahead == 0
+                && fs::create_dir(&slot.dir).is_ok()
+                && fs::write(&slot.label_file, format!("{label}\n")).is_ok()
+                && fs::write(&slot.pid_file, format!("{me}\n")).is_ok()
+        });
+        if let Some(index) = free {
+            break index + 1;
         }
-        let holder = read(&pid_file).unwrap_or_default();
         // Only the head clears a lock, so no waiter behind it can clear the lock the head just
-        // took. Re-read before clearing: the holder may have released and another run taken it.
-        if ahead == 0
-            && !holder.is_empty()
-            && !alive(&holder, &pid_file)
-            && read(&pid_file).as_deref() == Some(&holder)
-        {
-            let label = read(&label_file).unwrap_or_default();
-            eprintln!("gate-lock: taking over the stale lock of pid {holder} ({label})");
-            let _ = fs::remove_file(&pid_file);
-            let _ = fs::remove_file(&label_file);
-            let _ = fs::remove_dir(&lock);
+        // took.
+        if ahead == 0 && slots.iter().any(clear_stale) {
             continue;
         }
         let now = now();
-        // No pid for over a minute: a holder killed between mkdir and the pid write, or between
-        // the release's unlink and rmdir.
-        if ahead == 0 && holder.is_empty() && now - mtime(&lock) > 60 {
-            eprintln!("gate-lock: clearing an empty lock left by a killed holder");
-            let _ = fs::remove_file(&label_file);
-            let _ = fs::remove_dir(&lock);
-            continue;
-        }
-        if !holder.is_empty() && now - last_notice >= 60 {
-            let since = mtime(&pid_file);
-            let name = read(&label_file).unwrap_or_else(|| format!("pid {holder}"));
+        // The notice names the longest-held slot: a hung holder ends up there.
+        let oldest = slots
+            .iter()
+            .filter_map(|slot| {
+                let holder = read(&slot.pid_file).filter(|holder| !holder.is_empty())?;
+                Some((mtime(&slot.pid_file), holder, slot))
+            })
+            .min_by_key(|(since, ..)| *since);
+        if let Some((since, holder, slot)) = oldest.filter(|_| now - last_notice >= 60) {
+            let name = read(&slot.label_file).unwrap_or_else(|| format!("pid {holder}"));
             // A holder that released since its pid was read took its label and pid file with it,
             // which would print its pid and a negative hold: retry the acquire instead.
-            if read(&pid_file).as_deref() != Some(&holder) {
+            if read(&slot.pid_file).as_deref() != Some(&holder) {
                 continue;
             }
             let held = now - since;
@@ -269,13 +351,13 @@ pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
                     .map_or("unknown".into(), |out| {
                         String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
                     });
-                eprintln!("gate-lock: pid {holder} (user {user}) holds the lock; if it runs no gate, rm -rf {lock}");
+                eprintln!("gate-lock: pid {holder} (user {user}) holds the lock; if it runs no gate, rm -rf {}", slot.dir);
             }
             last_notice = now;
         }
         std::thread::sleep(Duration::from_secs(2));
-    }
-    HOLDING.store(true, Ordering::SeqCst);
+    };
+    HOLDING.store(number, Ordering::SeqCst);
     let _ = fs::remove_file(&entry);
 
     RUNNING.store(true, Ordering::SeqCst);
@@ -284,6 +366,7 @@ pub fn hold(common_dir: &str, label: String, args: &[String]) -> ! {
         Some((command, rest)) => match Command::new(command)
             .args(rest)
             .env("GATE_LOCK_HELD", &me)
+            .env("GATE_SLOT", number.to_string())
             .status()
         {
             Ok(status) => {
