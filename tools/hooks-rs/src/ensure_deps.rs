@@ -286,7 +286,7 @@ fn as_committed(main: &Path, top: &Path, config: &Config, head: &str) -> Result<
         Some(files) if files.is_empty() => Ok(()),
         Some(files) => Err(format!("the tree differs from commit {head} in:\n{files}")),
         None => Err(format!(
-            "git, 2.41 or later, could not compare the tree with commit {head}"
+            "git could not compare the tree with commit {head}: it needs `--attr-source`"
         )),
     }
 }

@@ -298,7 +298,7 @@ impl Pinned {
     /// path outside them that holds anything. The index and excludes are the store's or the
     /// user's, so none a worker writes hides a file. The tree's attributes are off, since one
     /// can make a changed file compare equal: a file they or `core.autocrlf` convert differs.
-    /// None when git fails, as one older than 2.41 does.
+    /// None when git fails, as one without `--attr-source` does.
     pub fn changes(&self, tree: &Path, id: &str, skip: &[String]) -> Option<String> {
         let index = self
             .store
