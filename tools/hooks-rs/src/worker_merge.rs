@@ -8,6 +8,7 @@ use crate::ready_check::sha7;
 use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
 use std::collections::HashSet;
+use std::fs::Metadata;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -33,7 +34,7 @@ fn paths(listing: &str) -> impl Iterator<Item = &str> {
     listing.split('\0').filter(|path| !path.is_empty())
 }
 
-fn worktree_of(main: &Path, key: &str) -> PathBuf {
+pub(crate) fn worktree_of(main: &Path, key: &str) -> Result<PathBuf, String> {
     let holder = main.join(".worktrees");
     let found: Vec<PathBuf> = std::fs::read_dir(&holder)
         .into_iter()
@@ -49,9 +50,9 @@ fn worktree_of(main: &Path, key: &str) -> PathBuf {
         .map(|entry| entry.path())
         .collect();
     match found.as_slice() {
-        [tree] => tree.clone(),
-        [] => refuse(&format!("no worktree for {key} under {}", holder.display())),
-        _ => refuse(&format!(
+        [tree] => Ok(tree.clone()),
+        [] => Err(format!("no worktree for {key} under {}", holder.display())),
+        _ => Err(format!(
             "several worktrees for {key} under {}",
             holder.display()
         )),
@@ -133,13 +134,18 @@ fn roll_back(tree: &Path, env: &GitEnv) -> Result<(), String> {
     ))
 }
 
+/// A symbolic link, or a file with a second name: a write through either lands elsewhere too.
+pub(crate) fn is_link(found: &Metadata) -> bool {
+    found.is_symlink() || (found.is_file() && found.nlink() > 1)
+}
+
 /// Refuse a symbolic or hard link: git appends to a reflog and rewrites a message file in place,
 /// so a link there would have it write a file of the worker's choice.
 fn refuse_link(path: &Path) {
     let Ok(found) = path.symlink_metadata() else {
         return;
     };
-    if found.is_symlink() || (found.is_file() && found.nlink() > 1) {
+    if is_link(&found) {
         refuse(&format!(
             "{} is a link, which git would write through",
             path.display()
@@ -274,7 +280,7 @@ pub fn run(args: &[String]) {
     let trunk = or_default("GIT_TRUNK", "main");
     let prefix = or_default("WORKTREE_BRANCH_PREFIX", "feature");
     let key = format!("issue-{issue}");
-    let tree = worktree_of(&main, &key);
+    let tree = worktree_of(&main, &key).unwrap_or_else(|reason| refuse(&reason));
     let env = worktree_pin(&main, &tree).unwrap_or_else(|reason| refuse(&reason));
     let common = main.join(".git");
 

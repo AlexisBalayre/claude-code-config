@@ -1,0 +1,146 @@
+//! The lead's install of approved protected-file drafts into a worker's worktree. It runs outside
+//! the worker's sandbox, so a link on a target's path would take a write anywhere. The checks hold
+//! for a worker that waits meanwhile: a live one can plant a link between a check and its write.
+
+use crate::common::{agent_work, anchor_here, main_pin, pin};
+use crate::worker_merge::{is_link, worktree_of};
+use crate::worker_permission::issue_of;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::exit;
+
+const USAGE: &str = "usage: claude-hooks install-drafts <handle>-<N> <copy-dir>";
+
+fn refuse(message: &str) -> ! {
+    eprintln!("install-drafts: {message}");
+    exit(2)
+}
+
+fn failed(path: &Path, error: std::io::Error) -> ! {
+    refuse(&format!("{}: {error}", path.display()))
+}
+
+/// Every file under `dir`, as a path from `root`. A link in the copy is refused, as it would
+/// install a file nobody read.
+fn files_under(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap_or_else(|error| failed(dir, error)) {
+        let entry = entry.unwrap_or_else(|error| failed(dir, error));
+        let path = entry.path();
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|error| failed(&path, error));
+        if kind.is_dir() {
+            files_under(root, &path, files)
+        } else if kind.is_file() {
+            files.extend(path.strip_prefix(root).map(Path::to_path_buf));
+        } else {
+            refuse(&format!(
+                "{} in the copy is a link or a special file",
+                path.display()
+            ))
+        }
+    }
+}
+
+/// Refuse the target `file` of the worktree `tree` when a component of its path is a link, or
+/// what stands there would stop the write halfway through the install.
+fn check_target(tree: &Path, file: &Path) {
+    let mut at = tree.to_path_buf();
+    let mut parts = file.components().peekable();
+    while let Some(part) = parts.next() {
+        at.push(part);
+        let found = match at.symlink_metadata() {
+            Ok(found) => found,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => failed(&at, error),
+        };
+        if is_link(&found) {
+            refuse(&format!(
+                "{} is a link, which the install would write through",
+                at.display()
+            ))
+        }
+        let wanted = if parts.peek().is_some() {
+            found.is_dir()
+        } else {
+            found.is_file()
+        };
+        if !wanted {
+            refuse(&format!(
+                "{} is in the way of {}",
+                at.display(),
+                file.display()
+            ))
+        }
+    }
+}
+
+/// Whether `dir`, a resolved path, is `holder` or lies under it, by identity: macOS folds case.
+fn lies_under(dir: &Path, holder: &Path) -> bool {
+    let Ok(holder) = fs::metadata(holder) else {
+        return false;
+    };
+    dir.ancestors().any(|ancestor| {
+        fs::metadata(ancestor)
+            .is_ok_and(|found| (found.dev(), found.ino()) == (holder.dev(), holder.ino()))
+    })
+}
+
+pub fn run(args: &[String]) {
+    if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+        refuse("run it as the lead, not in a worker session")
+    }
+    let [worker, copy] = args else {
+        eprintln!("{USAGE}");
+        exit(2)
+    };
+    let Some(issue) = issue_of(worker) else {
+        refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{worker}')"))
+    };
+    let main = match anchor_here().unwrap_or_else(|reason| refuse(&reason)) {
+        Some((main, None)) => main,
+        _ => refuse("run it from the main checkout, not inside .worktrees/"),
+    };
+    pin(main_pin(&main).unwrap_or_else(|reason| refuse(&reason)));
+    let tree =
+        worktree_of(&main, &format!("issue-{issue}")).unwrap_or_else(|reason| refuse(&reason));
+
+    let copy = Path::new(copy);
+    let copy = copy
+        .canonicalize()
+        .unwrap_or_else(|error| failed(copy, error));
+    let work = agent_work(&main).unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
+    if lies_under(&copy, &work.join("handoffs")) {
+        refuse(&format!(
+            "{} is under handoffs/, which the worker can rewrite; install the copy you read",
+            copy.display()
+        ))
+    }
+    let mut files = Vec::new();
+    files_under(&copy, &copy, &mut files);
+    files.sort();
+    // All targets before the first write, so a refusal installs nothing.
+    for file in &files {
+        check_target(&tree, file);
+    }
+
+    for file in &files {
+        let (from, to) = (copy.join(file), tree.join(file));
+        let bytes = fs::read(&from).unwrap_or_else(|error| failed(&from, error));
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).unwrap_or_else(|error| failed(parent, error));
+        }
+        // As cp does: an existing target keeps its mode, a new one takes the draft's.
+        let written = if to.exists() {
+            fs::write(&to, &bytes)
+        } else {
+            fs::copy(&from, &to).map(drop)
+        };
+        written.unwrap_or_else(|error| failed(&to, error));
+        if fs::read(&to).unwrap_or_else(|error| failed(&to, error)) != bytes {
+            refuse(&format!("{} differs from the copy", to.display()))
+        }
+        println!("installed {}", to.display());
+    }
+}

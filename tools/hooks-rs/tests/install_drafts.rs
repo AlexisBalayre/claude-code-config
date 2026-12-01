@@ -1,0 +1,193 @@
+mod common;
+
+use common::{git, hook, run, write, Output, TempDir};
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+const SKILL: &str = ".claude/skills/lead/SKILL.md";
+
+/// A checkout `main` with the worktree `.worktrees/issue-1`, a staged copy of two drafts, and a
+/// directory `outside` the worktree that no install may touch.
+struct Fixture {
+    _tmp: TempDir,
+    main: PathBuf,
+    tree: PathBuf,
+    work: PathBuf,
+    copy: PathBuf,
+    outside: PathBuf,
+}
+
+impl Fixture {
+    fn new(test: &str) -> Fixture {
+        let tmp = TempDir::new(test);
+        let root = tmp.path().canonicalize().expect("resolve the temp dir");
+        let main = root.join("main");
+        git(&root, &["init", "-q", "-b", "main", "main"]);
+        let tree = main.join(".worktrees/issue-1");
+        let work = root.join("work");
+        let copy = work.join("staged");
+        let outside = root.join("outside");
+        write(&copy.join(".claude/hooks/README.md"), "new readme\n");
+        write(&copy.join(SKILL), "new skill\n");
+        write(&tree.join(".claude/hooks/README.md"), "old readme\n");
+        for dir in [&outside, &work.join("handoffs")] {
+            fs::create_dir_all(dir).expect("create a fixture directory");
+        }
+        Fixture {
+            _tmp: tmp,
+            main,
+            tree,
+            work,
+            copy,
+            outside,
+        }
+    }
+
+    fn command(&self, copy: &Path) -> std::process::Command {
+        let mut command = hook("install-drafts");
+        command
+            .arg("w-1")
+            .arg(copy)
+            .current_dir(&self.main)
+            .env("AGENT_WORK", &self.work);
+        command
+    }
+
+    fn install(&self) -> Output {
+        run(&mut self.command(&self.copy), "")
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.tree.join(file)).expect("read the installed file")
+    }
+
+    /// Assert `out` refuses for `reason`, with the first draft in line not installed either.
+    fn assert_refused(&self, out: Output, reason: &str) {
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert!(
+            out.stderr.contains(reason),
+            "want {reason:?}: {}",
+            out.stderr
+        );
+        assert_eq!(self.read(".claude/hooks/README.md"), "old readme\n");
+        assert_eq!(
+            fs::read_dir(&self.outside).expect("list outside").count(),
+            usize::from(self.outside.join("kept").exists()),
+            "a file arrived outside the worktree"
+        );
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    let found = fs::metadata(path).expect("stat the file");
+    found.permissions().mode() & 0o777
+}
+
+fn chmod(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+#[test]
+fn installs_the_copy_creating_directories_and_keeping_modes_as_cp_does() {
+    let fixture = Fixture::new("drafts-clean");
+    chmod(&fixture.tree.join(".claude/hooks/README.md"), 0o755);
+    chmod(&fixture.copy.join(SKILL), 0o700);
+    let out = fixture.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read(".claude/hooks/README.md"), "new readme\n");
+    assert_eq!(fixture.read(SKILL), "new skill\n");
+    assert_eq!(mode(&fixture.tree.join(".claude/hooks/README.md")), 0o755);
+    assert_eq!(mode(&fixture.tree.join(SKILL)), 0o700);
+    assert!(out.stdout.contains(SKILL), "{}", out.stdout);
+}
+
+#[test]
+fn refuses_a_linked_directory_on_a_target_s_path() {
+    for (test, linked) in [
+        ("drafts-link-top", ".claude/skills"),
+        ("drafts-link-deep", ".claude/skills/lead"),
+    ] {
+        let fixture = Fixture::new(test);
+        let link = fixture.tree.join(linked);
+        fs::create_dir_all(link.parent().expect("a parent")).expect("create parents");
+        symlink(&fixture.outside, &link).expect("plant the link");
+        fixture.assert_refused(fixture.install(), "is a link");
+    }
+}
+
+#[test]
+fn refuses_a_linked_directory_that_stays_inside_the_worktree() {
+    let fixture = Fixture::new("drafts-link-inside");
+    fs::create_dir_all(fixture.tree.join("elsewhere")).expect("create the directory");
+    symlink("../elsewhere", fixture.tree.join(".claude/skills")).expect("plant the link");
+    fixture.assert_refused(fixture.install(), "is a link");
+}
+
+#[test]
+fn refuses_a_target_that_is_a_link() {
+    let dangling = Fixture::new("drafts-link-dangling");
+    fs::create_dir_all(dangling.tree.join(".claude/skills/lead")).expect("create parents");
+    symlink(dangling.outside.join("new"), dangling.tree.join(SKILL)).expect("plant the link");
+    dangling.assert_refused(dangling.install(), "is a link");
+
+    let hard = Fixture::new("drafts-link-hard");
+    let kept = hard.outside.join("kept");
+    write(&kept, "kept\n");
+    fs::create_dir_all(hard.tree.join(".claude/skills/lead")).expect("create parents");
+    fs::hard_link(&kept, hard.tree.join(SKILL)).expect("plant the hard link");
+    hard.assert_refused(hard.install(), "is a link");
+    assert_eq!(fs::read_to_string(&kept).expect("read"), "kept\n");
+}
+
+#[test]
+fn refuses_what_would_stop_the_install_halfway() {
+    let file = Fixture::new("drafts-file-for-dir");
+    write(&file.tree.join(".claude/skills"), "a file\n");
+    file.assert_refused(file.install(), "is in the way");
+
+    let dir = Fixture::new("drafts-dir-for-file");
+    fs::create_dir_all(dir.tree.join(SKILL)).expect("create the directory");
+    dir.assert_refused(dir.install(), "is in the way");
+}
+
+#[test]
+fn refuses_a_link_in_the_copy() {
+    let fixture = Fixture::new("drafts-link-in-copy");
+    let secret = fixture.work.join("secret");
+    write(&secret, "secret\n");
+    symlink(&secret, fixture.copy.join("zz")).expect("plant the link");
+    fixture.assert_refused(fixture.install(), "in the copy is a link");
+}
+
+#[test]
+fn refuses_a_copy_that_resolves_under_handoffs() {
+    let fixture = Fixture::new("drafts-handoffs");
+    let handoffs = fixture.work.join("handoffs");
+    let drafts = handoffs.join("w-1-protected");
+    write(&drafts.join(SKILL), "unread\n");
+    let link = fixture.work.join("looks-staged");
+    symlink(&drafts, &link).expect("plant the link");
+    for copy in [&handoffs, &drafts, &link] {
+        let out = run(&mut fixture.command(copy), "");
+        fixture.assert_refused(out, "is under handoffs/");
+    }
+}
+
+#[test]
+fn refuses_a_worker_session() {
+    let fixture = Fixture::new("drafts-worker");
+    let mut command = fixture.command(&fixture.copy);
+    command.env("AGENT_WORKER", "w-1");
+    let out = run(&mut command, "");
+    fixture.assert_refused(out, "not in a worker session");
+}
+
+#[test]
+fn refuses_to_run_inside_a_worktree() {
+    let fixture = Fixture::new("drafts-in-tree");
+    let mut command = fixture.command(&fixture.copy);
+    command.current_dir(&fixture.tree);
+    let out = run(&mut command, "");
+    fixture.assert_refused(out, "from the main checkout");
+}
