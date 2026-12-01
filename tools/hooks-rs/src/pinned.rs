@@ -70,6 +70,25 @@ const STORE: [&str; 6] = [
 /// The repository's settings that reading origin needs, to reach it and sign in.
 const REMOTE_KEYS: &str = r"^(remote\.origin\.(url|proxy|proxyauthmethod|uploadpack|vcs)|core\.(sshcommand|gitproxy|askpass)|(ssh|http|credential|protocol)\..*|url\..*\.insteadof)$";
 
+/// The files a package manager reads a package from.
+const MANIFESTS: [&str; 15] = [
+    "package.json",
+    "package.json5",
+    "package.yaml",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "Cargo.toml",
+    "go.mod",
+    "Gemfile",
+    "*.gemspec",
+    "composer.json",
+    "deno.json",
+    "deno.jsonc",
+    "mix.exs",
+    "pubspec.yaml",
+];
+
 /// A bare repository of the lead's own, which no worker can write. Objects enter it by
 /// `git fetch` alone, which names each by its content, and its `refs/lead/<id>` marks a commit
 /// that arrived with all it reaches.
@@ -247,9 +266,9 @@ impl Pinned {
     }
 
     /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
-    /// untracked ones and each ignored `.gitignore` outside the folders `skip` included, one
-    /// per line. The index and excludes are the store's or the user's, so none a worker writes
-    /// hides a file. None when git fails.
+    /// untracked ones included, one per line, as is each ignored `.gitignore` outside the
+    /// folders `skip` that has a package manifest in its folder or below. The index and excludes
+    /// are the store's or the user's, so none a worker writes hides a file. None when git fails.
     pub fn changes(&self, tree: &Path, id: &str, skip: &[String]) -> Option<String> {
         let index = self
             .store
@@ -272,16 +291,41 @@ impl Pinned {
             run(&["read-tree", id])?;
             run(&["update-index", "-q", "--refresh"])?;
             let changed = run(&["diff-index", "--name-only", "--ignore-submodules=all", id])?;
-            let others = ["ls-files", "--others", "--exclude-standard"];
-            // An ignored `.gitignore` can ignore the folder that holds it, hiding it above.
             let outside: Vec<String> = skip
                 .iter()
                 .map(|dir| format!(":(exclude,literal){dir}"))
                 .collect();
-            let mut hiding = others.to_vec();
-            hiding.extend(["--ignored", "--", ":(glob)**/.gitignore"]);
-            hiding.extend(outside.iter().map(String::as_str));
-            Some(changed + &run(&others)? + &run(&hiding)?)
+            // Whatever the letter case, which a filesystem may not tell apart.
+            let listed = |flags: &[&str], names: &[&str]| -> Option<String> {
+                let specs: Vec<String> = names
+                    .iter()
+                    .map(|name| format!(":(glob,icase)**/{name}"))
+                    .collect();
+                let mut args = vec!["ls-files", "-z"];
+                args.extend(flags);
+                args.push("--");
+                args.extend(specs.iter().chain(&outside).map(String::as_str));
+                run(&args)
+            };
+            // An ignored `.gitignore` can ignore the folder that holds it, hiding from the
+            // listing above a package a workspace glob still installs. A tool's cache holds
+            // such a file too, and no manifest.
+            let ignored = listed(
+                &["--others", "--ignored", "--exclude-standard"],
+                &[".gitignore"],
+            )?;
+            let manifests = listed(&["--cached", "--others"], &MANIFESTS)?;
+            let hiding: String = ignored
+                .split_terminator('\0')
+                .filter(|file| {
+                    let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+                    manifests
+                        .split_terminator('\0')
+                        .any(|manifest| Path::new(manifest).starts_with(folder))
+                })
+                .map(|file| format!("{file}\n"))
+                .collect();
+            Some(changed + &run(&["ls-files", "--others", "--exclude-standard"])? + &hiding)
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);
