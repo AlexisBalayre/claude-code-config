@@ -1392,8 +1392,8 @@ fn a_launch_loads_the_filled_bindings_into_the_workers_server() {
         .replace("@CLAUDE_HOOKS@", &exe());
     let load = format!("-S {} source-file {}", fixture.socket(), file.display());
     assert_eq!(
-        (fixture.record(&file), fixture.tmux_log().last()),
-        (want, Some(&load))
+        (fixture.record(&file), fixture.tmux_log().contains(&load)),
+        (want, true)
     );
 }
 
@@ -1650,6 +1650,58 @@ fn a_title_that_cannot_be_read_warns_and_the_launch_succeeds() {
         (0, true, false),
         "{}",
         out.text()
+    );
+}
+
+#[test]
+fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
+    let fixture = Fixture::new("title-hang");
+    fixture.worktree("issue-1");
+    // `exec`, so the kill leaves no `sleep` running.
+    executable(&fixture.root.join("bin/gh"), "#!/bin/sh\nexec sleep 60\n");
+    let start = std::time::Instant::now();
+    let out = fixture.launch(&["w5-1"]);
+    let waited = start.elapsed().as_secs();
+    let set = fixture
+        .tmux_log()
+        .iter()
+        .any(|call| call.contains("@worker_title"));
+    assert_eq!(
+        (
+            out.code,
+            out.stderr.contains("no issue title"),
+            set,
+            waited < 15
+        ),
+        (0, true, false, true),
+        "{waited}s: {}",
+        out.text()
+    );
+}
+
+#[test]
+fn the_title_is_read_after_the_bindings_load_and_the_launch_is_reported() {
+    let fixture = Fixture::new("title-last");
+    fixture.worktree("issue-1");
+    executable(
+        &fixture.root.join("bin/gh"),
+        "#!/bin/sh\ncat \"$FAKE/tmux.log\" \"$FAKE/out\" > \"$FAKE/at-gh\"\ncat \"$FAKE/title.json\"\n",
+    );
+    let stdout = std::fs::File::create(fixture.root.join("out")).expect("create the output file");
+    let status = fixture
+        .command(&["w5-1"])
+        .stdout(stdout)
+        .status()
+        .expect("run the launch");
+    let seen = fixture.record(&fixture.root.join("at-gh"));
+    assert_eq!(
+        (
+            status.success(),
+            seen.contains(" source-file "),
+            seen.contains("w5-1: started in ")
+        ),
+        (true, true, true),
+        "{seen}"
     );
 }
 

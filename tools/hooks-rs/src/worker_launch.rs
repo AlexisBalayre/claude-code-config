@@ -1,6 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::{agent_work, git, main_pin, Config};
-use crate::ready_check::gh_json;
+use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, valid_name};
@@ -14,6 +14,8 @@ use std::time::Duration;
 const USAGE: &str = "usage: claude-hooks worker-launch [--queue] <handle>-<N> [claude args...]";
 
 const SESSION: &str = "workers";
+
+const TITLE_WAIT: Duration = Duration::from_secs(5);
 
 // In the state directory: one launch a line, oldest first, as a JSON array of the worker's name
 // and its claude arguments.
@@ -813,6 +815,12 @@ pub fn run(args: &[String]) {
     let _ = tmux()
         .args(["set-option", "-wu", "-t", &pane, "remain-on-exit"])
         .status();
+    // On every launch, so a server the user restarted gets them back. The worker runs without
+    // them, so a failure here only warns.
+    if let Err(error) = bind(&main, &work, &exe_path, tmux()) {
+        eprintln!("worker-launch: the {SESSION} session gets no state badges or keys: {error}");
+    }
+    println!("{name}: started in {start}, pane {pane}");
     // Read once, here: the `w` tree that shows it opens with no network call.
     let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
     // gh runs git to pick the repository, and the worker is already live: hold that git to the
@@ -821,7 +829,8 @@ pub fn run(args: &[String]) {
         for (key, value) in pin {
             std::env::set_var(key, value);
         }
-        gh_json(&view)
+        // The queue stays locked until this launch exits.
+        gh_json_within(&view, TITLE_WAIT)
     });
     match found {
         // tmux reads an argument's closing `;` as the end of its command.
@@ -836,10 +845,4 @@ pub fn run(args: &[String]) {
             eprintln!("worker-launch: no issue title for {name}'s line in the `w` tree: {error}")
         }
     }
-    // On every launch, so a server the user restarted gets them back. The worker runs without
-    // them, so a failure here only warns.
-    if let Err(error) = bind(&main, &work, &exe_path, tmux()) {
-        eprintln!("worker-launch: the {SESSION} session gets no state badges or keys: {error}");
-    }
-    println!("{name}: started in {start}, pane {pane}");
 }
