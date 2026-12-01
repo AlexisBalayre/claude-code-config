@@ -1,0 +1,158 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T16:35:46.126Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46691311180",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46691311180",
+  "actor": "AlexisBalayre",
+  "commit_sha": "170a2b166ff2ef53d32029a5485ac58c7d4e4167",
+  "source": "pr",
+  "pr_number": 199,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "81-91",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`DENIED_READS` covers `~/.netrc` and `~/.config/gh` but not git's own credential-store files, `~/.git-credentials` and `~/.config/git/credentials`. Those hold a plaintext GitHub token whenever `credential.helper store` is set. The project's `Read(**/credentials*)` rule does not match the basename `.git-credentials`, so a sandboxed `cat ~/.git-credentials` still works and the worker could post the token on its own issue. Claude Code's own OAuth token on Linux, `~/.claude/.credentials.json`, is left open the same way. So are folders the tools relocate through `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GNUPGHOME`, `DOCKER_CONFIG`, `KUBECONFIG` and `AWS_SHARED_CREDENTIALS_FILE`. The seven paths match #184, so this is a scope gap. Consider adding these paths, or naming the gap among the declared limits.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "557-559",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With `WORKER_ALLOWED_READS` set, `allow_read_is_the_projects_own_paths_and_lifts_no_deny_rule` checks only `Read(~/.ssh/**)` and `Read(~/.config/gh/**)`. A change that dropped `Read(p)` or `Read(p/**)` for a path whose allowRead entry falls under it would still pass. Asserting both rule shapes for every `CREDENTIALS` path in that test would catch it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "552-556",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The second test repeats the first test's `assert_eq!(strings(&filesystem[\"denyRead\"]), sorted(CREDENTIALS...))`. The first test already proves `denyRead` is the credential list, so the second only needs its `allowRead` and Read-rule assertions (-4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/convention_spot_check.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`in_worker()` treats an empty `AGENT_WORKER` as no worker, but neither the convention-spot-check nor the comment-pruner tests check that. A mutant using `var_os(\"AGENT_WORKER\").is_some()` would pass both suites. An `AGENT_WORKER=\"\"` case expecting the hook to still run (exit 2 on the violation fixture) would catch it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a whitespace-only `WORKER_ALLOWED_READS` (expected `allowRead: []`), or an allow entry equal to a denied path such as `~/.ssh`, which should leave the `Read(~/.ssh)` deny rule in place.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "20",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In the `worker-launch` row, the clause \"needs the files these read listed there\" is garbled and hard to parse. Something like \"needs the files these use listed there\" would match the clean wording of the new `project.env` comment (\"what git over SSH, SSH commit signing and gh need\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "144-155, 595, 627",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "Pre-existing: `main_checkout()` takes the main repository from an unpinned `git rev-parse --git-common-dir`, which follows a `.git/commondir` file. The worker's sandbox can write `{root}/.git`, and the `commondir` deny is macOS-only. On Linux, a worker could plant `commondir` and make the lead's next `worker-launch`/`launch-tick` load `project.env` (including the new `WORKER_ALLOWED_READS`) and the settings template from a repository the worker controls. Other lead verbs refuse this through `common::main_pin`, and `main_checkout()` could call it too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "600-616",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Pre-existing: on Linux, the worktree's `.claude/settings.json`, `settings.local.json`, `bin`, `hooks` and `project.env` are write-denied one by one through bind mounts, but `.claude` itself is not. The code's own note says a file bind mount doesn't stop renaming its parent, so a sandboxed `mv .claude .c` could let a worker plant a new `.claude/bin/claude-hooks` or a `settings.local.json` with its own `allowRead`, defeating the new read deny. Adding `{start}/.claude` to `guarded` would close it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.084009200000002,
+  "duration_ms": 461733,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 17937,
+    "cache_read": 267415,
+    "cache_creation": 62568,
+    "total": 347932
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 184,
+      "output": 95834,
+      "cache_read": 3500031,
+      "cache_creation": 340519,
+      "cost_usd": 4.507721200000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 13987,
+      "cache_read": 802410,
+      "cache_creation": 142426,
+      "cost_usd": 0.576288
+    }
+  ],
+  "permission_denials": []
+}
