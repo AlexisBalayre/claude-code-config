@@ -71,7 +71,7 @@ git --git-dir <store> diff <base>...<head>
 
 `store` prints `<store>`, `<base>` and `<head>`. A `<base>` that is the empty tree (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) means the branch shares no commit with the trunk: stop there. When `<base>` is otherwise not the SHA `ls-remote` prints, the diff can hide a change the merge makes: have the worker take the trunk with `worker-merge` (below), and run these commands again once it has.
 
-For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout: it makes the merge in the lead's store, writes nothing in the worktree, never pushes, and prints the command the worker takes the commit with. On a conflict it makes no commit: run it again with `--resolved <dir>`, your reviewed copy of each conflicting file, which it takes only for the head and trunk tip it just reported. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
+For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout: it makes the merge in the lead's store, writes nothing in the worktree, never pushes, and prints the command the worker takes the commit with. Under `.claude/` that command updates the index alone: once it has run, and you have read the commit's changes there, write each changed or added file into the worktree from the store (`git --git-dir <store> show <commit>:<path>`, then `chmod +x` for mode `100755`) and delete each deleted one. On a conflict it makes no commit: run it again with `--resolved <dir>`, your reviewed copy of each conflicting file, which it takes only for the head and trunk tip it just reported. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
 
 ```sh
 wt="$PWD/.worktrees/issue-<N>"             # the worktree's directory, slug included
@@ -85,7 +85,7 @@ test ! -e .git/commondir &&
   git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null status --ignore-submodules=all
 ```
 
-A command `worker-merge` printed stops, before the branch moves, on a change or deletion of a file the worker's sandbox hides from reads. Run it yourself, from your own terminal, once the checks above pass, naming the repository the same way:
+A command `worker-merge` printed stops, before the branch moves, on a change or deletion of a file the worker's sandbox hides from reads (`unable to stat` on macOS; `unsupported file type` or `cannot hash` on Linux). Run it yourself, from your own terminal, once the checks above pass and while the worker waits, naming the repository the same way:
 
 ```sh
 ( test ! -e .git/commondir &&

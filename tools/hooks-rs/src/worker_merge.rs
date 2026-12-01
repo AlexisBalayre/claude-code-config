@@ -7,6 +7,7 @@ use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::sha7;
 use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -183,37 +184,88 @@ fn commit(
     Ok(id)
 }
 
-/// What the worker runs in its worktree `tree` to move its branch from `head` to `id`. It stops
-/// on a branch that moved since, and on uncommitted or untracked files that `restore` would
-/// overwrite. A file the sandbox keeps from the worker stays as it was, modified and unstaged.
-/// No command substitution: a worker's permission rules would send the call to the lead.
+/// Whether the harness reads `path` as its own: macOS folds the case of the directory's name.
+fn of_the_harness(path: &str) -> bool {
+    let top = path.split('/').next().unwrap_or_default();
+    top.eq_ignore_ascii_case(".claude")
+}
+
+/// What `take` needs to know of the worktree and of what the commit changes in it.
+struct Taking<'a> {
+    store: &'a Path,
+    tree: &'a Path,
+    /// The directories git appends to in place: the worktree's admin dir and the reflogs.
+    logs: [&'a Path; 2],
+    changed: &'a [&'a str],
+    added: &'a [&'a str],
+}
+
+/// What the worker runs in its worktree to move its branch from `head` to `id`. It stops, before
+/// the branch moves, on a link git would write through, on a branch that moved since, on a staged
+/// change, on an unstaged change to a file the commit changes and on an untracked file in the way
+/// of one it adds. Under `.claude/` it updates the index alone: the lead installs those files.
 /// The user runs it too, outside the sandbox: no step enters a nested repository, whose config
-/// names commands.
-/// `restore` gets the `changed` paths alone: git cannot stat a file a sandbox hides from reads,
-/// and would fail to create it again. It takes no empty list.
-fn take(store: &Path, tree: &Path, head: &str, id: &str, changed: bool) -> String {
-    let quoted = |path: &Path| path.display().to_string().replace('\'', r"'\''");
-    let (store, tree) = (quoted(store), quoted(tree));
+/// names commands. No command substitution: a worker's permission rules would send the call to
+/// the lead.
+/// Only the changed paths are read and written: a sandbox hides some files from reads.
+fn take(taking: &Taking, head: &str, id: &str) -> String {
+    let single = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let quoted = |path: &Path| single(&path.display().to_string());
+    let (store, tree) = (quoted(taking.store), quoted(taking.tree));
+    let [admin, reflogs] = taking.logs.map(quoted);
+    let diff = format!("git diff-tree -r -z --name-only {head} {id}");
+    let added = format!("git diff-tree -r -z --name-only --diff-filter=A {head} {id}");
     // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
     // git does not track where the commit adds one, and grep prints it and stops the command.
     let mut command = format!(
-        "git update-ref HEAD {head} {head} \
+        "! {{ find {admin} {reflogs} \\( -type l -o -type f -links +1 \\) \
+         || echo 'find failed'; }} | grep . \
+         && git update-ref HEAD {head} {head} \
          && git diff --quiet --cached {head} \
-         && git diff --quiet --ignore-submodules=dirty \
-         && git fetch --quiet --no-recurse-submodules '{store}' refs/lead/{id} \
+         && git fetch --quiet --no-recurse-submodules --no-write-fetch-head \
+         --no-auto-maintenance {store} refs/lead/{id} \
+         && {diff} | xargs -0r git -C {tree} --literal-pathspecs \
+         diff --quiet --ignore-submodules=dirty -- \
          && git read-tree --dry-run -m -u {head} {id} \
-         && ! git diff-tree -r -z --name-only --diff-filter=A {head} {id} \
-         | xargs -0r git -C '{tree}' --literal-pathspecs ls-files --others -- \
-         | grep . \
-         && git reset --quiet --soft {id}"
+         && ! {added} | xargs -0r git -C {tree} --literal-pathspecs ls-files --others -- \
+         | grep ."
     );
-    if changed {
-        // The paths start at the worktree's root, wherever the worker runs the command.
+    // `restore` deletes a file or a link where it needs a directory, an ignored one too. A
+    // leading path the commit itself changes is a file it removes, which the diff above covers.
+    let leading: BTreeSet<&Path> = taking
+        .added
+        .iter()
+        .flat_map(|path| Path::new(path).ancestors().skip(1))
+        .filter(|path| {
+            let changed = |name| taking.changed.contains(&name);
+            !path.as_os_str().is_empty() && !path.to_str().is_some_and(changed)
+        })
+        .collect();
+    for path in leading {
+        let path = quoted(&taking.tree.join(path));
         command.push_str(&format!(
-            " && git diff-tree -r -z --name-only {head} {id} \
-             | git -C '{tree}' --literal-pathspecs restore --source=HEAD --staged --worktree \
-             --pathspec-from-file=- --pathspec-file-nul"
+            " && test ! -L {path} && {{ test -d {path} || test ! -e {path}; }}"
         ));
+    }
+    command.push_str(&format!(" && git reset --quiet --soft {id}"));
+    // The paths start at the worktree's root, wherever the worker runs the command. `restore`
+    // takes no empty list, and the index goes first: the worktree's step can fail on a file.
+    let harness = taking.changed.iter().filter(|path| of_the_harness(path));
+    let harness = harness.count();
+    for (needed, magic, to) in [
+        (harness > 0, "top,icase", "--staged"),
+        (
+            harness < taking.changed.len(),
+            "top,icase,exclude",
+            "--staged --worktree",
+        ),
+    ] {
+        if needed {
+            command.push_str(&format!(
+                " && {diff} -- ':({magic}).claude' | git -C {tree} --literal-pathspecs \
+                 restore --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
+            ));
+        }
     }
     command
 }
@@ -269,13 +321,20 @@ pub fn run(args: &[String]) {
     let work = agent_work(&main)
         .and_then(|work| std::path::absolute(work).ok())
         .unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    let pinned = Pinned::new(&main.join(".git"), &work)
-        .unwrap_or_else(|| refuse("could not set up the lead's store"));
+    let common = main.join(".git");
+    let admin = env
+        .iter()
+        .find(|(key, _)| key == "GIT_DIR")
+        .map(|(_, dir)| PathBuf::from(dir))
+        .unwrap_or_else(|| refuse("the worktree has no git directory"));
+    let pinned =
+        Pinned::new(&common, &work).unwrap_or_else(|| refuse("could not set up the lead's store"));
     let merge = Request {
         pinned: &pinned,
         main: &main,
         work: &work,
         tree: &tree,
+        logs: [&admin, &common.join("logs")],
         trunk: &trunk,
         branch,
         head: &head,
@@ -296,6 +355,7 @@ struct Request<'a> {
     main: &'a Path,
     work: &'a Path,
     tree: &'a Path,
+    logs: [&'a Path; 2],
     trunk: &'a str,
     branch: &'a str,
     head: &'a str,
@@ -372,14 +432,47 @@ impl Request<'_> {
             )
             .map_err(|reason| format!("could not commit the merge: {reason}"))?
         };
-        let changed = pinned.read(&["diff", "--quiet", head, &id]).is_none();
-        Ok((
-            0,
-            format!(
-                "merged {at} into {branch}: {id}\n\
-                 The worker takes it from its worktree, with this one command:\n{}",
-                take(pinned.store(), self.tree, head, &id, changed)
-            ),
-        ))
+        let names = |filter: &[&str]| {
+            let list = ["diff-tree", "-r", "-z", "--name-only"];
+            pinned
+                .read(&[&list[..], filter, &[head, &id]].concat())
+                .ok_or("could not list what the commit changes")
+        };
+        let (changed, added) = (names(&[])?, names(&["--diff-filter=A"])?);
+        let paths = |listing| str::split(listing, '\0').filter(|path| !path.is_empty());
+        let changed: Vec<&str> = paths(&changed).collect();
+        let added: Vec<&str> = paths(&added).collect();
+        // The command and the report carry names on one line, and a lossy one names nothing.
+        let unfit = |c: char| c.is_control() || c == char::REPLACEMENT_CHARACTER;
+        if let Some(path) = changed.iter().find(|path| path.contains(unfit)) {
+            return Err(format!(
+                "the commit changes a path the command cannot carry: {path:?}"
+            ));
+        }
+        let taking = Taking {
+            store: pinned.store(),
+            tree: self.tree,
+            logs: self.logs,
+            changed: &changed,
+            added: &added,
+        };
+        let mut report = format!("merged {at} into {branch}: {id}\n");
+        let harness: Vec<&str> = changed
+            .iter()
+            .copied()
+            .filter(|path| of_the_harness(path))
+            .collect();
+        if !harness.is_empty() {
+            report += &format!(
+                "The command leaves these in the worktree as they are, for you to install or \
+                 delete from the store once you have read them: {}\n",
+                harness.join(" ")
+            );
+        }
+        report += &format!(
+            "The worker takes it from its worktree, with this one command:\n{}",
+            take(&taking, head, &id)
+        );
+        Ok((0, report))
     }
 }

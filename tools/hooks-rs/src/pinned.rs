@@ -237,18 +237,28 @@ impl Pinned {
 
     /// Merge `rev` into `trunk` in memory.
     pub fn merge(&self, trunk: &str, rev: &str) -> Merge {
-        self.merge_tree(&[], '\n', trunk, rev)
+        self.merge_tree(&[], &[], '\n', trunk, rev)
     }
 
     /// `merge` with rename detection off, so that no side's edit lands on another path, and
     /// with each conflicting path as it is, unquoted.
     pub fn merge_without_renames(&self, ours: &str, theirs: &str) -> Merge {
-        self.merge_tree(&["-X", "no-renames", "-z"], '\0', ours, theirs)
+        // `merge-tree -X` is younger than `--write-tree`; the setting is not.
+        let config = ["-c", "merge.renames=false"];
+        self.merge_tree(&config, &["-z"], '\0', ours, theirs)
     }
 
-    fn merge_tree(&self, options: &[&str], end: char, ours: &str, theirs: &str) -> Merge {
+    fn merge_tree(
+        &self,
+        config: &[&str],
+        options: &[&str],
+        end: char,
+        ours: &str,
+        theirs: &str,
+    ) -> Merge {
         let mut command = self.command();
         command
+            .args(config)
             .args(["merge-tree", "--write-tree", "--name-only"])
             .args(options)
             .args([ours, theirs]);

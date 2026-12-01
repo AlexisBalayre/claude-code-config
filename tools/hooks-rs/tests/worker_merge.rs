@@ -320,12 +320,13 @@ fn the_printed_command_takes_a_merge_that_changes_no_file() {
 
 #[test]
 fn the_printed_command_keeps_work_it_would_overwrite() {
-    // Edited, staged, and untracked where the trunk adds a file.
-    for (i, (file, staged)) in [("g", false), ("g", true), ("h", false)]
+    // Edited where the trunk edits, staged anywhere, and untracked where the trunk adds.
+    for (i, (file, staged)) in [("f", false), ("g", true), ("h", false)]
         .into_iter()
         .enumerate()
     {
         let fixture = Fixture::new(&format!("merge-take-dirty-{i}"));
+        fixture.move_trunk("f", "trunk\n");
         let merged = fixture.merged();
         let head = fixture.head();
         write(&fixture.tree.join(file), "edited\n");
@@ -482,6 +483,157 @@ fn a_file_the_worker_cannot_write_stays_modified_and_unstaged() {
 }
 
 #[test]
+fn the_printed_command_takes_a_merge_beside_work_it_leaves_alone() {
+    let fixture = Fixture::new("merge-take-beside");
+    fixture.merge_and_take();
+    // The trunk only edits: no path is added for the untracked check to look for.
+    fixture.move_trunk("h", "again\n");
+    write(&fixture.tree.join("stray"), "worker\n");
+    write(&fixture.tree.join("g"), "edited\n");
+    // A pipe where a tracked file was stands for a file a Linux sandbox hides.
+    fs::remove_file(fixture.tree.join("f")).expect("remove the file");
+    let made = Command::new("mkfifo").arg(fixture.tree.join("f")).status();
+    assert!(made.expect("run mkfifo").success());
+    let merged = fixture.merge_and_take();
+    assert_eq!(fixture.head(), merged.id);
+    let text = fs::read_to_string(fixture.tree.join("h")).expect("the changed file");
+    assert_eq!(text, "again\n");
+    let text = fs::read_to_string(fixture.tree.join("g")).expect("the edited file");
+    assert_eq!(text, "edited\n");
+    assert!(fixture.tree.join("stray").exists());
+}
+
+#[test]
+fn the_printed_command_stops_on_a_link_git_would_write_through() {
+    // A symlink and a hard link, in the admin dir and in the reflogs; and no reflog at all.
+    let cases = [
+        ("worktrees/issue-1/planted", Some(true)),
+        ("logs/planted", Some(true)),
+        ("worktrees/issue-1/planted", Some(false)),
+        ("logs/refs/planted", Some(false)),
+        ("logs", None),
+    ];
+    for (i, (path, link)) in cases.into_iter().enumerate() {
+        let fixture = Fixture::new(&format!("merge-take-link-{i}"));
+        let merged = fixture.merged();
+        let head = fixture.head();
+        let path = fixture.main.join(".git").join(path);
+        let target = fixture.tmp.path().join("target");
+        write(&target, "kept\n");
+        match link {
+            Some(true) => symlink(&target, &path).expect("plant the symlink"),
+            Some(false) => fs::hard_link(&target, &path).expect("plant the hard link"),
+            None => fs::remove_dir_all(&path).expect("remove the reflogs"),
+        }
+        assert_ne!(fixture.take(&merged).code, 0, "case {i}");
+        assert_eq!(fixture.head(), head, "case {i}");
+    }
+}
+
+#[test]
+fn the_printed_command_writes_no_fetch_head() {
+    let fixture = Fixture::new("merge-take-fetch-head");
+    let admin = fixture.main.join(".git/worktrees/issue-1");
+    fixture.merge_and_take();
+    assert!(!admin.join("FETCH_HEAD").exists());
+}
+
+#[test]
+fn the_printed_command_keeps_an_ignored_file_where_it_needs_a_directory() {
+    // A file, a link to a directory, a link to nothing, and a file one level down.
+    for (i, (added, blocked, link)) in [
+        ("out/x", "out", None),
+        ("out/x", "out", Some(".")),
+        ("out/x", "out", Some("nowhere")),
+        ("a/b/c", "a/b", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = Fixture::new(&format!("merge-take-parent-{i}"));
+        fixture.move_trunk(added, "trunk\n");
+        let merged = fixture.merged();
+        let head = fixture.head();
+        write(
+            &fixture.main.join(".git/info/exclude"),
+            &format!("{blocked}\n"),
+        );
+        let path = fixture.tree.join(blocked);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("create the parent");
+        match link {
+            Some(target) => symlink(target, &path).expect("plant the link"),
+            None => write(&path, "worker\n"),
+        }
+        assert_ne!(fixture.take(&merged).code, 0, "case {i}");
+        assert_eq!(fixture.head(), head, "case {i}");
+        let kind = fs::symlink_metadata(&path).expect("the ignored file");
+        assert_eq!(kind.is_symlink(), link.is_some(), "case {i}");
+        assert!(!kind.is_dir(), "case {i}");
+    }
+}
+
+#[test]
+fn the_printed_command_turns_a_tracked_file_into_a_directory() {
+    let fixture = Fixture::new("merge-take-file-to-dir");
+    git(&fixture.other, &["rm", "-q", "f"]);
+    fixture.move_trunk("f/x", "x\n");
+    fixture.merge_and_take();
+    assert!(fixture.tree.join("f/x").is_file());
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn the_printed_command_writes_nothing_under_claude_but_the_index() {
+    let fixture = Fixture::new("merge-take-harness");
+    fixture.move_trunk(".claude/doomed", "x\n");
+    fixture.merge_and_take();
+    git(&fixture.tree, &["checkout", "-q", "HEAD", "--", "."]);
+    let status = fixture.status();
+    assert_eq!(status, "");
+    git(&fixture.other, &["rm", "-q", ".claude/doomed"]);
+    fixture.move_trunk(".claude/settings.json", "{\"a\": 1}\n");
+    // Recorded straight in the index: a file system that folds case would merge the two names.
+    let blob = git_stdout(&fixture.other, &["rev-parse", "HEAD:.claude/settings.json"]);
+    let entry = format!("100644,{blob},.CLAUDE/upper");
+    git(
+        &fixture.other,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    fixture.move_trunk(".claude/new", "y\n");
+    let merged = fixture.merged();
+    let out = fixture.take(&merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), merged.id);
+    git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
+    let settings = fixture.tree.join(".claude/settings.json");
+    let text = fs::read_to_string(settings).expect("the settings");
+    assert_eq!(text, "{}\n");
+    assert!(fixture.tree.join(".claude/doomed").exists());
+    assert!(!fixture.tree.join(".claude/new").exists());
+    assert!(!fixture.tree.join(".claude/upper").exists());
+}
+
+#[test]
+fn names_the_files_under_claude_for_the_lead_to_install() {
+    let fixture = Fixture::new("merge-harness-names");
+    fixture.move_trunk(".claude/new", "y\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains("read them: .claude/new\n"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn refuses_a_path_the_command_cannot_carry() {
+    let fixture = Fixture::new("merge-control-name");
+    fixture.move_trunk("two\nlines", "x\n");
+    fixture.assert_refused("a path the command cannot carry");
+}
+
+#[test]
 fn gives_a_branch_that_is_only_behind_the_trunk_itself() {
     let fixture = Fixture::new("merge-behind");
     git(&fixture.tree, &["reset", "-q", "--hard", "HEAD~1"]);
@@ -533,7 +685,8 @@ fn commits_the_lead_s_resolution_of_every_conflict() {
     );
     let out = fixture.take(&merged);
     assert_eq!(out.code, 0, "{}", out.text());
-    assert_eq!(fixture.status(), "");
+    assert_eq!(fixture.status(), " M .claude/hooks/tool.sh");
+    git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
 }
 
 #[test]
