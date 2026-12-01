@@ -66,7 +66,7 @@ Each folder must be ignored by git, hold no tracked file and be reached through 
 
 Limits:
 
-- The lead running `verify` in a worker's worktree removes its dependency folders first: the worker can edit both them and the record. `ensure-deps` then makes them again.
+- The lead's `verify <head>` uses neither a worker's dependency folders nor its record: it runs `INSTALL_CMD` in a fresh checkout of that commit, so read the lockfile diff first.
 - A main checkout that ran no `ensure-deps` is trusted to match its lockfiles. After a pull that changes them, install there.
 - A clone keeps absolute paths its files hold: pnpm's `node_modules/.bin` shims still name the main checkout.
 
