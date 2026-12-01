@@ -1,0 +1,7 @@
+core/agents/architecture-explainer
+core/agents/convention-checker
+core/agents/migration-reviewer
+core/agents/security-reviewer
+core/skills/address-review-comments
+core/skills/pr-description
+core/skills/resolve-merge-conflicts

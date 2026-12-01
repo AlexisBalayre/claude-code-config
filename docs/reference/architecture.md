@@ -3,7 +3,7 @@
 The shape of this project: its components, where they live, and how a request or job flows
 through them. This page describes *what is*; rationale belongs in [`explanation/`](../explanation/)
 and hard-to-reverse decisions in [`adr/`](../adr/README.md). Coding rules live in the area docs in
-[`conventions/`](../conventions/). The `architecture-explainer` subagent grounds its answers here.
+[`conventions/`](../conventions/). The `core:architecture-explainer` subagent grounds its answers here.
 
 <!-- TODO(adapt): one or two sentences on what the system does and its overall style (single service, monorepo of apps + libraries, CLI, library, ...). -->
 
