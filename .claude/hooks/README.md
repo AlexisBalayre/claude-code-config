@@ -132,7 +132,7 @@ characters.
 | PR `CI pending` | yellow, `colour221` |
 | PR `<n> important` (the review's blocking findings) | orange, `colour208` |
 | PR `ready` (every `ready-check` line passes) | green, `colour114` |
-| PR `open` (anything else still failing) | blue, `colour75` |
+| PR `open` (anything else still failing) | white, `colour255` |
 | PR `unknown` (GitHub could not be read), `PR ?` | tan, `colour180` |
 | `no PR` | grey, `colour244` |
 
