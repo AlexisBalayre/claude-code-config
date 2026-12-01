@@ -486,7 +486,7 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
         .strip_prefix("python")
         .is_some_and(|version| version.bytes().all(|c| c.is_ascii_digit() || c == b'.'));
     match program {
-        "op" | "vault" => true,
+        "op" | "vault" | "security" => true,
         "aws" => args
             .iter()
             .any(|arg| matches!(*arg, "ssm" | "secretsmanager")),
