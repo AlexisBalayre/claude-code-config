@@ -305,6 +305,41 @@ fn a_worktree_install_refuses_a_tree_with_changes_or_untracked_files() {
 }
 
 #[test]
+fn a_worktree_install_compares_the_tree_with_its_attributes_off() {
+    let fixture = Fixture::new("deps-attributes");
+    let manifest = fixture.wt.join("package.json");
+    write(
+        &fixture.wt.join(".gitattributes"),
+        "package.json ident -text\n",
+    );
+    write(&manifest, "{\"description\": \"$Id$\"}\n");
+    write(&fixture.wt.join("go.mod"), "module m\n");
+    git(&fixture.wt, &["add", "-A"]);
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let root = fixture.tmp.path().canonicalize().expect("the scratch dir");
+    write(&root.join("gitconfig"), "[core]\n\tautocrlf = true\n");
+    let install = || {
+        let mut command = hook("ensure-deps");
+        command
+            .args(["--install", &read])
+            .current_dir(&fixture.wt)
+            .env("PATH", path_with(&[&root.join("bin")]))
+            .env("LOG", root.join("log"))
+            .env("AGENT_WORK", root.join("work"))
+            .env("GIT_CONFIG_GLOBAL", root.join("gitconfig"));
+        run(&mut command, "")
+    };
+    // `ident` collapses all of this back to `$Id$` as git compares.
+    write(&manifest, "{\"description\": \"$Id: \\\"unread\\\" $\"}\n");
+    refused(&install(), "package.json");
+    write(&manifest, "{\"description\": \"$Id$\"}\n");
+    // So does the user's own `core.autocrlf` with a carriage return.
+    write(&fixture.wt.join("go.mod"), "module m\r\n");
+    refused(&install(), "go.mod");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
 fn a_worktree_install_refuses_a_package_that_ignores_itself() {
     let fixture = Fixture::new("deps-self-ignored");
     write(&fixture.wt.join("pkg/package.json"), "{}\n");
@@ -733,6 +768,28 @@ fn pre_commit_ensures_dependencies_only_when_it_lints() {
     let out = fixture.call(&fixture.main, &["pre-commit"]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.log(), "install clean\nlint\n");
+}
+
+#[test]
+fn pre_commit_skips_lint_for_a_commit_of_dependency_files_alone() {
+    let fixture = Fixture::new("deps-declared");
+    let json = profile()
+        .replace("SOURCE_EXTENSIONS=ts", "SOURCE_EXTENSIONS='ts json env'")
+        .replace("DEPS_LOCKFILES=lock", "DEPS_LOCKFILES='lock deps.json'");
+    write(&fixture.wt.join(".claude/project.env"), &json);
+    write(&fixture.wt.join("deps.json"), "{}\n");
+    write(&fixture.wt.join("packages/a/package.json"), "{}\n");
+    git(&fixture.wt, &["add", "-A"]);
+    let out = fixture.call(&fixture.wt, &["pre-commit"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stdout.contains("lint is skipped"), "{}", out.text());
+    assert_eq!(fixture.log(), "");
+
+    write(&fixture.wt.join("a.ts"), "let a\n");
+    git(&fixture.wt, &["add", "a.ts"]);
+    let out = fixture.call(&fixture.wt, &["pre-commit"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(fixture.log(), "");
 }
 
 #[test]
