@@ -89,6 +89,22 @@ const MANIFESTS: [&str; 15] = [
     "pubspec.yaml",
 ];
 
+/// Whether `tree` holds nothing, or an empty folder, at `path`, as git listed it.
+fn blank(tree: &Path, path: &str) -> bool {
+    // A name that is not UTF-8 reaches here altered, and its folder would pass for missing.
+    if path.contains(char::REPLACEMENT_CHARACTER) {
+        return false;
+    }
+    let at = tree.join(path);
+    match at.symlink_metadata() {
+        Ok(found) => {
+            found.is_dir()
+                && std::fs::read_dir(at).is_ok_and(|mut entries| entries.next().is_none())
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// A bare repository of the lead's own, which no worker can write. Objects enter it by
 /// `git fetch` alone, which names each by its content, and its `refs/lead/<id>` marks a commit
 /// that arrived with all it reaches.
@@ -267,8 +283,9 @@ impl Pinned {
 
     /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
     /// untracked ones included, one per line, as is each ignored `.gitignore` outside the
-    /// folders `skip` that has a package manifest in its folder or below. The index and excludes
-    /// are the store's or the user's, so none a worker writes hides a file. None when git fails.
+    /// folders `skip` that has a package manifest in its folder or below, and each submodule
+    /// path outside them that holds anything. The index and excludes are the store's or the
+    /// user's, so none a worker writes hides a file. None when git fails.
     pub fn changes(&self, tree: &Path, id: &str, skip: &[String]) -> Option<String> {
         let index = self
             .store
@@ -325,9 +342,17 @@ impl Pinned {
                 })
                 .map(|file| format!("{file}\n"))
                 .collect();
-            Some(
-                changed + &run(&["ls-files", "--others", "--exclude-standard"])? + &hiding.concat(),
-            )
+            // None of the listings looks inside a submodule's folder, so it must hold nothing.
+            let mut args = vec!["ls-files", "-s", "-z", "--"];
+            args.extend(outside.iter().map(String::as_str));
+            let filled: Vec<String> = run(&args)?
+                .split_terminator('\0')
+                .filter_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t'))
+                .filter(|(_, path)| !blank(tree, path))
+                .map(|(_, path)| format!("{path}\n"))
+                .collect();
+            let untracked = run(&["ls-files", "--others", "--exclude-standard"])?;
+            Some(changed + &untracked + &hiding.concat() + &filled.concat())
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);

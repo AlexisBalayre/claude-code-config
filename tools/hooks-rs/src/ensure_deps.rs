@@ -205,10 +205,22 @@ fn clone_then_swap(
 fn lock(git_dir: &Path, kind: libc::c_int, wait: bool) -> Result<fs::File, String> {
     let how = kind | if wait { 0 } else { libc::LOCK_NB };
     let held = fs::File::open(git_dir).and_then(|dir| {
-        match unsafe { libc::flock(dir.as_raw_fd(), how) } {
-            0 => Ok(dir),
+        let take = |how| match unsafe { libc::flock(dir.as_raw_fd(), how) } {
+            0 => Ok(()),
             _ => Err(io::Error::last_os_error()),
-        }
+        };
+        take(how | libc::LOCK_NB).or_else(|error| {
+            if !wait || error.kind() != io::ErrorKind::WouldBlock {
+                return Err(error);
+            }
+            // Anything that opens the folder can hold its lock, so a wait is never silent.
+            eprintln!(
+                "waiting for the lock on {}, which another process holds",
+                git_dir.display()
+            );
+            take(how)
+        })?;
+        Ok(dir)
     });
     held.map_err(|error| {
         format!(

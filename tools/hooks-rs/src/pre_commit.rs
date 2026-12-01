@@ -30,8 +30,10 @@ pub fn run(_args: &[String]) {
         }
     }
 
+    let underway = |head: &str| git(".", &["rev-parse", "-q", "--verify", head]).is_some();
+    let merging = underway("MERGE_HEAD");
     // Skipped mid-merge: the other side's lines are not this commit's.
-    if git(".", &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_none() {
+    if !merging {
         check_dashes::run(&["--cached".into()]);
     }
 
@@ -47,8 +49,13 @@ pub fn run(_args: &[String]) {
         let source: Vec<&str> = files.lines().filter(|file| grep(file, &pattern)).collect();
         if !source.is_empty() {
             if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
-                // A worker's sandbox may not let the install run; the lead's verify still gates.
-                if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+                // A worker's sandbox may not let the install run, and a merge or a cherry-pick
+                // under way takes neither the lockfile's own commit nor --install. The lead's
+                // verify still gates.
+                if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty())
+                    || merging
+                    || underway("CHERRY_PICK_HEAD")
+                {
                     println!("WARNING: Dependencies are not ready: {reason}");
                 } else {
                     println!("ERROR: Dependencies are not ready: {reason}");
