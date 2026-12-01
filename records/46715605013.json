@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T18:34:53.320Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46715605013",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46715605013",
+  "actor": "AlexisBalayre",
+  "commit_sha": "54a73a93e99ffd9e20bc60de8d46985b23b8bc75",
+  "source": "pr",
+  "pr_number": 188,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "53f74ca8110e0fb50e22066da6eb0936b822a5b5",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/workflow.md",
+      "line": "88",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "678",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "245-255",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "137-144",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "342-386",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "200-208, 218, 462-468",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "60, 108",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new Hidden path entry (§3) says to start no worker (`worker-launch`, `launch-tick`) until the user's unsandboxed run has ended. §8 step 5 (L108) still says, with no exception, to run `launch-tick` \"after any other `worker-tmux stop` too\", and the hidden-path procedure performs exactly that kind of stop. After those stops the running count is 0, so a lead that follows §8, or a MERGED line that arrives during the user's run, fills slots up to `WORKER_CAP`, and a newly started worker can plant a link after the command's one `find` check. Add an exception to §8 step 5 (\"except the stops of §3 Hidden path\"), or say in Hidden path that it overrides §8 step 5.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "88",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new stop-every-worker step (here, in SKILL.md §3 Hidden path and in the README's worker-merge row, which claims \"every worker session is stopped\") stops each name `worker-tmux list` prints. But `list` shows only windows whose recorded pane runs a live session with a `sessions/<pid>.json` of the window's name (worker_tmux.rs; `running()` itself notes that \"a claude just started may not have written its own yet\"). It never shows a worker launched moments earlier, a window whose claude has exited but whose pane still holds a process, or a window under a different `CLAUDE_CONFIG_DIR`. Only the user's later process check covers these. Name that gap, or have the user end the whole `workers` tmux session instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "88",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Here and in SKILL.md §3 Hidden path, the fix rests on \"check that none is\" (no worker process left running, a background one included), but neither text says how to check. `worker-tmux stop` is a tmux `kill-window`, which sends SIGHUP through the pane's pty. A child that detached (`setsid`, `nohup`) survives it, keeps its sandbox's write access to `.git`, and may have changed its argv and its cwd. Name one concrete check (for example, no sandbox process such as `bwrap` left on Linux, or the macOS equivalent), or say what to do when none is reliable.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "325, 345",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The refactor renames the worker branch's commit expression from `commit` to `tip` (`let tip = format!(\"{reference}^{{commit}}\")`, L325). The closure then binds `tip` again at L345 to origin's trunk tip, and `commit()`'s doc also uses `tip` for the trunk side, so the outer name now suggests the opposite side. The rename was needed only so the local would not shadow the `commit()` call. A distinct name such as `rev` would keep the two apart.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1664914,
+  "duration_ms": 200342,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 9798,
+    "cache_read": 396484,
+    "cache_creation": 75567,
+    "total": 481863
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 64,
+      "output": 27733,
+      "cache_read": 1202000,
+      "cache_creation": 180794,
+      "cost_usd": 1.9259870000000006
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 7051,
+      "cache_read": 152479,
+      "cache_creation": 61881,
+      "cost_usd": 0.24050440000000003
+    }
+  ],
+  "permission_denials": []
+}
