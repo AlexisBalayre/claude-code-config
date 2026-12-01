@@ -235,6 +235,41 @@ impl Tmux {
         }
     }
 
+    /// Return what a tmux call printed, or None when it failed, its error on stderr.
+    fn listed(&self, args: &[&str]) -> Option<String> {
+        let out = self
+            .command()
+            .args(args)
+            .stderr(Stdio::inherit())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// The names of the workers session's windows; None when tmux cannot list them.
+    pub fn windows(&self) -> Option<Vec<String>> {
+        let names = self.listed(&["list-windows", "-t", "=workers", "-F", "#W"])?;
+        Some(names.lines().map(str::to_owned).collect())
+    }
+
+    /// How many workers run: the live panes that are their window's recorded @worker_pane. None
+    /// when tmux cannot list them.
+    // Not the session files `workers` reads: a claude just started may not have written its own
+    // yet, and a launch counted late would pass the cap.
+    pub fn running(&self) -> Option<usize> {
+        let format = "#{pane_id} #{@worker_pane} #{pane_dead}";
+        let panes = self.listed(&["list-panes", "-s", "-t", "=workers:", "-F", format])?;
+        let running = panes
+            .lines()
+            .filter(|line| {
+                let fields: Vec<&str> = line.split(' ').collect();
+                matches!(fields[..], [pane, kept, "0"] if pane == kept)
+            })
+            .count();
+        Some(running)
+    }
+
     /// Look at claude's pane, or return None when tmux cannot show it.
     fn look(&self, pane: &str) -> Option<Screen> {
         // One call, so the mode is the one this screen was drawn in. -e keeps the colours: the
