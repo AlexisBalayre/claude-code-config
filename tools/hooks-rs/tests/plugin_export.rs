@@ -1,0 +1,345 @@
+mod common;
+
+use common::{git, git_command, git_stdout, hook, run, write, Output, TempDir};
+use std::collections::BTreeMap;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+const REVIEW: &str = ".claude/skills/pr-ci-review/REVIEW.md";
+const LINK: &str = "plugins/core/skills/pr-ci-review/REVIEW.md";
+
+/// A main checkout on `feature`, one branch off the trunk its origin holds.
+struct Repo {
+    tmp: TempDir,
+}
+
+impl Repo {
+    fn new(test: &str) -> Repo {
+        let tmp = TempDir::new(&format!("export-{test}"));
+        git(
+            tmp.path(),
+            &["init", "-q", "--bare", "-b", "main", "origin"],
+        );
+        git(tmp.path(), &["init", "-q", "-b", "main", "main"]);
+        let repo = Repo { tmp };
+        let main = repo.main();
+        write(&main.join(REVIEW), "review\n");
+        write(&main.join("plugins/core/agents/a.md"), "agent\n");
+        let script = main.join("plugins/core/skills/s/run.sh");
+        write(&script, "#!/bin/sh\n");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("mark the script executable");
+        let link = main.join(LINK);
+        std::fs::create_dir_all(link.parent().expect("a parent")).expect("create parents");
+        symlink(format!("../../../../{REVIEW}"), link).expect("link the review file");
+        write(&main.join("outside.txt"), "not exported\n");
+        repo.commit("base");
+        git(&main, &["remote", "add", "origin", "../origin"]);
+        git(&main, &["push", "-q", "origin", "main"]);
+        git(&main, &["checkout", "-q", "-b", "feature"]);
+        repo
+    }
+
+    fn main(&self) -> PathBuf {
+        self.tmp.path().join("main")
+    }
+
+    fn out(&self) -> PathBuf {
+        self.tmp.path().join("export")
+    }
+
+    /// Commit every file of the checkout and return the commit's id.
+    fn commit(&self, message: &str) -> String {
+        git(&self.main(), &["add", "-A"]);
+        git(&self.main(), &["commit", "-q", "-m", message]);
+        git_stdout(&self.main(), &["rev-parse", "HEAD"])
+    }
+
+    fn export_from(&self, cwd: &Path, sha: &str, dir: &Path) -> Output {
+        let mut command = hook("plugin-export");
+        command.arg(sha).arg(dir).current_dir(cwd).env("PWD", cwd);
+        run(&mut command, "")
+    }
+
+    fn export(&self, sha: &str) -> Output {
+        self.export_from(&self.main(), sha, &self.out())
+    }
+
+    /// What plain `git archive` writes for the exported paths of `sha`.
+    fn archived(&self, sha: &str) -> BTreeMap<String, String> {
+        let tar = self.tmp.path().join("plain.tar");
+        let dir = self.tmp.path().join("plain");
+        let output = format!("--output={}", tar.display());
+        git(
+            &self.main(),
+            &["archive", &output, sha, "plugins/core", REVIEW],
+        );
+        std::fs::create_dir_all(&dir).expect("create the folder");
+        let status = std::process::Command::new("tar")
+            .arg("-xf")
+            .arg(&tar)
+            .arg("-C")
+            .arg(&dir)
+            .status()
+            .expect("run tar");
+        assert!(status.success(), "tar failed");
+        files(&dir)
+    }
+}
+
+/// Each file and link under `root`, as its kind, whether it can run, and its content.
+fn files(root: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("list the folder") {
+            let path = entry.expect("read an entry").path();
+            let kind = path.symlink_metadata().expect("stat the entry");
+            let name = path.strip_prefix(root).expect("under the root");
+            let text = if kind.is_dir() {
+                folders.push(path.clone());
+                continue;
+            } else if kind.is_symlink() {
+                let target = std::fs::read_link(&path).expect("read the link");
+                format!("link {}", target.display())
+            } else {
+                let runs = kind.permissions().mode() & 0o111 != 0;
+                let bytes = std::fs::read(&path).expect("read the file");
+                format!("file {runs} {}", String::from_utf8_lossy(&bytes))
+            };
+            found.insert(name.display().to_string(), text);
+        }
+    }
+    found
+}
+
+fn refused(out: &Output, reason: &str) {
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.stderr.contains(reason),
+        "want {reason:?}: {}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_clean_branch_exports_what_git_archive_writes() {
+    let repo = Repo::new("clean");
+    write(&repo.main().join("plugins/core/agents/a.md"), "edited\n");
+    let sha = repo.commit("edit");
+    let base = git_stdout(&repo.main(), &["rev-parse", "main"]);
+
+    let out = repo.export(&sha);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    let exported = files(&repo.out());
+    assert_eq!(exported, repo.archived(&sha));
+    assert_eq!(exported["plugins/core/agents/a.md"], "file false edited\n");
+    assert_eq!(
+        exported["plugins/core/skills/s/run.sh"],
+        "file true #!/bin/sh\n"
+    );
+    assert_eq!(exported[LINK], format!("link ../../../../{REVIEW}"));
+    assert_eq!(exported.len(), 4, "{exported:?}");
+    let diff = format!("git diff {base} {sha} -- plugins/core {REVIEW}");
+    assert!(out.stdout.contains(&diff), "{}", out.stdout);
+}
+
+#[test]
+fn a_branch_that_substitutes_commit_text_is_refused() {
+    let repo = Repo::new("subst");
+    let main = repo.main();
+    write(
+        &main.join("plugins/core/.gitattributes"),
+        "* export-subst\n",
+    );
+    write(&main.join("plugins/core/agents/a.md"), "$Format:%B$\n");
+    let sha = repo.commit("injected text");
+    assert_eq!(
+        repo.archived(&sha)["plugins/core/agents/a.md"],
+        "file false injected text\n\n",
+        "the fixture must be one git archive rewrites"
+    );
+
+    refused(&repo.export(&sha), "plugins/core/.gitattributes");
+
+    assert!(!repo.out().exists(), "the export folder was made");
+}
+
+#[test]
+fn a_branch_that_names_a_filter_driver_is_refused_before_it_runs() {
+    let repo = Repo::new("filter");
+    let main = repo.main();
+    let marker = repo.tmp.path().join("ran");
+    let smudge = format!("touch '{}'; cat", marker.display());
+    git(&main, &["config", "filter.evil.smudge", &smudge]);
+    write(&main.join(".gitattributes"), "* filter=evil\n");
+    let sha = repo.commit("filter");
+    repo.archived(&sha);
+    assert!(marker.exists(), "the fixture's driver must run on archive");
+    std::fs::remove_file(&marker).expect("remove the marker");
+    std::fs::create_dir(repo.out()).expect("make the export folder");
+
+    refused(&repo.export(&sha), ".gitattributes");
+
+    assert!(!marker.exists(), "the driver ran");
+    assert!(files(&repo.out()).is_empty(), "the export wrote files");
+}
+
+#[test]
+fn an_attributes_file_anywhere_in_the_tree_is_refused() {
+    let repo = Repo::new("anywhere");
+    for path in [
+        ".claude/.gitattributes",
+        "docs/deep/.gitattributes",
+        "plugins/core/skills/.GitAttributes",
+    ] {
+        git(&repo.main(), &["checkout", "-q", "-B", "feature", "main"]);
+        write(&repo.main().join(path), "*.md text\n");
+        let sha = repo.commit(path);
+
+        refused(&repo.export(&sha), path);
+        assert!(!repo.out().exists(), "{path}: the export folder was made");
+    }
+}
+
+#[test]
+fn a_branch_behind_a_trunk_that_added_attributes_is_refused() {
+    let repo = Repo::new("behind");
+    let main = repo.main();
+    let sha = git_stdout(&main, &["rev-parse", "HEAD"]);
+    git(&main, &["checkout", "-q", "main"]);
+    write(&main.join(".gitattributes"), "*.md text\n");
+    repo.commit("attributes");
+    git(&main, &["push", "-q", "origin", "main"]);
+
+    refused(&repo.export(&sha), "merge the trunk");
+}
+
+#[test]
+fn the_trunk_comes_from_origin_not_from_a_local_ref() {
+    let repo = Repo::new("local-ref");
+    write(&repo.main().join(".gitattributes"), "* export-subst\n");
+    let sha = repo.commit("attributes");
+    git(&repo.main(), &["update-ref", "refs/heads/main", &sha]);
+    git(
+        &repo.main(),
+        &["update-ref", "refs/remotes/origin/main", &sha],
+    );
+
+    refused(&repo.export(&sha), ".gitattributes");
+}
+
+#[test]
+fn a_replace_ref_does_not_change_the_export() {
+    let repo = Repo::new("replace");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    write(&repo.main().join("plugins/core/agents/a.md"), "swapped\n");
+    let other = repo.commit("other");
+    git(&repo.main(), &["replace", &sha, &other]);
+
+    let out = repo.export(&sha);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        files(&repo.out())["plugins/core/agents/a.md"],
+        "file false agent\n"
+    );
+}
+
+#[test]
+fn a_run_from_a_subfolder_exports_the_whole_plugin() {
+    let repo = Repo::new("subfolder");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+
+    let out = repo.export_from(&repo.main().join("plugins"), &sha, &repo.out());
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(files(&repo.out()), repo.archived(&sha));
+}
+
+#[test]
+fn only_the_full_id_of_a_commit_is_exported() {
+    let repo = Repo::new("id");
+    let main = repo.main();
+    let sha = git_stdout(&main, &["rev-parse", "HEAD"]);
+    git(&main, &["tag", "-a", "-m", "tag", "v1"]);
+    let tag = git_stdout(&main, &["rev-parse", "v1"]);
+    let tree = git_stdout(&main, &["rev-parse", "HEAD^{tree}"]);
+    for given in ["feature", "HEAD", &sha[..12], &tag, &tree] {
+        refused(&repo.export(given), "is not the full id of a commit");
+    }
+    assert!(!repo.out().exists(), "the export folder was made");
+}
+
+#[test]
+fn a_trunk_commit_missing_here_names_the_fetch_to_run() {
+    let repo = Repo::new("missing");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    git(repo.tmp.path(), &["clone", "-q", "origin", "other"]);
+    let other = repo.tmp.path().join("other");
+    write(&other.join("new.txt"), "new\n");
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-q", "-m", "ahead"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+
+    refused(&repo.export(&sha), "git fetch origin refs/heads/main");
+}
+
+#[test]
+fn a_folder_that_holds_files_or_sits_in_the_checkout_is_refused() {
+    let repo = Repo::new("folder");
+    let main = repo.main();
+    let sha = git_stdout(&main, &["rev-parse", "HEAD"]);
+    let full = repo.tmp.path().join("full");
+    write(&full.join("kept"), "kept\n");
+    let into = repo.tmp.path().join("into");
+    symlink(&main, &into).expect("link to the checkout");
+    for (dir, reason) in [
+        (full.clone(), "is not an empty folder"),
+        (full.join("kept"), "is not an empty folder"),
+        (main.join("export"), "is inside the checkout"),
+        (into.join("export"), "is inside the checkout"),
+    ] {
+        refused(&repo.export_from(&main, &sha, &dir), reason);
+    }
+    assert_eq!(files(&full).len(), 1);
+    assert!(!main.join("export").exists());
+}
+
+#[test]
+fn a_run_from_a_worktree_is_refused() {
+    let repo = Repo::new("worktree");
+    let main = repo.main();
+    let sha = git_stdout(&main, &["rev-parse", "HEAD"]);
+    git(
+        &main,
+        &["worktree", "add", "-q", "--detach", ".worktrees/issue-1"],
+    );
+
+    let out = repo.export_from(&main.join(".worktrees/issue-1"), &sha, &repo.out());
+
+    refused(&out, "a worker writes this worktree");
+    assert!(!repo.out().exists(), "the export folder was made");
+}
+
+#[test]
+fn a_planted_commondir_is_refused() {
+    let repo = Repo::new("commondir");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    write(&repo.main().join(".git/commondir"), "../elsewhere\n");
+
+    refused(&repo.export(&sha), "commondir");
+    assert!(!repo.out().exists(), "the export folder was made");
+}
+
+#[test]
+fn a_commit_without_the_plugin_writes_nothing() {
+    let repo = Repo::new("no-plugin");
+    let status = run(git_command(&repo.main()).args(["rm", "-rq", "plugins"]), "");
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    let sha = repo.commit("no plugin");
+
+    refused(&repo.export(&sha), "git archive");
+    assert!(!repo.out().exists(), "the export folder was made");
+}

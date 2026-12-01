@@ -178,6 +178,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 | `validate-file-naming` | PreToolUse(Write) | Enforce `FILE_NAMING_REGEX` on new files under this checkout |
 | `post-compact-state` | SessionStart(compact) | Re-inject the session's directory, the project checkout's branch, worktrees, open PRs and their CI-review state after compaction |
 | `source-check` | SessionStart | Warn when the binary was built from other sources than `tools/hooks-rs`; `bash setup.sh` replaces it |
+| `plugin-export <sha> <dir>` | none (run by hand) | Export one commit's `core` plugin into a new folder for a trial load; refuses a commit whose tree differs from the remote trunk's in a `.gitattributes` ([Plugins](#6-plugins)) |
 | `memory-lint [<dir>]` | none (run by hand) | Check the auto-memory directory: the `MEMORY.md` budget and links, each memory file listed once, its frontmatter and `[[name]]` links; exits 1 on an error, 0 on warnings alone, 2 when it cannot run. Pass `<dir>` when `autoMemoryDirectory` moves it |
 
 **Exit codes:**
@@ -204,18 +205,16 @@ claude plugin install core@claude-code-config
 
 A plugin can carry hooks and MCP servers, which run outside the sandbox. Install from GitHub, never from a checkout: Claude Code reads a local marketplace in place, so whatever a session writes under its `plugins/` loads in your next one. A merge reaches you once it raises the version and you run `claude plugin update core@claude-code-config`, or turn on auto-update.
 
-To try a branch's edit, load an export of one commit, never a folder a session can write. A worker writes the shared refs, so take the trunk's commit from the remote and turn replace refs off. From the main checkout, with `<export>` a new folder in your home directory:
+To try a branch's edit, load an export of one commit, never a folder a session can write. From the main checkout, with `<export>` a new folder in your home directory:
 
 ```bash
-test ! -e .git/commondir && git ls-remote origin refs/heads/main             # <base>; if missing here: git fetch origin refs/heads/main
 test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <sha>
-test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff --name-only <base> <sha> -- ':(glob)**/.gitattributes' # must print nothing
+.claude/bin/claude-hooks plugin-export <sha> <export>                        # prints the diff to read
 test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git diff <base> <sha> -- plugins/core .claude/skills/pr-ci-review/REVIEW.md # read it
-test ! -e .git/commondir && GIT_NO_REPLACE_OBJECTS=1 git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>
 claude --plugin-dir <export>/plugins/core
 ```
 
-The diff compares the two trees, so no merge base a worker steers can empty it. It shows the files a commit holds, not what `git archive` writes from them: a `.gitattributes` can make the export substitute commit text into a file (`export-subst`) or run a filter driver on it, so load no branch whose diff names one. A worker also writes the object store, the shared refs and the shallow file, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
+`plugin-export` takes `<base>`, the trunk's commit, from the remote with `git ls-remote`, since a worker writes the shared refs, and reads git with replace refs off. It writes `git archive <sha>` of the two paths the diff names into `<export>`. `git archive` applies the `.gitattributes` of the commit it exports, which can substitute commit text into a file (`export-subst`) or run a filter driver on it, even under `--attr-source`, so the command refuses a `<sha>` whose tree differs from `<base>`'s in any `.gitattributes`; merge the trunk into a branch that is only behind it. It also refuses a ref name or short id for `<sha>`, an `<export>` that holds files or sits in the checkout, a run from a worktree and a `.git/commondir`. A `.gitattributes` the trunk already holds, `.git/info/attributes` and your own git config still apply to the export. The diff compares the two trees, so no merge base a worker steers can empty it. A worker also writes the object store, the shared refs and the shallow file, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 
