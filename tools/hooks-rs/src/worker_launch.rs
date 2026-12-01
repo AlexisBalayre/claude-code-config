@@ -557,8 +557,12 @@ pub fn run(args: &[String]) {
     };
     // The worktree's settings run its own copy, which a new worktree takes from the main
     // checkout's, and the worker cannot refresh it: one older than this binary may not pin git
-    // to the real repository.
-    let stale = |copy: &str| !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b);
+    // to the real repository. Only a file is read: the worker can leave a link to a pipe or a
+    // device there, and reading one would hang the launch.
+    let stale = |copy: &str| {
+        !std::fs::metadata(copy).is_ok_and(|found| found.is_file())
+            || !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)
+    };
     let start = if let Some(own) = own {
         siblings.remove(own)
     } else {

@@ -9,8 +9,8 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
@@ -307,6 +307,38 @@ fn a_relaunch_refreshes_a_binary_that_is_not_the_launchers() {
         inode(old.metadata()),
         "rewritten in place"
     );
+}
+
+#[test]
+fn a_refresh_refuses_a_link_to_a_pipe_without_reading_it() {
+    let fixture = Fixture::new("link-pipe");
+    fixture.worktree("issue-1-own");
+    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+    let pipe = fixture.root.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("run mkfifo").success());
+    std::fs::remove_file(&copy).expect("make room");
+    symlink(&pipe, &copy).expect("plant the link");
+    let mut launch = fixture
+        .command(&["w5-1"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the launch");
+    // A launch that reads the pipe never ends, so it is waited for with a limit.
+    let limit = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = launch.try_wait().expect("wait for the launch") {
+            break status;
+        }
+        if Instant::now() > limit {
+            launch.kill().expect("kill the launch");
+            panic!("the launch read the pipe");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(2));
+    assert_eq!(fixture.started_in(), "", "claude started");
 }
 
 #[test]
