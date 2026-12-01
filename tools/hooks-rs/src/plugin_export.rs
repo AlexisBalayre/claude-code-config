@@ -3,7 +3,7 @@
 use crate::common::{anchor_here, main_pin, pin, Config};
 use crate::pinned;
 use crate::worker_permission::ascii;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -91,7 +91,7 @@ fn export(args: &[String]) -> Result<(), String> {
         ));
     }
 
-    check_links(&main, sha)?;
+    check_tree(&main, sha)?;
 
     let archive = git(
         &main,
@@ -169,13 +169,17 @@ fn show_diff(main: &Path, base: &str, sha: &str) -> Option<()> {
     print_lines(&mut std::io::stdout().lock(), &diff).ok()
 }
 
-/// Refuse a link in the exported paths of `sha` unless its target is leading `../` steps and
-/// then the plain path of a file there. Any other could reach a file that changes after the diff
-/// is read, through a link outside the export too.
-fn check_links(main: &Path, sha: &str) -> Result<(), String> {
+/// Refuse the exported paths of `sha` unless the disk holds each entry where the diff names it,
+/// and each link's target is leading `../` steps and then the plain path of a file there. Any
+/// other link could reach a file that changes after the diff is read, through a link outside the
+/// export too.
+fn check_tree(main: &Path, sha: &str) -> Result<(), String> {
     let unread = || format!("cannot read the tree of {sha}");
-    let args = [&["ls-tree", "-r", "-z", sha, "--"][..], &PATHS[..]].concat();
+    // With -t the folders are listed too, each before what it holds.
+    let args = [&["ls-tree", "-r", "-t", "-z", sha, "--"][..], &PATHS[..]].concat();
     let listed = git(main, &args).ok_or_else(unread)?;
+    let mut names = HashMap::new();
+    let mut folders = HashSet::new();
     let mut files = HashSet::new();
     let mut links = Vec::new();
     // Each entry is `<mode> <type> <id>\t<path>`.
@@ -184,7 +188,24 @@ fn check_links(main: &Path, sha: &str) -> Result<(), String> {
             continue;
         };
         let (head, path) = (&entry[..tab], &entry[tab + 1..]);
-        if head.starts_with(b"100") {
+        if !written_as_named(path, &folders) {
+            return Err(format!(
+                "refused, since a disk could write {} elsewhere than it says: each part of a path \
+                 must be printable ASCII and not empty, . or .., under a folder the tree lists",
+                shown(path)
+            ));
+        }
+        // macOS takes two names that differ only in case for one.
+        if let Some(first) = names.insert(path.to_ascii_lowercase(), path) {
+            return Err(format!(
+                "refused, since {} and {} can be one name on disk",
+                shown(first),
+                shown(path)
+            ));
+        }
+        if head.starts_with(b"040000 ") {
+            folders.insert(path);
+        } else if head.starts_with(b"100") {
             files.insert(path);
         } else if head.starts_with(b"120000 ") {
             let id = head.rsplit(|&byte| byte == b' ').next().unwrap_or(head);
@@ -203,6 +224,21 @@ fn check_links(main: &Path, sha: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether each part of `path` is a plain name of printable ASCII, which no disk folds into
+/// another beyond its case, and `folders` holds the folder `path` is in.
+fn written_as_named(path: &[u8], folders: &HashSet<&[u8]>) -> bool {
+    let slash = |&byte: &u8| byte == b'/';
+    let plain = |part: &[u8]| {
+        !matches!(part, b"" | b"." | b"..") && part.iter().all(|byte| (b' '..=b'~').contains(byte))
+    };
+    // A name that holds a slash makes a folder on disk with no entry of its own.
+    path.split(slash).all(plain)
+        && path
+            .iter()
+            .rposition(slash)
+            .is_none_or(|end| folders.contains(&path[..end]))
 }
 
 /// The path `target` names from the link at `link`, when it is leading `../` steps that stay in
