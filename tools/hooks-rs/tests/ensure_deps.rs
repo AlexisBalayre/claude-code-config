@@ -329,6 +329,8 @@ fn a_leftover_staging_folder_is_removed() {
     let old = fixture.wt.join(".node_modules.deps-old");
     write(&staging.join("half"), "half\n");
     write(&old.join("half"), "half\n");
+    // A folder to rename aside, which a non-empty leftover would block.
+    write(&fixture.wt.join("node_modules/stale"), "stale\n");
     fixture.green(&fixture.wt);
     assert!(!staging.exists());
     assert!(!old.exists());
