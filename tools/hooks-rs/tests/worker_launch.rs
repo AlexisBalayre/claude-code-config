@@ -193,6 +193,7 @@ impl Fixture {
             "grants.log",
             "approved-plans",
             "board-prs.json",
+            "board-prs.json.tmp",
             "lead-inbox.txt",
             "lead-inbox.read",
             "launch-queue.txt",
@@ -1372,6 +1373,19 @@ fn the_bindings_template_leaves_no_placeholder_unfilled() {
 }
 
 #[test]
+fn opening_the_window_tree_runs_no_command() {
+    let binding = BINDINGS
+        .lines()
+        .find(|line| line.starts_with("bind-key w "))
+        .expect("the w binding");
+    // `#(...)` is the one way a format runs a command.
+    assert!(
+        binding.contains(" choose-tree ") && !binding.contains("#("),
+        "{binding}"
+    );
+}
+
+#[test]
 fn bindings_that_cannot_load_warn_and_the_launch_succeeds() {
     for case in ["source-fails", "no-template"] {
         let fixture = Fixture::new(case);
@@ -1455,6 +1469,11 @@ fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
     let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
         return;
     };
+    // A title tmux would restyle the row with, were it to expand the kept line again.
+    write(
+        &fixture.root.join("title.json"),
+        r##"{"title":"Fix #12 #[bg=red]"}"##,
+    );
     let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
     assert!(!out.stderr.contains("no state badges"), "{}", out.text());
     let shown = server.tmux(&["show-options", "-gwv", "window-status-format"]);
@@ -1507,7 +1526,7 @@ fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
         (
             badge.stdout.contains(" idle "),
             kept.contains(" idle "),
-            kept.ends_with("  Fix the thing")
+            kept.ends_with("  Fix ##12 ##[bg=red]")
         ),
         (true, true, true),
         "{job}: {kept} {}",

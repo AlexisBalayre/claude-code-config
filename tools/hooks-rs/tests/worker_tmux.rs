@@ -1108,6 +1108,21 @@ fn the_tree_line_says_no_pr_when_the_snapshot_holds_none_for_the_issue() {
 }
 
 #[test]
+fn badge_builds_the_tree_line_without_calling_gh() {
+    let fixture = Fixture::new("line-no-gh");
+    fixture.windows(&["w5-12"]);
+    fixture.session("w5-12", "idle", 300);
+    executable(
+        &fixture.tmp.path().join("bin/gh"),
+        "#!/bin/sh\ntouch \"$FAKE/gh-ran\"\n",
+    );
+    let out = fixture.tmux(&["badge", "@1"]);
+    let kept = fixture.log().join("\n");
+    assert!(kept.contains("@worker_line "), "{kept} {}", out.stderr);
+    assert!(!fixture.tmp.path().join("gh-ran").exists());
+}
+
+#[test]
 fn the_tree_line_shows_the_age_of_a_snapshot_over_10_minutes_old() {
     for (old, shown) in [(590, "no PR#[default]"), (900, "no PR (15m old)#[default]")] {
         let prs = Some((old, json!({})));
