@@ -1,0 +1,239 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T10:15:10.688Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46623697598",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46623697598",
+  "actor": "AlexisBalayre",
+  "commit_sha": "528d806397f0e6ead27f396d622c3c1f268197b6",
+  "source": "pr",
+  "pr_number": 157,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "48-50, 56-67",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "the dedup counts an unterminated last inbox line as a reported PR, and the append assumes the inbox ends with a newline. After a partial write, a PR's merge is never reported and the next inbox line is glued onto the fragment.",
+      "body": "**The dedup and the append both assume every line of `lead-inbox.txt` ends with `\\n`, and nothing makes sure of it.**\n\n```rust\nlet key = format!(\"MERGED {number} \");\n(ours && !seen.lines().any(|line| line.starts_with(&key)))\n```\n\n`write_all` on an `O_APPEND` file can stop partway. On ENOSPC or EIO, a run can leave `MERGED 7 feature/issue-7 sha7\\nMERGED 9 feat` and exit 2. A hand-edited inbox that lost its last newline ends up in the same state.\n\n- **Lost report:** `str::lines()` returns the unterminated fragment `MERGED 9 feat` as a line. It matches `MERGED 9 `, so every later run counts PR 9 as reported. `board --inbox` never prints the fragment, because it waits for a newline (`board.rs` ~L410-413). The lead never sees PR 9, and §8 never starts for it. `board` treats an unterminated line as not yet delivered; `merge_poll` treats it as delivered.\n- **Glued lines:** the next append (here at L61-65, or `worker_permission.rs` ~L830-835) lands right on the fragment: `MERGED 9 featMERGED 12 feature/issue-12 sha12`. PR 12's line no longer starts a line, so the next run appends it again and PR 12 is reported twice.\n\nThe comment at L11 (\"no crash can part a line from it\") claims the opposite. The \"cut inbox\" trade-off in the PR body covers over-reporting, not a merge that is never reported.\n\n**Possible fix:** count only newline-terminated lines as reported, and start the append with `\\n` when the inbox doesn't end in one:\n\n```rust\n(ours\n    && !seen\n        .split_inclusive('\\n')\n        .any(|line| line.ends_with('\\n') && line.starts_with(&key)))\n```\n```rust\nlet start = if seen.is_empty() || seen.ends_with('\\n') { \"\" } else { \"\\n\" };\nlet lines: String = std::iter::once(start.to_owned())\n    .chain(new.into_iter().map(|(_, line)| line))\n    .collect();\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/528d806397f0e6ead27f396d622c3c1f268197b6/tools/hooks-rs/src/merge_poll.rs#L48-L67>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/merge_poll.rs",
+      "line": "75-81",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `--json` field list is never asserted, so the suite passes if a field is dropped from it.",
+      "body": "**Test adequacy: no test checks the `--json` field list in the `gh pr list` query.**\n\nThe stub `fake_gh` (`tests/common/mod.rs` ~L454-471) serves `pr-list.json` whatever `--json` asks for, and every `merged()` fixture carries every field. So deleting `isCrossRepository`, `state` or `mergeCommit` from the field list at `src/merge_poll.rs` L26 keeps the suite green.\n\nAgainst real gh, a dropped `isCrossRepository` comes back missing. `pr[\"isCrossRepository\"] == false` (L45) is then false for every PR, and merge-poll silently reports nothing. Dropping `state` or `mergeCommit` breaks it the same way.\n\nThe first-run test already checks other parts of the recorded call. `board.rs` and `ready_check.rs` tests check full `--json <fields>` strings against the same `$*` record, so adding it here works with the existing stub.\n\n- Query: <https://github.com/AlexisBalayre/claude-code-config/blob/528d806397f0e6ead27f396d622c3c1f268197b6/tools/hooks-rs/src/merge_poll.rs#L14-L27>\n- Test: <https://github.com/AlexisBalayre/claude-code-config/blob/528d806397f0e6ead27f396d622c3c1f268197b6/tools/hooks-rs/tests/merge_poll.rs#L75-L81>",
+      "suggestion": "    for part in [\n        \"pr list \",\n        \"--state merged\",\n        \"--base main\",\n        \"--search sort:updated-desc\",\n        \"--limit 100\",\n        \"--json number,headRefName,mergeCommit,state,isCrossRepository\",\n    ] {"
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "87",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "merge-poll calls gh in the main checkout without `refuse_worktree_config`, which `board` (via `origin_tip`) and `main_pin` users run first; a worker-written `.git/config.worktree` could point gh at another repo and forge or suppress MERGED lines. Add `crate::common::refuse_worktree_config(Path::new(&common))` after `common_dir`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "101-103",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `board --inbox` paragraph still says `lead-inbox.txt` holds \"the requests `worker-permission` announces\"; `merge-poll` now appends `MERGED` lines there too, so name both sources.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "116-118",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The merge-poll exit-2 list leaves out the `pinned::common_dir` refusal (`merge_poll.rs:87`), which exits 2 outside a repository or when a `commondir` file points git at another repository.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "11",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"The inbox is the only record of what was reported, so no crash can part a line from it\" is unclear, and a partial `write_all` contradicts it; reword it to the real WHY (dedup reads only the inbox, so each line must land whole).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "28",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Untested: gh printing valid JSON that is not a list (e.g. `{}`) must exit 2 with 'printed no list' and write nothing; replacing `.ok_or(...)?` with an empty-list fallback passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "53-55",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Untested: an empty PR list should exit 0 and leave no inbox file; removing the `new.is_empty()` early return (so `create(true)` makes an empty inbox) passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "75-78",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Untested: `claude-hooks merge-poll x` should exit 2 with the usage line and call no gh; deleting the `args.is_empty()` check passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "58-67",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The write-failure exit is untested, and the gh-failure and unreadable-inbox tests assert only `code != 0`, not 2; a read-only (0o400) inbox test plus `assert_eq!(out.code, 2)` would pin the documented exit code.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "50",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`clean(...)` on the inbox line is never exercised: every fixture branch name is plain, so dropping it passes the suite; a branch with a control character would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "56",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The order test uses only PRs 7 and 9, so a string sort would pass too; adding PR 12 (expected after 9) would pin the numeric order.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "89-90",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The 'no state directory: set AGENT_WORK' exit is untested; `agent_work` falls back to a HOME-based path, so it fires only with both AGENT_WORK and HOME unset.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "58-67",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `create_dir_all(...).map_err(...).and_then(|()| ...)` nesting could be `create_dir_all(work).map_err(failed)?;` followed by the append, which drops the second `format!` (about -3 +1 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "79-91",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.worktrees` guard, `common_dir`, main-checkout and `agent_work` startup block copies `board.rs:441-452` line for line; a shared helper in `common.rs` would net about -12 lines if touching `board.rs` is acceptable.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "422",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`ready-check` also calls gh without `refuse_worktree_config`, so a worker-planted `.git/config.worktree` could point its VERDICT at another repository; the same one-line check fixes it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "The orchestrator's `git status` showed paths outside the PR as modified or untracked (`.env.example`, `.bashrc`, `.gitconfig`, `.mcp.json`, `.ripgreprc`, `.idea`, `.vscode`, `scripts`, among others). They look like mount points the sandbox created, not PR content. The review read only the PR diff, so it was not affected."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.2898994,
+  "duration_ms": 285582,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 20960,
+    "cache_read": 421413,
+    "cache_creation": 64894,
+    "total": 507285
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 114,
+      "output": 62496,
+      "cache_read": 1793456,
+      "cache_creation": 225787,
+      "cost_usd": 2.9326841999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 11214,
+      "cache_read": 248732,
+      "cache_creation": 88044,
+      "cost_usd": 0.35721520000000007
+    }
+  ],
+  "permission_denials": []
+}
