@@ -109,8 +109,10 @@ fn keeps_each_issues_newest_pr_and_its_state_with_the_time() {
     fork["isCrossRepository"] = json!(true);
     fixture.serve(
         &[
-            branch(8, "feature/issue-2-follow-up"),
+            // The newest between two older ones: neither the first nor the last listed wins.
             branch(5, "feature/issue-2"),
+            branch(8, "feature/issue-2-follow-up"),
+            branch(3, "feature/issue-2-old"),
             branch(1, "feature/issue-1"),
             branch(6, "feature/issue-3x"),
             branch(7, "topic"),
