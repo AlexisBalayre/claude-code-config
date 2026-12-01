@@ -581,15 +581,6 @@ pub fn run() {
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
         allow();
     }
-    // Before the words that keep a call the user's own: the line is text, which may well name a
-    // merge or the settings.
-    if sandboxed
-        && tool == "Bash"
-        && agent_work(project_dir()).is_some_and(|work| status_append(command, &work, &worker))
-    {
-        allow();
-    }
-
     let flat = command.replace('\n', ";");
     let parsed = shell_words(&flat).and_then(split_commands);
     let commands: Vec<Vec<&str>> = parsed
@@ -611,6 +602,15 @@ pub fn run() {
     let reads = known_reads(command, cwd, &root);
     let reads_only = reads.is_some();
     let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
+    // Before the words that keep a call the user's own: the line is text, which may well name a
+    // merge. One that names the settings gets no standing allow.
+    if sandboxed
+        && tool == "Bash"
+        && !names_settings(&format!("{cwd} {flat}"))
+        && agent_work(project_dir()).is_some_and(|work| status_append(command, &work, &worker))
+    {
+        allow();
+    }
     // The first rule that keeps the call the user's own, with the part of the call it matched.
     let users_own = || {
         names_merge(&shown)

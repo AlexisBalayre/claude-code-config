@@ -244,6 +244,7 @@ fn a_command_outside_the_known_reads_takes_the_grant_route() {
         "jq -f prog.jq a.json",
         "jq -nf prog.jq",
         "jq --from-file prog.jq",
+        "jq -n \"en\\\nv\"",
     ]);
 }
 
@@ -310,6 +311,7 @@ fn a_cd_that_can_leave_the_worktree_takes_the_grant_route() {
         "cd && ls",
         "cd - && ls",
         "cd -P src && ls",
+        "cd -P && ls",
         "cd +1 && ls",
         "cd src . && ls",
         "cd src && cd src",
@@ -336,8 +338,11 @@ fn any_other_rustfmt_call_takes_the_grant_route() {
         "rustfmt --check {}/outside/b.rs",
         reads.lead.tmp.path().display()
     );
+    // A file named like an option, which only the option check refuses.
+    write(&reads.repo.join("--emit=files"), "");
     reads.assert_grant_route(&[
         &outside,
+        "rustfmt --check --emit=files src/a.rs",
         "rustfmt src/a.rs",
         "rustfmt --edition 2021 src/a.rs",
         "rustfmt --check",
@@ -365,6 +370,12 @@ fn rustfmt_under_a_toolchain_file_takes_the_grant_route() {
         write(&reads.repo.join(name), "[toolchain]\npath = \"x\"\n");
         reads.assert_grant_route(&[command]);
     }
+    // rustup searches the directories above the one the call runs from.
+    let reads = Reads::new("wpk-toolchain-above");
+    write(&reads.repo.join("rust-toolchain"), "x\n");
+    let input = json!({"command": "rustfmt --check a.rs"});
+    let verdict = reads.ask_as(&reads.repo.join("src"), "Bash", input);
+    assert!(!verdict.id().is_empty(), "{}", verdict.message);
     let reads = Reads::new("wpk-toolchain-outside");
     let command = format!("rustfmt --check {}/src/a.rs", reads.repo.display());
     let outside = reads.lead.tmp.path();
@@ -453,7 +464,42 @@ fn a_git_read_of_a_checkout_with_a_submodule_takes_the_grant_route() {
         &reads.repo,
         &["update-index", "--add", "--cacheinfo", &entry],
     );
+    // A file listed ahead of the submodule, so the whole listing has to be read.
+    git(&reads.repo, &["add", "src/a.rs"]);
     reads.assert_grant_route(&["git status", "cd src && git diff"]);
+}
+
+#[test]
+fn a_git_read_after_a_cd_the_shell_may_not_take_is_judged_where_it_may_run() {
+    let reads = Reads::new("wpk-cd-skipped");
+    git(&reads.repo, &["init", "-q", "nested"]);
+    let nested = reads.repo.join("nested");
+    git(&nested, &["config", "core.fsmonitor", "./run.sh"]);
+    let root = reads.repo.display();
+    for command in [
+        format!("cd {root} | git status"),
+        format!("true || cd {root} && git status"),
+        format!("test -f missing && cd {root}; git status"),
+    ] {
+        let verdict = reads.ask_as(&nested, "Bash", json!({"command": command}));
+        assert!(!verdict.id().is_empty(), "{command}: {}", verdict.message);
+    }
+    // With the first `cd` skipped, the second enters the other repository.
+    std::fs::create_dir_all(reads.repo.join("src/nested")).expect("create the directory");
+    reads.assert_grant_route(&["true || cd src && cd nested; git status"]);
+}
+
+#[test]
+fn a_rustfmt_after_a_cd_the_shell_may_not_take_is_judged_where_it_may_run() {
+    let reads = Reads::new("wpk-cd-toolchain");
+    write(&reads.repo.join("src/rust-toolchain"), "x\n");
+    let command = format!(
+        "cd {root} | rustfmt --check {root}/src/a.rs",
+        root = reads.repo.display()
+    );
+    let from = reads.repo.join("src");
+    let verdict = reads.ask_as(&from, "Bash", json!({"command": command}));
+    assert!(!verdict.id().is_empty(), "{}", verdict.message);
 }
 
 #[test]
@@ -550,10 +596,26 @@ fn a_status_line_appended_to_the_own_handoff_is_allowed() {
     reads.assert_allowed(&[
         &format!("echo \"STATUS {DATE}: #1 pushed; next: wait\" >> {own}"),
         &format!("echo \"STATUS {DATE}: #1 it's (done) & <ok> | *\" >> {own}\n"),
-        &format!("echo \"STATUS {DATE}: #1 gh pr merge is the user's; see .claude/settings.json\" >> {own}"),
+        &format!("echo \"STATUS {DATE}: #1 gh pr merge is the user's\" >> {own}"),
         &format!("echo \"{DATE}\" >> {}", canonical.display()),
         &format!("echo \"STATUS $(date -u +'%F %T'): x\" >> {own}"),
     ]);
+}
+
+#[test]
+fn the_first_status_line_of_a_new_handoff_is_allowed() {
+    let reads = Reads::new("wpk-status-first");
+    let own = reads.own_handoff();
+    reads.assert_allowed(&[&format!("echo \"STATUS {DATE}: x\" >> {own}")]);
+}
+
+#[test]
+fn a_status_line_that_names_the_settings_is_not_allowed() {
+    let reads = Reads::new("wpk-status-settings");
+    let own = reads.own_handoff();
+    reads.assert_users_own(&[&format!(
+        "echo \"STATUS {DATE}: see .claude/settings.json\" >> {own}"
+    )]);
 }
 
 #[test]
@@ -567,7 +629,9 @@ fn an_append_in_any_other_shape_is_not_allowed() {
     let undated = reads.handoff(&format!("notes-{WORKER}.md"));
     let misdated = reads.handoff(&format!("abcd-ef-gh-{WORKER}.md"));
     let elsewhere = format!("{}/2026-12-01-{WORKER}.md", reads.repo.display());
+    let short = reads.handoff(&format!("2026-12-0-{WORKER}.md"));
     let commands = [
+        format!("echo {line} >> {short}"),
         format!("echo {line} >> {other}"),
         format!("echo {line} >> {longer}"),
         format!("echo {line} >> {nested}"),

@@ -89,6 +89,9 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
 pub(crate) fn known_reads(command: &str, cwd: &str, root: &str) -> Option<Vec<PathBuf>> {
     let commands = parse(command).filter(|commands| !commands.is_empty())?;
     let mut dir = PathBuf::from(cwd);
+    // Every directory the shell may be in: a `cd` in a pipe, after `&&` or `||`, or one that
+    // fails, leaves it where it was, so each one adds to the list.
+    let mut dirs = vec![dir.clone()];
     let mut git_dirs = Vec::new();
     commands
         .iter()
@@ -107,10 +110,34 @@ pub(crate) fn known_reads(command: &str, cwd: &str, root: &str) -> Option<Vec<Pa
                         .components()
                         .any(|part| part == Component::ParentDir);
                 let entered = inside(&dir, target, root).filter(|path| plain && path.is_dir());
-                return entered.map(|path| dir = path).is_some();
+                let Some(entered) = entered else {
+                    return false;
+                };
+                dir = entered;
+                for from in dirs.clone() {
+                    if from.join(target).is_dir() {
+                        let Some(path) = inside(&from, target, root) else {
+                            return false;
+                        };
+                        if !dirs.contains(&path) {
+                            dirs.push(path);
+                        }
+                    }
+                }
+                return true;
             }
-            if words.first() == Some(&"git") {
-                git_dirs.push(dir.clone());
+            match words.first() {
+                Some(&"git") => {
+                    for at in &dirs {
+                        if !git_dirs.contains(at) {
+                            git_dirs.push(at.clone());
+                        }
+                    }
+                }
+                Some(&"rustfmt") if !dirs.iter().all(|at| picks_no_toolchain(at, root)) => {
+                    return false;
+                }
+                _ => {}
             }
             read_only(&words, &dir, root)
         })
@@ -312,9 +339,8 @@ fn set_read(args: &[&str]) -> bool {
     any
 }
 
-// --check writes nothing. Any other option could (--emit, --print-config), so none passes.
 // Behind rustup, a rust-toolchain file at or above the directory can name the binary to run.
-fn rustfmt_read(args: &[&str], dir: &Path, root: &str) -> bool {
+fn picks_no_toolchain(dir: &Path, root: &str) -> bool {
     let toolchain = |at: &Path| {
         ["rust-toolchain", "rust-toolchain.toml"]
             .iter()
@@ -323,11 +349,15 @@ fn rustfmt_read(args: &[&str], dir: &Path, root: &str) -> bool {
     let (Some(from), Ok(top)) = (inside(dir, ".", root), Path::new(root).canonicalize()) else {
         return false;
     };
-    if from
+    !from
         .ancestors()
         .take_while(|at| at.starts_with(&top))
         .any(toolchain)
-    {
+}
+
+// --check writes nothing. Any other option could (--emit, --print-config), so none passes.
+fn rustfmt_read(args: &[&str], dir: &Path, root: &str) -> bool {
+    if !picks_no_toolchain(dir, root) {
         return false;
     }
     let mut args = args.iter();
