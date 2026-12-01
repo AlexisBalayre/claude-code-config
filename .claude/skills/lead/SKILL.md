@@ -75,8 +75,9 @@ Read everything the push and the PR publish, with `<store>`, `<base>` and `<head
 
 - **Leaks:** home and private paths; email addresses; tokens and keys; organisation, product and person names; ticket keys; content from handoffs, grants or requests.
 - **Dashes:** `GIT_DIR=<store> .claude/bin/claude-hooks check-dashes <base>...<head>` covers the diff; read the messages and PR text for em and en dashes.
+- **Local review:** a first push's audit request lists the findings of the worker's local review that it did not fix, refuted ones included, and any agent that did not run or ran degraded. Read that list with the diff. It is advisory and the worker's report: it neither clears nor blocks the push.
 
-Done when every added line, message and PR text is read and each hit is fixed or ruled fine by the user.
+Done when every added line, message, PR text and listed finding is read and each Leaks or Dashes hit is fixed or ruled fine by the user.
 
 ## 6. Review
 
