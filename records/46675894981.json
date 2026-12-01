@@ -1,0 +1,299 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T15:23:14.346Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46675894981",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46675894981",
+  "actor": "AlexisBalayre",
+  "commit_sha": "eec5820a9416ee1c2fc1d9192c75eb68a8e1820c",
+  "source": "pr",
+  "pr_number": 188,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "200-202",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "On a Linux worker the printed command always stops at its whole-tree `git diff --quiet` when the repo tracks a file the sandbox hides from reads. This repo tracks `.env.example`, so every trunk merge goes to the user, even one that never touches that file.",
+      "body": "**Every printed command stops on Linux, whatever the merge touches.**\n\n```rust\n\"git update-ref HEAD {head} {head} \\\n && git diff --quiet --cached {head} \\\n && git diff --quiet --ignore-submodules=dirty \\\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/tools/hooks-rs/src/worker_merge.rs#L200-L202>\n\nThe worker inherits the project `.claude/settings.json` deny of `Read(.env*)` / `Read(**/credentials*)`. On Linux (bubblewrap) a hidden tracked file is no longer a regular file to git. This repository tracks `.env.example`. Under the same deny list in this CI sandbox:\n- `git status --porcelain` shows ` M .env.example`.\n- `git diff --quiet --ignore-submodules=dirty` exits 128 with `error: .env.example: unsupported file type` / `fatal: cannot hash .env.example`.\n\nThe unstaged check runs on the whole tree, so the `&&` chain stops before `fetch`/`reset` on every run, including merges that leave `.env.example` alone. The rest of the command reads only the paths the commit changes: `read-tree -m -u` and the narrowed `restore`. The #186 limit covers only a merge that *changes or deletes* a hidden path, so this case is outside it.\n\nThe same false premise reaches the docs:\n- `.claude/hooks/README.md` (worker-merge row)\n- `.claude/skills/lead/SKILL.md` **Hidden path**, which keys on `not uptodate` / `cannot stat`, while Linux prints `unsupported file type` / `cannot hash`\n- `docs/workflow.md` (the user runs the command only on a change or deletion)\n- `.claude/worker/worker-prompt.md` (run the command unchanged)\n\nNo test tracks a hidden path the merge leaves alone. The existing one uses `chmod 000` on a path the merge changes.\n\n**Fix direction:** limit the unstaged check to the paths the commit changes. That list is only known after the `fetch`, so the check has to move after it, and still before `reset`. Use the exit status of `xargs` for it, not `grep .`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "194-219",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The printed `take` command writes FETCH_HEAD, reflogs and possibly auto-gc output into git directories the worker can write. When the user runs it outside the sandbox, as docs/workflow.md tells them to for a hidden path, a symlink the worker planted gets an arbitrary user file truncated or appended to. The base refused these links; this PR drops that check.",
+      "body": "**The user-run command writes through links a worker can plant.**\n\nThe base had two protections, and this PR drops both:\n- `refuse_link` / `refuse_links_under` on the worktree's admin dir and on the branch's ref and reflog paths.\n- The fetch flags in `deliver`, `--no-write-fetch-head` plus auto-maintenance off. Its comment said FETCH_HEAD or a reflog \"would be written through a symlink a worker put there\".\n\nThe stated reason is that worker-merge no longer writes there. But the command it prints does, and on the Hidden path route the user runs it from their own terminal with `GIT_DIR=\"$admin\"` (<https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/docs/workflow.md#L87-L98>).\n\nWhat the command writes in [`take`](https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/tools/hooks-rs/src/worker_merge.rs#L194-L219):\n- `git fetch --quiet --no-recurse-submodules '{store}' refs/lead/{id}` writes `$admin/FETCH_HEAD`, which is opened with `fopen` and follows a symlink. A link `FETCH_HEAD -> ~/.bashrc` truncates that file. The same fetch may also start auto-maintenance in the shared repository, from the user's unsandboxed shell.\n- `update-ref HEAD` and `reset --soft` append to `$admin/logs/HEAD` and `.git/logs/refs/heads/<branch>`, following links to existing files.\n\nThe worker can write its own admin dir and the shared `.git/logs`. The sandbox denies only hooks, config, info, other admin dirs and commondir/gitdir. The user-run block in docs/workflow.md checks commondir, gitdir and HEAD, but never looks for links. #186 covers only fsmonitor and hooksPath, not this.\n\n**Fix direction:** add `--no-write-fetch-head --no-auto-maintenance` to the printed fetch. For the reflogs, either bring back the link refusal on `$admin` and on `.git/logs` along the branch's ref path, or add a link check (`find ... -type l -o -links +1`) to the user's procedure before the command.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "210-217, 333-375",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "With the old check that a branch's .claude/ files match the disk gone, the printed command, when the user runs it outside the sandbox (the Hidden path flow), writes a worker-committed .claude/ change nobody installed, merged with the trunk's edit of the same file.",
+      "body": "**Unreviewed `.claude/` content can land on disk through the user-run restore.**\n\nThe base's `merge()` refused when a `.claude/` path the branch changed (`--diff-filter=ADMT`, trunk vs branch) differed on disk from the branch's commit (`installed()` / `uninstalled`: \"the merge could install what nobody read\"). This PR removes that check, and `Request::run` has no replacement between `merge_without_renames` and `commit`/`take`:\n<https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/tools/hooks-rs/src/worker_merge.rs#L333-L375>\n\nThe write happens in the printed `restore`, which takes every path in `diff-tree head id`:\n<https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/tools/hooks-rs/src/worker_merge.rs#L210-L217>\n\nThe two runs of the command differ:\n- **Sandboxed run:** the `.claude/` write fails and the file stays stale, for the lead to install after review.\n- **Hidden path run:** the user runs the command unsandboxed, and nothing in that flow reviews `.claude/`.\n\nHow a worker reaches it:\n- It commits a `.claude/settings.json` blob without writing the file, through `hash-object -w` and `update-index --cacheinfo` in its own index.\n- It sets assume-unchanged or skip-worktree on the entry, so `git diff --quiet[ --cached]` and `read-tree --dry-run` pass.\n- The trunk edits the same file, so the path is in the restore list.\n\nThe user's restore then writes the worker's content into the live `.claude/` config, which can add hooks that run unsandboxed.\n\n**Fix direction:** bring back the lead-side refusal by comparing the branch's `.claude/` blobs (read from the store) with disk. Or leave `.claude/` paths out of the user-run restore, so they go through the Protected files flow.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "197-215",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The printed command's untracked-file check only looks at the exact paths the merge adds. An ignored file or symlink sitting where one of their parent directories goes passes `read-tree --dry-run`, and `git restore` then deletes it without a word. The removed `overwritten()` checked those parent paths.",
+      "body": "**An ignored file on a parent path is deleted silently.**\n\n```\n&& ! git diff-tree -r -z --name-only --diff-filter=A {head} {id} \\\n | xargs -0r git -C '{tree}' --literal-pathspecs ls-files --others -- \\\n | grep . \\\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/tools/hooks-rs/src/worker_merge.rs#L197-L215>\n\nTrigger: the trunk adds `out/README`, and the worktree holds an ignored file `out`.\n- `ls-files --others -- out/README` does not list the plain file `out`, so the guard passes.\n- `read-tree --dry-run -m -u` treats an ignored file on a leading path as removable (`preserve_ignored = 0` under `-u`). The comment at L197 relies on this.\n- `restore --staged --worktree` runs with force, unlinks `out` and creates the directory. The branch has already moved by then, and nothing is reported.\n\nThis is a regression. The base's `overwritten()` walked `.ancestors()` (\"A directory above an added file is where git puts it\").\n- `the_printed_command_keeps_ignored_files_under_a_directory_that_becomes_a_file` covers the reverse case (a directory becoming a file).\n- `..._added_to_an_existing_directory` covers an exact path.\n\nThe README's \"an untracked file in the way, ignored ones included\" is false for this case, and the user-run route in docs/workflow.md is exposed too.\n\n**Fix direction:** also check every leading path of each added path (for example, feed `dirname`s to `ls-files --others`, or test for a non-directory at each ancestor).",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "244-272",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`merge-tree -X no-renames` needs a newer git than `merge-tree --write-tree`. I believe `-X` arrived around 2.44; Ubuntu 24.04 ships 2.43 and Apple Git is 2.39. On those versions git exits 129 and `worker-merge` refuses every diverged branch with 'the merge of ... could not run'. stderr is discarded, so the reason never shows. The old `git merge --strategy-option=no-renames` worked on them.",
+      "body": "**On an older git, `worker-merge` cannot merge any diverged branch.**\n\nThe new `merge_without_renames` passes `-X no-renames` to `git merge-tree`:\n<https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/tools/hooks-rs/src/pinned.rs#L244-L272>\n\n`merge-tree --write-tree` dates from git 2.38. Its `-X`/`--strategy-option` came later. The validator places it in the 2.43 cycle, which would leave Ubuntu 24.04 fine and Apple Git 2.39 broken. The exact version is unverified in this static run.\n\nOn a git without it:\n- `merge-tree` exits 129.\n- `merge_tree` maps that to `Merge::Failed`, and `Pinned::command()` sends stderr to `/dev/null`.\n- Every branch that is neither ancestor nor descendant of the trunk tip ends in `Err(\"the merge of {at} could not run\")` (worker_merge.rs L362), and the conflict and `--resolved` paths become unreachable.\n\nThe base ran `git merge --strategy=ort --strategy-option=no-renames`, which works on those versions. The repo documents compatibility with older git (common.rs L60, board.rs L115, and the README's \"git 2.31 or later\").\n\n**Fix direction:** turn renames off through config, which merge-ort reads on every version that has `--write-tree`: `-c merge.renames=false` before `merge-tree`, dropping `-X no-renames`. Consider also letting stderr through on `Failed`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "206",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `-r` of `xargs -0r` has no test. Drop it and the suite still passes, but a worker with any untracked file would be refused on every merge that adds no file.",
+      "body": "**The `-r` of `xargs -0r` is unguarded by any test.**\n\nWithout `-r`, an empty list of added paths still runs `git ls-files --others --` with no pathspec. It lists every untracked or ignored file, `grep .` matches, and the command stops.\n<https://github.com/AlexisBalayre/claude-code-config/blob/eec5820a9416ee1c2fc1d9192c75eb68a8e1820c/tools/hooks-rs/src/worker_merge.rs#L205-L207>\n\nThe validator traced every successful take in `tools/hooks-rs/tests/worker_merge.rs`:\n- The ones where the merge adds no path (L243, L316, L534) all run with a clean worktree.\n- Every test that plants an ignored or untracked file also has the merge add a path, so `-r` never matters there.\n\nAdd a test where the trunk only edits a file, the worktree holds an untracked `stray`, and the take must succeed with `?? stray` left in status.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "352-359",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`resolve` runs before the merge-conflict record is compared, so when the trunk tip or head has moved and the conflict set changed, the lead gets 'X is no conflict of this merge' or 'holds no file for Y' instead of the message saying to rerun without --resolved and review again.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "136-141",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`resolve` always writes 100644/100755 for a resolved path, so a conflict on a symlink (120000) or submodule (160000) entry is silently committed as a regular file holding whatever text the copy has, instead of being refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "72-93",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "files_under in --resolved refuses symlinks but not hard links (nlink > 1): if the lead moves the drafts dir out of handoffs/ instead of running the documented `cp -RP`, a worker that kept a second hard link inside handoffs/ can still rewrite a reviewed resolution before or during the --resolved run, and the outside-handoffs/ check does not catch it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "202",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`--ignore-submodules=dirty` on the worktree guard is unpinned. Remove it and no test fails, and nothing shows a dirty submodule is still allowed through.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "247-249",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test sets `GIT_TRUNK` or `WORKTREE_BRANCH_PREFIX` in the config, so the `or_default` path for a non-default trunk or prefix is unpinned. The `origin has no {trunk} branch` error at line 319 is untested too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "225-232",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The argument parse has no tests: `--resolved` without a dir, an extra argument, and a malformed worker name (`issue_of` returns None) all go untried.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "511-537",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test commits a `--resolved` merge with `commit.gpgSign` set. Signing is covered only on the clean path, so a `commit()` change that dropped `-S` for resolved merges would pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "121-126",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Edge case I could not trace to a break: a conflict that cannot be resolved by a file, such as delete/modify or directory/file. Whether `Conflicts` lists such paths, and what `--resolved` can do with them, is untested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "274-316",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Request` is a 9-field struct built once and read by its only method, which partly destructures it again; a `let merge = || -> Result<(i32, String), String> { ... };` closure in `run` captures the same locals and drops the struct, its construction and the destructure (about -30 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "343-386",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The three ignored-file tests repeat the same 7-line tail (merged, head, write exclude, write file, assert take fails, assert head unchanged, assert file kept); a shared `assert_take_keeps_ignored(&fixture, path)` removes the copies (-21 +11).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "530-533",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The parents assertion in `commits_the_lead_s_resolution_of_every_conflict` repeats the `%P` check `merges_in_the_store_and_writes_nothing_in_the_worktree` already makes; both paths reach the same `commit()` with `[head, &tip]`, so it adds no second reason to fail (-4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "88-90",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Fixture::store` has one caller, `in_store`; inline it (-4 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "69-71",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`commit_in_tree` only forwards to the free `commit(&self.tree, ..)`; callers can write `commit(&fixture.tree, file, text)`, as they already do for `fixture.other`, at the same length (-4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "255-259",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Test adequacy: the `belongs_to(name, &key)` guard on the branch is untested. Delete it and a worktree of issue-1 checked out on `feature/issue-2` or `feature/issue-10` still merges.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "requirements",
+      "description": "Not spawned: the PR only says 'Refs #135' (no closing keyword) and closingIssuesReferences is empty, so no ticket counted as read under §3, though the PR's Done list tracks #135's items."
+    },
+    {
+      "component": "quality",
+      "description": "Partial review: the reviewer read the doc changes in .claude/skills/lead/SKILL.md §3 and the four-file consistency only from word-diff fragments, and read only the first 80 lines of the rewritten tests/worker_merge.rs; it may have missed doc contradictions."
+    },
+    {
+      "component": "validator",
+      "description": "F4 (merge-tree -X version): neither the reviewer nor the validator could check which git version added merge-tree -X (reading /usr/share/doc/git was refused). The validator places it in the 2.43 cycle, which would contradict the description's Ubuntu 24.04 example."
+    }
+  ],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 8.303219300000002,
+  "duration_ms": 721315,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 24562,
+    "cache_read": 511621,
+    "cache_creation": 84894,
+    "total": 621095
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 238,
+      "output": 185945,
+      "cache_read": 4969276,
+      "cache_creation": 585648,
+      "cost_usd": 7.896629200000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 13966,
+      "cache_read": 274841,
+      "cache_creation": 95748,
+      "cost_usd": 0.40659009999999995
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"/usr/share/doc/git/RelNotes/2.4*.txt\"}"
+    },
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"RelNotes/2.4*\",\"path\":\"/usr/share/doc/git\"}"
+    }
+  ]
+}
