@@ -259,7 +259,6 @@ fn the_printed_command_keeps_work_it_would_overwrite() {
         write(&fixture.tree.join(file), "edited\n");
         if staged {
             git(&fixture.tree, &["add", file]);
-            write(&fixture.tree.join(file), "worker\n");
         }
         let before = fixture.status();
         assert_ne!(fixture.take(&merged).code, 0, "case {i}");
@@ -285,11 +284,12 @@ fn the_printed_command_keeps_an_ignored_file_in_its_way() {
 fn the_printed_command_stops_on_a_moved_head() {
     let fixture = Fixture::new("merge-take-moved");
     let merged = fixture.merged();
-    fixture.commit_in_tree("later", "later\n");
+    // An empty commit: only the compare of `HEAD` can tell the branch moved.
+    let empty = ["commit", "-q", "--allow-empty", "-m", "later"];
+    git(&fixture.tree, &empty);
     let head = fixture.head();
     assert_ne!(fixture.take(&merged).code, 0);
     assert_eq!(fixture.head(), head);
-    assert!(fixture.tree.join("later").exists());
 }
 
 /// A runner that is root writes through the mode, and this then proves nothing: CI's are not.
