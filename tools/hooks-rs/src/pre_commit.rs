@@ -48,28 +48,42 @@ pub fn run(_args: &[String]) {
         let files = git(".", &staged).unwrap_or_default();
         let source: Vec<&str> = files.lines().filter(|file| grep(file, &pattern)).collect();
         if !source.is_empty() {
-            if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
+            let ready = match ensure_deps::ensure(&config, Mode::Gate) {
+                Ok(()) => true,
+                // Where a lockfile or a manifest is a source file, --install waits for this commit.
+                Err(reason)
+                    if source
+                        .iter()
+                        .all(|file| ensure_deps::declares(&config, file)) =>
+                {
+                    println!("WARNING: Dependencies are not ready, so lint is skipped: {reason}");
+                    false
+                }
                 // A worker's sandbox may not let the install run, and a merge or a cherry-pick
                 // under way takes neither the lockfile's own commit nor --install. The lead's
                 // verify still gates.
-                if in_worker() || merging || underway("CHERRY_PICK_HEAD") {
+                Err(reason) if in_worker() || merging || underway("CHERRY_PICK_HEAD") => {
                     println!("WARNING: Dependencies are not ready: {reason}");
-                } else {
+                    true
+                }
+                Err(reason) => {
                     println!("ERROR: Dependencies are not ready: {reason}");
                     exit(1)
                 }
-            }
-            println!("Running lint: {lint}");
-            let passed = Command::new("sh")
-                .args(["-c", &format!("{lint} \"$@\""), "_"])
-                .args(source)
-                .stdin(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success());
-            if !passed {
-                println!();
-                println!("ERROR: Lint failed on staged files.");
-                exit(1)
+            };
+            if ready {
+                println!("Running lint: {lint}");
+                let passed = Command::new("sh")
+                    .args(["-c", &format!("{lint} \"$@\""), "_"])
+                    .args(source)
+                    .stdin(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success());
+                if !passed {
+                    println!();
+                    println!("ERROR: Lint failed on staged files.");
+                    exit(1)
+                }
             }
         }
     }

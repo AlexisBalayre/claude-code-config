@@ -89,6 +89,17 @@ const MANIFESTS: [&str; 15] = [
     "pubspec.yaml",
 ];
 
+/// Whether the file `path` names is one a package manager reads a package from.
+pub(crate) fn is_manifest(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    MANIFESTS
+        .iter()
+        .any(|manifest| match manifest.strip_prefix('*') {
+            Some(end) => name.ends_with(end),
+            None => name == *manifest,
+        })
+}
+
 /// Whether `tree` holds nothing, or an empty folder, at `path`, as git listed it.
 fn blank(tree: &Path, path: &str) -> bool {
     // A name that is not UTF-8 reaches here altered, and its folder would pass for missing.
@@ -285,14 +296,19 @@ impl Pinned {
     /// untracked ones included, one per line, as is each ignored `.gitignore` outside the
     /// folders `skip` that has a package manifest in its folder or below, and each submodule
     /// path outside them that holds anything. The index and excludes are the store's or the
-    /// user's, so none a worker writes hides a file. None when git fails.
+    /// user's, so none a worker writes hides a file. The tree's attributes are off, since one
+    /// can make a changed file compare equal: a file they or `core.autocrlf` convert differs.
+    /// None when git fails, as one older than 2.41 does.
     pub fn changes(&self, tree: &Path, id: &str, skip: &[String]) -> Option<String> {
         let index = self
             .store
             .join(format!("tree-index.{}", std::process::id()));
+        let empty = self.read(&["hash-object", "-t", "tree", "/dev/null"])?;
+        let attributes = format!("--attr-source={empty}");
         let run = |args: &[&str]| -> Option<String> {
             let out = self
                 .command()
+                .args(["-c", "core.autocrlf=false", &attributes])
                 .arg("-C")
                 .arg(tree)
                 .args(args)

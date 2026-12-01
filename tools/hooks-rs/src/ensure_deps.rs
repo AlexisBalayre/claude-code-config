@@ -1,5 +1,5 @@
 use crate::common::{agent_work, anchor, git, pin_repository, Config};
-use crate::pinned::Pinned;
+use crate::pinned::{is_manifest, Pinned};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Write};
@@ -69,6 +69,13 @@ fn matches_main(tree: &Path, config: &Config, main: &Path) -> bool {
             .all(|lock| unlinked(tree, lock) && unlinked(main, lock))
         && locks.iter().any(|lock| tree.join(lock).is_file())
         && state(tree, config) == state(main, &theirs)
+}
+
+/// Whether `file`, a path from the tree's root, declares dependencies.
+pub(crate) fn declares(config: &Config, file: &str) -> bool {
+    file == ".claude/project.env"
+        || is_manifest(file)
+        || list(config, KEYS[0]).iter().any(|lock| lock == file)
 }
 
 /// Refuse a folder whose replacement could lose tracked work or write outside the tree.
@@ -278,7 +285,9 @@ fn as_committed(main: &Path, top: &Path, config: &Config, head: &str) -> Result<
     match store.changes(top, head, &list(config, KEYS[1])) {
         Some(files) if files.is_empty() => Ok(()),
         Some(files) => Err(format!("the tree differs from commit {head} in:\n{files}")),
-        None => Err(format!("git could not compare the tree with commit {head}")),
+        None => Err(format!(
+            "git, 2.41 or later, could not compare the tree with commit {head}"
+        )),
     }
 }
 
