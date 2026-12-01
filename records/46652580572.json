@@ -1,0 +1,263 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T13:11:45.204Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46652580572",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46652580572",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f3be242d1bb470353f53e5d0b36f0dcd5351e0b0",
+  "source": "pr",
+  "pr_number": 173,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "212-240, 404-422, 510-518",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`--queue` checks for an open `<name>` window before it takes the queue lock. While it waits on the lock, a tick can start that same worker. Once the lock is free, only the \"already queued\" check runs again, so the launch can open a second window with the same name, or queue a worker that is already running.",
+      "body": "**The window check runs before the queue lock, and nothing repeats it under the lock.**\n\n`run` checks that no `<name>` window is open (L404-422) before it takes the queue lock (L510-518). Once `hold_or_append` holds the lock, it repeats only the queue-duplicate check:\n\n```rust\nlet held = lock_queue(&path)?;\nlet mut waiting = queued(&path)?;\nlet name = &launch[0];\nif waiting.iter().any(|other| &other[0] == name) {\n    return Err(format!(\"{name} is already queued\"));\n}\n```\n\n`tick` holds the lock while each child `worker-launch` runs, and every child waits 2 s.\n\n**How to hit it:**\n1. `alice-5` is queued and the lead runs `launch-tick`.\n2. At the same time, `worker-launch --queue alice-5` runs. It could come from a parallel Bash call, from a lead that lost track after a compaction, or from the user.\n3. That call passes the window check, because the tick's child has not opened the window yet, and blocks in `flock`.\n4. The tick starts `alice-5`, removes its line and releases the lock.\n5. The blocked call takes the lock and finds no `alice-5` line.\n\nWhat follows depends on the cap:\n- **Under the cap:** the call goes on to `new-window -n alice-5` (L681-683). tmux allows duplicate window names, so a second `alice-5` opens in the same worktree. The guard at L416-422 exists to prevent exactly this, because `worker-tmux` targets windows by exact name.\n- **At the cap:** the call appends `alice-5` although that worker is already running. The next finding covers what that stale line then does.\n\n**Fix:** list the window names again inside `hold_or_append`, after `lock_queue`, and refuse on a match.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f3be242d1bb470353f53e5d0b36f0dcd5351e0b0/tools/hooks-rs/src/worker_launch.rs#L212-L240\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f3be242d1bb470353f53e5d0b36f0dcd5351e0b0/tools/hooks-rs/src/worker_launch.rs#L404-L422\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f3be242d1bb470353f53e5d0b36f0dcd5351e0b0/tools/hooks-rs/src/worker_launch.rs#L510-L518",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "279-299",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The tick treats every failed `worker-launch` as temporary and keeps the line. A line whose worker already runs is kept the same way, and once that worker's window closes, the tick starts a second worker for the issue.",
+      "body": "**`launch-tick` cannot tell a launch worth retrying from a worker that already runs.**\n\nThe tick keeps the line on any failure:\n\n```rust\nif !started {\n    eprintln!(\"launch-tick: {name}: stays queued, as its launch failed (above)\");\n    failed = true;\n    next += 1;\n    continue;\n}\n```\n\nNothing removes a queued line when its worker starts some other way, so the line goes stale. It then fires on the first tick after the worker's window closes.\n\n**How to hit it:**\n- **A plain launch of a queued name.** A launch without `--queue` \"reads neither the cap nor the queue\" (hooks README), so `worker-launch X` starts X and leaves X's line in place.\n  - Every later tick's child refuses with `a X window is already open` (L417-421). The tick prints `X: stays queued` and exits 1.\n  - The lead then runs `worker-tmux stop X` (`kill-window`). Lead SKILL §8 step 5 says to run `launch-tick` \"after any other `worker-tmux stop` too\".\n  - The worktree still exists, so the next tick starts X again: a worker the lead just stopped. That launch also takes the slot meant for the next queued line.\n  - The same happens after a merge when `worktree-remove` keeps a worktree that still holds work.\n- **A launch that fails after its claude has started**, for example when `set-option @worker_pane` fails (L736-743). The window stays up with no `@worker_pane`. `Tmux::running` does not count it, and the tick relaunches the worker once that window closes.\n- **The stale line also blocks re-queuing.** `--queue X` is refused as `X is already queued` (L222-223), so the lead can only clear the line by editing the file by hand.\n\nThe finding above (the `--queue` race against a tick) is a second way to create such a line.\n\n**Fix:** in `tick`, before spawning the child, drop a line whose name already has a window in `=workers` (the same `list-windows -F '#W'` check `run` makes), with a message such as `X: dropped, it already runs`. Another option is for a direct launch to take the queue lock and remove its own line.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f3be242d1bb470353f53e5d0b36f0dcd5351e0b0/tools/hooks-rs/src/worker_launch.rs#L279-L299\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f3be242d1bb470353f53e5d0b36f0dcd5351e0b0/tools/hooks-rs/src/worker_launch.rs#L417-L422",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "286",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no test catches the tick's worktree-gone check matching on a prefix. Replacing `belongs_to(..)` at this call site with `contains`/`starts_with` passes the suite, which would let a queued `w5-1` resurrect issue-1's worktree while `issue-10` exists.",
+      "body": "**Test adequacy: the suite has no test that reaches the tick's worktree-gone check with a prefix-sharing sibling.**\n\n```rust\n.any(|path| belongs_to(&path[trees.len()..], &key) && Path::new(path).is_dir())\n```\n\nSuppose `belongs_to(..)` here were replaced with `path.contains(&key)` or `starts_with(&key)`. With `.worktrees/issue-10` present, a queued `w5-1` whose `issue-1` worktree was removed would then not be dropped. The tick would hand it to `worker-launch`, which recreates `issue-1` and starts a worker. That is the resurrection this guard exists to stop.\n\nNo test catches that mutant:\n- `a_tick_drops_a_launch_whose_worktree_is_gone_and_starts_the_next` uses only `issue-1`, `issue-2` and `issue-3`.\n- The prefix tests (`the_key_matches_whole_dash_separated_parts_only` and its neighbours) go through `run`'s own `belongs_to` call at L443 and never reach this line.\n- `belongs_to` has no unit test.\n\nA closing test for `tools/hooks-rs/tests/worker_launch.rs`:\n\n```rust\n#[test]\nfn a_tick_drops_a_launch_whose_issue_number_only_prefixes_another_worktree() {\n    let fixture = Fixture::new(\"tick-prefix\");\n    fixture.worktree(\"issue-10\");\n    fixture.enqueue(\"[\\\"w5-1\\\"]\\n\");\n    let out = fixture.tick();\n    assert_eq!(\n        (out.code, fixture.started(), fixture.queue()),\n        (1, vec![], String::new()),\n        \"{}\",\n        out.text()\n    );\n    assert!(!Path::new(&fixture.tree(\"issue-1\")).exists());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f3be242d1bb470353f53e5d0b36f0dcd5351e0b0/tools/hooks-rs/src/worker_launch.rs#L284-L287",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "153-163",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`WORKER_CAP=\"0\"` is accepted, so every `--queue` launch queues and exits 0, and `launch-tick` never starts anything. It only prints \"0 workers run and the cap is 0; N queued\" and exits 0. Many tools read 0 as \"no limit\", so a user who sets it that way gets launches that report success but stay queued for good, and the lead waits on them (SKILL §1 step 2). The fix is to reject 0 next to the non-number error, or to document 0 as \"pause\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "203-210, 230-232",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "To add one line, the enqueue path rewrites the whole file through `std::fs::write`, which truncates it first. A short write (for example a full disk) then drops every launch already queued, or leaves a partial last line that makes `queued()` refuse every later `--queue` and tick until someone edits the file by hand. The file is already open in append mode under the lock, so writing just the new line to the held handle (`writeln!(held, \"{}\", json!(launch))`) avoids putting the existing lines at risk.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "105",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only a stop or a merge triggers a tick, so a slot freed when a worker's claude exits by itself leaves the queue stalled, and the next `--queue` takes that slot ahead of older lines. The quoted step is \"`launch-tick` fills the freed slot from the queue; run it after any other `worker-tmux stop` too\". A claude that crashes, hits `/exit`, or fails after its first two seconds closes its window (L769-773 unset `remain-on-exit`) and frees a slot, but nothing tells the lead to tick. The lines wait until the next stop or merge. Meanwhile `hold_or_append` counts below the cap, so a new `--queue` launch takes the slot ahead of the older queued lines. Consider telling the lead to run `launch-tick` whenever it finds a worker window gone, or before each `--queue`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "222-224, 294-298",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A queued line whose launch keeps failing can only be removed by hand-editing `launch-queue.txt` or by removing the issue's worktree. Nothing at enqueue time checks the claude arguments beyond `RESERVED` and `\\;`. So `--queue X --bad-flag` queues fine, then every tick runs the child, waits two seconds, prints claude's error and keeps the line (`\"stays queued, as its launch failed\"`). Re-queuing with fixed arguments is refused by `if waiting.iter().any(|other| &other[0] == name) { return Err(format!(\"{name} is already queued\")); }`. Neither the README nor SKILL.md says how to remove a line. Document the manual edit (done between ticks, since the tick rewrites the file in place), or let `--queue` replace an existing line of the same name.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "168-180",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "lock_queue takes a blocking flock(LOCK_EX) with no timeout on launch-queue.txt. A worker can read the state directory (the sandbox only denies writes), and flock works on a read-only file descriptor and across bind mounts, since the lock belongs to the file itself. A hostile or prompt-injected worker can therefore run `flock <state dir>/launch-queue.txt sleep 1e9` from its sandbox. Every later `launch-tick` and `worker-launch --queue` the lead runs then blocks until the lead's Bash call times out, so no queued worker starts. The impact is availability only: no flags can be injected and nothing escapes the sandbox. A fix is to take the lock with LOCK_EX|LOCK_NB and retry for a bounded time before refusing with 'cannot lock'. The same pattern already exists, before this PR, in worker_tmux.rs L526-530, where `send` takes a blocking flock on the state directory, which workers can also open read-only.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "243-250, 616-631",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Workers are denied `launch-tick` only by the same two Bash deny rules as `worker-launch`: `Bash(<absolute exe> launch-tick *)` and `Bash(claude-hooks launch-tick *)`. Neither matches the worktree-relative spelling `.claude/bin/claude-hooks launch-tick`. That is the spelling the lead skill uses (SKILL.md §8 step 5), and so probably the one a user writes in the `excludedCommands` entry the PR's README now asks for. The worktree holds a byte-identical copy of the binary at that path, and the worker's env already carries `AGENT_LEAD` and `AGENT_WORK`. So if the user's settings exclude and also allow that spelling, a worker can run `launch-tick` outside its sandbox with no deny rule matching. It would start the lead's queued launches early. The queue is lead-only and every launch re-runs `worker-launch`'s checks, so the harm is limited. Without such an allow rule, `denyInsteadOfPrompting` sends the call to `worker-permission` and the lead reads it, so this is guardrail depth, not a break. `worker-launch` (and `worker-tmux`, `workers`, `lead`) have the same spelling gap from before this PR. Unlike `worker-merge` (worker_merge.rs:253) and `store` (lead_store.rs:27), neither `tick` nor `run` refuses when `AGENT_WORKER` is set. That check would close every spelling at once, because a worker that clears the variable changes the command text away from any allow rule. Suggested first lines of `tick` (and of `run`): `if std::env::var_os(\"AGENT_WORKER\").is_some_and(|worker| !worker.is_empty()) { refuse(\"run it as the lead, not in a worker session\") }`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "252",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`launch-tick`'s own parsing of `WORKER_CAP` has no test: the non-numeric-cap test only runs `--queue`, so mutants that make the tick treat a bad cap as no cap, an empty cap as 0, or ignore `WORKER_CAP=0` all pass the suite. Add a tick test for a non-numeric cap (exit 2, queue kept) and one for an empty cap (every line starts).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "175",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `flock` in `lock_queue` is untested: every test runs one process at a time, so removing the lock passes the suite. A test could hold `flock(LOCK_EX)` on `launch-queue.txt`, spawn `launch-tick`, assert it has not exited after ~300 ms, then release and assert exit 0 (needs `libc` as a dev-dependency).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "249",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`launch-tick` given any argument prints its usage line and exits 2, but no test covers it; `fixture.verb(\"launch-tick\", &[\"x\"])` asserting code 2 with the queue untouched closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`launch-tick` has no real-tmux test: the fake tmux appends `%7 %7 0` for every `new-window`, so nothing shows a real `list-panes -s -t =workers:` counts a freshly started pane. A test in the shape of `a_real_tmux_counts_the_launched_worker_against_the_cap` (queue `w5-2` at cap 1 with `w5-1` running, kill `w5-1`, tick, assert `w5-2` has a window and the queue is empty) would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "228-239",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `already queued` check is not in the ticket. The tick re-runs `worker-launch` per line and the own-worktree check already runs at start, so a repeated name is caught later. Cutting it saves `-3` in `hold_or_append`. Cutting the test `a_worker_already_queued_is_refused_even_under_the_cap` in `tools/hooks-rs/tests/worker_launch.rs` saves another `-12`, so `-15` in total. This is a keep-or-cut call. If you want the guard to stop one worker holding two queue slots, keep it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`issue_of(name).unwrap_or_else(|| exit(2))` can never fail. `queued()` already rejects any line whose first element fails `issue_of`, so no input reaches the `exit(2)` branch. Core.md §Altitude says: \"No guard, `catch`, or fallback for a state the types or surrounding code already guarantee. Test: if you cannot write the input that reaches the branch, delete it.\" Fix: have `queued` return the parsed issue number with each launch, or reduce this to `.expect`-free reuse. Delta is about `-1 +0`, or `-1 +1` if `queued` returns a tuple.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "226-228, 264-266",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The same `Tmux { socket: work.join(\"tmux.sock\") }` literal now appears twice in this file. The `run` code at line 391 and `worker_tmux.rs:499` use the same literal. A `Tmux::at(work)` constructor, or building one `Tmux` in `run` and passing it to `hold_or_append`, would save about `-4 +2`. This only pays off if the other sites are folded in too, so it is optional.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "244-247",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The nested `fn refuse` in `tick` repeats the module-level `refuse` at line 56, and only the prefix differs. Giving the module-level `refuse` a prefix parameter would save about `-4 +1`. The call sites in `run` would also have to change, so that is a wash. Skip it unless you are already touching them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`queue_with_an_empty_cap_starts_the_launch` first calls `capped(0, 3)`, which writes `WORKER_CAP=0`, and then immediately overwrites it with `project_env(\"WORKER_CAP=\\\"\\\"\")`. Only the pane setup from `capped` matters. It could write the panes file directly, or drop `capped` for `project_env` alone, saving `-1`. `a_direct_launch_ignores_the_cap` overlaps this test and the `queue_under_the_cap` test. Merging the empty-cap case into `a_direct_launch_ignores_the_cap` would save about `-12`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality checked prose accuracy only. It did not read docs/conventions/core.md or testing.md, the test file, or the writing-for-agents skill, so neither the Rust and test changes against the written conventions nor the lead SKILL.md edits against writing-for-agents were audited this round."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.976698499999998,
+  "duration_ms": 365048,
+  "num_turns": 21,
+  "tokens": {
+    "input": 18,
+    "output": 24653,
+    "cache_read": 408403,
+    "cache_creation": 63219,
+    "total": 496293
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 152,
+      "output": 93740,
+      "cache_read": 2377485,
+      "cache_creation": 362865,
+      "cost_usd": 4.354886999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 62,
+      "output": 16607,
+      "cache_read": 507575,
+      "cache_creation": 161944,
+      "cost_usd": 0.6218115
+    }
+  ],
+  "permission_denials": []
+}
