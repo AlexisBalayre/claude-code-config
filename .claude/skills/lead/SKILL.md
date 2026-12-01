@@ -31,8 +31,8 @@ A `/approve <head>` comment is never yours to post, even on their word: it is th
 ## 1. Launch and brief
 
 1. The user starts the tmux session `workers` themselves, with `.claude/bin/claude-hooks workers` in a terminal of their own, outside any Claude session; with none, the launch prints a tmux command to hand them.
-2. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks worker-launch <handle>-<N>`. It creates the issue's worktree when there is none.
-3. The worker takes its first turn on its own, on a first message naming the issue. As soon as the launch returns, send it by `SendMessage` what the issue does not say (what the user already decided, what is ruled out), or that there is nothing to add: it sends no plan and takes no handoff step before your message. Its prompt then has it send you the plan before writing, draft the files it cannot write under `<state directory>/handoffs/<name>-protected/`, and ask for the audit (§5) before its first push.
+2. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks worker-launch --queue <handle>-<N>`. It creates the issue's worktree when there is none. With `WORKER_CAP` workers running, it queues the launch, and the next steps wait for the `launch-tick` that starts it (§8).
+3. The worker takes its first turn on its own, on a first message naming the issue. As soon as the worker starts, send it by `SendMessage` what the issue does not say (what the user already decided, what is ruled out), or that there is nothing to add: it sends no plan and takes no handoff step before your message. Its prompt then has it send you the plan before writing, draft the files it cannot write under `<state directory>/handoffs/<name>-protected/`, and ask for the audit (§5) before its first push.
 4. Take the plan to the user. On approval, add `<branch> <push url>` to `approved-plans` in the state directory, the URL as `git remote get-url --push origin` prints it, and relay the approval.
 
 Done when the worker has the approval and its branch is listed.
@@ -63,7 +63,7 @@ A worker can write the git files of its worktree and some of the main checkout's
 
 ## 4. Verify for a worker
 
-A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs` or `setup.sh` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
+A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs`, `setup.sh`, `.claude/settings.json`, `.claude/worker/` or `.github/workflows/hooks-rs.yml` needs you. Verify runs the branch's code (build script, tests, lint and test commands) outside any sandbox.
 
 1. `.claude/bin/claude-hooks store <branch>` copies the branch and origin's trunk into the lead's store and prints `<store>`, `<base>` (where the branch left the trunk) and `<head>`. `<base>` must be the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout: short of that tip, a head can have two merge bases, and a diff from the one `store` picks can hide a change the merge makes. Otherwise, with the worker waiting, run `worker-merge <name>` (§3), then start this step again. Read the whole of `git --git-dir <store> diff <base>...<head>`. Anything that reaches beyond the issue (network, files outside the checkout, git config, the gates themselves) goes to the user instead.
 2. `.claude/bin/claude-hooks verify <head>`, with the full id. It checks `<head>` out of the store into the state directory, installs with `INSTALL_CMD`, and runs the gates there with the main checkout's `project.env`.
@@ -75,8 +75,9 @@ Read everything the push and the PR publish, with `<store>`, `<base>` and `<head
 
 - **Leaks:** home and private paths; email addresses; tokens and keys; organisation, product and person names; ticket keys; content from handoffs, grants or requests.
 - **Dashes:** `GIT_DIR=<store> .claude/bin/claude-hooks check-dashes <base>...<head>` covers the diff; read the messages and PR text for em and en dashes.
+- **Local review:** a first push's audit request lists the findings of the worker's local review that it did not fix, refuted ones included, and any agent that did not run or ran degraded. Read that list with the diff. It is advisory and the worker's report: it neither clears nor blocks the push.
 
-Done when every added line, message and PR text is read and each hit is fixed or ruled fine by the user.
+Done when every added line, message, PR text and listed finding is read and each Leaks or Dashes hit is fixed or ruled fine by the user.
 
 ## 6. Review
 
@@ -102,7 +103,8 @@ A `MERGED <pr> <branch> <sha>` line in `lead-inbox.txt`, from `merge-poll`, star
 2. When the merge changed `tools/hooks-rs` or `setup.sh`: `bash setup.sh`.
 3. `worker-tmux stop <name>`, then `.claude/bin/claude-hooks worktree-remove <worktree>`. It keeps a worktree that still holds work: report why.
 4. Remove the branch's `approved-plans` line if `worktree-remove` says it kept it.
-5. Check `board` for PRs the merge left conflicting, and tell their workers.
+5. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks launch-tick` fills the freed slot from the queue; run it after any other `worker-tmux stop` too. Brief each worker it starts (§1, step 3), and report each line it dropped or kept.
+6. Check `board` for PRs the merge left conflicting, and tell their workers.
 
 Done when the main checkout is at the trunk's tip and the worker's window, worktree and plan line are gone, or the user knows what was kept.
 
