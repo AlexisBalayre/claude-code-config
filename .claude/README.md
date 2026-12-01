@@ -194,16 +194,23 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 
 ### 6. Plugins
 
-`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions load `core` from the main checkout. Each person installs it once:
+`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install `core` as any project does:
 
 ```bash
-claude plugin marketplace add <path to the main checkout>
+claude plugin marketplace add AlexisBalayre/claude-code-config
 claude plugin install core@claude-code-config
 ```
 
-Claude Code reads a plugin of a local marketplace in place, not from its plugin cache, and ignores its version: what the main checkout's `plugins/` holds, committed or not, loads at the next session start or `/reload-plugins`. A merge reaches it once that checkout is up to date.
+A plugin can carry hooks and MCP servers, which run outside the sandbox. Install from GitHub, never from a checkout: Claude Code reads a local marketplace in place, so whatever a session writes under its `plugins/` loads in your next one. A merge reaches you once it raises the version and you run `claude plugin update core@claude-code-config`, or turn on auto-update.
 
-To try a worktree's edit, read its diff, then start a session with `--plugin-dir <worktree>/plugins/core`. A plugin can carry hooks and MCP servers, which run outside the sandbox, and a worker writes its own worktree: the rule is the one for [`verify`](../docs/workflow.md#commands-in-a-workers-worktree). `check-plugins` refuses such files in a commit, which does not guard a load from disk.
+To try a branch's edit, load an export of one commit, never a folder a session can write. From the main checkout, with `<export>` a new folder in your home directory:
+
+```bash
+test ! -e .git/commondir && git rev-parse feature/issue-<N>                  # <sha>
+test ! -e .git/commondir && git diff main...<sha>                            # read it
+test ! -e .git/commondir && git archive <sha> plugins/core .claude/skills/pr-ci-review/REVIEW.md | tar -x -C <export>
+claude --plugin-dir <export>/plugins/core
+```
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 
