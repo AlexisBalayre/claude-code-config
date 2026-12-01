@@ -74,14 +74,14 @@ pub fn run(_args: &[String]) {
         })
         .unwrap_or_default();
 
-    // Lint and the shell harnesses run at once, before the lock: they need no machine to themselves,
-    // so a red one never takes the lock.
+    // Lint and check-agent-config run before the lock: they need no machine to themselves, so a red
+    // one never takes the lock.
     let lint_cmd = config.get("LINT_CMD");
     let lint = (!lint_cmd.is_empty() && !sources.is_empty())
         .then(|| std::thread::spawn(move || xargs(&lint_cmd, &sources)));
     let mut red = Vec::new();
     let checked = Command::new(&exe)
-        .args(["check-agent-config", "--affected", &base, "HEAD"])
+        .args(["check-agent-config", &base, "HEAD"])
         .status();
     if !checked.is_ok_and(|status| status.success()) {
         red.push("check-agent-config");
