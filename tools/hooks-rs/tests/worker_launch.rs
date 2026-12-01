@@ -187,6 +187,7 @@ impl Fixture {
             "launch-queue.txt",
             "tmux.sock",
             "launch",
+            "store.git",
         ]
         .map(|entry| format!("{work}/{entry}"));
         let main = cfg!(target_os = "macos").then(|| format!("{repo}/.git/commondir"));
