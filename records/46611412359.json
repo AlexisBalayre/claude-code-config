@@ -1,0 +1,276 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T09:08:17.315Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46611412359",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46611412359",
+  "actor": "AlexisBalayre",
+  "commit_sha": "65b622582ddf2ad50ecf73f681874a6fddebbac8",
+  "source": "pr",
+  "pr_number": 156,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "39-40, 149, 160, 165",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`Lead.work` keeps `AGENT_WORK` as given, relative or not. `Pinned::new` resolves its own copy to an absolute path. `verify` then `set_current_dir`s into the checkout and keeps using the relative `lead.work`. So the stamp is written inside the checkout and deleted along with it. The run still prints \"is green\" and exits 0, and pre-push then refuses the push.",
+      "body": "**A relative `AGENT_WORK` breaks every path `verify <commit id>` uses after it changes into the checkout.**\n\n`agent_work` returns `AGENT_WORK` unchanged when it is set (`common.rs`: `return Some(work.into());`), and nothing rejects a relative value. `Pinned::new` makes its own copy absolute (`std::path::absolute(work)`), but `Lead.work` keeps the raw value:\n\n```rust\nlet work = agent_work(&main)\n    .unwrap_or_else(|| refuse(command, \"no state directory: set AGENT_WORK\"));\n```\n\n`verify` then runs `std::env::set_current_dir(&checkout)` (L136), and three later uses resolve against `<work>/verify/tree` instead of the state directory:\n\n- **L160, the stamp.** `verify::record(&lead.work.join(\"stamps\"), head)` never writes the `<work>/stamps` that `pre_push.rs` reads. Usually the parent directory is missing, so the run fails with `No such file or directory` and exits 1 *after* every gate passed. When `<rel>` names a directory inside the checkout (e.g. `AGENT_WORK=.`), it prints \"is green\" and exits 0, but the push is still refused.\n- **L149, the build dir.** cargo resolves the relative `CARGO_TARGET_DIR` from inside the throwaway checkout, so no run reuses the build cache.\n- **L165, cleanup.** `remove_checkout(&checkout)` misses the real checkout, which stays until the next run.\n\n`pre_push.rs` L14 (`agent_work(\".\")`) has the same root cause: it resolves a relative value against the pushing worktree's cwd.\n\nThe fix is to make the path absolute once, in `Lead::new`. `Pinned::new` resolves against the same cwd, so the store path stays the same.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/65b622582ddf2ad50ecf73f681874a6fddebbac8/tools/hooks-rs/src/lead_store.rs#L39-L40",
+      "suggestion": "        let work = agent_work(&main)\n            .and_then(|work| std::path::absolute(work).ok())\n            .unwrap_or_else(|| refuse(command, \"no state directory: set AGENT_WORK\"));"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "115",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The id check `head.bytes().all(|b| b.is_ascii_hexdigit())` (and the same one at pinned.rs:138) accepts uppercase hex. git takes it, so the install and every gate run. Then `gates()` compares git's lowercase `rev-parse HEAD` with the uppercase argument and always goes red with \"HEAD or the tree changed during the run\". Accept only `0-9a-f`, or lowercase the id first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "152-164",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Lead `verify` runs `INSTALL_CMD` in the fresh store checkout and checks `clean()` only after all gates. An install that rewrites a lockfile, or output ignored only by the main repo's `.git/info/exclude` (the store is made with `--template=`, so it has none), fails every run late with verify.rs:166's \"HEAD or the tree changed during the run. Run .claude/bin/claude-hooks verify again.\" That message names the wrong cause and the wrong command for the commit-id form. Check `clean()` right after install, and name `verify <id>` in the message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "119-131",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`verify <commit id>` takes only `store.git/gate-lock`. The gates' nested `gate-lock` resolves to the store too, and passes through on GATE_LOCK_HELD. So the lead's cargo, typecheck and test runs no longer queue behind workers' runs under `.git/gate-lock` (see gate_lock.rs `hold`). Keeping the lock out of the worker-writable `.git` looks deliberate. If it is, say in the README that the lead's verify does not take turns with worker runs.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "261-265",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`remove_checkout` runs `git worktree prune` with no `current_dir`. When called from lead_store.rs:165, the process's cwd is the `verify/tree` directory that `remove_dir_all` just deleted. git cannot read its cwd and exits, and the ignored status hides it. That leaves `store.git/worktrees/tree/` after every run, until the next `checkout()` prunes it. Add `.current_dir(&self.main)` to the prune.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pre_push.rs",
+      "line": "13-18",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`pre_push` joins the worktree's `verify-stamp` and the lead's `stamps` with `.collect::<String>()` and no separator. If the first file lacks a trailing newline (a partial write or a hand edit), its last line fuses with the lead's first stamp, which then stops matching and blocks the push. Join the files with \"\\n\", or search each file's lines on their own.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "68, 74-77",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When the branch shares no commit with the trunk, `store` prints the empty tree as `base:` (lead_store.rs:71-77). The SKILL's `diff <base>...<head>`, `log <base>..<head>` and `check-dashes <base>...<head>` then all fail, because git rejects a tree in a range. Have the docs say to use `diff <base> <head>` in that case, or have `store` say that there is no merge base.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker prompt still says \"commit, then ask the lead to run verify in your worktree, and push once it is green\". After this PR, the lead runs `verify <head>` from its own checkout of the store, not in the worker's worktree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "115",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test pins the hex half of the id check (`!head.bytes().all(|b| b.is_ascii_hexdigit())`). `refuses_all_but_a_full_commit_id` feeds only inputs the length check already refuses. Dropping the hex check survives the suite. The id is still refused later by the same check in `Pinned::fetch`, only with a different message. Add a 40-character non-hex case, such as `\"g\".repeat(40)`, asserting \"full commit id\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "222-226",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_forged_tree_object_does_not_skip_the_crate_gates` asserts `gated || out.code != 0` and `gated || stamps.is_empty()`. These also pass when verify refuses for an unrelated reason, so a broken fixture would still pass. Assert `fixture.ran_the_crate_tests()` directly, or assert the specific refusal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Missing coverage. (1) No test runs verify and then a real push on the stamp verify wrote, so a drift in stamp format between `record` and `pre_push` would pass both suites. (2) No test covers a stale `verify/tree` left by a crashed run. (3) The red-install test does not check that the checkout is removed. (4) There are no usage-error cases (`verify a b`, bare `store`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pre_push.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No negative test for the new `<state dir>/stamps` path: a lead `stamps` that holds only another tree's stamp, or an unset `AGENT_WORK`, should still block. A mutant that accepts any non-empty lead `stamps` would not be caught.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "35",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `store` insertion in the Source paragraph, and the \"`worktree-remove`, `store` and `verify <commit id>`) come from `store.git`\" addition, push their lines past the ~100-column wrap the neighbouring lines keep. Re-wrap them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment on `record` (\"Stamp the tree of `head` green in the file `stamps`.\") paraphrases the symbol and its parameters, which `docs/conventions/core.md` §Comments rules out for doc comments. A WHY, such as the file being appended to and shared by every run, would fit better.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only `Bash(.claude/bin/claude-hooks verify)` is allowed, so the lead will be prompted for every `verify <commit id>` and `store <branch>`. That may be intended, since `verify <id>` runs branch code unsandboxed. If not, add the new forms.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "123-132",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `command` array and `label` variable in `verify` each have one use. Inline both into the `gate_lock::hold(...)` call (about -3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "87-99",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`store` hand-rolls a `pinned::git()` `rev-parse --verify --quiet` read of the shared repo (setting GIT_DIR/GIT_COMMON_DIR, filtering status, decoding output) beside `Pinned::read` and `common::git`. If one of them can target the shared repo, use it (-6 +2). Otherwise, ignore this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "60",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`verify <commit id>` runs `INSTALL_CMD` and the gates unsandboxed, and a package cache listed in `WORKER_ALLOWED_WRITES` is still worker-writable. A worker could poison it, and no diff shows that. The PR drops the old §4 caveat that ignored files are the worker's too, and neither the README nor SKILL §4 now mentions the cache route. It applies only when a project lists a cache, and the default is empty.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "33-47",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`stamps` is now on the LEAD_ONLY deny list, but `worker-launch` never creates the file. Per this file's own comment, Linux binds /dev/null over a denied path that is missing at launch. A worker launched before the state directory's first `verify <commit id>` therefore reads an empty `stamps` file. When the lead later stamps that worker's head green, the worker's own `git push` (run in its sandbox, as worker-prompt.md says) reads nothing there and is BLOCKED. The worker that asks for the first lead verify is always launched before `stamps` exists, so that first use of the feature always fails for it.",
+      "refutation": "Nothing in the tree says the /dev/null bind is fixed at worker launch. The comments (worker_launch.rs:353, tests/worker_launch.rs:364) only say that a missing denied path is bound over, and the sandbox is built for each Bash command. The lead records the stamp before it tells the worker, so the worker's later push runs in a sandbox where `stamps` exists and is bound read-only with its real content. `record` opens with append and create, so it also writes into any empty leftover file on the host."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer read only verify.rs and lead_store.rs (plus greps), not the 356-line tests/lead_verify.rs or the other test additions. The duplicate-test check was not done this round."
+    },
+    {
+      "component": "qa",
+      "description": "The qa important on the untested hex check at lead_store.rs:115 was confirmed, but the validator showed that its consequence was overstated: Pinned::fetch repeats the check, so a non-hex id never reaches git. Its tag was downgraded to nit and its description corrected to match."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 8.241380100000002,
+  "duration_ms": 713500,
+  "num_turns": 20,
+  "tokens": {
+    "input": 20,
+    "output": 23386,
+    "cache_read": 483453,
+    "cache_creation": 73202,
+    "total": 580061
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 232,
+      "output": 185746,
+      "cache_read": 5360684,
+      "cache_creation": 550081,
+      "cost_usd": 7.7579958
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 62,
+      "output": 15101,
+      "cache_read": 581978,
+      "cache_creation": 109621,
+      "cost_usd": 0.4833843
+    }
+  ],
+  "permission_denials": []
+}
