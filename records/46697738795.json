@@ -1,0 +1,105 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T17:02:08.329Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46697738795",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46697738795",
+  "actor": "AlexisBalayre",
+  "commit_sha": "43618661f469144f1bb2c901a94880cb251f82a9",
+  "source": "pr",
+  "pr_number": 200,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2bba382a8b3dac83eea2118657aa3ee3587875af",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "92-111",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "107-109",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `held = []` before the `await $.prompt.submit` is untested. The mutant moves `held = []` to after a successful submit, or drops it and relies on `held = [...lines, ...held]`. Every test submits sequentially, so the suite still passes, and the \"Taken before the await\" comment pins a behavior nothing asserts.",
+      "body": "**Test adequacy: no test covers the overlapping-tick guard this fix adds.**\n\n```ts\n// Taken before the await: a later tick can run while this submit waits, and must not repeat them.\nconst lines = [...held, ...fresh]\nheld = []\n```\n\nThe comment says a later tick can run while a submit waits. In every test, though, `submit` answers synchronously (`{ text }`, `{ drop }` or a throw). So `held` has always settled before the next `drainInbox` starts. The `/board during a poll` test gates `board`, not `submit`.\n\n**Mutant that survives the suite:** move the clearing so `held` is emptied only after a submit enters, and on a drop set `held = lines`. On the sequential path `held` ends every tick in the same state as before, so every assertion in `dropped inbox lines are held, toasted once, and submitted until one enters` still holds. With a slow submit, though, the next tick would rebuild `[...held, ...fresh]` from the same held lines and send them to the lead twice. Deleting `held = []` outright is a different mutant: there `held` doubles on a drop, and the existing test does catch it.\n\n**Fix:** add a test whose `submit` waits on a gate across a second inbox tick, and assert that a held line goes out only in the submit that took it. A sketch, after the `/board during a poll` gate pattern; fit it to the harness:\n\n```tsx\ntest('a tick while a submit waits does not repeat the held lines', async ($, on) => {\n  const clock = mock.clock(on)\n  let isStopped = true\n  let release = () => {}\n  const gate = new Promise<void>((done) => (release = done))\n  let unread = 'w-1: done\\n'\n  const seen = stub(on, {\n    inbox: () => {\n      const out = ok(unread)\n      unread = ''\n      return out\n    },\n    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : gate.then(() => ({ text }))),\n  })\n\n  await $.session.start(START)\n  await clock.advance(60_000) // w-1 dropped, held\n  isStopped = false\n  const slow = clock.advance(60_000) // resubmits w-1, waits on the gate\n  unread = 'w-2: blocked\\n'\n  await clock.advance(60_000) // overlapping tick: must carry only w-2\n  release()\n  await slow\n  expect(seen.prompts.filter((p) => p.includes('w-1: done')).length).toBe(2)\n})\n```\n\nIf you instead add a guard so drains never overlap (see the ordering nit), this test is moot. Then test the guard.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/43618661f469144f1bb2c901a94880cb251f82a9/.claude/mods/lead-board/hooks/register.tsx#L107-L117",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "107-115",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When two inbox ticks overlap and both submits are dropped, `held = [...lines, ...held]` can put newer lines ahead of older ones (A resolves first: `[A]`, then `[B, A]`), so `held` is no longer \"oldest first\". If only B's submit enters, B's newer lines also reach the lead before A's older ones. Nothing is lost or toasted twice. A `draining ??= drainInbox($).finally(...)` guard like `refresh`'s `running` would stop ticks overlapping and fix the order both ways.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/test/lead-board.test.tsx",
+      "line": "167-196",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`dropped inbox lines are held, toasted once, and submitted until one enters` pins three behaviours: toast-once, in-order resubmit, and resubmit while the read fails. testing.md asks for one reason to fail per test, so split the \"held lines go out even while the read fails\" block into its own test.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0476021,
+  "duration_ms": 133538,
+  "num_turns": 14,
+  "tokens": {
+    "input": 18,
+    "output": 8699,
+    "cache_read": 389885,
+    "cache_creation": 49902,
+    "total": 448504
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 30,
+      "output": 13449,
+      "cache_read": 475495,
+      "cache_creation": 70119,
+      "cost_usd": 0.8645
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 6092,
+      "cache_read": 89121,
+      "cache_creation": 45292,
+      "cost_usd": 0.1831021
+    }
+  ],
+  "permission_denials": []
+}
