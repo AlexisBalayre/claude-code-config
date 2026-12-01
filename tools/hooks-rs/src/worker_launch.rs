@@ -104,8 +104,8 @@ const DENIED_READS: [&str; 15] = [
 ];
 
 // The variables that move one of those stores, each with what it moves under the path it names.
-// npm reads its own in either case.
-const MOVED_READS: [(&str, &[&str]); 7] = [
+// npm reads its own in either case. KUBECONFIG holds a colon-separated list.
+const MOVED_READS: [(&str, &[&str]); 12] = [
     ("GH_CONFIG_DIR", &[""]),
     ("XDG_CONFIG_HOME", &["gh", "git/credentials"]),
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
@@ -113,31 +113,42 @@ const MOVED_READS: [(&str, &[&str]); 7] = [
     ("npm_config_userconfig", &[""]),
     ("CLOUDSDK_CONFIG", &[""]),
     ("AZURE_CONFIG_DIR", &[""]),
+    ("DOCKER_CONFIG", &["config.json"]),
+    ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
+    ("AWS_CONFIG_FILE", &[""]),
+    ("GNUPGHOME", &[""]),
+    ("KUBECONFIG", &[""]),
 ];
 
 /// `DENIED_READS` and the paths the launcher's environment moves a store to. A relative one is
-/// an error: the worker would resolve it against another directory than a deny of it.
+/// an error: the worker would resolve it against another directory than a deny of it. One that
+/// names `/dev/null` holds no store, and a deny of it may break a command that reads it.
 fn denied_reads() -> Result<Vec<String>, String> {
     let mut paths = DENIED_READS.map(str::to_owned).to_vec();
     for (variable, stores) in MOVED_READS {
         let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) else {
             continue;
         };
-        let base = value
-            .to_str()
-            .map(Path::new)
-            .filter(|path| path.is_absolute())
-            .ok_or_else(|| {
-                format!("{variable} must be an absolute UTF-8 path or empty (got {value:?})")
-            })?;
-        paths.extend(stores.iter().map(|store| {
-            // By components, which drops the trailing slash an empty `store` would leave.
-            let path: PathBuf = base
-                .components()
-                .chain(Path::new(store).components())
-                .collect();
-            path.display().to_string()
-        }));
+        let refused =
+            || format!("{variable} must be an absolute UTF-8 path or empty (got {value:?})");
+        let list = |letter| variable == "KUBECONFIG" && letter == ':';
+        let entries = value.to_str().ok_or_else(refused)?.split(list);
+        for base in entries.filter(|entry| !entry.is_empty()).map(Path::new) {
+            if !base.is_absolute() {
+                return Err(refused());
+            }
+            if base == Path::new("/dev/null") {
+                continue;
+            }
+            paths.extend(stores.iter().map(|store| {
+                // By components, which drops the trailing slash an empty `store` would leave.
+                let path: PathBuf = base
+                    .components()
+                    .chain(Path::new(store).components())
+                    .collect();
+                path.display().to_string()
+            }));
+        }
     }
     Ok(paths)
 }

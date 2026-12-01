@@ -546,7 +546,7 @@ const CREDENTIALS: [&str; 15] = [
 ];
 
 // Each variable that moves a credential store, and what it moves under the path it names.
-const MOVED: [(&str, &[&str]); 7] = [
+const MOVED: [(&str, &[&str]); 12] = [
     ("GH_CONFIG_DIR", &[""]),
     ("XDG_CONFIG_HOME", &["/gh", "/git/credentials"]),
     ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
@@ -554,6 +554,11 @@ const MOVED: [(&str, &[&str]); 7] = [
     ("npm_config_userconfig", &[""]),
     ("CLOUDSDK_CONFIG", &[""]),
     ("AZURE_CONFIG_DIR", &[""]),
+    ("DOCKER_CONFIG", &["/config.json"]),
+    ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
+    ("AWS_CONFIG_FILE", &[""]),
+    ("GNUPGHOME", &[""]),
+    ("KUBECONFIG", &[""]),
 ];
 
 #[test]
@@ -642,6 +647,60 @@ fn a_store_variable_with_no_absolute_utf8_path_refuses_before_any_worktree_or_tm
     }
     assert!(fixture.tmux_log().is_empty(), "reached tmux");
     assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn each_kubeconfig_entry_is_read_denied_and_an_empty_one_adds_nothing() {
+    let fixture = Fixture::new("deny-kubeconfig-list");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("KUBECONFIG", ":/kube/a::/kube/b:");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.extend(["/kube/a", "/kube/b"].map(str::to_owned));
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+}
+
+#[test]
+fn a_relative_later_kubeconfig_entry_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("deny-kubeconfig-relative");
+    let mut command = fixture.command(&["w5-1"]);
+    let out = run(command.env("KUBECONFIG", "/kube/a:b"), "");
+    refused(&fixture, &out);
+    let named = "KUBECONFIG must be an absolute UTF-8 path";
+    assert!(out.text().contains(named), "{}", out.text());
+    assert!(fixture.tmux_log().is_empty(), "reached tmux");
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn a_store_variable_that_names_dev_null_adds_no_read_deny() {
+    let fixture = Fixture::new("deny-moved-null");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    for (variable, _) in MOVED {
+        command.env(variable, "/dev/null");
+    }
+    command.env("KUBECONFIG", "/dev/null/:/kube/a");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.push("/kube/a".to_owned());
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+    let deny = strings(&settings["permissions"]["deny"]);
+    let null = |rule: &String| rule.starts_with("Read(") && rule.contains("dev/null");
+    assert!(!deny.iter().any(null), "{deny:?}");
 }
 
 #[test]
