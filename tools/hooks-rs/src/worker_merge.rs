@@ -1,36 +1,24 @@
-//! The lead's merge of origin's trunk into a worker's worktree, for a merge the worker's sandbox
-//! stops. git runs here outside that sandbox, on files the worker writes: the checks hold for a
-//! worker that waits meanwhile, since a live one can rewrite what they read.
+//! The merge of origin's trunk into a worker's branch, made in the lead's store for a merge the
+//! worker's sandbox stops. It writes nothing into the worker's tree or git directory: the worker
+//! takes the commit with the command printed here.
 
 use crate::common::{agent_work, anchor_here, main_pin, pin, worktree_pin, Config, GitEnv};
-use crate::pinned::{self, Pinned};
+use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::sha7;
 use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
-use std::collections::HashSet;
-use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command, Output, Stdio};
+use std::process::{exit, Command, Stdio};
 
-const USAGE: &str = "usage: claude-hooks worker-merge <handle>-<N>";
+const USAGE: &str = "usage: claude-hooks worker-merge <handle>-<N> [--resolved <dir>]";
 
-const UNFINISHED: [&str; 5] = [
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "rebase-merge",
-    "rebase-apply",
-];
+/// The repository's settings that name a commit's author and sign it.
+const COMMIT_KEYS: &str = r"^(user\..*|gpg\..*|commit\.gpgsign)$";
 
 fn refuse(message: &str) -> ! {
     eprintln!("worker-merge: {message}");
     exit(2)
-}
-
-fn paths(listing: &str) -> impl Iterator<Item = &str> {
-    listing.split('\0').filter(|path| !path.is_empty())
 }
 
 fn worktree_of(main: &Path, key: &str) -> PathBuf {
@@ -58,204 +46,172 @@ fn worktree_of(main: &Path, key: &str) -> PathBuf {
     }
 }
 
-/// A worker can record a conflict's resolution in the shared rr-cache, which rerere would apply
-/// to this merge, and plant links in the shared .git, which the gc a merge starts writes through.
-fn tree_git(tree: &Path, env: &GitEnv) -> Command {
-    let mut command = pinned::git();
-    command
-        .arg("-C")
-        .arg(tree)
-        .args(["-c", "rerere.enabled=false"])
-        .args(["-c", "submodule.recurse=false"])
-        // Before git 2.29 a merge runs gc itself, which only gc.auto stops.
-        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
-        .envs(env.iter().map(|(key, value)| (key, value)));
-    command
-}
-
-fn ran(command: &mut Command) -> Output {
-    command
-        .output()
-        .unwrap_or_else(|error| refuse(&format!("git: {error}")))
-}
-
+/// The stdout of a git call that reads the worktree's refs.
 fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> Result<String, String> {
-    let out = ran(tree_git(tree, env).args(args));
+    let mut command = pinned::git();
+    command.arg("-C").arg(tree);
+    command.envs(env.iter().map(|(key, value)| (key, value)));
+    output(command.args(args))
+}
+
+/// The stdout of `command` without the trailing newline, or what it said when it failed.
+fn output(command: &mut Command) -> Result<String, String> {
+    let out = command
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("git: {error}"))?;
     if !out.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim_end()
-        ));
+        return Err(String::from_utf8_lossy(&out.stderr).trim_end().to_owned());
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
         .to_owned())
 }
 
-/// What `git status` lists in the worktree, a nested repository's own changes left out.
-fn changes(tree: &Path, env: &GitEnv) -> Result<String, String> {
-    let status = [
-        "--no-optional-locks",
-        "status",
-        "--porcelain",
-        "--untracked-files=all",
-        "--ignore-submodules=dirty",
-    ];
-    read(tree, env, &status)
-}
-
-/// A merge can fail after git has written the trunk's files, as when signing its commit fails.
-/// Put the worktree, clean before the merge, back, and say what could not be.
-fn roll_back(tree: &Path, env: &GitEnv) -> Result<(), String> {
-    let left = || -> Result<Option<String>, String> {
-        let open = read(
-            tree,
-            env,
-            &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
-        )
-        .is_ok();
-        let changed = changes(tree, env)?;
-        Ok((open || !changed.is_empty()).then_some(changed))
-    };
-    if left()?.is_none() {
-        return Ok(());
-    }
-    let reset = read(tree, env, &["reset", "--quiet", "--merge", "HEAD"]);
-    // A reset can restore the files and then fail on the branch's ref, which never moved.
-    let Some(changed) = left()? else {
-        return Ok(());
-    };
-    Err(format!(
-        "{} still holds the failed merge:\n{changed}\n{}",
-        tree.display(),
-        reset.err().unwrap_or_default()
-    ))
-}
-
-/// Refuse a symbolic or hard link: git appends to a reflog and rewrites a message file in place,
-/// so a link there would have it write a file of the worker's choice.
-fn refuse_link(path: &Path) {
-    let Ok(found) = path.symlink_metadata() else {
-        return;
-    };
-    if found.is_symlink() || (found.is_file() && found.nlink() > 1) {
-        refuse(&format!(
-            "{} is a link, which git would write through",
-            path.display()
-        ))
-    }
-}
-
-fn refuse_links_under(dir: &Path) {
-    let entries = std::fs::read_dir(dir)
-        .unwrap_or_else(|error| refuse(&format!("{}: {error}", dir.display())));
-    for entry in entries {
-        let path = entry
-            .unwrap_or_else(|error| refuse(&format!("{}: {error}", dir.display())))
-            .path();
-        refuse_link(&path);
-        if path.is_dir() {
-            refuse_links_under(&path)
+/// The files under `dir`, relative to `top`. A link would bring in a file nobody reviewed.
+fn files_under(top: &Path, dir: &Path, found: &mut Vec<String>) -> Result<(), String> {
+    let unreadable = |error: std::io::Error| format!("{}: {error}", dir.display());
+    for entry in std::fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let (path, kind) = (entry.path(), entry.file_type().map_err(unreadable)?);
+        if kind.is_dir() {
+            files_under(top, &path, found)?;
+            continue;
+        }
+        let name = path.strip_prefix(top).ok().and_then(Path::to_str);
+        match name {
+            Some(name) if kind.is_file() => found.push(name.to_owned()),
+            _ => {
+                return Err(format!(
+                    "{} is a link or no plain file with a UTF-8 name",
+                    path.display()
+                ))
+            }
         }
     }
+    Ok(())
 }
 
-fn blob_id(tree: &Path, env: &GitEnv, bytes: &[u8]) -> Option<String> {
-    let mut child = tree_git(tree, env)
-        .args(["hash-object", "--no-filters", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .ok()?;
-    child.stdin.take()?.write_all(bytes).ok()?;
-    let out = child.wait_with_output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
-}
-
-/// Whether the worktree holds `path` as the commit `head` does: the same kind, executable bit and
-/// bytes, or nothing where `head` has nothing.
-fn installed(pinned: &Pinned, tree: &Path, env: &GitEnv, head: &str, path: &str) -> bool {
-    // A lossy name finds nothing on either side, which would pass.
-    if path.contains(char::REPLACEMENT_CHARACTER) {
-        return false;
-    }
-    let Some(entry) = pinned.read(&["--literal-pathspecs", "ls-tree", "-z", head, "--", path])
-    else {
-        return false;
-    };
-    let disk = tree.join(path);
-    let found = disk.symlink_metadata();
-    let mut fields = entry.split([' ', '\t']);
-    let (Some(mode), Some(_), Some(id)) = (fields.next(), fields.next(), fields.next()) else {
-        return found.is_err();
-    };
-    // A linked parent would show a file from somewhere else.
-    let linked = Path::new(path)
-        .ancestors()
-        .skip(1)
-        .any(|parent| tree.join(parent).is_symlink());
-    let Ok(found) = found else {
-        return false;
-    };
-    let executable = found.permissions().mode() & 0o100 != 0;
-    let bytes = match mode {
-        "040000" => return !linked && found.is_dir(),
-        "120000" => std::fs::read_link(&disk)
-            .ok()
-            .map(|target| target.as_os_str().as_bytes().to_vec()),
-        "100644" | "100755" if found.is_file() && executable == (mode == "100755") => {
-            std::fs::read(&disk).ok()
-        }
-        _ => None,
-    };
-    !linked
-        && bytes
-            .and_then(|bytes| blob_id(tree, env, &bytes))
-            .as_deref()
-            == Some(id)
-}
-
-/// Of the paths the merge writes, those where the worktree holds something `head` does not track:
-/// an ignored file, which a merge can overwrite without a word.
-fn overwritten<'a>(
+/// The merged `tree` with each of its `conflicts` replaced by the file the lead put under `dir`,
+/// a directory of the state directory `work` that no worker writes.
+fn resolve(
     pinned: &Pinned,
-    tree: &Path,
-    head: &str,
-    written: impl Iterator<Item = &'a str>,
-) -> Vec<String> {
-    let untracked = |path: &Path| {
-        let name = path.to_string_lossy();
-        pinned
-            .read(&["--literal-pathspecs", "ls-tree", head, "--", &name])
-            .is_none_or(|entry| entry.is_empty())
+    work: &Path,
+    dir: &str,
+    tree: &str,
+    conflicts: &[String],
+) -> Result<String, String> {
+    let real = |path: &Path| {
+        path.canonicalize()
+            .map_err(|error| format!("{}: {error}", path.display()))
     };
-    written
-        .filter(|written| {
-            Path::new(written)
-                .ancestors()
-                .enumerate()
-                .filter(|(_, path)| !path.as_os_str().is_empty())
-                .any(|(depth, path)| {
-                    tree.join(path)
-                        .symlink_metadata()
-                        // A directory above an added file is where git puts it.
-                        .is_ok_and(|found| (depth == 0 || !found.is_dir()) && untracked(path))
-                })
-        })
-        .map(str::to_owned)
-        .collect()
+    let (dir, work) = (real(Path::new(dir))?, real(work)?);
+    if dir == work || !dir.starts_with(&work) {
+        return Err(format!(
+            "--resolved takes a directory of the state directory {}",
+            work.display()
+        ));
+    }
+    let drafts = work.join("handoffs");
+    if dir.starts_with(drafts.canonicalize().unwrap_or(drafts)) {
+        return Err("--resolved takes a copy outside handoffs/, which a worker writes".into());
+    }
+    let mut files = Vec::new();
+    files_under(&dir, &dir, &mut files)?;
+    if let Some(extra) = files.iter().find(|file| !conflicts.contains(file)) {
+        return Err(format!("{extra} is no conflict of this merge"));
+    }
+    if let Some(missing) = conflicts.iter().find(|path| !files.contains(path)) {
+        return Err(format!("{} holds no file for {missing}", dir.display()));
+    }
+    let index = work.join(format!("merge-index.{}", std::process::id()));
+    let store = |args: &[&str]| output(pinned.command().env("GIT_INDEX_FILE", &index).args(args));
+    let replaced = || -> Result<String, String> {
+        store(&["read-tree", tree])?;
+        for file in &files {
+            let path = dir.join(file);
+            let source = path.display().to_string();
+            let blob = store(&["hash-object", "-w", "--no-filters", &source])?;
+            let found = path.metadata().map_err(|error| error.to_string())?;
+            let mode = if found.permissions().mode() & 0o100 != 0 {
+                "100755"
+            } else {
+                "100644"
+            };
+            let entry = format!("{mode},{blob},{file}");
+            store(&["update-index", "--add", "--cacheinfo", &entry])?;
+        }
+        store(&["write-tree"])
+    };
+    let tree = replaced();
+    let _ = std::fs::remove_file(&index);
+    tree
+}
+
+/// Commit `tree` in the store as the merge of `tip` into `head`, signed where the repository
+/// signs its commits, and keep it under `refs/lead/`.
+fn commit(
+    pinned: &Pinned,
+    main: &Path,
+    tree: &str,
+    [head, tip]: [&str; 2],
+    [subject, trailer]: [&str; 2],
+) -> Result<String, String> {
+    let settings = pinned.repo_options(COMMIT_KEYS);
+    let signs = pinned
+        .command()
+        .args(&settings)
+        .args(["config", "--type=bool", "--get", "commit.gpgsign"])
+        .output()
+        .is_ok_and(|out| out.stdout.starts_with(b"true"));
+    let mut command = pinned.command();
+    // A relative signing key starts where the repository's own commits run.
+    command
+        .arg("-C")
+        .arg(main)
+        .args(&settings)
+        .arg("commit-tree");
+    if signs {
+        command.arg("-S");
+    }
+    command.args(["-p", head, "-p", tip, "-m", subject, "-m", trailer, tree]);
+    let id = output(&mut command)?;
+    output(
+        pinned
+            .command()
+            .args(["update-ref", &format!("refs/lead/{id}"), &id]),
+    )?;
+    Ok(id)
+}
+
+/// What the worker runs in its worktree to move its branch from `head` to `id`. It stops on a
+/// branch that moved since, and on uncommitted or untracked files that `restore` would
+/// overwrite. A file the sandbox keeps from the worker stays as it was, modified and unstaged.
+/// No command substitution: a worker's permission rules would send the call to the lead.
+fn take(store: &Path, head: &str, id: &str) -> String {
+    let store = store.display().to_string().replace('\'', r"'\''");
+    format!(
+        "git update-ref HEAD {head} {head} \
+         && git diff --quiet --cached {head} \
+         && git diff --quiet \
+         && git fetch --quiet '{store}' refs/lead/{id} \
+         && git read-tree --dry-run -m -u {head} {id} \
+         && git reset --quiet --soft {id} \
+         && git restore --source=HEAD --staged --worktree -- :/"
+    )
 }
 
 pub fn run(args: &[String]) {
     if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
         refuse("run it as the lead, not in a worker session")
     }
-    let [worker] = args else {
-        eprintln!("{USAGE}");
-        exit(2)
+    let (worker, resolved) = match args {
+        [worker] => (worker, None),
+        [worker, flag, dir] if flag == "--resolved" => (worker, Some(dir.as_str())),
+        _ => {
+            eprintln!("{USAGE}");
+            exit(2)
+        }
     };
     let Some(issue) = issue_of(worker) else {
         refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{worker}')"))
@@ -276,13 +232,9 @@ pub fn run(args: &[String]) {
     let key = format!("issue-{issue}");
     let tree = worktree_of(&main, &key);
     let env = worktree_pin(&main, &tree).unwrap_or_else(|reason| refuse(&reason));
-    let common = main.join(".git");
 
-    // Any other branch, the trunk above all, is not this worker's to move.
-    let checked_out = ran(tree_git(&tree, &env).args(["symbolic-ref", "--quiet", "HEAD"]));
-    let reference = String::from_utf8_lossy(&checked_out.stdout)
-        .trim_end()
-        .to_owned();
+    // Any other branch, the trunk above all, is not this worker's to merge into.
+    let reference = read(&tree, &env, &["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
     let Some(branch) = reference.strip_prefix("refs/heads/").filter(|branch| {
         branch
             .strip_prefix(&format!("{prefix}/"))
@@ -293,43 +245,26 @@ pub fn run(args: &[String]) {
             tree.display()
         ))
     };
+    let commit = format!("{reference}^{{commit}}");
+    let head = read(&tree, &env, &["rev-parse", "--verify", &commit])
+        .unwrap_or_else(|reason| refuse(&reason));
 
-    let admin = env
-        .iter()
-        .find(|(key, _)| key == "GIT_DIR")
-        .map(|(_, dir)| PathBuf::from(dir))
-        .unwrap_or_else(|| refuse("the worktree has no git directory"));
-    refuse_link(&admin);
-    refuse_links_under(&admin);
-    for top in [common.clone(), common.join("logs")] {
-        let mut at = top;
-        refuse_link(&at);
-        for part in Path::new(&reference).components() {
-            at.push(part);
-            refuse_link(&at);
-        }
-    }
-    if let Some(file) = UNFINISHED
-        .iter()
-        .find(|file| admin.join(file).symlink_metadata().is_ok())
-    {
-        refuse(&format!(
-            "an operation is already in progress in {} ({file}); the worker finishes it first",
-            tree.display()
-        ))
-    }
-    let dirty = changes(&tree, &env).unwrap_or_else(|reason| refuse(&reason));
-    if !dirty.is_empty() {
-        refuse(&format!(
-            "uncommitted changes in {}:\n{dirty}",
-            tree.display()
-        ))
-    }
-
-    let work = agent_work(&main).unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    let pinned =
-        Pinned::new(&common, &work).unwrap_or_else(|| refuse("could not set up the lead's store"));
-    match merge(&pinned, &tree, &env, &trunk, branch, worker) {
+    let work = agent_work(&main)
+        .and_then(|work| std::path::absolute(work).ok())
+        .unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
+    let pinned = Pinned::new(&main.join(".git"), &work)
+        .unwrap_or_else(|| refuse("could not set up the lead's store"));
+    let merge = Request {
+        pinned: &pinned,
+        main: &main,
+        work: &work,
+        trunk: &trunk,
+        branch,
+        head: &head,
+        worker,
+        resolved,
+    };
+    match merge.run() {
         Ok((code, report)) => {
             println!("{report}");
             exit(code)
@@ -338,131 +273,80 @@ pub fn run(args: &[String]) {
     }
 }
 
-/// Merge origin's trunk into the checked-out `branch`, and return the exit code with its report:
-/// 0 for a branch that now holds the trunk, 1 for a conflict left in the worktree.
-fn merge(
-    pinned: &Pinned,
-    tree: &Path,
-    env: &GitEnv,
-    trunk: &str,
-    branch: &str,
-    worker: &str,
-) -> Result<(i32, String), String> {
-    let tip = pinned
-        .origin_tip(trunk)?
-        .ok_or_else(|| format!("origin has no {trunk} branch"))?;
-    let commit = format!("refs/heads/{branch}^{{commit}}");
-    let head = read(tree, env, &["rev-parse", "--verify", &commit])?;
-    if !pinned.fetch_local(&head) {
-        return Err(format!(
-            "could not copy commit {head} into the lead's store"
-        ));
-    }
-    let at = format!("origin/{trunk} {}", sha7(&tip));
-    if pinned.is_ancestor(&tip, &head) {
-        return Ok((0, format!("{branch} already holds {at}")));
-    }
+struct Request<'a> {
+    pinned: &'a Pinned,
+    main: &'a Path,
+    work: &'a Path,
+    trunk: &'a str,
+    branch: &'a str,
+    head: &'a str,
+    worker: &'a str,
+    resolved: Option<&'a str>,
+}
 
-    let diff = |filter: &str| {
-        pinned
-            .read(&[
-                "diff",
-                "--name-only",
-                "-z",
-                "--no-renames",
-                filter,
-                &tip,
-                &head,
-            ])
-            .ok_or("could not compare the branch with the trunk")
-    };
-    // The merge writes the worker's side of a file along with the trunk's. A worker can commit
-    // a change to a .claude/ file its sandbox keeps it from writing: only one already on disk,
-    // put there by someone who can, may go in. Any case, as macOS folds it.
-    let uninstalled: Vec<String> = paths(&diff("--diff-filter=ADMT")?)
-        .filter(|path| {
-            let folded = path.to_ascii_lowercase();
-            folded == ".claude" || folded.starts_with(".claude/")
-        })
-        .filter(|path| !installed(pinned, tree, env, &head, path))
-        .map(str::to_owned)
-        .collect();
-    if !uninstalled.is_empty() {
-        return Err(format!(
-            "these files under .claude/ differ on disk from {branch}'s commit, so the merge could install what nobody read: {}",
-            uninstalled.join(" ")
-        ));
-    }
-    // The merge writes a file the branch lacks only when the trunk added or changed it: one the
-    // branch alone deleted stays deleted.
-    let bases = pinned
-        .read(&["merge-base", "--all", &tip, &head])
-        .ok_or("the branch and the trunk share no commit")?;
-    let mut changed = String::new();
-    for base in bases.lines() {
-        changed += &pinned
-            .read(&["diff", "--name-only", "-z", "--no-renames", base, &tip])
-            .ok_or("could not compare the trunk with the merge base")?;
-    }
-    let changed: HashSet<&str> = paths(&changed).collect();
-    let lacking = diff("--diff-filter=D")?;
-    let written = paths(&lacking).filter(|path| changed.contains(path));
-    let lost = overwritten(pinned, tree, &head, written);
-    if !lost.is_empty() {
-        return Err(format!(
-            "the merge would overwrite files git does not track: {}",
-            lost.join(" ")
-        ));
-    }
-
-    if !pinned.deliver(&tip) {
-        return Err(format!("could not copy {at} into the repository"));
-    }
-    let subject = format!("Merge origin/{trunk} into {branch}");
-    let trailer = format!("Agent-Session: {worker}");
-    // The checks above see no renames, so the merge must not either: one into .claude/ would
-    // carry the branch's edit to a path they passed.
-    let out = ran(tree_git(tree, env)
-        .args(["merge", "--ff", "--no-edit", "--no-autostash", "--no-log"])
-        .args(["--strategy=ort", "--strategy-option=no-renames"])
-        .arg("--no-overwrite-ignore")
-        .args(["-m", &subject, "-m", &trailer, &tip]));
-    if out.status.success() {
-        let new = read(tree, env, &["rev-parse", "HEAD"])?;
-        return Ok((0, format!("merged {at} into {branch}: {new}")));
-    }
-    // Without it, git runs a status inside each nested repository, under that one's config.
-    let conflicts = [
-        "diff",
-        "--ignore-submodules=dirty",
-        "--name-only",
-        "-z",
-        "--diff-filter=U",
-    ];
-    let unmerged = read(tree, env, &conflicts)?;
-    let unmerged: Vec<&str> = paths(&unmerged).collect();
-    if unmerged.is_empty() {
-        let mut reason = format!(
-            "the merge failed:\n{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr).trim_end()
-        );
-        if let Err(left) = roll_back(tree, env) {
-            reason += &format!("\n{left}");
+impl Request<'_> {
+    /// Merge origin's trunk into the branch's head, and return the exit code with its report:
+    /// 0 for a commit the worker can take or a branch that holds the trunk, 1 for a conflict.
+    fn run(&self) -> Result<(i32, String), String> {
+        let Request {
+            pinned,
+            trunk,
+            branch,
+            head,
+            ..
+        } = *self;
+        let tip = pinned
+            .origin_tip(trunk)?
+            .ok_or_else(|| format!("origin has no {trunk} branch"))?;
+        if !pinned.fetch_local(head) {
+            return Err(format!(
+                "could not copy commit {head} into the lead's store"
+            ));
         }
-        return Err(reason);
+        let at = format!("origin/{trunk} {}", sha7(&tip));
+        if pinned.is_ancestor(&tip, head) {
+            return Ok((0, format!("{branch} already holds {at}")));
+        }
+        let nothing = || match self.resolved {
+            Some(_) => Err("--resolved: this merge has no conflict".to_owned()),
+            None => Ok(()),
+        };
+        let id = if pinned.is_ancestor(head, &tip) {
+            nothing()?;
+            tip
+        } else {
+            let merged = match pinned.merge_without_renames(head, &tip) {
+                Merge::Clean(merged) => {
+                    nothing()?;
+                    merged
+                }
+                Merge::Conflicts(merged, paths) => match self.resolved {
+                    Some(dir) => resolve(pinned, self.work, dir, &merged, &paths)?,
+                    None => {
+                        let paths = paths.join(" ");
+                        return Ok((1, format!("{at} into {branch} conflicts: {paths}")));
+                    }
+                },
+                Merge::Failed => return Err(format!("the merge of {at} could not run")),
+            };
+            let subject = format!("Merge origin/{trunk} into {branch}");
+            let trailer = format!("Agent-Session: {}", self.worker);
+            commit(
+                pinned,
+                self.main,
+                &merged,
+                [head, &tip],
+                [&subject, &trailer],
+            )
+            .map_err(|reason| format!("could not commit the merge: {reason}"))?
+        };
+        Ok((
+            0,
+            format!(
+                "merged {at} into {branch}: {id}\n\
+                 The worker takes it from its worktree, with this one command:\n{}",
+                take(pinned.store(), head, &id)
+            ),
+        ))
     }
-    let mut report = format!("{at} into {branch} conflicts: {}", unmerged.join(" "));
-    let guarded: Vec<&str> = unmerged
-        .iter()
-        .copied()
-        .filter(|path| path.to_ascii_lowercase().starts_with(".claude/"))
-        .collect();
-    if !guarded.is_empty() {
-        report += &format!(
-            "\nunder .claude/, where the worker's sandbox may stop it: {}",
-            guarded.join(" ")
-        );
-    }
-    Ok((1, report))
 }

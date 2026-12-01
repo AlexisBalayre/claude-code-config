@@ -247,15 +247,25 @@ fn the_printed_command_takes_the_merge_and_leaves_a_clean_tree() {
 }
 
 #[test]
-fn the_printed_command_keeps_an_uncommitted_change() {
-    let fixture = Fixture::new("merge-take-dirty");
-    let merged = fixture.merged();
-    let head = fixture.head();
-    write(&fixture.tree.join("g"), "edited\n");
-    assert_ne!(fixture.take(&merged).code, 0);
-    assert_eq!(fixture.head(), head);
-    let text = fs::read_to_string(fixture.tree.join("g")).expect("the edited file");
-    assert_eq!(text, "edited\n");
+fn the_printed_command_keeps_work_it_would_overwrite() {
+    // Edited, staged, and untracked where the trunk adds a file.
+    for (i, (file, staged)) in [("g", false), ("g", true), ("h", false)]
+        .into_iter()
+        .enumerate()
+    {
+        let fixture = Fixture::new(&format!("merge-take-dirty-{i}"));
+        let merged = fixture.merged();
+        let head = fixture.head();
+        write(&fixture.tree.join(file), "edited\n");
+        if staged {
+            git(&fixture.tree, &["add", file]);
+            write(&fixture.tree.join(file), "worker\n");
+        }
+        let before = fixture.status();
+        assert_ne!(fixture.take(&merged).code, 0, "case {i}");
+        assert_eq!(fixture.head(), head);
+        assert_eq!(fixture.status(), before);
+    }
 }
 
 #[test]

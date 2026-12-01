@@ -30,6 +30,7 @@ mod source_check;
 mod stamp;
 mod statusline;
 mod tool_result_size;
+mod trunk_update;
 mod validate_file_naming;
 mod verify;
 mod worker_fence;
@@ -110,6 +111,7 @@ fn main() {
         "worker-permission" => worker_permission::run(),
         "worker-launch" => worker_launch::run(rest),
         "worker-merge" => worker_merge::run(rest),
+        "trunk-update" => trunk_update::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         "source-check" => source_check::run(),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
