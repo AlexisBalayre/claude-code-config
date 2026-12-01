@@ -995,7 +995,7 @@ fn badge_prints_nothing_for_a_window_with_no_live_session() {
 fn badge_keeps_the_tree_line_on_the_window_and_clears_it_with_the_session() {
     let fixture = Fixture::new("badge-keep");
     fixture.windows(&["w5-1", "zsh"]);
-    fixture.session("w5-1", "idle", 0);
+    fixture.session("w5-1", "idle", 300);
     let kept: Vec<String> = ["@1", "@2"]
         .iter()
         .map(|window| {
@@ -1006,7 +1006,7 @@ fn badge_keeps_the_tree_line_on_the_window_and_clears_it_with_the_session() {
     assert_eq!(
         kept,
         [
-            "set-option -wq -t @1 @worker_line #[bg=colour221,fg=colour16,bold] idle #[default] 0s  #[fg=colour180]PR ?#[default]  ",
+            "set-option -wq -t @1 @worker_line #[bg=colour221,fg=colour16,bold] idle #[default] 5m  #[fg=colour180]PR ?#[default]  ",
             "set-option -wq -t @2 -u @worker_line",
         ]
     );
