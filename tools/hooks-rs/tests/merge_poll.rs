@@ -1,6 +1,6 @@
 mod common;
 
-use common::{hook, path_with, run, write, LeadRepo, Output};
+use common::{git, hook, path_with, run, write, LeadRepo, Output};
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -190,4 +190,19 @@ fn refuses_to_run_inside_a_worktree() {
         out.stderr
     );
     assert!(!fixture.tmp.path().join("gh/calls").exists());
+}
+
+#[test]
+fn a_worktree_config_stops_it_before_gh_runs() {
+    let fixture = LeadRepo::new("merge-poll-worktree-config");
+    serve(&fixture, &[merged(3, "feature/issue-3")]);
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let out = poll_in(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("worktreeConfig"), "{}", out.stderr);
+    assert!(!fixture.tmp.path().join("gh/calls").exists());
+    assert!(!inbox(&fixture).exists());
 }

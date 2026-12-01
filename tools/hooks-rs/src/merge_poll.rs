@@ -1,4 +1,4 @@
-use crate::common::{agent_work, Config};
+use crate::common::{agent_work, main_pin, Config};
 use crate::pinned;
 use crate::ready_check::{clean, gh_json};
 use serde_json::Value;
@@ -97,6 +97,11 @@ pub fn run(args: &[String]) {
     }
     let common = pinned::common_dir(".").unwrap_or_else(|reason| fail(reason));
     let main = Path::new(&common).parent().unwrap_or(Path::new("/"));
+    // gh runs git to pick the repository: hold it to the main checkout's, on every run, since a
+    // worker can turn the worktree config on after launch.
+    for (key, value) in main_pin(main).unwrap_or_else(|reason| fail(reason)) {
+        std::env::set_var(key, value);
+    }
     let work =
         agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".to_owned()));
     let config = Config::load(main);

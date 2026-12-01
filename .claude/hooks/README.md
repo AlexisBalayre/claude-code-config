@@ -116,7 +116,7 @@ a first run reports every such PR in that list, and a cut or replaced inbox has 
 A PR with no merge commit listed yet waits for the next run, and more than 100 merged PRs updated
 between two runs leave some out. It prints nothing on success, writes nothing else and runs no
 cleanup. It takes no lock, so run one at a time. It exits 2 on an argument, inside `.worktrees/`, on
-a `gh` failure or a reply that is no JSON list, with no state directory and on an inbox it cannot
+a `.git/commondir` or a worktree config as `board` refuses them, on a `gh` failure or a reply that is no JSON list, with no state directory and on an inbox it cannot
 read, all with nothing written, and also when the write fails.
 
 The lead's reads of commits (`board`'s verdicts and counts, the checks of `grant allow` and of
@@ -137,5 +137,5 @@ shallow clone, and origin history that fails git's object checks (`fetch.fsckObj
 A read of origin takes the user and system config and, from the repository's, the `url`, `proxy`
 and `uploadpack` of the remote `origin` and the `core.sshCommand`, `core.gitProxy`,
 `core.askPass`, `ssh.*`, `http.*`, `credential.*`, `protocol.*` and `url.*.insteadOf` keys.
-`board` and `grant allow` stop before they read origin when `extensions.worktreeConfig` is on or
+`board`, `grant allow` and `merge-poll` stop before they read origin when `extensions.worktreeConfig` is on or
 unreadable, as `worktree-remove` does at its start.
