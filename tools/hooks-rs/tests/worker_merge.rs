@@ -233,10 +233,15 @@ fn merges_in_the_store_and_writes_nothing_in_the_worktree() {
 impl Fixture {
     /// What the permission hook of the session `worker` decides about a Bash call.
     fn permitted(&self, worker: &str, command: &str) -> String {
+        self.permitted_with(worker, command, false)
+    }
+
+    /// The same, for a call that asks to run outside the sandbox when `unsandboxed`.
+    fn permitted_with(&self, worker: &str, command: &str, unsandboxed: bool) -> String {
         let payload = serde_json::json!({
             "cwd": self.tree,
             "tool_name": "Bash",
-            "tool_input": {"command": command},
+            "tool_input": {"command": command, "dangerouslyDisableSandbox": unsandboxed},
         });
         let mut hook = hook("worker-permission");
         hook.env("AGENT_WORKER", worker)
@@ -264,6 +269,19 @@ fn the_worker_may_run_only_the_command_printed_for_it() {
         "deny"
     );
     assert_eq!(fixture.permitted("w-2", &merged.command), "deny");
+    assert_eq!(fixture.permitted_with("w-1", &merged.command, true), "deny");
+}
+
+#[test]
+fn a_later_run_replaces_the_command_the_worker_may_run() {
+    let fixture = Fixture::new("merge-permission-replaced");
+    let first = fixture.merged();
+    fixture.take(&first);
+    fixture.move_trunk("i", "more\n");
+    let second = fixture.merged();
+    assert_ne!(first.command, second.command);
+    assert_eq!(fixture.permitted("w-1", &second.command), "allow");
+    assert_eq!(fixture.permitted("w-1", &first.command), "deny");
 }
 
 #[test]
