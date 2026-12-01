@@ -67,6 +67,49 @@ impl Repo {
         self.export_from(&self.main(), sha, &self.out())
     }
 
+    /// Commit the index plus a file at `path`, which a disk that folds case could not hold beside
+    /// the others.
+    fn commit_entry(&self, path: &str) -> String {
+        let main = self.main();
+        let blob = git_stdout(&main, &["rev-parse", "HEAD:plugins/core/agents/a.md"]);
+        let entry = format!("100644,{blob},{path}");
+        git(&main, &["update-index", "--add", "--cacheinfo", &entry]);
+        let tree = git_stdout(&main, &["write-tree"]);
+        git_stdout(&main, &["commit-tree", &tree, "-p", "HEAD", "-m", path])
+    }
+
+    fn blob(&self, text: &str) -> String {
+        let file = self.tmp.path().join("blob");
+        write(&file, text);
+        let path = file.to_str().expect("a UTF-8 path");
+        git_stdout(&self.main(), &["hash-object", "-w", path])
+    }
+
+    /// Write a tree that git's own commands would not build, each entry its mode, name and id.
+    fn tree(&self, entries: &[(&str, &str, &str)]) -> String {
+        let mut raw = Vec::new();
+        for (mode, name, id) in entries {
+            raw.extend(format!("{mode} {name}\0").bytes());
+            raw.extend((0..id.len()).step_by(2).map(|at| {
+                u8::from_str_radix(&id[at..at + 2], 16).expect("a hexadecimal object id")
+            }));
+        }
+        let file = self.tmp.path().join("tree");
+        std::fs::write(&file, raw).expect("write the tree");
+        let path = file.to_str().expect("a UTF-8 path");
+        let args = ["hash-object", "-t", "tree", "--literally", "-w", path];
+        git_stdout(&self.main(), &args)
+    }
+
+    /// A commit on HEAD whose only folder is `plugins/core`, holding `entries`.
+    fn commit_core(&self, entries: &[(&str, &str, &str)]) -> String {
+        let core = self.tree(entries);
+        let plugins = self.tree(&[("40000", "core", &core)]);
+        let root = self.tree(&[("40000", "plugins", &plugins)]);
+        let args = ["commit-tree", &root, "-p", "HEAD", "-m", "crafted"];
+        git_stdout(&self.main(), &args)
+    }
+
     /// An export of `sha` that finds `script` as its tar.
     fn export_with_tar(&self, sha: &str, script: &str) -> Command {
         let bin = self.tmp.path().join("bin");
@@ -301,9 +344,7 @@ fn refuses_a_link(test: &str, target: &str) {
     symlink(target, repo.main().join("plugins/core/agents/b.md")).expect("add the link");
     let sha = repo.commit("link");
 
-    refused(&repo.export(&sha), "the link plugins/core/agents/b.md");
-
-    assert!(!repo.out().exists(), "the export folder was made");
+    refuses_the_export(&repo, &sha, "the link plugins/core/agents/b.md");
 }
 
 #[test]
@@ -325,6 +366,67 @@ fn a_link_to_a_file_the_export_does_not_hold_is_refused() {
 #[test]
 fn a_link_to_a_link_is_refused() {
     refuses_a_link("chain", "../skills/pr-ci-review/REVIEW.md");
+}
+
+fn refuses_the_export(repo: &Repo, sha: &str, reason: &str) {
+    refused(&repo.export(sha), reason);
+    assert!(!repo.out().exists(), "the export folder was made");
+}
+
+#[test]
+fn two_files_that_differ_only_in_case_are_refused() {
+    let repo = Repo::new("case");
+    let sha = repo.commit_entry("plugins/core/agents/A.md");
+
+    let reason = "plugins/core/agents/A.md and plugins/core/agents/a.md can be one name on disk";
+    refuses_the_export(&repo, &sha, reason);
+}
+
+#[test]
+fn a_file_named_as_a_folder_in_another_case_is_refused() {
+    let repo = Repo::new("case-folder");
+    let sha = repo.commit_entry("plugins/core/Agents");
+
+    let reason = "plugins/core/Agents and plugins/core/agents can be one name on disk";
+    refuses_the_export(&repo, &sha, reason);
+}
+
+#[test]
+fn a_name_outside_ascii_is_refused() {
+    let repo = Repo::new("non-ascii");
+    // A disk that folds case takes U+017F for an s.
+    let sha = repo.commit_entry("plugins/core/agents/\u{17f}.md");
+
+    let reason = concat!(
+        "could write plugins/core/agents/",
+        "\\",
+        "u017f.md elsewhere"
+    );
+    refuses_the_export(&repo, &sha, reason);
+}
+
+#[test]
+fn a_folder_named_dot_is_refused() {
+    let repo = Repo::new("dot");
+    let file = repo.blob("file\n");
+    // Counted as a folder, the dot makes this target name the file above.
+    let target = repo.blob("../../../plugins/core/y");
+    let dot = repo.tree(&[("120000", "x", &target)]);
+    let sha = repo.commit_core(&[("40000", ".", &dot), ("100644", "y", &file)]);
+
+    refuses_the_export(&repo, &sha, "could write plugins/core/. elsewhere");
+}
+
+#[test]
+fn two_folders_of_one_name_are_refused() {
+    let repo = Repo::new("twice");
+    let file = repo.blob("file\n");
+    let first = repo.tree(&[("100644", "a", &file)]);
+    let second = repo.tree(&[("100644", "b", &file)]);
+    let sha = repo.commit_core(&[("40000", "agents", &first), ("40000", "agents", &second)]);
+
+    let reason = "plugins/core/agents and plugins/core/agents can be one name on disk";
+    refuses_the_export(&repo, &sha, reason);
 }
 
 #[test]
@@ -491,7 +593,7 @@ fn a_refusal_escapes_the_names_the_branch_chose() {
     write(&main.join("\u{1b}[8m\\/.gitattributes"), "*.md text\n");
     let attributes = repo.commit("attributes");
     git(&main, &["checkout", "-q", "-B", "feature", "main"]);
-    symlink("\u{1b}[2K\\", main.join("plugins/core/\u{202e}")).expect("add the link");
+    symlink("\u{1b}[2K\u{202e}\\", main.join("plugins/core/k\\")).expect("add the link");
     let link = repo.commit("link");
 
     for (sha, shown) in [
@@ -499,10 +601,10 @@ fn a_refusal_escapes_the_names_the_branch_chose() {
         (
             link,
             concat!(
-                r"the link plugins/core/",
+                r"the link plugins/core/k\\ points at \u001b[2K",
                 "\\",
                 "u202e",
-                r" points at \u001b[2K\\,"
+                r"\\,"
             ),
         ),
     ] {
