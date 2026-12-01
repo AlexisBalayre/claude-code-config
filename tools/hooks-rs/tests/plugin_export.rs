@@ -4,6 +4,8 @@ use common::{executable, git, git_command, git_stdout, hook, run, write, Output,
 use std::collections::BTreeMap;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const REVIEW: &str = ".claude/skills/pr-ci-review/REVIEW.md";
 const LINK: &str = "plugins/core/skills/pr-ci-review/REVIEW.md";
@@ -63,6 +65,21 @@ impl Repo {
 
     fn export(&self, sha: &str) -> Output {
         self.export_from(&self.main(), sha, &self.out())
+    }
+
+    /// An export of `sha` that finds `script` as its tar.
+    fn export_with_tar(&self, sha: &str, script: &str) -> Command {
+        let bin = self.tmp.path().join("bin");
+        executable(&bin.join("tar"), script);
+        let path = std::env::var("PATH").expect("a PATH");
+        let mut command = hook("plugin-export");
+        command
+            .arg(sha)
+            .arg(self.out())
+            .current_dir(self.main())
+            .env("PWD", self.main())
+            .env("PATH", format!("{}:{path}", bin.display()));
+        command
     }
 
     /// What plain `git archive` writes for the exported paths of `sha`.
@@ -425,19 +442,7 @@ fn the_stderr_of_every_git_call_is_escaped() {
 fn the_stderr_of_tar_is_escaped() {
     let repo = Repo::new("tar-stderr");
     let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
-    let bin = repo.tmp.path().join("bin");
-    executable(
-        &bin.join("tar"),
-        "#!/bin/sh\nprintf '\\033[8m\\n' >&2\nexit 1\n",
-    );
-    let path = std::env::var("PATH").expect("a PATH");
-    let mut command = hook("plugin-export");
-    command
-        .arg(&sha)
-        .arg(repo.out())
-        .current_dir(repo.main())
-        .env("PWD", repo.main())
-        .env("PATH", format!("{}:{path}", bin.display()));
+    let mut command = repo.export_with_tar(&sha, "#!/bin/sh\nprintf '\\033[8m\\n' >&2\nexit 1\n");
 
     let out = run(&mut command, "");
 
@@ -445,6 +450,38 @@ fn the_stderr_of_tar_is_escaped() {
     let shown = concat!("\\", "u001b[8m");
     assert!(out.stderr.contains(shown), "{}", out.stderr);
     assert!(!out.stderr.contains('\u{1b}'), "{:?}", out.stderr);
+}
+
+#[test]
+fn tar_may_fill_its_stderr_before_it_reads_the_archive() {
+    let repo = Repo::new("tar-flood");
+    // Each side writes more than a pipe holds: the archive in, tar's messages out.
+    let big = repo.main().join("plugins/core/agents/big.md");
+    write(&big, &"x".repeat(300_000));
+    let sha = repo.commit("big");
+    let script = "#!/bin/sh\nhead -c 200000 /dev/zero | tr '\\0' e >&2\ncat >/dev/null\n";
+    let mut export = repo
+        .export_with_tar(&sha, script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the export");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = export.try_wait().expect("check on the export") {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = export.kill();
+            let _ = export.wait();
+            panic!("the export hung on a tar that filled its stderr");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+
+    assert!(status.success(), "{status}");
 }
 
 #[test]
