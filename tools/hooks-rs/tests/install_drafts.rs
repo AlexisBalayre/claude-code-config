@@ -193,6 +193,15 @@ fn refuses_to_run_inside_a_worktree() {
 }
 
 #[test]
+fn refuses_an_extra_argument() {
+    let fixture = Fixture::new("drafts-extra-arg");
+    let mut command = fixture.command(&fixture.copy);
+    command.arg("extra");
+    let out = run(&mut command, "");
+    fixture.assert_refused(out, "usage: claude-hooks install-drafts");
+}
+
+#[test]
 fn refuses_a_special_file_in_the_copy() {
     let fixture = Fixture::new("drafts-fifo-in-copy");
     let made = std::process::Command::new("mkfifo")

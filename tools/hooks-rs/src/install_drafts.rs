@@ -87,6 +87,11 @@ fn lies_under(dir: &Path, holder: &Path) -> bool {
     })
 }
 
+/// Whether `file` holds exactly `bytes`.
+fn holds(file: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    Ok(fs::read(file)? == bytes)
+}
+
 pub fn run(args: &[String]) {
     if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
         refuse("run it as the lead, not in a worker session")
@@ -138,9 +143,22 @@ pub fn run(args: &[String]) {
             fs::copy(&from, &to).map(drop)
         };
         written.unwrap_or_else(|error| failed(&to, error));
-        if fs::read(&to).unwrap_or_else(|error| failed(&to, error)) != bytes {
+        if !holds(&to, &bytes).unwrap_or_else(|error| failed(&to, error)) {
             refuse(&format!("{} differs from the copy", to.display()))
         }
         println!("installed {}", to.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn holds_only_the_exact_bytes() {
+        let file = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+        let bytes = fs::read(file).expect("read the manifest");
+        assert!(holds(file, &bytes).expect("compare"));
+        assert!(!holds(file, &bytes[1..]).expect("compare"));
     }
 }
