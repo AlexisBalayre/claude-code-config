@@ -143,7 +143,6 @@ pub fn verify(args: &[String]) {
         1 => verify,
         slot => verify.join(format!("slot-{slot}")),
     };
-    pinned::remove_leftover(&dir);
     let checkout = dir.join("tree");
     if !lead.pinned.checkout(&checkout, head) || std::env::set_current_dir(&checkout).is_err() {
         refuse("verify", &format!("could not check out {head}"))

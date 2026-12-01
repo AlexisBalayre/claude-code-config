@@ -267,6 +267,46 @@ fn takes_over_the_checkout_entry_a_killed_run_left_in_the_store() {
 }
 
 #[test]
+fn leaves_the_checkout_entry_of_another_run_in_the_store() {
+    let fixture = Fixture::new("lead-other-entry");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    // The store holds the head, for the entry planted before the run.
+    let stored = run(&mut fixture.command(&fixture.main, "store", BRANCH), "");
+    assert_eq!(stored.code, 0, "{}", stored.text());
+    let store = fixture.work.join("store.git").display().to_string();
+    let other = fixture
+        .work
+        .join("verify/slot-2/tree")
+        .display()
+        .to_string();
+    let git_store = |args: &[&str]| {
+        let args = [&["--git-dir", &store, "worktree"], args].concat();
+        git_stdout(&fixture.main, &args)
+    };
+    // An entry with no directory, as another run's is while git makes it.
+    git_store(&["add", "-q", "--detach", &other, &fixture.head]);
+    fs::remove_dir_all(&other).expect("delete the other checkout");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let listed = git_store(&["list"]);
+    assert!(listed.contains(&other), "{listed}");
+}
+
+#[test]
+fn refuses_to_verify_under_a_gate_slots_that_counts_no_slot() {
+    let fixture = Fixture::new("lead-bad-slots");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}GATE_SLOTS=\"0\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    fixture.assert_refused(&out, "verify: GATE_SLOTS must be");
+}
+
+#[test]
 fn a_relative_state_directory_holds_the_stamp_and_the_build() {
     let fixture = Fixture::new("lead-relative-work");
     let mut command = fixture.command(&fixture.main, "verify", &fixture.head);

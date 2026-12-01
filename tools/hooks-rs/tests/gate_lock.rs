@@ -660,6 +660,31 @@ fn runs_as_many_commands_at_once_as_gate_slots() {
 }
 
 #[test]
+fn names_the_longest_held_slot_to_the_waiter() {
+    let repo = Repo::new("oldest-slot");
+    repo.set_slots(&repo.dir(), "2");
+    let mut first = repo.holder("first", &repo.until_go());
+    let mut second = repo.second_holder("second", &repo.until_go());
+    backdate(&repo.second_lock().join("pid"), 3 * 3600);
+    let mut third = repo.waiter(&mut repo.gl(&["true"]));
+    assert!(
+        wait_for(|| {
+            let err = repo.read("err");
+            err.contains("waiting for second (held 180m")
+                && err
+                    .lines()
+                    .any(|line| line.contains("rm -rf") && line.ends_with("/.git/gate-lock.2"))
+        }),
+        "{}",
+        repo.read("err")
+    );
+    repo.go();
+    for call in [&mut first, &mut second, &mut third] {
+        assert_eq!(call.finish(), 0);
+    }
+}
+
+#[test]
 fn takes_over_a_dead_holder_of_the_second_slot_alone() {
     let repo = Repo::new("second-dead");
     repo.set_slots(&repo.dir(), "2");
@@ -738,8 +763,12 @@ fn refuses_a_gate_slots_that_counts_no_slot() {
         assert!(err.contains("gate-lock: GATE_SLOTS must be"), "{err}");
     }
     assert!(!Path::new(&ran).exists());
-    repo.set_slots(&repo.dir(), "\"\"");
-    assert_eq!(repo.waiter(&mut repo.gl(&["touch", &ran])).finish(), 0);
+    // Empty, and the highest count.
+    for value in ["\"\"", "64"] {
+        repo.set_slots(&repo.dir(), value);
+        let code = repo.waiter(&mut repo.gl(&["touch", &ran])).finish();
+        assert_eq!(code, 0, "{value}: {}", repo.read("err"));
+    }
 }
 
 #[test]
