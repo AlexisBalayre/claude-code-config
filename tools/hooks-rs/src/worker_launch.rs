@@ -37,7 +37,7 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 10] = [
+const LEAD_ONLY: [&str; 11] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -48,6 +48,7 @@ const LEAD_ONLY: [&str; 10] = [
     "launch-queue.txt",
     "tmux.sock",
     "launch",
+    "store.git",
 ];
 
 fn refuse(message: &str) -> ! {
