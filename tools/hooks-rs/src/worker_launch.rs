@@ -201,7 +201,7 @@ fn queued(path: &Path) -> Result<Vec<Vec<String>>, String> {
 fn write_queue(path: &Path, launches: &[Vec<String>]) -> Result<(), String> {
     let text: String = launches
         .iter()
-        .map(|launch| format!("{}\n", json!(launch)))
+        .map(|launch| json!(launch).to_string() + "\n")
         .collect();
     std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
 }

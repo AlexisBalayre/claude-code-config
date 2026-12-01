@@ -143,7 +143,7 @@ impl Fixture {
     /// Set the cap and how many workers the fake tmux shows running.
     fn capped(&self, cap: usize, running: usize) {
         self.project_env(&format!("WORKER_CAP={cap}\n"));
-        let panes: String = (1..=running).map(|n| format!("%{n} %{n} 0\n")).collect();
+        let panes = (1..=running).fold(String::new(), |panes, n| panes + &format!("%{n} %{n} 0\n"));
         write(&self.root.join("panes"), &panes);
     }
 
