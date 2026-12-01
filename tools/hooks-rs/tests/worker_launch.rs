@@ -1587,6 +1587,20 @@ fn the_title_read_holds_gits_directories_to_the_main_checkout() {
 }
 
 #[test]
+fn a_commondir_planted_by_the_live_worker_stops_the_title_read() {
+    let fixture = Fixture::new("title-planted");
+    fixture.worktree("issue-1");
+    executable(
+        &fixture.root.join("bin/claude"),
+        &format!("{CLAUDE}\nprintf . > \"$FAKE/repo/.git/commondir\"\n"),
+    );
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("no issue title"), "{}", out.text());
+    assert_eq!(fixture.record(&fixture.root.join("gh.log")), "");
+}
+
+#[test]
 fn a_title_that_cannot_be_read_warns_and_the_launch_succeeds() {
     let fixture = Fixture::new("no-title");
     fixture.worktree("issue-1");

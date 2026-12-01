@@ -137,6 +137,50 @@ fn keeps_each_issues_newest_pr_and_its_state_with_the_time() {
 }
 
 #[test]
+fn the_snapshot_reads_issues_under_the_configured_branch_prefix() {
+    let fixture = LeadRepo::new("board-snapshot-prefix");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "WORKTREE_BRANCH_PREFIX=wip\n",
+    );
+    let branch = |number: u64, name: &str| {
+        let mut pr = ready_pr(number, &fixture.head);
+        pr["headRefName"] = json!(name);
+        pr
+    };
+    fixture.serve(
+        &[
+            branch(1, "wip/issue-1"),
+            branch(2, "feature/issue-2"),
+            branch(3, "wip/issue-"),
+        ],
+        &clean_state(),
+    );
+    let out = fixture.board(&[]);
+    assert_eq!(
+        snapshot(&fixture)["prs"],
+        json!({"1": {"number": 1, "state": "ready"}}),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_snapshot_that_cannot_be_written_warns_and_the_board_still_prints() {
+    let fixture = LeadRepo::new("board-snapshot-unwritable");
+    std::fs::create_dir_all(fixture.tmp.path().join("work/board-prs.json.tmp"))
+        .expect("block the temporary file");
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains("#1 ") && out.stderr.contains("keeps its older PR states"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
 fn keeps_the_state_a_pr_waits_in() {
     let rollup = |description: &str, status: &str, conclusion: &str, resolved: &[bool]| {
         with_checks(

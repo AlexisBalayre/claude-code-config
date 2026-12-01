@@ -79,7 +79,7 @@ fn pr_part(work: &Path, issue: &str) -> (u8, String) {
                 "CI failed" => (203, state),
                 "CI pending" => (221, state),
                 "ready" => (114, state),
-                "open" => (75, state),
+                "open" => (255, state),
                 _ => match state.strip_suffix(" important") {
                     Some(count) if count.parse::<u64>().is_ok() => (208, state),
                     _ => (180, "unknown"),

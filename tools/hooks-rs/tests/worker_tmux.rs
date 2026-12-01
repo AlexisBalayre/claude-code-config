@@ -5,6 +5,8 @@ use serde_json::json;
 use std::path::Path;
 use std::process::Command;
 
+const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
+
 // Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7, or
 // for @worker_title the file `title`, capture-pane the screen the test wrote, and display-message the pane's MODE above that
 // screen, or above `screen-<pane>` where the test drew one; the pane GONE names cannot be
@@ -1089,9 +1091,15 @@ fn the_tree_line_shows_the_issues_pr_and_its_state_in_that_states_colour() {
         ("CI pending", 221),
         ("2 important", 208),
         ("ready", 114),
-        ("open", 75),
+        ("open", 255),
         ("unknown", 180),
     ] {
+        // The cursor row draws the line's colours over this background.
+        let cursor = format!("mode-style \"bg=colour{colour},");
+        assert!(
+            !BINDINGS.contains(&cursor),
+            "{state} hides under the cursor"
+        );
         let prs =
             json!({"1": {"number": 7, "state": "ready"}, "12": {"number": 40, "state": state}});
         let line = tree_line(&format!("line-pr-{colour}"), "busy", "", Some((0, prs)));
@@ -1105,6 +1113,18 @@ fn the_tree_line_says_no_pr_when_the_snapshot_holds_none_for_the_issue() {
     let prs = json!({"1": {"number": 7, "state": "ready"}});
     let line = tree_line("line-no-pr", "busy", "", Some((0, prs)));
     assert!(line.contains("#[fg=colour244]no PR#[default]"), "{line}");
+}
+
+#[test]
+fn a_state_word_the_tree_does_not_list_is_drawn_as_unknown() {
+    for (test, state) in [("word", "#(id)"), ("count", "#(id) important")] {
+        let prs = json!({"12": {"number": 40, "state": state}});
+        let line = tree_line(&format!("line-bad-{test}"), "busy", "", Some((0, prs)));
+        assert!(
+            line.contains("#[fg=colour180]##40 unknown#[default]") && !line.contains("#(id)"),
+            "{line}"
+        );
+    }
 }
 
 #[test]
