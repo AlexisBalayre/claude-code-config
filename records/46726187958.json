@@ -1,0 +1,100 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T19:29:04.867Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46726187958",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46726187958",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ebd458965b947b93671ced35d0813a8d1287165d",
+  "source": "pr",
+  "pr_number": 175,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "e184274972b8d45f2f11301b25721fe5f2a00d0f",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "280-284",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The delta now treats a `DEPS_LOCKFILES` entry written `./uv.lock` as supported, but `as_committed` still builds the store's revision spec from the raw key (`{head}:./uv.lock`). In the lead's bare store, with no work tree, git refuses a `./` path in `<rev>:<path>`, so `committed` is None while `on_disk` is Some. Every `ensure-deps --install <sha>` in a `.worktrees` tree then refuses \"differs from commit\" and `unread` reprints the same command, a loop.",
+      "body": "**A `./` lockfile key makes every worktree `--install` refuse, in a loop.**\n\nThis delta makes `declares` accept a `DEPS_LOCKFILES` key written with `./` (\"git names a staged file without the `./` a key may write\"), and the pre-commit test fixture now uses `DEPS_LOCKFILES='lock ./deps.json'`. But the `./` is stripped only in `declares`. `list(config, KEYS[0])` only splits on whitespace, and `as_committed` puts the raw key into a revision spec that it resolves in the lead's store:\n\n```rust\nlet spec = format!(\"{head}:{path}\");\nlet committed = store.read(&[\"rev-parse\", \"--verify\", &spec]);\nlet on_disk = git(top, &[\"hash-object\", \"--no-filters\", \"--\", &path]);\nif !unlinked(top, &path) || on_disk != committed {\n```\n\nIn `<rev>:<path>`, git resolves a path that starts with `./` against the work tree, and stops with \"relative path syntax can't be used outside working tree\" when there is none. `Pinned::command` (pinned.rs L146-160) sets `GIT_DIR` to the bare store (`git init --bare`, L474) and removes `GIT_WORK_TREE`, so `rev-parse` fails and `committed` is `None`. `hash-object -- ./uv.lock` runs in the real tree and succeeds, so `on_disk` is `Some`. The two never match.\n\nWhat happens: with a `./` key, every `ensure-deps --install <sha>` in a `.worktrees` tree fails with `./uv.lock differs from commit <sha>`, even when the file is byte-identical to the commit. `unread` then finds nothing uncommitted and prints the same `--install <sha>` command again, which fails the same way. The other places that use the key handle `./` correctly: `state` and `matches_main` go through `Path::join`, and `unread` passes it to `git -C top status`. No test runs `--install` with a `./` key.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ebd458965b947b93671ced35d0813a8d1287165d/tools/hooks-rs/src/ensure_deps.rs#L277-L286\n\nA broader fix is to strip `./` once in `list` for `KEYS[0]`. That also covers `declares`, so its special case can go, but it changes the `state` hash once, which means one reinstall per tree.",
+      "suggestion": "        let spec = format!(\"{head}:{}\", path.strip_prefix(\"./\").unwrap_or(&path));"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "796",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Changing the fixture to `DEPS_LOCKFILES='lock ./deps.json'` removed the only staged plain-key lockfile from `pre_commit_skips_lint_for_a_commit_of_dependency_files_alone`. A mutant that matches only `./`-prefixed keys (e.g. `lock.strip_prefix(\"./\") == Some(file)`) now passes the suite; adding a staged plain key such as `plain.json` beside `./deps.json` would pin both forms.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "372-377",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new re-check turns a bool into an Option and then a Result (`same.then_some(()).ok_or_else(...)`) inside `read.and_then(...)` just to chain onto `read`. A plain `if state(top, config) != wanted` returning the `unread` error after the `read` check says the same thing more directly (core.md §Altitude: \"Build the smallest thing that meets the requirement\").",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6850786999999998,
+  "duration_ms": 154646,
+  "num_turns": 12,
+  "tokens": {
+    "input": 14,
+    "output": 9750,
+    "cache_read": 279277,
+    "cache_creation": 52629,
+    "total": 341670
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 58,
+      "output": 22526,
+      "cache_read": 623865,
+      "cache_creation": 144469,
+      "cost_usd": 1.455757
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 5549,
+      "cache_read": 226782,
+      "cache_creation": 60439,
+      "cost_usd": 0.22932170000000002
+    }
+  ],
+  "permission_denials": []
+}
