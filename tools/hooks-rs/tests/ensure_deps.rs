@@ -291,20 +291,45 @@ fn a_worktree_install_refuses_a_tree_with_changes_or_untracked_files() {
 }
 
 #[test]
-fn a_worktree_install_refuses_an_ignored_gitignore_outside_the_folders() {
+fn a_worktree_install_refuses_a_package_that_ignores_itself() {
     let fixture = Fixture::new("deps-self-ignored");
+    write(&fixture.wt.join("pkg/package.json"), "{}\n");
+    git(&fixture.wt, &["add", "pkg"]);
     let read = commit_lock(&fixture.wt, "v2\n");
     let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
-    // A folder that ignores itself, which a workspace glob would still install.
-    let evil = fixture.wt.join("packages/evil");
-    write(&evil.join(".gitignore"), "*\n");
-    write(&evil.join("package.json"), "{}\n");
-    refused(&install(), "packages/evil/.gitignore");
+    // A folder that ignores itself, which a workspace glob would still install: the manifest
+    // is beside the file, below it in another letter case, or already committed.
+    for (folder, manifest) in [
+        ("packages/evil", "package.json"),
+        ("packages/deep", "evil/Package.json"),
+        ("pkg", "pyproject.toml"),
+    ] {
+        let ignore = fixture.wt.join(folder).join(".gitignore");
+        write(&ignore, "*\n");
+        write(&fixture.wt.join(folder).join(manifest), "{}\n");
+        refused(&install(), &format!("{folder}/.gitignore"));
+        fs::remove_file(ignore).expect("remove the ignore file");
+        if folder != "pkg" {
+            fs::remove_dir_all(fixture.wt.join(folder)).expect("remove the folder");
+        }
+    }
     assert_eq!(fixture.log(), "");
+}
 
-    fs::remove_dir_all(&evil).expect("remove the folder");
-    write(&fixture.wt.join("node_modules/dep/.gitignore"), "*\n");
-    let out = install();
+#[test]
+fn a_worktree_install_passes_a_cache_that_ignores_itself() {
+    let fixture = Fixture::new("deps-cache");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    for file in [
+        ".ruff_cache/.gitignore",
+        ".pytest_cache/.gitignore",
+        "node_modules/dep/.gitignore",
+    ] {
+        write(&fixture.wt.join(file), "*\n");
+    }
+    write(&fixture.wt.join(".ruff_cache/0.1/entry"), "x\n");
+    write(&fixture.wt.join("node_modules/dep/package.json"), "{}\n");
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
