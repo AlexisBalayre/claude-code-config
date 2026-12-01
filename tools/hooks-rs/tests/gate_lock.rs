@@ -2,7 +2,7 @@ mod common;
 
 use common::{git, hook, TempDir};
 use std::fs::{self, File};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -228,6 +228,36 @@ impl Repo {
             .any(|entry| entry.ends_with(&suffix))));
     }
 
+    /// A directory outside `.git` holding an hour-old file of each name, as a planted link
+    /// would point at.
+    fn outside(&self, files: &[&str]) -> PathBuf {
+        let outside = self.0.path().join("outside");
+        fs::create_dir_all(&outside).expect("create the outside dir");
+        for name in files {
+            let file = outside.join(name);
+            fs::write(&file, "999999999\n").expect("write the outside file");
+            backdate(&file, 3600);
+        }
+        outside
+    }
+
+    /// Run a call that must stop on `path`, before its command, and return what it printed.
+    fn refused(&self, path: &Path) -> String {
+        let ran = self.scratch("ran");
+        let mut call = self.waiter(&mut self.gl(&["touch", &ran]));
+        assert_eq!(call.finish(), 1, "{}", self.read("err"));
+        assert!(!Path::new(&ran).exists());
+        let err = self.read("err");
+        // git resolves the fixture's symlinked tmp path, so match the path's tail.
+        let tail = path.strip_prefix(self.0.path()).expect("a fixture path");
+        let named = format!("/{} ", tail.display());
+        assert!(
+            err.starts_with("gate-lock: /") && err.contains(&named),
+            "{named}: {err}"
+        );
+        err
+    }
+
     fn holder_pid(&self) -> String {
         fs::read_to_string(self.lock().join("pid"))
             .unwrap_or_default()
@@ -426,8 +456,8 @@ fn dies_of_the_interrupt_that_killed_its_command() {
 #[test]
 fn writes_the_label_before_the_pid() {
     let src = include_str!("../src/gate_lock.rs");
-    let label = src.find("fs::write(&slot.label_file").expect("label write");
-    let pid = src.find("fs::write(&slot.pid_file").expect("pid write");
+    let label = src.find(r#"dir.create("label""#).expect("label write");
+    let pid = src.find(r#"dir.create("pid""#).expect("pid write");
     assert!(label < pid);
 }
 
@@ -571,32 +601,6 @@ fn names_the_pid_and_user_of_a_long_held_lock() {
         advice.contains("rm -rf /") && advice.ends_with("/w/.git/gate-lock"),
         "{err}"
     );
-}
-
-// The holder releases between the waiter's pid read and its notice. The label is a FIFO: opening
-// it blocks the releaser until the waiter's notice reads the label, as that release would land.
-#[test]
-fn prints_no_notice_for_a_holder_that_released_before_it() {
-    let repo = Repo::new("released");
-    let old = sleeper();
-    repo.fake_lock(&old.pid());
-    let lock = repo.lock();
-    let made = Command::new("mkfifo").arg(lock.join("label")).status();
-    assert!(made.is_ok_and(|status| status.success()));
-    std::thread::spawn(move || {
-        let _open = File::options().write(true).open(lock.join("label"));
-        let _ = fs::remove_file(lock.join("pid"));
-        let _ = fs::remove_file(lock.join("label"));
-        let _ = fs::remove_dir(&lock);
-    });
-    let ran = repo.scratch("ran");
-    assert_eq!(repo.waiter(&mut repo.gl(&["touch", &ran])).finish(), 0);
-    assert!(
-        !repo.read("err").contains("waiting for"),
-        "{}",
-        repo.read("err")
-    );
-    assert!(Path::new(&ran).exists());
 }
 
 // A lock with no pid yet, as a holder's between its mkdir and its writes: a notice would name no
@@ -768,6 +772,199 @@ fn refuses_a_gate_slots_that_counts_no_slot() {
         repo.set_slots(&repo.dir(), value);
         let code = repo.waiter(&mut repo.gl(&["touch", &ran])).finish();
         assert_eq!(code, 0, "{value}: {}", repo.read("err"));
+    }
+}
+
+fn untouched(outside: &Path, files: &[&str]) {
+    for name in files {
+        let file = outside.join(name);
+        let text = fs::read_to_string(&file).expect("the file stays");
+        assert_eq!(text, "999999999\n", "{name}");
+        assert!(age(&file).is_some_and(|age| age > Duration::from_secs(60)));
+    }
+}
+
+fn mkfifo(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status();
+    assert!(made.is_ok_and(|status| status.success()));
+}
+
+#[test]
+fn refuses_a_linked_queue_and_deletes_nothing_where_it_points() {
+    let repo = Repo::new("linked-queue");
+    let outside = repo.outside(&["1-999999999"]);
+    symlink(&outside, repo.queue()).expect("plant the link");
+    repo.refused(&repo.queue());
+    untouched(&outside, &["1-999999999"]);
+}
+
+#[test]
+fn refuses_a_file_at_the_queue_path() {
+    let repo = Repo::new("file-queue");
+    fs::write(repo.queue(), "").expect("plant the file");
+    repo.refused(&repo.queue());
+}
+
+#[test]
+fn refuses_a_queue_entry_that_is_not_a_plain_file() {
+    let repo = Repo::new("entry-types");
+    let outside = repo.outside(&["target"]);
+    fs::create_dir_all(repo.queue()).expect("create the queue");
+    let entry = repo.queue().join("1-999999999");
+    symlink(outside.join("target"), &entry).expect("plant the link");
+    repo.refused(&entry);
+    untouched(&outside, &["target"]);
+    assert_eq!(repo.entries(), ["1-999999999"]);
+    fs::remove_file(&entry).expect("remove the link");
+    fs::create_dir(&entry).expect("plant the dir");
+    repo.refused(&entry);
+    fs::remove_dir(&entry).expect("remove the dir");
+    mkfifo(&entry);
+    repo.refused(&entry);
+}
+
+// The waiter's own entry, swapped while it polls: touching it must not reach the target.
+#[test]
+fn refuses_its_own_entry_swapped_for_a_link() {
+    let repo = Repo::new("own-entry");
+    let outside = repo.outside(&["target"]);
+    let old = sleeper();
+    repo.fake_lock(&old.pid());
+    let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
+    repo.polled(&waiter);
+    let entry = repo.queue().join(&repo.entries()[0]);
+    let link = repo.0.path().join("link");
+    symlink(outside.join("target"), &link).expect("make the link");
+    fs::rename(&link, &entry).expect("swap the entry");
+    assert_eq!(waiter.finish(), 1, "{}", repo.read("err"));
+    assert!(repo.read("err").contains("not a plain file"));
+    untouched(&outside, &["target"]);
+}
+
+#[test]
+fn refuses_a_linked_slot_and_deletes_nothing_where_it_points() {
+    for slot in ["gate-lock", "gate-lock.2"] {
+        let repo = Repo::new(&format!("linked-{slot}"));
+        repo.set_slots(&repo.dir(), "2");
+        // The first slot is held, so the call reaches the second.
+        let live = sleeper();
+        if slot == "gate-lock.2" {
+            repo.fake_lock(&live.pid());
+        }
+        let outside = repo.outside(&["pid", "label"]);
+        let path = repo.dir().join(".git").join(slot);
+        symlink(&outside, &path).expect("plant the link");
+        repo.refused(&path);
+        untouched(&outside, &["pid", "label"]);
+        assert!(repo.entries().is_empty(), "{:?}", repo.entries());
+    }
+}
+
+#[test]
+fn refuses_a_file_at_a_slot_path_instead_of_spinning() {
+    for slot in ["gate-lock", "gate-lock.2"] {
+        let repo = Repo::new(&format!("file-{slot}"));
+        repo.set_slots(&repo.dir(), "2");
+        let live = sleeper();
+        if slot == "gate-lock.2" {
+            repo.fake_lock(&live.pid());
+        }
+        let path = repo.dir().join(".git").join(slot);
+        fs::write(&path, "").expect("plant the file");
+        backdate(&path, 3600);
+        repo.refused(&path);
+        assert!(path.is_file());
+    }
+}
+
+// A waiter behind the head neither takes nor clears a slot, and still stops on a planted one.
+#[test]
+fn refuses_a_file_at_a_slot_path_from_behind_the_head() {
+    let repo = Repo::new("behind-file");
+    repo.fake_entry("999999999-1");
+    fs::write(repo.lock(), "").expect("plant the file");
+    repo.refused(&repo.lock());
+}
+
+#[test]
+fn refuses_a_linked_pid_or_label() {
+    for name in ["pid", "label"] {
+        let repo = Repo::new(&format!("linked-{name}"));
+        let outside = repo.outside(&["target"]);
+        repo.fake_lock(&dead_pid());
+        let path = repo.lock().join(name);
+        let _ = fs::remove_file(&path);
+        symlink(outside.join("target"), &path).expect("plant the link");
+        repo.refused(&path);
+        untouched(&outside, &["target"]);
+        assert!(path.is_symlink());
+    }
+}
+
+#[test]
+fn refuses_a_pid_or_label_that_is_a_directory_or_a_fifo() {
+    for name in ["pid", "label"] {
+        let repo = Repo::new(&format!("typed-{name}"));
+        fs::create_dir(repo.lock()).expect("create the lock");
+        backdate(&repo.lock(), 3600);
+        let path = repo.lock().join(name);
+        fs::create_dir(&path).expect("plant the dir");
+        repo.refused(&path);
+        fs::remove_dir(&path).expect("remove the dir");
+        mkfifo(&path);
+        repo.refused(&path);
+    }
+}
+
+#[test]
+fn stops_on_a_foreign_file_in_a_stale_slot() {
+    let repo = Repo::new("foreign-file");
+    repo.fake_lock(&dead_pid());
+    let path = repo.lock().join("other");
+    fs::write(&path, "").expect("plant the file");
+    let ran = repo.scratch("ran");
+    assert_eq!(repo.waiter(&mut repo.gl(&["touch", &ran])).finish(), 1);
+    let err = repo.read("err");
+    assert!(
+        err.contains("/.git/gate-lock/other is not a file of gate-lock's"),
+        "{err}"
+    );
+    assert!(path.exists() && !Path::new(&ran).exists());
+}
+
+#[test]
+fn refuses_a_nested_call_through_a_linked_slot() {
+    let repo = Repo::new("nested-linked");
+    let outside = repo.outside(&["pid"]);
+    symlink(&outside, repo.lock()).expect("plant the link");
+    let ran = repo.scratch("ran");
+    let mut command = repo.gl(&["touch", &ran]);
+    command.env("GATE_LOCK_HELD", "999999999");
+    assert_eq!(repo.waiter(&mut command).finish(), 1);
+    assert!(repo.read("err").contains("not a directory"));
+    assert!(!Path::new(&ran).exists());
+}
+
+// The release, at the command's end and in the signal handler, with the slot swapped for a link
+// to a directory whose pid file names this holder.
+#[test]
+fn releases_nothing_through_a_slot_swapped_for_a_link() {
+    for terminate in [false, true] {
+        let repo = Repo::new(&format!("swapped-{terminate}"));
+        let outside = repo.outside(&["label"]);
+        let mut holder = repo.holder("holder", &repo.until_go());
+        let pid = format!("{}\n", holder.pid());
+        fs::write(outside.join("pid"), &pid).expect("write the outside pid");
+        fs::rename(repo.lock(), repo.0.path().join("aside")).expect("move the lock");
+        symlink(&outside, repo.lock()).expect("plant the link");
+        if terminate {
+            holder.terminate();
+        }
+        repo.go();
+        holder.finish();
+        assert_eq!(fs::read_to_string(outside.join("pid")).ok(), Some(pid));
+        assert!(outside.join("label").exists());
+        assert!(repo.lock().is_symlink());
     }
 }
 
