@@ -3,8 +3,8 @@
 
 use crate::common::{git_command, neutral_config, refuse_worktree_config};
 use regex_lite::Regex;
-use std::collections::HashSet;
-use std::ffi::OsStr;
+use std::collections::{HashSet, VecDeque};
+use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -151,9 +151,11 @@ pub(crate) fn known_reads(
                     }
                 }
             }
+            // git opens some option values from the top of the checkout, not from where it runs.
+            let top = (words.first() == Some(&"git")).then(|| PathBuf::from(root));
             contained &= !searches(&words)
                 && file_operands(&words).iter().all(|(word, whole)| {
-                    dirs.iter().all(|at| {
+                    dirs.iter().chain(&top).all(|at| {
                         let path = at.join(word);
                         !(*whole && path.is_dir()) && readable(&path, root, work, worker)
                     })
@@ -218,6 +220,37 @@ fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
         .collect()
 }
 
+/// Whether no step of `path`, nor of a link on its way, lies under `/proc` or `/dev`. A name
+/// there, `/proc/self/cwd` say, stands for another file in each process, so what this hook
+/// resolves is not what the program opens.
+fn same_to_all(path: &Path) -> bool {
+    let mut left: VecDeque<OsString> = path.iter().map(OsStr::to_owned).collect();
+    let mut at = PathBuf::new();
+    // The kernel gives up on a chain of 40 links.
+    let mut links = 0;
+    while let Some(part) = left.pop_front() {
+        if part == ".." {
+            at.pop();
+            continue;
+        }
+        at.push(part);
+        if at.starts_with("/proc") || at.starts_with("/dev") {
+            return false;
+        }
+        if let Ok(target) = at.read_link() {
+            links += 1;
+            if links > 40 {
+                return false;
+            }
+            at.pop();
+            for part in target.iter().rev() {
+                left.push_front(part.to_owned());
+            }
+        }
+    }
+    true
+}
+
 /// Whether what `path` names, after links, lies in the worktree `root` or is a handoff of
 /// `worker`, and is no file with a second hard link, which could be any file of the user's. A
 /// path that names nothing is judged by the deepest part of it that exists.
@@ -243,14 +276,14 @@ fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool 
     let linked = real
         .metadata()
         .map_or(true, |meta| !meta.is_dir() && meta.nlink() > 1);
-    !climbs && !linked && (inside || found == path && own())
+    same_to_all(path) && !climbs && !linked && (inside || found == path && own())
 }
 
-/// Whether git, run in `dir`, reads the config of the session's own repository, meets no
-/// submodule and reads its tracked files in the checkout. git runs the programs a config names
-/// (core.fsmonitor, a diff, textconv or filter driver), a worker can write another repository's
-/// config, and a submodule has its own.
-pub(crate) fn own_repository(dir: &Path) -> bool {
+/// Whether git, run in `dir`, reads the config of the session's own repository, takes the
+/// worktree `root` as its checkout, meets no submodule and reads its tracked files there. git
+/// runs the programs a config names (core.fsmonitor, a diff, textconv or filter driver), a
+/// worker can write another repository's config, and a submodule has its own.
+pub(crate) fn own_repository(dir: &Path, root: &str) -> bool {
     let Ok(common) = std::env::var("AGENT_GIT_COMMON_DIR") else {
         return false;
     };
@@ -271,6 +304,12 @@ pub(crate) fn own_repository(dir: &Path) -> bool {
         && asked(&["rev-parse", "--show-toplevel"])
             .and_then(|out| String::from_utf8(out).ok())
             .and_then(|path| Path::new(path.trim_end_matches('\n')).canonicalize().ok())
+            // With its `.git` file moved aside, a worktree reads the checkout around it.
+            .filter(|top| {
+                Path::new(root)
+                    .canonicalize()
+                    .is_ok_and(|root| root == *top)
+            })
             .zip(asked(&["ls-files", "-z", "--stage", ":/"]))
             .is_some_and(|(top, listed)| plain_entries(dir, &top, &listed))
 }
@@ -303,9 +342,9 @@ fn plain_entries(dir: &Path, top: &Path, listed: &[u8]) -> bool {
 
 /// The real path of `target`, seen from `dir`, when it lies in the worktree `root`.
 fn inside(dir: &Path, target: &str, root: &str) -> Option<PathBuf> {
-    let path = dir.join(target).canonicalize().ok()?;
-    path.starts_with(Path::new(root).canonicalize().ok()?)
-        .then_some(path)
+    let named = dir.join(target);
+    let path = named.canonicalize().ok()?;
+    (same_to_all(&named) && path.starts_with(Path::new(root).canonicalize().ok()?)).then_some(path)
 }
 
 /// Whether the command is a known read, which changes no file of the user's: a listed program
@@ -395,6 +434,10 @@ fn git_read(mut rest: &[&str]) -> bool {
         "rev-parse",
     ]
     .contains(sub)
+        // --batch, by any prefix, takes the names of the objects to print from the input, and
+        // --unpacked goes with --batch-all-objects.
+        && !(*sub == "cat-file"
+            && args.iter().any(|arg| arg.starts_with("--b") || arg.starts_with("--u")))
         // git takes any prefix of a long option, so `--o` stands for --output and
         // --open-files-in-pager alike. `--oneline` in full is itself.
         && !args.iter().any(|arg| {
@@ -545,7 +588,8 @@ pub(crate) fn status_append(command: &str, work: &Path, worker: &str) -> bool {
     };
     // The worker writes handoffs/, so a link there could aim the append at another file.
     own_handoff(target, work, worker)
-        && std::fs::symlink_metadata(target).map_or(true, |meta| meta.is_file())
+        && std::fs::symlink_metadata(target)
+            .map_or(true, |meta| meta.is_file() && meta.nlink() == 1)
 }
 
 /// Whether `target` is the path of a dated handoff of `worker` in the state directory `work`.

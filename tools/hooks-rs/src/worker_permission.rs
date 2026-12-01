@@ -661,10 +661,14 @@ pub fn run() {
                 let writer = commands.iter().find(|words| {
                     words.first() != Some(&"cd") && !read_only(words)
                 });
-                Some((
-                    rule,
-                    writer.map_or_else(|| command.to_owned(), |words| words.join(" ")),
-                ))
+                Some(match writer {
+                    Some(words) => (rule, words.join(" ")),
+                    // Each command is a read, so the strict parser refused how it is written.
+                    None => (
+                        "a call naming .claude settings or the directory, in a shape no known read takes (a ^, ~, glob, comment, backslash or &, or a cd that does not start with / or ./ or that holds ..)",
+                        command.to_owned(),
+                    ),
+                })
             })
             .or_else(|| {
                 let secret = commands.iter().find(|words| runs_secret(words))?;
@@ -715,7 +719,7 @@ pub fn run() {
     if sandboxed
         && !names_settings(&format!("{cwd} {flat}"))
         && reads.is_some_and(|reads| {
-            reads.contained && reads.git_dirs.iter().all(|dir| own_repository(dir))
+            reads.contained && reads.git_dirs.iter().all(|dir| own_repository(dir, &root))
         })
     {
         allow();

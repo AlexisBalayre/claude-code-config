@@ -487,6 +487,89 @@ fn a_git_read_of_a_tracked_file_behind_a_linked_directory_takes_the_grant_route(
 }
 
 #[test]
+fn a_git_read_once_the_worktrees_git_file_is_moved_aside_takes_the_grant_route() {
+    let mut reads = Reads::new("wpk-git-file-gone");
+    let tree = reads.repo.join(".worktrees/t");
+    let path = tree.display().to_string();
+    git(&reads.repo, &["worktree", "add", "-q", "--detach", &path]);
+    let main = std::mem::replace(&mut reads.repo, tree.clone());
+    let ask = |command: &str| {
+        let input = json!({"command": command});
+        let payload = json!({"cwd": tree, "tool_name": "Bash", "tool_input": input});
+        let mut hook = reads.lead.hook(WORKER);
+        hook.env("CLAUDE_PROJECT_DIR", &tree)
+            .env("AGENT_GIT_COMMON_DIR", main.join(".git"));
+        verdict(&run(&mut hook, &payload.to_string()))
+    };
+    let verdict = ask("git ls-files");
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    std::fs::rename(tree.join(".git"), tree.join("moved")).expect("move the file aside");
+    let verdict = ask("git grep -h -e main -- :/");
+    assert!(!verdict.id().is_empty(), "{}", verdict.message);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_through_the_process_directory_takes_the_grant_route() {
+    let reads = Reads::new("wpk-proc");
+    std::os::unix::fs::symlink("/proc/self/cwd", reads.repo.join("here")).expect("link to /proc");
+    reads.assert_grant_route(&[
+        "cat /proc/self/cwd/src/a.rs",
+        "cat here/src/a.rs",
+        "cd ./here && ls",
+    ]);
+}
+
+#[test]
+fn a_path_through_the_device_directory_takes_the_grant_route() {
+    let reads = Reads::new("wpk-dev");
+    let top = reads.repo.canonicalize().expect("resolve the repository");
+    let round = format!("/dev/..{}", top.display());
+    std::os::unix::fs::symlink(round, reads.repo.join("round")).expect("link round");
+    std::os::unix::fs::symlink("src", reads.repo.join("near")).expect("link inside");
+    reads.assert_allowed(&["cat near/a.rs", "cd ./near && ls"]);
+    reads.assert_grant_route(&["cat round/src/a.rs", "cd ./round && ls"]);
+}
+
+#[test]
+fn a_git_path_that_leaves_the_checkout_from_its_top_takes_the_grant_route() {
+    let reads = Reads::new("wpk-git-top");
+    let src = reads.repo.join("src");
+    for command in [
+        "git blame --contents ../a.json a.rs",
+        "git blame --ignore-revs-file ../a.json a.rs",
+    ] {
+        let verdict = reads.ask_as(&src, "Bash", json!({"command": command}));
+        assert!(!verdict.id().is_empty(), "{command}: {}", verdict.message);
+    }
+}
+
+#[test]
+fn a_cat_file_that_takes_object_names_from_its_input_takes_the_grant_route() {
+    let reads = Reads::new("wpk-cat-file");
+    reads.assert_allowed(&["git cat-file -p HEAD"]);
+    reads.assert_grant_route(&[
+        "git cat-file --batch",
+        "git cat-file --batch-check",
+        "git cat-file --batch-command",
+        "git cat-file --batch-all-objects --batch",
+        "echo HEAD | git cat-file --bat",
+        "git cat-file --unpacked",
+    ]);
+}
+
+#[test]
+fn a_cd_the_shell_may_skip_that_would_enter_a_link_out_takes_the_grant_route() {
+    let reads = Reads::new("wpk-cd-skipped-link");
+    std::fs::create_dir_all(reads.repo.join("src/x")).expect("create the directory");
+    std::os::unix::fs::symlink("../outside", reads.repo.join("x")).expect("link outside");
+    reads.assert_grant_route(&[
+        "test -d nothing && cd ./src; cd ./x; ls",
+        "true || cd ./src && cd ./x; ls",
+    ]);
+}
+
+#[test]
 fn a_file_tool_run_from_the_claude_directory_is_judged_by_its_path() {
     let reads = Reads::new("wpk-claude-cwd");
     let cwd = reads.repo.join(".claude");
@@ -555,6 +638,25 @@ fn a_settings_refusal_after_a_cd_names_the_writer_and_not_the_cd() {
         "{}",
         verdict.message
     );
+}
+
+#[test]
+fn a_settings_refusal_of_a_shape_no_known_read_takes_names_the_shape() {
+    let reads = Reads::new("wpk-shape");
+    for command in [
+        "git show HEAD^:.claude/settings.json",
+        "cd src && cat .claude/settings.json",
+    ] {
+        reads.assert_users_own(&[command]);
+        let verdict = reads.ask(command);
+        assert!(
+            verdict
+                .message
+                .contains("in a shape no known read takes (a ^,"),
+            "{command}: {}",
+            verdict.message
+        );
+    }
 }
 
 #[test]
@@ -803,6 +905,15 @@ fn an_append_through_a_link_takes_the_grant_route() {
     std::fs::remove_dir(&own).expect("remove the directory");
     let verdict = reads.ask_as(&reads.repo, "Monitor", json!({"command": append}));
     assert!(!verdict.id().is_empty(), "{}", verdict.message);
+}
+
+#[test]
+fn an_append_to_a_handoff_with_a_second_hard_link_takes_the_grant_route() {
+    let reads = Reads::new("wpk-status-hard-link");
+    let own = reads.own_handoff();
+    let other = reads.lead.tmp.path().join("outside/b.rs");
+    std::fs::hard_link(other, &own).expect("link the handoff");
+    reads.assert_grant_route(&[&format!("echo \"STATUS {DATE}: x\" >> {own}")]);
 }
 
 #[test]
