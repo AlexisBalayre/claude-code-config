@@ -57,7 +57,7 @@ if [ "$have" -ne 0 ]; then
   fi
   rm -f "$BIN.part"
 fi
-# A crate change that cuts no release (a refactor, a test) leaves no asset to match the checkout.
+# A crate change merged since the last release has no asset to match the checkout.
 # An install lands in --root's bin whatever target dir or triple the user's cargo config sets, and
 # runs inside the crate so rustup reads its rust-toolchain.toml.
 INSTALL="cargo install --locked --force --no-track --path . --root"
