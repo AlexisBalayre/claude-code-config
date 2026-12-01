@@ -1,4 +1,4 @@
-use crate::common::{git, Config};
+use crate::common::{git, in_worker, Config};
 use crate::session::{enter_project, git_lines, source_regex, stop_hook_active};
 use regex_lite::Regex;
 use std::collections::BTreeSet;
@@ -69,6 +69,11 @@ fn comment(line: &[u8]) -> Vec<u8> {
 }
 
 pub fn run(args: &[String]) {
+    // A hook runs outside a worker's sandbox, and this one would follow a link the worker made
+    // past its read denies, then report on the comments it read.
+    if in_worker() {
+        return;
+    }
     enter_project();
     let Some(git_dir) = git(".", &["rev-parse", "--git-dir"]) else {
         return;
@@ -92,7 +97,7 @@ pub fn run(args: &[String]) {
     let wanted = |file: &String| {
         source.is_match(file) && exclude.as_ref().is_some_and(|re| !re.is_match(file))
     };
-    // A gitlink's nested repository is the worker's too, and its config would run when git
+    // A gitlink's nested repository may be a worker's, and its config would run when git
     // checks it for changes.
     let tracked: Vec<String> =
         git_lines(&[&["diff", "HEAD", "--name-only", "--ignore-submodules"]])

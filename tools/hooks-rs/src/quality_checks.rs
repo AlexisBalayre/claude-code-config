@@ -1,5 +1,5 @@
 use crate::check_agent_config::{captured_output, spawn_captured};
-use crate::common::{git, project_dir, Config};
+use crate::common::{git, in_worker, project_dir, Config};
 use crate::session::{cwd, git_lines, source_regex};
 use std::io::Write;
 use std::path::Path;
@@ -48,7 +48,7 @@ pub fn xargs(cmd: &str, files: &[String]) -> (bool, Vec<u8>) {
 pub fn run() {
     // A hook runs outside a worker's sandbox, and these commands, like git in its tree, load
     // what the worker can write (a lint config, a build script, a repointed .git file).
-    if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+    if in_worker() {
         return;
     }
     // The session's tree is its cwd when that is a worktree of this repository; any other

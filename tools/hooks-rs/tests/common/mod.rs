@@ -733,56 +733,6 @@ pub fn forge_object(repo: &Path, target: &str, source: &str) {
     overwrite(&loose(&objects, target), bytes);
 }
 
-/// Add a worktree `tree` beside `repo` whose admin dir's `commondir` names a copy of the
-/// repository whose clean filter runs a script on every file the worktree's `.gitattributes`
-/// selects, as a worker can plant, and return the worktree and the file the script creates each
-/// time git runs it.
-pub fn planted_worktree(repo: &Path) -> (PathBuf, PathBuf) {
-    let parent = repo.parent().expect("a parent directory");
-    let (tree, copy, marker) = (parent.join("tree"), parent.join("copy"), parent.join("ran"));
-    git(
-        repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            tree.to_str().expect("a utf-8 path"),
-        ],
-    );
-    let copied = Command::new("cp")
-        .arg("-R")
-        .arg(repo.join(".git"))
-        .arg(&copy)
-        .status()
-        .expect("spawn cp");
-    assert!(copied.success(), "copy the repository");
-    let script = parent.join("filter.sh");
-    executable(
-        &script,
-        &format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
-    );
-    git(
-        repo,
-        &[
-            "config",
-            "--file",
-            copy.join("config").to_str().expect("a utf-8 path"),
-            "filter.plant.clean",
-            script.to_str().expect("a utf-8 path"),
-        ],
-    );
-    write(&tree.join(".gitattributes"), "* filter=plant\n");
-    write(
-        &repo.join(".git/worktrees/tree/commondir"),
-        &format!("{}\n", copy.display()),
-    );
-    // Prove the plant fires before a test relies on its absence.
-    run(git_command(&tree).args(["hash-object", "src/a.ts"]), "");
-    assert!(marker.exists(), "the planted filter did not run");
-    std::fs::remove_file(&marker).expect("reset the marker");
-    (tree, marker)
-}
-
 /// Stage a nested repository `sub` in `tree` as a gitlink whose own config runs a core.fsmonitor
 /// script, as a worker can, and return the file the script creates each time git runs it.
 pub fn planted_submodule(tree: &Path) -> PathBuf {
