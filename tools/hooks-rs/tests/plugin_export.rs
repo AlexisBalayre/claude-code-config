@@ -320,7 +320,7 @@ fn the_diff_escapes_what_a_terminal_would_hide_or_reorder() {
     let out = repo.export(&sha);
 
     assert_eq!(out.code, 0, "{}", out.text());
-    let shown = r"+\u001b[8mhidden‮\u0009tab\u000d";
+    let shown = concat!(r"+\u001b[8mhidden", "\\", "u202e", r"\u0009tab\u000d");
     assert!(out.stdout.contains(shown), "{}", out.stdout);
     assert!(
         !out.stdout.contains(['\u{1b}', '\u{202e}', '\t', '\r']),
@@ -368,7 +368,15 @@ fn a_refusal_escapes_the_names_the_branch_chose() {
 
     for (sha, shown) in [
         (attributes, r"\u001b[8m/.gitattributes"),
-        (link, r"the link plugins/core/‮ points at \u001b[2K,"),
+        (
+            link,
+            concat!(
+                r"the link plugins/core/",
+                "\\",
+                "u202e",
+                r" points at \u001b[2K,"
+            ),
+        ),
     ] {
         let out = repo.export(&sha);
         refused(&out, shown);
