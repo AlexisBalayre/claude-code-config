@@ -694,6 +694,17 @@ pub fn chunk(bytes: &[u8], table: usize, id: &[u8]) -> usize {
     u64::from_be_bytes(entry[4..].try_into().expect("an offset")) as usize
 }
 
+/// Replace the tree the commit-graph file `graph` records for `commit`.
+pub fn forge_graph_tree(graph: &Path, commit: &str, tree: &str) {
+    let mut bytes = std::fs::read(graph).expect("read the commit-graph");
+    // The chunk table follows an 8-byte header.
+    let (ids, data) = (chunk(&bytes, 8, b"OIDL"), chunk(&bytes, 8, b"CDAT"));
+    // A commit's data is its tree's id, two parents and a date: 36 bytes.
+    let at = data + position(&bytes, ids, commit) * 36;
+    bytes[at..at + 20].copy_from_slice(&raw_id(tree));
+    overwrite(graph, bytes);
+}
+
 /// The index of `id` in the list of object ids at `ids`.
 pub fn position(bytes: &[u8], ids: usize, id: &str) -> usize {
     let wanted = raw_id(id);
