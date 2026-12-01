@@ -65,7 +65,8 @@ impl Fixture {
             .args(&args[1..])
             .current_dir(dir)
             .env("PATH", path_with(&[&root.join("bin")]))
-            .env("LOG", root.join("log"));
+            .env("LOG", root.join("log"))
+            .env("AGENT_WORK", root.join("work"));
         run(&mut command, "")
     }
 
@@ -229,6 +230,87 @@ fn a_worktree_install_refuses_files_that_differ_from_the_commit() {
 }
 
 #[test]
+fn a_worktree_install_reads_the_commit_from_the_leads_store() {
+    let fixture = Fixture::new("deps-forged");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    fixture.clear_log();
+
+    // A worker can rewrite the shared object that answers for the commit.
+    let forged = commit_lock(&fixture.wt, "v3\n");
+    git(&fixture.wt, &["reset", "-q", "--soft", &read]);
+    let object = |id: &str| {
+        let objects = fixture.main.join(".git/objects");
+        objects.join(&id[..2]).join(&id[2..])
+    };
+    fs::remove_file(object(&read)).expect("remove the object");
+    fs::copy(object(&forged), object(&read)).expect("forge the object");
+    refused(&install(), "lock differs from commit");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_worktree_install_refuses_a_tree_with_changes_or_untracked_files() {
+    let fixture = Fixture::new("deps-unclean");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    write(&fixture.wt.join(".npmrc"), "x\n");
+    refused(&install(), ".npmrc");
+    // Neither an exclude file nor an index bit a worker writes may hide a file.
+    write(&fixture.main.join(".git/info/exclude"), ".npmrc\n");
+    refused(&install(), ".npmrc");
+    fs::remove_file(fixture.wt.join(".npmrc")).expect("remove the file");
+
+    let ignore = fixture.wt.join(".gitignore");
+    write(&ignore, "node_modules/\n.worktrees/\n#x\n");
+    refused(&install(), ".gitignore");
+    git(
+        &fixture.wt,
+        &["update-index", "--assume-unchanged", ".gitignore"],
+    );
+    refused(&install(), ".gitignore");
+    assert_eq!(fixture.log(), "");
+
+    write(&ignore, "node_modules/\n.worktrees/\n");
+    write(&fixture.wt.join("node_modules/ignored"), "x\n");
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn an_uncommitted_lockfile_or_profile_is_to_be_committed_first() {
+    let fixture = Fixture::new("deps-uncommitted");
+    let asked = |file: &str| {
+        let out = fixture.ensure(&fixture.wt);
+        refused(&out, "commit them first");
+        assert!(out.stderr.contains(file), "{}", out.text());
+        assert!(!out.stderr.contains("--install"), "{}", out.text());
+    };
+    write(&fixture.wt.join("lock"), "v2\n");
+    asked("lock");
+    git(&fixture.wt, &["add", "lock"]);
+    asked("lock");
+    git(&fixture.wt, &["commit", "-qm", "lock"]);
+    let changed = profile().replace("echo installed", "echo other");
+    write(&fixture.wt.join(".claude/project.env"), &changed);
+    asked(".claude/project.env");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_link_planted_beside_the_stamp_is_not_written_through() {
+    let fixture = Fixture::new("deps-stamp-new-link");
+    let outside = fixture.tmp.path().join("outside");
+    write(&outside, "keep\n");
+    let planted = fixture.main.join(".git/worktrees/x/deps-stamp.new");
+    symlink(&outside, planted).expect("plant the link");
+    fixture.green(&fixture.wt);
+    assert_eq!(fs::read_to_string(&outside).unwrap_or_default(), "keep\n");
+}
+
+#[test]
 fn a_link_planted_at_the_stamp_is_not_written_through() {
     let fixture = Fixture::new("deps-stamp-link");
     let outside = fixture.tmp.path().join("outside");
@@ -244,9 +326,12 @@ fn a_link_planted_at_the_stamp_is_not_written_through() {
 fn a_leftover_staging_folder_is_removed() {
     let fixture = Fixture::new("deps-leftover");
     let staging = fixture.wt.join(".node_modules.deps-staging");
+    let old = fixture.wt.join(".node_modules.deps-old");
     write(&staging.join("half"), "half\n");
+    write(&old.join("half"), "half\n");
     fixture.green(&fixture.wt);
     assert!(!staging.exists());
+    assert!(!old.exists());
     assert_eq!(pkg(&fixture.wt), fixture.matched());
 }
 
@@ -258,17 +343,17 @@ fn a_staging_path_that_cannot_be_removed_installs() {
     assert_eq!(pkg(&fixture.wt), "installed\n");
 }
 
-/// Hold the lock another run in the worktree would hold.
-fn locked(fixture: &Fixture) -> fs::File {
-    let dir = fs::File::open(fixture.main.join(".git/worktrees/x")).expect("the git directory");
-    assert_eq!(unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX) }, 0);
+const WORKTREE: &str = ".git/worktrees/x";
+
+/// Hold the lock another run would hold on `git_dir`, a git directory under main.
+fn locked(fixture: &Fixture, git_dir: &str, how: libc::c_int) -> fs::File {
+    let dir = fs::File::open(fixture.main.join(git_dir)).expect("the git directory");
+    assert_eq!(unsafe { libc::flock(dir.as_raw_fd(), how) }, 0);
     dir
 }
 
-#[test]
-fn a_gate_waits_for_the_run_that_holds_the_tree() {
-    let fixture = Fixture::new("deps-wait");
-    let lock = locked(&fixture);
+/// Assert that a gate in the worktree ends only once `lock` is dropped.
+fn waits_for(fixture: &Fixture, lock: fs::File) {
     std::thread::scope(|scope| {
         let gate = scope.spawn(|| fixture.ensure(&fixture.wt));
         std::thread::sleep(Duration::from_secs(1));
@@ -281,11 +366,45 @@ fn a_gate_waits_for_the_run_that_holds_the_tree() {
 }
 
 #[test]
+fn a_gate_waits_for_the_run_that_holds_the_tree() {
+    let fixture = Fixture::new("deps-wait");
+    waits_for(&fixture, locked(&fixture, WORKTREE, libc::LOCK_EX));
+}
+
+#[test]
+fn a_gate_waits_for_the_main_checkouts_run_before_it_clones() {
+    let fixture = Fixture::new("deps-wait-main");
+    waits_for(&fixture, locked(&fixture, ".git", libc::LOCK_EX));
+}
+
+#[test]
+fn another_worktrees_clone_does_not_hold_a_gate_up() {
+    let fixture = Fixture::new("deps-shared");
+    let lock = locked(&fixture, ".git", libc::LOCK_SH);
+    std::thread::scope(|scope| {
+        let gate = scope.spawn(|| fixture.ensure(&fixture.wt));
+        for _ in 0..300 {
+            if gate.is_finished() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let passed = gate.is_finished();
+        drop(lock);
+        let out = gate.join().expect("the gate");
+        assert!(passed, "{}", out.text());
+        assert_eq!(out.code, 0, "{}", out.text());
+    });
+}
+
+#[test]
 fn the_stop_hook_skips_a_tree_another_run_holds() {
     let fixture = Fixture::new("deps-busy");
     write(&fixture.wt.join("a.ts"), "let a\n");
-    let _lock = locked(&fixture);
-    refused(&fixture.call(&fixture.wt, &["quality-checks"]), "another");
+    for git_dir in [WORKTREE, ".git"] {
+        let _lock = locked(&fixture, git_dir, libc::LOCK_EX);
+        refused(&fixture.call(&fixture.wt, &["quality-checks"]), "another");
+    }
     assert_eq!(fixture.log(), "");
 }
 
@@ -319,7 +438,7 @@ fn a_linked_lockfile_in_a_worktree_is_not_a_match() {
     let fixture = Fixture::new("deps-linked-lock");
     fs::remove_file(fixture.wt.join("lock")).expect("remove the lockfile");
     symlink(fixture.main.join("lock"), fixture.wt.join("lock")).expect("link");
-    refused(&fixture.ensure(&fixture.wt), "ensure-deps --install");
+    refused(&fixture.ensure(&fixture.wt), "commit them first");
 }
 
 #[test]
@@ -331,7 +450,7 @@ fn a_worktree_that_changes_the_keys_is_not_a_match() {
     ] {
         let text = profile().replace(key, value);
         write(&fixture.wt.join(".claude/project.env"), &text);
-        refused(&fixture.ensure(&fixture.wt), "ensure-deps --install");
+        refused(&fixture.ensure(&fixture.wt), "commit them first");
     }
     assert_eq!(fixture.log(), "");
 }
@@ -437,6 +556,19 @@ fn refuses_a_folder_it_could_not_safely_replace() {
     refused(&with_dirs(&fixture, "node_modules"), "DEPS_DIRS");
 
     assert!(outside.join("node_modules/keep").is_file());
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn refuses_folders_that_repeat_or_hold_one_another() {
+    let fixture = Fixture::new("deps-nested");
+    for dirs in [
+        "'node_modules node_modules/'",
+        "'node_modules node_modules/.vite'",
+        "'node_modules/.vite node_modules'",
+    ] {
+        refused(&with_dirs(&fixture, dirs), "repeats");
+    }
     assert_eq!(fixture.log(), "");
 }
 

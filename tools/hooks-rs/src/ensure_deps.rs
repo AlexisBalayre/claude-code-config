@@ -512,6 +512,51 @@ mod tests {
     }
 
     #[test]
+    #[allow(unsafe_code)]
+    fn a_clone_holds_the_main_checkouts_tree() {
+        let trees = Trees::new("source", &["node_modules"]);
+        trees.sync(|from, to| {
+            let dir = std::fs::File::open(from.with_file_name(".git"))?;
+            if unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Err(io::Error::other("nobody holds main"));
+            }
+            copy(from, to)
+        });
+        assert_eq!(trees.read("node_modules/pkg"), "main\n");
+    }
+
+    #[test]
+    fn a_failed_swap_keeps_the_old_folder_and_trusts_no_stamp() {
+        let dirs = ["node_modules", "other"];
+        let trees = Trees::new("swap", &dirs);
+        for dir in dirs {
+            std::fs::create_dir(trees.wt.join(dir)).expect("the old folder");
+            std::fs::write(trees.wt.join(dir).join("pkg"), "old\n").expect("the old package");
+        }
+        let stamp = trees.main.join(".git/worktrees/x/deps-stamp");
+        std::fs::write(&stamp, "current\n").expect("stamp");
+        // A cloner that leaves nothing for the second folder fails its swap.
+        let done = clone_all(
+            &trees.main,
+            &trees.wt,
+            &stamp,
+            &dirs.map(String::from),
+            |from, to| {
+                if from.ends_with("other") {
+                    return Ok(());
+                }
+                copy(from, to)
+            },
+        );
+        assert!(done.is_err());
+        let left = std::fs::read_to_string(&stamp).unwrap_or_default();
+        assert_eq!(left, "installing\n");
+        assert_eq!(trees.read("node_modules/pkg"), "main\n");
+        assert_eq!(trees.read("other/pkg"), "old\n");
+        assert!(!trees.wt.join(".node_modules.deps-old").exists());
+    }
+
+    #[test]
     fn a_clone_is_staged_beside_its_destination() {
         let trees = Trees::new("staged", &["node_modules"]);
         trees.sync(|from, to| {
