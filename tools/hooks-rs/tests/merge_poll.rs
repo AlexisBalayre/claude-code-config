@@ -78,6 +78,7 @@ fn first_run_appends_one_line_per_merged_branch_of_the_repository() {
         "--base main",
         "--search sort:updated-desc",
         "--limit 100",
+        "--json number,headRefName,mergeCommit,state,isCrossRepository",
     ] {
         assert!(calls.contains(part), "no {part} in: {calls}");
     }
@@ -100,6 +101,18 @@ fn a_repeat_run_appends_only_what_is_new() {
     assert_eq!(
         read(&inbox(&fixture)),
         format!("{first}MERGED 1 feature/issue-1 sha1\n")
+    );
+}
+
+#[test]
+fn an_append_cut_short_is_not_counted_and_the_next_starts_below_it() {
+    let fixture = LeadRepo::new("merge-poll-cut");
+    write(&inbox(&fixture), "MERGED 9 feat");
+    serve(&fixture, &[merged(9, "feature/issue-9")]);
+    poll(&fixture);
+    assert_eq!(
+        read(&inbox(&fixture)),
+        "MERGED 9 feat\nMERGED 9 feature/issue-9 sha9\n"
     );
 }
 

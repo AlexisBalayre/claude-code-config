@@ -8,7 +8,8 @@ use std::process::exit;
 
 /// Append a `MERGED <pr> <branch> <sha>` line to the lead's inbox for each merged PR of a
 /// worktree branch that the inbox does not hold yet.
-// The inbox is the only record of what was reported, so no crash can part a line from it.
+// The inbox is the only record of what was reported. Only a line its newline ends counts, as in
+// board: an append that stopped partway leaves a fragment, and the next one starts below it.
 fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
     // By update, so an old PR merged today is inside the limit: gh lists by creation.
     let prs = gh_json(&[
@@ -46,7 +47,10 @@ fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
                 && branch.starts_with(&prefix);
             // At the start of a line only: a GRANT? line quotes a worker's call.
             let key = format!("MERGED {number} ");
-            (ours && !seen.lines().any(|line| line.starts_with(&key)))
+            (ours
+                && !seen
+                    .split_inclusive('\n')
+                    .any(|line| line.ends_with('\n') && line.starts_with(&key)))
                 .then(|| (number, clean(&format!("{key}{branch} {sha}")) + "\n"))
         })
         .collect();
@@ -54,7 +58,14 @@ fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
         return Ok(());
     }
     new.sort();
-    let lines: String = new.into_iter().map(|(_, line)| line).collect();
+    let start = if seen.is_empty() || seen.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let lines: String = std::iter::once(start.to_owned())
+        .chain(new.into_iter().map(|(_, line)| line))
+        .collect();
     std::fs::create_dir_all(work)
         .map_err(|error| format!("{}: {error}", work.display()))
         .and_then(|()| {
