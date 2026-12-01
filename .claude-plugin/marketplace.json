@@ -1,0 +1,12 @@
+{
+  "name": "claude-code-config",
+  "description": "Skills and review agents from the claude-code-config template, as installable plugins.",
+  "owner": { "name": "AlexisBalayre" },
+  "plugins": [
+    {
+      "name": "core",
+      "source": "./plugins/core",
+      "description": "PR descriptions, merge conflicts, review comments, and four proactive review agents."
+    }
+  ]
+}
