@@ -1,11 +1,10 @@
-use crate::common::{agent_work, claude_dir, kill0};
+use crate::common::{agent_work, claude_dir, kill0, lock_within};
 use crate::worker_permission::issue_of;
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,6 +13,9 @@ const USAGE: &str = "usage: claude-hooks worker-tmux send <name> <text> | read <
 
 // The menu's keys, one a worker. `j` opens the menu, so it picks none.
 const KEYS: &str = "123456789abcdefghiklmnopqrstuvwxyz";
+
+// A send holds the lock for a few tmux calls and two seconds of waiting at most.
+const SEND_WAIT: Duration = Duration::from_secs(10);
 
 fn usage() -> ! {
     eprintln!("{USAGE}");
@@ -535,14 +537,24 @@ pub fn run(args: &[String]) {
             // Two sends at once would both find the box empty, and their pastes would join
             // into one message. The kernel drops the lock when this process ends, however it
             // ends.
-            let state = File::open(&work).ok();
-            #[allow(unsafe_code)]
-            let locked = state
-                .as_ref()
-                .is_some_and(|dir| unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX) } == 0);
-            if !locked {
-                eprintln!("worker-tmux: cannot lock {}", work.display());
-                exit(1)
+            let state = File::open(&work).and_then(|dir| {
+                let locked = lock_within(&dir, SEND_WAIT)?;
+                Ok((dir, locked))
+            });
+            match &state {
+                Ok((_, true)) => {}
+                Ok((_, false)) => {
+                    eprintln!(
+                        "worker-tmux: {} is still locked after {} s: another send, or another process, holds it; nothing sent",
+                        work.display(),
+                        SEND_WAIT.as_secs()
+                    );
+                    exit(1)
+                }
+                Err(error) => {
+                    eprintln!("worker-tmux: cannot lock {}: {error}", work.display());
+                    exit(1)
+                }
             }
 
             let pane = tmux.claude_pane(name, &window(name));

@@ -1,10 +1,13 @@
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::Read;
+use std::fs::File;
+use std::io::{ErrorKind, Read};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 pub fn block(message: &str) -> ! {
     eprintln!("BLOCKED: {message}");
@@ -315,6 +318,26 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
             .trim_end_matches('\n')
             .to_owned()
     })
+}
+
+/// Lock `file` exclusively until it is closed, retrying for `wait` while another process holds
+/// it: false when one still does.
+// Never a blocking flock: a worker can open the lead's state, and one that held a lock there
+// would stall the lead for good.
+#[allow(unsafe_code)]
+pub fn lock_within(file: &File, wait: Duration) -> std::io::Result<bool> {
+    let start = Instant::now();
+    while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() != ErrorKind::WouldBlock {
+            return Err(error);
+        }
+        if start.elapsed() >= wait {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(true)
 }
 
 /// Claude Code's own directory: CLAUDE_CONFIG_DIR, else `.claude` under HOME.
