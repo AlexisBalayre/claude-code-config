@@ -14,6 +14,7 @@ mod grant;
 mod lead;
 mod lead_store;
 mod memory_lint;
+mod merge_poll;
 mod next_version;
 mod pinned;
 mod post_compact_state;
@@ -86,6 +87,7 @@ fn main() {
         "pre-push" => pre_push::run(rest),
         "ready-check" => ready_check::run(rest),
         "board" => board::run(rest),
+        "merge-poll" => merge_poll::run(rest),
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),
