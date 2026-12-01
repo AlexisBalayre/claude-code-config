@@ -135,7 +135,7 @@ The run tags the trunk commit it started on and publishes a GitHub release, mark
 | `fix` or `perf` | patch |
 | anything else (`docs`, `chore`, `test`, `refactor`, `ci`, a revert) | no release |
 
-The `version` input (`vX.Y.Z`) sets the number outright, whatever the range holds. The run refuses one that is not `vX.Y.Z` or whose tag exists, and a run from another branch fails. After a failed run with a `version`, start a new one if the trunk has been released since: a re-run would publish the old commit as latest. Until a release, a merged change to `tools/hooks-rs` has no binary to fetch, so `setup.sh` builds it with cargo.
+The `version` input (`vX.Y.Z`) sets the number outright, whatever the range holds. The run refuses one that is not `vX.Y.Z` or whose tag exists, and a commit a release tag already contains, so a re-run of an old run cannot publish over a later release. A run from another branch fails. Until a release, a merged change to `tools/hooks-rs` has no binary to fetch, so `setup.sh` builds it with cargo.
 
 Mark a PR that removes or renames a file adopters copy with `!` and say what to do in its body: the generated notes link the PR, and they are the upgrade guide. The trunk name in the workflow's `refs/heads/` check follows `GIT_TRUNK`.
 
