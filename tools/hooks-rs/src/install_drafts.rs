@@ -111,16 +111,31 @@ pub fn run(args: &[String]) {
     let tree =
         worktree_of(&main, &format!("issue-{issue}")).unwrap_or_else(|reason| refuse(&reason));
 
-    let copy = Path::new(copy);
-    let copy = copy
-        .canonicalize()
-        .unwrap_or_else(|error| failed(copy, error));
-    let work = agent_work(&main).unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    if lies_under(&copy, &work.join("handoffs")) {
+    // Without its trailing slash, which would make the link test follow the link.
+    let copy: PathBuf = Path::new(copy).components().collect();
+    let found = copy
+        .symlink_metadata()
+        .unwrap_or_else(|error| failed(&copy, error));
+    if found.is_symlink() {
         refuse(&format!(
-            "{} is under handoffs/, which the worker can rewrite; install the copy you read",
+            "{} is a link; install the copy you read",
             copy.display()
         ))
+    }
+    let copy = copy
+        .canonicalize()
+        .unwrap_or_else(|error| failed(&copy, error));
+    let work = agent_work(&main).unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
+    for (holder, name) in [
+        (work.join("handoffs"), "handoffs/"),
+        (tree.clone(), "the worktree"),
+    ] {
+        if lies_under(&copy, &holder) {
+            refuse(&format!(
+                "{} is under {name}, which the worker can rewrite; install the copy you read",
+                copy.display()
+            ))
+        }
     }
     let mut files = Vec::new();
     files_under(&copy, &copy, &mut files);

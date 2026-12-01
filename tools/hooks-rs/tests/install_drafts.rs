@@ -167,10 +167,34 @@ fn refuses_a_copy_that_resolves_under_handoffs() {
     let drafts = handoffs.join("w-1-protected");
     write(&drafts.join(SKILL), "unread\n");
     let link = fixture.work.join("looks-staged");
-    symlink(&drafts, &link).expect("plant the link");
-    for copy in [&handoffs, &drafts, &link] {
+    symlink(&handoffs, &link).expect("plant the link");
+    for copy in [&handoffs, &drafts, &link.join("w-1-protected")] {
         let out = run(&mut fixture.command(copy), "");
         fixture.assert_refused(out, "is under handoffs/");
+    }
+}
+
+#[test]
+fn refuses_a_copy_that_is_a_link() {
+    let fixture = Fixture::new("drafts-copy-link");
+    let link = fixture.work.join("linked-copy");
+    symlink(&fixture.copy, &link).expect("plant the link");
+    for copy in [link.clone(), link.join(""), link.join(".")] {
+        let out = run(&mut fixture.command(&copy), "");
+        fixture.assert_refused(out, "is a link; install the copy you read");
+    }
+}
+
+#[test]
+fn refuses_a_copy_that_resolves_under_the_worktree() {
+    let fixture = Fixture::new("drafts-copy-in-tree");
+    let drafts = fixture.tree.join("drafts");
+    write(&drafts.join(SKILL), "unread\n");
+    let link = fixture.work.join("looks-staged");
+    symlink(&fixture.tree, &link).expect("plant the link");
+    for copy in [&fixture.tree, &drafts, &link.join("drafts")] {
+        let out = run(&mut fixture.command(copy), "");
+        fixture.assert_refused(out, "is under the worktree");
     }
 }
 
