@@ -102,8 +102,9 @@ async function drainInbox($: EngineInterface) {
   const fresh = (isRead ? out.stdout : '')
     .split('\n')
     .filter(Boolean)
+    // No @ either: a worker writes part of a line, and a mention names something to attach.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
-    .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '))
+    .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/@/g, '(at)'))
   // Taken before the await: a later tick can run while this submit waits, and must not repeat them.
   const lines = [...held, ...fresh]
   held = []
