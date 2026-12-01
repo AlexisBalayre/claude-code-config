@@ -142,6 +142,18 @@ fn a_second_run_with_nothing_changed_does_nothing() {
 }
 
 #[test]
+fn a_lockfile_changed_during_the_install_is_installed_again() {
+    let fixture = Fixture::new("deps-moved");
+    // Stands in for a pull or an editor save while a long install runs.
+    let changing = profile().replace("&& echo \"install", "&& echo v2 >lock && echo \"install");
+    write(&fixture.main.join(".claude/project.env"), &changing);
+    for _ in 0..3 {
+        fixture.green(&fixture.main);
+    }
+    assert_eq!(fixture.log(), "install clean\ninstall clean\n");
+}
+
+#[test]
 fn a_removed_folder_comes_back() {
     let fixture = Fixture::new("deps-removed");
     fixture.green(&fixture.wt);
