@@ -80,7 +80,7 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 7] = [
+const DENIED_READS: [&str; 15] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -88,7 +88,54 @@ const DENIED_READS: [&str; 7] = [
     "~/.netrc",
     "~/.docker/config.json",
     "~/.kube",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.npmrc",
+    "~/.cargo/credentials.toml",
+    "~/.cargo/credentials",
+    "~/.pypirc",
+    "~/.config/gcloud",
+    "~/.azure",
 ];
+
+// The variables that move one of those stores, each with what it moves under the path it names.
+// npm reads its own in either case.
+const MOVED_READS: [(&str, &[&str]); 7] = [
+    ("GH_CONFIG_DIR", &[""]),
+    ("XDG_CONFIG_HOME", &["gh", "git/credentials"]),
+    ("CARGO_HOME", &["credentials.toml", "credentials"]),
+    ("NPM_CONFIG_USERCONFIG", &[""]),
+    ("npm_config_userconfig", &[""]),
+    ("CLOUDSDK_CONFIG", &[""]),
+    ("AZURE_CONFIG_DIR", &[""]),
+];
+
+/// `DENIED_READS` and the paths the launcher's environment moves a store to. A relative one is
+/// an error: the worker would resolve it against another directory than a deny of it.
+fn denied_reads() -> Result<Vec<String>, String> {
+    let mut paths = DENIED_READS.map(str::to_owned).to_vec();
+    for (variable, stores) in MOVED_READS {
+        let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        let base = value
+            .to_str()
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                format!("{variable} must be an absolute UTF-8 path or empty (got {value:?})")
+            })?;
+        paths.extend(stores.iter().map(|store| {
+            // By components, which drops the trailing slash an empty `store` would leave.
+            let path: PathBuf = base
+                .components()
+                .chain(Path::new(store).components())
+                .collect();
+            path.display().to_string()
+        }));
+    }
+    Ok(paths)
+}
 
 /// Whether the entry `dir` of `.worktrees/` is the worktree of the issue `key`: only <key> or
 /// <key>-* is, since a worktree that merely holds the key belongs to another issue.
@@ -378,6 +425,9 @@ pub fn run(args: &[String]) {
             refuse("set AGENT_LEAD to the lead session's name, made of letters, digits, '.', '_' and '-': AGENT_LEAD=<name> claude-hooks worker-launch <handle>-<N>")
         });
 
+    // Before anything is created.
+    let denied_reads = denied_reads().unwrap_or_else(|error| refuse(&error));
+
     let main = main_checkout();
     let root = main.display().to_string();
     // The hooks pin a worker's git to this repository, which they cannot do while git also reads
@@ -644,7 +694,7 @@ pub fn run(args: &[String]) {
     extend(
         &mut settings,
         &["sandbox", "filesystem", "denyRead"],
-        DENIED_READS.map(str::to_owned).to_vec(),
+        denied_reads.clone(),
     );
     extend(
         &mut settings,
@@ -673,8 +723,13 @@ pub fn run(args: &[String]) {
         deny.extend([format!("Edit(/{path})"), format!("Edit(/{path}/**)")]);
     }
     // The Read tool ignores the sandbox's read deny too.
-    for path in DENIED_READS {
-        deny.extend([format!("Read({path})"), format!("Read({path}/**)")]);
+    for path in &denied_reads {
+        // A rule reads a path with one leading slash as relative to the settings file.
+        let root = if path.starts_with('/') { "/" } else { "" };
+        deny.extend([
+            format!("Read({root}{path})"),
+            format!("Read({root}{path}/**)"),
+        ]);
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
     // which every worker reads too. A worker running grant would grant its own request.
