@@ -1,0 +1,192 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T15:55:52.311Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46683651064",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46683651064",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6bb9b84780fc89cb46584ecfc3f5fe0c984e3c05",
+  "source": "pr",
+  "pr_number": 190,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "816-838",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "worker-launch had no network call before this. The new `gh issue view` has no time limit and runs while the launch still holds the queue lock, before a tick can remove the queue line, and before `bind` and the \"started\" line. If `gh` stalls, other launches block, a stale queue line can survive, and the lead reads a failure for a worker that is running.",
+      "body": "**The new title read runs `gh` with no time limit, inside the launch's critical section.**\n\n```rust\nlet found = main_pin(&main).and_then(|pin| {\n    for (key, value) in pin {\n        std::env::set_var(key, value);\n    }\n    gh_json(&view)\n});\n```\n\n`gh_json` (`ready_check.rs` L23-34) is a bare `Command::output()` with no deadline. Before this PR, everything after claude's alive check was local work. A tick path never runs `git fetch` either, so on that path this is the only network call. A GitHub stall now reaches these places:\n\n1. **Queue lock.** `held` is taken at L433-444. The code says it is \"held until this process ends\" (L430). While `gh` hangs, every other `worker-launch` and `launch-tick` blocks in `flock(LOCK_EX)` at L181, which has no timeout.\n2. **Tick path (`AGENT_LAUNCH_TICKED`).** The child skips its own dequeue. The tick holds `_held` (L271), waits on the child (L314-319), and only then removes the line (L330-332). If the tick or the child is killed during the stall, the line stays queued while the worker runs. L286-293 drops a line only while its window is open. So once the window closes, a later tick starts the worker again, which the comment at L805 says must not happen.\n3. **Both paths.** `bind` (L841) and the `started ... pane` line (L844) run only after the read. A caller that times out sees a failed launch for a live worker, and it misses the status badges and key reload after a server restart.\n\n**Fix direction.**\n- Give the read a deadline: spawn `gh`, wait a few seconds, then kill it and fall into the existing warn path.\n- Or move the title read after `bind` and the `started` line, out of the lock: drop `held` once the window exists and its line is dequeued.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6bb9b84780fc89cb46584ecfc3f5fe0c984e3c05/tools/hooks-rs/src/worker_launch.rs#L816-L838\n\nRelated: lock held for the whole process https://github.com/AlexisBalayre/claude-code-config/blob/6bb9b84780fc89cb46584ecfc3f5fe0c984e3c05/tools/hooks-rs/src/worker_launch.rs#L430-L444 and the tick's late dequeue https://github.com/AlexisBalayre/claude-code-config/blob/6bb9b84780fc89cb46584ecfc3f5fe0c984e3c05/tools/hooks-rs/src/worker_launch.rs#L314-L332",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "248",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "For a `waiting` worker, the tree line's age counts from when the session went `busy` (`statusUpdatedAt`), not from when the dialog opened, so a dialog raised after 40 minutes of work reads `waiting 40m` straight away.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "60-62",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Every board run writes the same temp path, `board-prs.json.tmp`. If two full `board` runs overlap, one can rename the other's half-written file into place: the tree shows `PR ?` until the next run, and the second rename fails with a warning. Only manual runs can overlap, because `board --inbox` skips `save`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "102",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`plain()` drops only Unicode `Cc` characters (`char::is_control`). Format characters (`Cf`) in an issue title, such as bidi overrides U+202E and U+2066-2069 or zero-width U+200B-200D, still reach the `w` tree. They allow visual spoofing of the title but no tmux command or style injection.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "40",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The fork filter skips a PR only when `isCrossRepository == true`, so a missing or null field is trusted by branch name. That is the opposite of `merge_poll`'s fail-closed `== false`. It is not reachable today, since `gh` always returns the requested boolean, but `!= false` would fail closed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "1077-1084",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test pins the order in `plain()`: cut to 60 first, then double `#`, then trim a trailing `;` after the cut. A mutant that doubles before cutting, or trims before cutting, still passes. Adding titles of 59 `a` + `#tail` (expect an ending of `##`) and 59 `a` + `;;x` (expect 59 `a`) would close both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "1146",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The stale-snapshot test checks only 590s (no age shown) and 900s (age shown), so a `>=` mutant or any `STALE` between 590 and 899 passes. Testing 601s, expecting `(10m old)`, would pin the 600s boundary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README says `PR ?` means no `board` run yet, but `pr_part` also shows `PR ?` when `board-prs.json` exists but cannot be parsed. Something like \"no readable snapshot (no `board` run yet)\" would be accurate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "15-19",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`now()` is the fourth copy of the seconds-since-epoch expression in the crate (others: `statusline.rs:185-187`, `gate_lock.rs:29`, `pinned.rs:340`). One shared helper would remove the copies.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "83-86",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `strip_suffix(\" important\")` arm could check that the prefix is all digits instead of parsing it as `u64`, which saves about 2 lines. Behaviour is the same; this is optional.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "The reviewer did not check the ~400 added test lines for duplicate coverage: its one `gh pr diff 190` read came back truncated at 72.9KB and it did not fall back to scoped `git diff <merge_base>..HEAD -- <path>` reads."
+    },
+    {
+      "component": "requirements",
+      "description": "The reviewer did not open the test files, so it did not confirm that each proof test named in the PR body asserts what the body claims. QA traced the worker_tmux and board tests but not the worker_launch ones (`a_real_tmux_takes_the_status_line_and_the_prefix_keys`, `opening_the_window_tree_runs_no_command`)."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.9274154999999995,
+  "duration_ms": 345046,
+  "num_turns": 20,
+  "tokens": {
+    "input": 16,
+    "output": 19054,
+    "cache_read": 398021,
+    "cache_creation": 65047,
+    "total": 482138
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 186,
+      "output": 96166,
+      "cache_read": 3264126,
+      "cache_creation": 347102,
+      "cost_usd": 4.507540200000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 60,
+      "output": 11584,
+      "cache_read": 370928,
+      "cache_creation": 106729,
+      "cost_usd": 0.41987529999999995
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff 12208c1385f218ad93c5884e131f237b9a263da3..HEAD -- .claude/hooks/README.md .claude/worker/workers.tmux.conf | grep -o -E '.{0,300}(board-prs|isCrossRepository|fork|main checkout.s|title).{0,30"
+    }
+  ]
+}
