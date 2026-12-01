@@ -1,9 +1,11 @@
 use crate::added_lines::git_loud;
 use crate::common::{git, git_command, pin_repository, Config};
+use crate::lead_store;
 use crate::quality_checks::xargs;
 use regex_lite::Regex;
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::{exit, Command};
 
 // An explicit mode, since status.showUntrackedFiles=no would hide a new file
@@ -19,7 +21,10 @@ fn clean() -> bool {
     git(".", &args).unwrap_or_default().is_empty()
 }
 
-pub fn run(_args: &[String]) {
+pub fn run(args: &[String]) {
+    if !args.is_empty() {
+        return lead_store::verify(args);
+    }
     pin_repository("verify");
     let top = git_loud(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|code| exit(code));
     let Ok(exe) = std::env::current_exe() else {
@@ -52,6 +57,18 @@ pub fn run(_args: &[String]) {
         git_loud(&["hash-object", "-t", "tree", "/dev/null"]).unwrap_or_else(|code| exit(code))
     });
 
+    if let Err(code) = gates(&exe, &config, &base, &head) {
+        exit(code)
+    }
+    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
+    if let Err(code) = record(&Path::new(&git_dir).join("verify-stamp"), &head) {
+        exit(code)
+    }
+}
+
+/// Run the gates on the checkout in the current directory, whose HEAD is `head`, for the range
+/// from `base`. Err holds the exit code of a run that stamps nothing.
+pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), i32> {
     let extensions: Vec<String> = config
         .get("SOURCE_EXTENSIONS")
         .split(' ')
@@ -64,7 +81,7 @@ pub fn run(_args: &[String]) {
         .map(|source| {
             git(
                 ".",
-                &["diff", "--name-only", "--diff-filter=d", &base, "HEAD"],
+                &["diff", "--name-only", "--diff-filter=d", base, "HEAD"],
             )
             .unwrap_or_default()
             .lines()
@@ -80,8 +97,8 @@ pub fn run(_args: &[String]) {
     let lint = (!lint_cmd.is_empty() && !sources.is_empty())
         .then(|| std::thread::spawn(move || xargs(&lint_cmd, &sources)));
     let mut red = Vec::new();
-    let checked = Command::new(&exe)
-        .args(["check-agent-config", "--affected", &base, "HEAD"])
+    let checked = Command::new(exe)
+        .args(["check-agent-config", "--affected", base, "HEAD"])
         .status();
     if !checked.is_ok_and(|status| status.success()) {
         red.push("check-agent-config");
@@ -93,22 +110,22 @@ pub fn run(_args: &[String]) {
             red.push("lint");
             let _ = std::io::stderr().write_all(&output);
         } else if std::io::stdout().write_all(&output).is_err() {
-            exit(1);
+            return Err(1);
         }
     }
     // The last stderr line names what failed, since the output above it can run to pages.
     if !red.is_empty() {
         eprintln!("verify: red: {}", red.join(", "));
-        exit(1);
+        return Err(1);
     }
 
     // The hooks crate's own gates, only when the branch changed it, or setup.sh, which its tests
     // run, and still holds it (its manifest: a deleted crate's ignored target/ survives): they cost
     // a release build. A diff that fails counts as a change.
     let krate = "tools/hooks-rs";
-    let untouched = !std::path::Path::new(krate).join("Cargo.toml").is_file()
+    let untouched = !Path::new(krate).join("Cargo.toml").is_file()
         || git_command()
-            .args(["diff", "--quiet", &base, "HEAD", "--", krate, "setup.sh"])
+            .args(["diff", "--quiet", base, "HEAD", "--", krate, "setup.sh"])
             .status()
             .is_ok_and(|status| status.success());
     let mut steps: Vec<String> = if untouched {
@@ -131,32 +148,31 @@ pub fn run(_args: &[String]) {
     );
     if !steps.is_empty() {
         let script = r#"for step in "$@"; do bash -c "$step" || { echo "verify: red: $step" >&2; exit 1; }; done"#;
-        let status = Command::new(&exe)
+        let status = Command::new(exe)
             .args(["gate-lock", "bash", "-c", script, "_"])
             .args(&steps)
             .status();
         match status {
             Ok(status) if status.success() => {}
-            Ok(status) => exit(
-                status
+            Ok(status) => {
+                return Err(status
                     .code()
-                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
-            ),
-            Err(_) => exit(1),
+                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
+            }
+            Err(_) => return Err(1),
         }
     }
 
-    if git(".", &["rev-parse", "HEAD"]).as_deref() != Some(&head) || !clean() {
+    if git(".", &["rev-parse", "HEAD"]).as_deref() != Some(head) || !clean() {
         eprintln!("verify: HEAD or the tree changed during the run, so the gates tested something else. Run .claude/bin/claude-hooks verify again.");
-        exit(1);
+        return Err(1);
     }
+    Ok(())
+}
 
-    let tree =
-        git_loud(&["rev-parse", &format!("{head}^{{tree}}")]).unwrap_or_else(|code| exit(code));
-    let stamp = format!(
-        "{}/verify-stamp",
-        git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code))
-    );
+/// Stamp the tree of `head` green in the file `stamps`.
+pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
+    let tree = git_loud(&["rev-parse", &format!("{head}^{{tree}}")])?;
     let date = Command::new("date")
         .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
         .output()
@@ -169,11 +185,12 @@ pub fn run(_args: &[String]) {
     let appended = std::fs::File::options()
         .append(true)
         .create(true)
-        .open(&stamp)
+        .open(stamps)
         .and_then(|mut file| file.write_all(line.as_bytes()));
     if let Err(err) = appended {
-        eprintln!("verify: {stamp}: {err}");
-        exit(1);
+        eprintln!("verify: {}: {err}", stamps.display());
+        return Err(1);
     }
     println!("verify: tree {tree} of {head} is green.");
+    Ok(())
 }
