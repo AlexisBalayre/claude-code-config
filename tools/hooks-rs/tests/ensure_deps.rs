@@ -1,6 +1,6 @@
 mod common;
 
-use common::{executable, git, hook, path_with, run, write, Output, TempDir};
+use common::{executable, git, git_stdout, hook, path_with, run, write, Output, TempDir};
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
@@ -109,12 +109,7 @@ fn commit_lock(dir: &Path, lock: &str) -> String {
 }
 
 fn head(dir: &Path) -> String {
-    let out = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(dir)
-        .output()
-        .expect("run git");
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    git_stdout(dir, &["rev-parse", "HEAD"])
 }
 
 fn refused(out: &Output, why: &str) {

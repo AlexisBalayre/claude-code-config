@@ -1,18 +1,19 @@
 use crate::common::{anchor, git, pin_repository, Config};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
 use std::path::{Component, Path, PathBuf};
 use std::process::{exit, Command};
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Mode {
+pub(crate) enum Mode<'a> {
     /// Clone or install; a worktree whose lockfiles are not the main checkout's is refused.
     Gate,
     /// Clone only: the Stop hook has a short timeout and nobody watching it.
     Stop,
-    /// Install, on the word of whoever read the lockfiles.
-    Install,
+    /// Install, on the word of whoever read the diff; a worktree needs the commit they read.
+    Install(Option<&'a str>),
 }
 
 type Cloner = fn(&Path, &Path) -> io::Result<()>;
@@ -111,45 +112,126 @@ fn clone_folder(from: &Path, to: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("cp cannot reflink"))
 }
 
+/// Where a clone for `to` is made: beside it, since a sandbox can mount the git directory apart
+/// from the tree, and no rename crosses mounts.
+fn staging(to: &Path) -> PathBuf {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    to.with_file_name(format!(".{name}.deps-staging"))
+}
+
+/// Remove the folder at `path`, if any. A link there is removed, never followed.
+fn clear(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Replace the stamp rather than write through it: a worker can plant a link there.
+fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
+    let _ = fs::remove_file(stamp);
+    let mut file = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(stamp)?;
+    file.write_all(text.as_bytes())
+}
+
 /// Replace each of `top`'s folders with a clone of main's. All are cloned before any is replaced.
 fn clone_all(
     main: &Path,
     top: &Path,
-    staging: &Path,
+    stamp: &Path,
     dirs: &[String],
     cloner: Cloner,
 ) -> io::Result<()> {
-    let _ = fs::remove_dir_all(staging);
-    fs::create_dir_all(staging)?;
-    let done = clone_then_swap(main, top, staging, dirs, cloner);
-    let _ = fs::remove_dir_all(staging);
+    let done = clone_then_swap(main, top, stamp, dirs, cloner);
+    for dir in dirs {
+        let _ = clear(&staging(&top.join(dir)));
+    }
     done
 }
 
 fn clone_then_swap(
     main: &Path,
     top: &Path,
-    staging: &Path,
+    stamp: &Path,
     dirs: &[String],
     cloner: Cloner,
 ) -> io::Result<()> {
-    for (i, dir) in dirs.iter().enumerate() {
-        let from = main.join(dir);
+    for dir in dirs {
+        let (from, to) = (main.join(dir), top.join(dir));
         // A virtualenv names its own path inside its files.
         if !from.symlink_metadata()?.is_dir() || from.join("pyvenv.cfg").exists() {
             return Err(io::Error::other("not a folder to clone"));
         }
-        cloner(&from, &staging.join(i.to_string()))?;
-    }
-    for (i, dir) in dirs.iter().enumerate() {
-        let to = top.join(dir);
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
-        if to.exists() {
-            fs::rename(&to, staging.join(format!("old-{i}")))?;
+        clear(&staging(&to))?;
+        cloner(&from, &staging(&to))?;
+    }
+    // A swap cut short must not pass for the folders the old stamp was made for.
+    write_stamp(stamp, "installing\n")?;
+    for dir in dirs {
+        let to = top.join(dir);
+        clear(&to)?;
+        fs::rename(staging(&to), &to)?;
+    }
+    Ok(())
+}
+
+/// Take the tree's turn, held until the returned file drops. The lock is on the git directory
+/// itself, so there is no lock file to plant.
+#[allow(unsafe_code)]
+fn lock(git_dir: &Path, wait: bool) -> Result<fs::File, String> {
+    let how = libc::LOCK_EX | if wait { 0 } else { libc::LOCK_NB };
+    let held = fs::File::open(git_dir).and_then(|dir| {
+        match unsafe { libc::flock(dir.as_raw_fd(), how) } {
+            0 => Ok(dir),
+            _ => Err(io::Error::last_os_error()),
         }
-        fs::rename(staging.join(i.to_string()), &to)?;
+    });
+    held.map_err(|error| {
+        format!(
+            "cannot lock {}, which another ensure-deps may hold: {error}",
+            git_dir.display()
+        )
+    })
+}
+
+/// Why no install runs in `top` yet, and the command that runs it once its diff is read.
+fn unread(top: &Path, config: &Config, why: &str) -> String {
+    let exe = std::env::current_exe().unwrap_or_default();
+    format!(
+        "{why}. Close the worker session in {}, read the diff of the lockfiles ({}), .claude/project.env and the package manifests, then run in that directory:\n  {} ensure-deps --install {}\nwhich runs: {}",
+        top.display(),
+        config.get(KEYS[0]),
+        exe.display(),
+        git(top, &["rev-parse", "HEAD"]).unwrap_or_default(),
+        config.get(KEYS[2])
+    )
+}
+
+/// Refuse unless HEAD is `head`, and what the install is told to read is on disk as committed.
+fn as_committed(top: &Path, config: &Config, head: &str) -> Result<(), String> {
+    if git(top, &["rev-parse", "HEAD"]).as_deref() != Some(head) {
+        return Err(format!("HEAD is not {head}"));
+    }
+    let mut paths = list(config, KEYS[0]);
+    paths.push(".claude/project.env".into());
+    for path in paths {
+        // A replace ref, which a worker can write, would answer for another commit.
+        let spec = format!("{head}:{path}");
+        let committed = git(
+            top,
+            &["--no-replace-objects", "rev-parse", "--verify", &spec],
+        );
+        let on_disk = git(top, &["hash-object", "--no-filters", "--", &path]);
+        let found = top.join(&path).symlink_metadata().is_ok();
+        if !unlinked(top, &path) || found != committed.is_some() || on_disk != committed {
+            return Err(format!("{path} differs from commit {head}"));
+        }
     }
     Ok(())
 }
@@ -185,10 +267,11 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
     let git_dir: PathBuf = git(top, &["rev-parse", "--absolute-git-dir"])
         .ok_or("git cannot name this tree's git directory")?
         .into();
+    let _turn = lock(&git_dir, mode != Mode::Stop)?;
     // The state the folders were made for, then the folders that existed.
     let stamp = git_dir.join("deps-stamp");
     let made_for = |stamp: &Path| fs::read_to_string(stamp).ok();
-    if mode != Mode::Install {
+    if !matches!(mode, Mode::Install(_)) {
         let wanted = state(top, config);
         let current = made_for(&stamp).is_some_and(|text| {
             let mut lines = text.lines();
@@ -203,43 +286,49 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
         for dir in dirs.iter().filter(|dir| top.join(dir).is_dir()) {
             text += &format!("{dir}\n");
         }
-        fs::write(&stamp, text).map_err(|error| format!("{}: {error}", stamp.display()))
+        write_stamp(&stamp, &text).map_err(|error| format!("{}: {error}", stamp.display()))
     };
 
     let command = config.get(KEYS[2]);
-    let mut unread = false;
-    if let Some((main, Some(_))) = anchor(top)?.filter(|_| mode != Mode::Install) {
-        if matches_main(top, config, &main) {
+    let mut differs = false;
+    if let Some((main, Some(_))) = anchor(top)? {
+        if let Mode::Install(head) = mode {
+            let read = match head {
+                Some(head) => as_committed(top, config, head),
+                None => Err("in a .worktrees tree, --install must name the commit".to_owned()),
+            };
+            read.map_err(|why| unread(top, config, &why))?;
+        } else if matches_main(top, config, &main) {
             // No stamp means main was installed by hand, which is trusted.
             let behind = made_for(&main.join(".git/deps-stamp"))
                 .is_some_and(|text| text.lines().next() != Some(&state(top, config)));
-            if !behind
-                && clone_all(&main, top, &git_dir.join("deps-staging"), &dirs, cloner).is_ok()
-            {
+            if !behind && clone_all(&main, top, &stamp, &dirs, cloner).is_ok() {
                 return record();
             }
         } else {
-            unread = true;
+            differs = true;
         }
     }
     if command.is_empty() {
         return Ok(());
     }
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let (exe, at) = (exe.display(), top.display());
-    if unread {
-        return Err(format!(
-            "the lockfiles ({}) or dependency keys of {at} differ from the main checkout's, so no gate installs here. Read the diff, then run in that directory:\n  {exe} ensure-deps --install\nwhich runs: {command}",
-            config.get(KEYS[0])
+    if differs {
+        return Err(unread(
+            top,
+            config,
+            "the lockfiles or dependency keys differ from the main checkout's, so no gate installs here",
         ));
     }
     if mode == Mode::Stop {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
         return Err(format!(
-            "the dependencies of {at} are not installed for its lockfiles. Run in that directory:\n  {exe} ensure-deps"
+            "the dependencies of {} are not installed for its lockfiles. Run in that directory:\n  {} ensure-deps",
+            top.display(),
+            exe.display()
         ));
     }
     // Left in place by a failed install, so a half-made folder is never cloned or trusted.
-    fs::write(&stamp, "installing\n").map_err(|error| format!("{}: {error}", stamp.display()))?;
+    write_stamp(&stamp, "installing\n").map_err(|error| format!("{}: {error}", stamp.display()))?;
     install(top, &command)?;
     record()
 }
@@ -257,9 +346,10 @@ pub fn run(args: &[String]) {
     pin_repository("ensure-deps");
     let mode = match args {
         [] => Mode::Gate,
-        [flag] if flag == "--install" => Mode::Install,
+        [flag] if flag == "--install" => Mode::Install(None),
+        [flag, head] if flag == "--install" => Mode::Install(Some(head)),
         _ => {
-            eprintln!("Usage: .claude/bin/claude-hooks ensure-deps [--install]");
+            eprintln!("Usage: .claude/bin/claude-hooks ensure-deps [--install [<commit id>]]");
             exit(1)
         }
     };
