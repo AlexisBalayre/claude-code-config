@@ -178,6 +178,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 | `validate-file-naming` | PreToolUse(Write) | Enforce `FILE_NAMING_REGEX` on new files under this checkout |
 | `post-compact-state` | SessionStart(compact) | Re-inject the session's directory, the project checkout's branch, worktrees, open PRs and their CI-review state after compaction |
 | `source-check` | SessionStart | Warn when the binary was built from other sources than `tools/hooks-rs`; `bash setup.sh` replaces it |
+| `memory-lint [<dir>]` | none (run by hand) | Check the auto-memory directory: the `MEMORY.md` budget and links, each memory file listed once, its frontmatter and `[[name]]` links; exits 1 on an error, 0 on warnings alone, 2 when it cannot run. Pass `<dir>` when `autoMemoryDirectory` moves it |
 
 **Exit codes:**
 - `0` — success, continue
