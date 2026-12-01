@@ -247,9 +247,10 @@ impl Pinned {
     }
 
     /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
-    /// untracked ones included, one per line. The index and excludes are the store's or the
-    /// user's, so none a worker writes hides a file. None when git fails.
-    pub fn changes(&self, tree: &Path, id: &str) -> Option<String> {
+    /// untracked ones and each ignored `.gitignore` outside the folders `skip` included, one
+    /// per line. The index and excludes are the store's or the user's, so none a worker writes
+    /// hides a file. None when git fails.
+    pub fn changes(&self, tree: &Path, id: &str, skip: &[String]) -> Option<String> {
         let index = self
             .store
             .join(format!("tree-index.{}", std::process::id()));
@@ -271,7 +272,16 @@ impl Pinned {
             run(&["read-tree", id])?;
             run(&["update-index", "-q", "--refresh"])?;
             let changed = run(&["diff-index", "--name-only", "--ignore-submodules=all", id])?;
-            Some(changed + &run(&["ls-files", "--others", "--exclude-standard"])?)
+            let others = ["ls-files", "--others", "--exclude-standard"];
+            // An ignored `.gitignore` can ignore the folder that holds it, hiding it above.
+            let outside: Vec<String> = skip
+                .iter()
+                .map(|dir| format!(":(exclude,literal){dir}"))
+                .collect();
+            let mut hiding = others.to_vec();
+            hiding.extend(["--ignored", "--", ":(glob)**/.gitignore"]);
+            hiding.extend(outside.iter().map(String::as_str));
+            Some(changed + &run(&others)? + &run(&hiding)?)
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);

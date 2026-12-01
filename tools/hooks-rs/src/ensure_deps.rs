@@ -233,7 +233,7 @@ fn unread(top: &Path, config: &Config, why: &str) -> String {
     }
     let exe = std::env::current_exe().unwrap_or_default();
     format!(
-        "{why}. Close the worker session in {}, read the diff of the lockfiles ({}), .claude/project.env and the package manifests, then run in that directory, with nothing uncommitted or untracked there (`git stash -u` first, `git stash pop` after):\n  {} ensure-deps --install {}\nwhich runs: {}",
+        "{why}. Close the worker session in {}, read the diff of the lockfiles ({}), .claude/project.env and the package manifests, then run in that directory, with nothing uncommitted or untracked there (`git stash push -u -m <tag>` first, `git stash apply <sha>` after, the <sha> from `git stash list --format='%H %gs'`):\n  {} ensure-deps --install {}\nwhich runs: {}",
         top.display(),
         config.get(KEYS[0]),
         exe.display(),
@@ -263,7 +263,7 @@ fn as_committed(main: &Path, top: &Path, config: &Config, head: &str) -> Result<
         }
     }
     // The install reads more than those: an `.npmrc` alone can have it run code.
-    match store.changes(top, head) {
+    match store.changes(top, head, &list(config, KEYS[1])) {
         Some(files) if files.is_empty() => Ok(()),
         Some(files) => Err(format!("the tree differs from commit {head} in:\n{files}")),
         None => Err(format!("git could not compare the tree with commit {head}")),
