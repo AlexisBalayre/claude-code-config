@@ -5,8 +5,10 @@ use common::{
     TmuxServer,
 };
 use serde_json::{json, Value};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -135,6 +137,10 @@ impl Fixture {
             .env("AGENT_WORK", &self.work)
             .env("AGENT_LEAD", LEAD)
             .env("FAKE", &self.root);
+        // The user's own shell may set one.
+        for (variable, _) in MOVED {
+            command.env_remove(variable);
+        }
         command
     }
 
@@ -521,7 +527,7 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 7] = [
+const CREDENTIALS: [&str; 15] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -529,6 +535,25 @@ const CREDENTIALS: [&str; 7] = [
     "~/.netrc",
     "~/.docker/config.json",
     "~/.kube",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.npmrc",
+    "~/.cargo/credentials.toml",
+    "~/.cargo/credentials",
+    "~/.pypirc",
+    "~/.config/gcloud",
+    "~/.azure",
+];
+
+// Each variable that moves a credential store, and what it moves under the path it names.
+const MOVED: [(&str, &[&str]); 7] = [
+    ("GH_CONFIG_DIR", &[""]),
+    ("XDG_CONFIG_HOME", &["/gh", "/git/credentials"]),
+    ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
+    ("NPM_CONFIG_USERCONFIG", &[""]),
+    ("npm_config_userconfig", &[""]),
+    ("CLOUDSDK_CONFIG", &[""]),
+    ("AZURE_CONFIG_DIR", &[""]),
 ];
 
 #[test]
@@ -549,6 +574,74 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
     }
+}
+
+#[test]
+fn a_store_an_environment_variable_moves_is_read_denied_where_it_names_it() {
+    let fixture = Fixture::new("deny-moved");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    let mut rules = Vec::new();
+    for (variable, stores) in MOVED {
+        // A trailing slash would leave `//**` in a rule.
+        command.env(variable, format!("/moved/{variable}/"));
+        for store in stores {
+            let path = format!("/moved/{variable}{store}");
+            rules.extend([format!("Read(/{path})"), format!("Read(/{path}/**)")]);
+            want.push(path);
+        }
+    }
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+    let deny = strings(&settings["permissions"]["deny"]);
+    for rule in rules {
+        assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+    }
+}
+
+#[test]
+fn an_empty_store_variable_adds_no_read_deny() {
+    let fixture = Fixture::new("deny-moved-empty");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    for (variable, _) in MOVED {
+        command.env(variable, "");
+    }
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+    );
+}
+
+#[test]
+fn a_store_variable_with_no_absolute_utf8_path_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("deny-moved-relative");
+    let values = [
+        OsStr::new("gh"),
+        OsStr::new("~/gh"),
+        OsStr::from_bytes(b"/moved/\xff"),
+    ];
+    for (variable, _) in MOVED {
+        for value in values {
+            let out = run(fixture.command(&["w5-1"]).env(variable, value), "");
+            refused(&fixture, &out);
+            let named = format!("{variable} must be an absolute UTF-8 path");
+            assert!(out.text().contains(&named), "{}", out.text());
+        }
+    }
+    assert!(fixture.tmux_log().is_empty(), "reached tmux");
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
 }
 
 #[test]
