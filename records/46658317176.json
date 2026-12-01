@@ -1,0 +1,173 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T13:42:38.971Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46658317176",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46658317176",
+  "actor": "AlexisBalayre",
+  "commit_sha": "899bedee6169021a90aff67a7e06ec62cf96b542",
+  "source": "pr",
+  "pr_number": 179,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "294, 333-337, 386",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Both new tests call assert_crate_input(\".claude/worker/workers.tmux.conf\"), so both build the same scratch directory (claude-hooks-<pid>-crate-input-.claude-worker-workers.tmux.conf). libtest runs them in parallel threads of one process, so one test's TempDir::new or Drop wipes the other's repo mid-run. The result is a flaky red in the Hooks workflow and in verify's own cargo test gate.",
+      "body": "**The two new tests share one scratch directory.** A scratch directory's name is just `claude-hooks-{pid}-{name}`: `TempDir::new` in [common/mod.rs#L12-L16](https://github.com/AlexisBalayre/claude-code-config/blob/899bedee6169021a90aff67a7e06ec62cf96b542/tools/hooks-rs/tests/common/mod.rs#L12-L16) adds no counter, thread id or random part. `assert_crate_input` builds that name from `path` alone ([verify.rs#L293-L294](https://github.com/AlexisBalayre/claude-code-config/blob/899bedee6169021a90aff67a7e06ec62cf96b542/tools/hooks-rs/tests/verify.rs#L293-L294)). Two tests in the same binary pass it the same path:\n\n- `runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read` passes `.claude/worker/workers.tmux.conf` from its literal list ([L329-L337](https://github.com/AlexisBalayre/claude-code-config/blob/899bedee6169021a90aff67a7e06ec62cf96b542/tools/hooks-rs/tests/verify.rs#L329-L337)).\n- `every_file_the_crate_includes_from_outside_it_runs_its_gates` reaches the same path through its scan, because `tests/lead.rs` and `tests/worker_launch.rs` both `include_str!` it ([L385-L387](https://github.com/AlexisBalayre/claude-code-config/blob/899bedee6169021a90aff67a7e06ec62cf96b542/tools/hooks-rs/tests/verify.rs#L385-L387)).\n\n**Why the tests break each other:**\n\n- `TempDir::new` runs `remove_dir_all` before `create_dir_all`, and `Drop` runs `remove_dir_all` again.\n- Both tests run in one test binary, so they have the same pid.\n- Nothing makes them run one at a time. There is no mutex or serial attribute, and no `--test-threads` setting in the workflow's `cargo test --release --locked` or in verify's gate.\n\nWhen the two tests overlap, one can delete the other's `r/` repo, its `bin/cargo` stub or its `calls` log partway through. Both can also commit into one repo and append to one log. Either way you get a failed git call, a missing `cargo test` line, or a pass or fail caused by the other test's calls.\n\n**Where this shows up:**\n\n- The `Test` step of the Hooks workflow.\n- `claude-hooks verify`'s crate gate. A red there refuses the stamp, which blocks the push.\n- The lead's `verify <head>` for a worker branch.\n\n**Fix:** make the fixture name unique for each test. One way is to pass a per-test prefix, for example `fn assert_crate_input(test: &str, path: &str)` with `Repo::new(&format!(\"{test}-{}\", path.replace('/', \"-\")))`. Another is to drop `.claude/worker/workers.tmux.conf` from the hand-written list, since the scan already covers it, and use a worker path the scan does not produce.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "48",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "docs/workflow.md still says verify runs the crate gates, and the lead must verify a worker branch, only when the branch touches tools/hooks-rs or setup.sh. Since this PR, verify also triggers on .claude/settings.json, .claude/worker/ and .github/workflows/hooks-rs.yml.",
+      "body": "**This PR makes a reference doc false.** The Push gate row says verify runs the hooks crate's fmt, clippy and tests \"when the branch touches `tools/hooks-rs` or `setup.sh`\", and that \"the lead runs verify for a worker branch that touches either\":\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/899bedee6169021a90aff67a7e06ec62cf96b542/docs/workflow.md#L48-L48\n\nThe code now runs those gates for five paths. The `outside` list adds `.claude/settings.json`, `.claude/worker` and `.github/workflows/hooks-rs.yml`:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/899bedee6169021a90aff67a7e06ec62cf96b542/tools/hooks-rs/src/verify.rs#L121-L138\n\nThe commit \"docs: name every path that runs the crate's gates\" updated the hooks README, the lead skill, the worker prompt and the resolve-merge-conflicts skill, but not this row.\n\n**Who this misleads:** someone reading this doc would decide that a worker branch changing only `.claude/worker/*` or `.claude/settings.json` can be verified by the worker itself. Verify now runs cargo for that branch, and the worker's sandbox cannot run it.\n\n**Fix:** in this row, list all five paths, or write \"`tools/hooks-rs` or a file its tests read\" and point to `.claude/hooks/README.md`. Fix both places in the row where the old phrase appears.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "344-384",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The drift test catches only include_str!( literals. Runtime reads of files outside the crate through concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../...\") or Path::new(CRATE).join(\"../..\") are still kept in sync by hand. Examples: tests/settings.rs:27 and src/push_gate.rs:754 (settings.json), tests/setup.rs:50 (setup.sh), and tests/check_plugins.rs:83, whose this_repository_passes runs check-plugins over the real tree (plugins/, shared/). A new runtime read of that kind gets no drift protection, and a change under plugins/ alone may turn this_repository_passes red without running the crate gates.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "121-131",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment in verify.rs and the hooks README say the gates run for every file the crate's tests read, but that isn't quite true. tests/check_plugins.rs `this_repository_passes` runs `check-plugins HEAD HEAD` against the real repository, so it reads plugins/**, .claude-plugin/marketplace.json, .claude-plugin/shipped.txt and the plugins' symlink targets, and none of these are in the list. The drift test only scans include_str! targets, so it can't catch this. No break gets through: the required Quality workflow runs check-plugins against the PR on every PR, and it reports every problem the HEAD HEAD run would (the extra base only adds the version check). So such a PR goes red in Quality before it can merge. Fix by narrowing the wording (for example, 'a file its tests read that no other required check covers') or by naming the exception.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "125-126",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment above `let outside` lists what the tests read outside the crate (setup.sh, the settings, the workflow, .claude/worker/). The same list also appears in the hooks-rs.yml header, the test comment and the README. Only the \"That workflow's paths list the same\" cross-pointer carries a WHY, and the drift test already enforces that sync (docs/conventions/core.md §Comments).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "14",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Cargo bullet tells a worker to run cargo build, clippy and `cargo test --test <file>` itself only on branches that touch tools/hooks-rs or .claude/worker/. A branch that changes only setup.sh, .claude/settings.json or .github/workflows/hooks-rs.yml also affects tests (setup.rs, settings.rs plus the push_gate unit test, verify.rs), but the worker is not told to run those targeted tests. The Verify bullet still sends all five paths to the lead's full suite, so nothing goes unchecked. The two bullets just disagree about which paths count as crate inputs.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "391-405",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The skip test commits only docs/a.md, so nothing checks that the new pathspecs are exact. Widening `.claude/worker` to `.claude`, or `.claude/settings.json` to `.claude/settings`, would make `.claude/settings.local.json` or `.claude/skills/x` run the release-build gates, and the suite would still pass. A negative test that commits only sibling paths would close this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "310-322",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The workflow-paths parser in assert_crate_input reads the first `paths:` line in the file. If a `push:` trigger with its own `paths:` were ever added above `pull_request:`, the parser would check the wrong list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "339-373",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "included_from_outside recurses into subdirectories, but the only one under the scanned src/ and tests/ is tests/common/, which has no include_str!. A flat read_dir that skips directories would do the job today (-6 +1), at the cost of not scanning a future nested test directory.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "380-383",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The found.contains(\".claude/worker/workers.tmux.conf\") assertion repeats what the loop test already pins for that path (-4). Its only value is guarding against a scan that silently finds nothing.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.7073883000000007,
+  "duration_ms": 247982,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 14782,
+    "cache_read": 320207,
+    "cache_creation": 54496,
+    "total": 389499
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 96,
+      "output": 40936,
+      "cache_read": 1783238,
+      "cache_creation": 203151,
+      "cost_usd": 2.3549946000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 8295,
+      "cache_read": 246162,
+      "cache_creation": 97899,
+      "cost_usd": 0.3523937
+    }
+  ],
+  "permission_denials": []
+}
