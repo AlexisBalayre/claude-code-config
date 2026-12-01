@@ -1,5 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::{agent_work, git, Config};
+use crate::ready_check::gh_json;
 use crate::worker_permission::issue_of;
 use crate::worktree_create::{create, valid_name};
 use serde_json::{json, Value};
@@ -30,12 +31,13 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 13] = [
+const LEAD_ONLY: [&str; 14] = [
     "lead-handoff.md",
     "requests",
     "grants",
     "grants.log",
     "approved-plans",
+    "board-prs.json",
     "lead-inbox.txt",
     "lead-inbox.read",
     "launch-queue.txt",
@@ -575,6 +577,21 @@ pub fn run(args: &[String]) {
     let _ = tmux()
         .args(["set-option", "-wu", "-t", &pane, "remain-on-exit"])
         .status();
+    // Read once, here: the `w` tree that shows it opens with no network call.
+    let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
+    match gh_json(&view) {
+        // tmux reads an argument's closing `;` as the end of its command.
+        Ok(found) => {
+            let title = found["title"].as_str().unwrap_or_default();
+            let _ = tmux()
+                .args(["set-option", "-w", "-t", &pane, "@worker_title"])
+                .arg(title.trim_end_matches(';'))
+                .status();
+        }
+        Err(error) => {
+            eprintln!("worker-launch: no issue title for {name}'s line in the `w` tree: {error}")
+        }
+    }
     // On every launch, so a server the user restarted gets them back. The worker runs without
     // them, so a failure here only warns.
     if let Err(error) = bind(&main, &work, &exe_path, tmux()) {

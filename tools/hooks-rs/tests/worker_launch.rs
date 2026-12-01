@@ -36,6 +36,12 @@ case $1 in
 esac
 "#;
 
+// Logs each call and answers the issue's title read with $FAKE/title.json, failing without one.
+const GH: &str = r#"#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE/gh.log"
+cat "$FAKE/title.json"
+"#;
+
 const CLAUDE: &str = r#"#!/bin/sh
 pwd -P > "$FAKE/cwd"
 printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" "$AGENT_WORKTREE" "$AGENT_LEAD" > "$FAKE/env"
@@ -74,6 +80,10 @@ impl Fixture {
         write(&repo.join(".claude/worker/workers.tmux.conf"), BINDINGS);
         executable(&root.join("bin/tmux"), TMUX);
         executable(&root.join("bin/claude"), CLAUDE);
+        // In stay too, the one directory of fakes a real server's tests put on PATH.
+        executable(&root.join("bin/gh"), GH);
+        executable(&root.join("stay/gh"), GH);
+        write(&root.join("title.json"), r#"{"title":"Fix the thing;"}"#);
         std::fs::create_dir_all(repo.join(".claude/bin")).expect("create bin");
         std::fs::copy(
             env!("CARGO_BIN_EXE_claude-hooks"),
@@ -182,6 +192,7 @@ impl Fixture {
             "grants",
             "grants.log",
             "approved-plans",
+            "board-prs.json",
             "lead-inbox.txt",
             "lead-inbox.read",
             "launch-queue.txt",
@@ -677,7 +688,8 @@ fn a_started_claudes_window_stops_keeping_its_pane_once_claude_is_up() {
     fixture.worktree("issue-1");
     fixture.launch(&["w5-1"]);
     assert_eq!(
-        fixture.tmux_log().iter().rev().nth(1),
+        // The title and the bindings come after it.
+        fixture.tmux_log().iter().rev().nth(2),
         Some(&format!(
             "-S {} set-option -wu -t %7 remain-on-exit",
             fixture.socket()
@@ -1353,9 +1365,9 @@ fn the_bindings_template_leaves_no_placeholder_unfilled() {
     let filled = BINDINGS
         .replace("@AGENT_WORK@", "")
         .replace("@CLAUDE_HOOKS@", "");
-    // A tmux user option such as `@worker_state` is lowercase, with no closing `@`.
+    // A tmux user option such as `@worker_line` is lowercase, with no closing `@`.
     let placeholder = regex_lite::Regex::new("@[A-Z_]+@").expect("the pattern");
-    assert!(placeholder.is_match("#{@worker_state} '@FOO@'"));
+    assert!(placeholder.is_match("#{@worker_line} '@FOO@'"));
     assert!(!placeholder.is_match(&filled), "{filled}");
 }
 
@@ -1457,7 +1469,7 @@ fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
         ("a", "worker-tmux next"),
         ("Tab", "last-window"),
         // A `#()` job in the tree would show nothing until its next opening.
-        ("w", "#{@worker_state}"),
+        ("w", "#{@worker_line}"),
     ] {
         let bound = keys
             .lines()
@@ -1490,12 +1502,66 @@ fn a_real_tmux_takes_the_status_line_and_the_prefix_keys() {
             .env_remove("CLAUDE_CONFIG_DIR"),
         "",
     );
-    let kept = server.tmux(&["show-options", "-wqv", "-t", &id, "@worker_state"]);
+    let kept = server.tmux(&["show-options", "-wqv", "-t", &id, "@worker_line"]);
     assert_eq!(
-        (badge.stdout.contains(" idle "), kept.as_str()),
-        (true, "idle"),
-        "{job}: {}",
+        (
+            badge.stdout.contains(" idle "),
+            kept.contains(" idle "),
+            kept.ends_with("  Fix the thing")
+        ),
+        (true, true, true),
+        "{job}: {kept} {}",
         badge.text()
+    );
+    // The tree's own format, as tmux fills it in for the worker's window.
+    let format = BINDINGS
+        .lines()
+        .find_map(|line| line.strip_prefix("bind-key w choose-tree -Zw -F \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect("the w binding");
+    let window = server.tmux(&["display-message", "-p", "-t", "=workers:=w5-1", format]);
+    assert!(
+        window.starts_with("w5-1") && window.ends_with(&kept),
+        "{window}"
+    );
+}
+
+#[test]
+fn a_launch_keeps_the_issues_title_on_the_window() {
+    let fixture = Fixture::new("title");
+    fixture.worktree("issue-1");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let set = format!(
+        "-S {} set-option -w -t %7 @worker_title Fix the thing",
+        fixture.socket()
+    );
+    assert!(
+        fixture.tmux_log().contains(&set),
+        "{:?}",
+        fixture.tmux_log()
+    );
+    assert_eq!(
+        fixture.record(&fixture.root.join("gh.log")),
+        "issue view 1 -R acme/tool --json title\n"
+    );
+}
+
+#[test]
+fn a_title_that_cannot_be_read_warns_and_the_launch_succeeds() {
+    let fixture = Fixture::new("no-title");
+    fixture.worktree("issue-1");
+    std::fs::remove_file(fixture.root.join("title.json")).expect("remove the title");
+    let out = fixture.launch(&["w5-1"]);
+    let set = fixture
+        .tmux_log()
+        .iter()
+        .any(|call| call.contains("@worker_title"));
+    assert_eq!(
+        (out.code, out.stderr.contains("no issue title"), set),
+        (0, true, false),
+        "{}",
+        out.text()
     );
 }
 

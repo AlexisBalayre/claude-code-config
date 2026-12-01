@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::process::{exit, Command};
 
 pub(crate) const PR_FIELDS: &str =
-    "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body";
+    "number,state,isDraft,headRefName,headRefOid,mergeStateStatus,reviews,title,body,isCrossRepository";
 
 // gh's statusCheckRollup drops a status's description, where the poster's count of importants
 // lives, and the event a run came from, so the checks are read here, by the head's id rather
