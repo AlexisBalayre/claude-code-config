@@ -7,7 +7,7 @@ use common::{
 use serde_json::{json, Value};
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -275,27 +275,100 @@ fn a_relaunch_starts_in_the_issues_existing_worktree() {
     assert_eq!(fixture.started_in(), fixture.tree("issue-1-own"));
 }
 
-#[test]
-fn a_relaunch_refuses_a_worktree_whose_binary_is_not_the_launchers() {
-    let fixture = Fixture::new("stale-binary");
-    fixture.worktree("issue-1-own");
-    let copy = format!("{}/.claude/bin/claude-hooks", fixture.tree("issue-1-own"));
-    executable(Path::new(&copy), "#!/bin/sh\n");
-    let out = fixture.launch(&["w5-1"]);
-    refused(&fixture, &out);
-    assert!(out.stderr.contains("refresh it with: cp"), "{}", out.stderr);
+/// Whether `copy` is an executable copy of the launcher, with nothing left beside it.
+fn assert_refreshed(copy: &Path) {
+    let read = |path: &Path| std::fs::read(path).expect("read a binary");
+    assert!(
+        read(copy) == read(Path::new(env!("CARGO_BIN_EXE_claude-hooks"))),
+        "{} is not the launcher",
+        copy.display()
+    );
+    let mode = copy.metadata().expect("stat the copy").permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
+    assert!(!copy.with_file_name("claude-hooks.new").exists());
 }
 
 #[test]
-fn a_relaunch_refuses_a_worktree_with_no_binary() {
-    let fixture = Fixture::new("no-binary");
+fn a_relaunch_refreshes_a_binary_that_is_not_the_launchers() {
+    let fixture = Fixture::new("stale-binary");
     fixture.worktree("issue-1-own");
-    std::fs::remove_file(format!(
-        "{}/.claude/bin/claude-hooks",
-        fixture.tree("issue-1-own")
-    ))
-    .expect("remove the copy");
-    refused(&fixture, &fixture.launch(&["w5-1"]));
+    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+    executable(&copy, "#!/bin/sh\n");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("refreshed"), "{}", out.stderr);
+    assert_eq!(fixture.started_in(), fixture.tree("issue-1-own"));
+    assert_refreshed(&copy);
+}
+
+#[test]
+fn a_relaunch_installs_a_missing_binary_and_its_directories() {
+    for (name, gone) in [("no-binary", "bin/claude-hooks"), ("no-claude-dir", "")] {
+        let fixture = Fixture::new(name);
+        fixture.worktree("issue-1-own");
+        let claude = PathBuf::from(fixture.tree("issue-1-own")).join(".claude");
+        if gone.is_empty() {
+            std::fs::remove_dir_all(&claude).expect("remove .claude");
+        } else {
+            std::fs::remove_file(claude.join(gone)).expect("remove the copy");
+        }
+        let out = fixture.launch(&["w5-1"]);
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+        assert_refreshed(&claude.join("bin/claude-hooks"));
+    }
+}
+
+#[test]
+fn a_refresh_replaces_a_link_left_at_its_temporary_name() {
+    let fixture = Fixture::new("planted-new");
+    fixture.worktree("issue-1-own");
+    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+    executable(&copy, "#!/bin/sh\n");
+    let outside = fixture.root.join("outside");
+    write(&outside, "keep");
+    symlink(&outside, copy.with_file_name("claude-hooks.new")).expect("plant the link");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.record(&outside), "keep");
+    assert_refreshed(&copy);
+}
+
+#[test]
+fn a_refresh_refuses_a_link_on_the_binarys_path_or_a_hard_linked_binary() {
+    // The link's place in the worktree, and where under `outside` it points.
+    for (name, at, to) in [
+        (
+            "link-binary",
+            ".claude/bin/claude-hooks",
+            "bin/claude-hooks",
+        ),
+        ("link-bin", ".claude/bin", "bin"),
+        ("link-claude", ".claude", ""),
+        ("hard-link", ".claude/bin/claude-hooks", "bin/claude-hooks"),
+    ] {
+        let fixture = Fixture::new(name);
+        fixture.worktree("issue-1-own");
+        let outside = fixture.root.join("outside");
+        let target = outside.join("bin/claude-hooks");
+        write(&target, "keep");
+        let link = PathBuf::from(fixture.tree("issue-1-own")).join(at);
+        if link.is_dir() {
+            std::fs::remove_dir_all(&link).expect("make room");
+        } else {
+            std::fs::remove_file(&link).expect("make room");
+        }
+        if name == "hard-link" {
+            std::fs::hard_link(outside.join(to), &link).expect("plant the hard link");
+        } else {
+            symlink(outside.join(to), &link).expect("plant the link");
+        }
+        let out = fixture.launch(&["w5-1"]);
+        refused(&fixture, &out);
+        let named = format!("{} is a link", link.display());
+        assert!(out.stderr.contains(&named), "{name}: {}", out.stderr);
+        assert_eq!(fixture.record(&target), "keep", "{name}");
+        assert!(!target.with_file_name("claude-hooks.new").exists());
+    }
 }
 
 #[test]
@@ -319,6 +392,8 @@ fn a_relaunch_refuses_a_worktree_whose_settings_still_run_the_shell_hooks() {
             )),
             settings,
         );
+        let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+        executable(&copy, "#!/bin/sh\n");
         let out = fixture.launch(&["w5-1"]);
         refused(&fixture, &out);
         assert!(
@@ -326,6 +401,7 @@ fn a_relaunch_refuses_a_worktree_whose_settings_still_run_the_shell_hooks() {
             "{name}: {}",
             out.stderr
         );
+        assert_eq!(fixture.record(&copy), "#!/bin/sh\n", "{name}");
     }
 }
 
@@ -1815,16 +1891,20 @@ fn a_queued_launch_is_checked_as_a_direct_one_is() {
         "{}",
         reserved.stderr
     );
-    let copy = format!("{}/.claude/bin/claude-hooks", fixture.tree("issue-1"));
-    executable(Path::new(&copy), "#!/bin/sh\n");
-    let stale = fixture.launch(&["--queue", "w5-1"]);
-    refused(&fixture, &stale);
-    assert!(
-        stale.stderr.contains("refresh it with: cp"),
-        "{}",
-        stale.stderr
-    );
+    let copy = PathBuf::from(fixture.tree("issue-1")).join(".claude/bin/claude-hooks");
+    std::fs::remove_file(&copy).expect("remove the copy");
+    symlink(fixture.root.join("outside"), &copy).expect("plant the link");
+    let linked = fixture.launch(&["--queue", "w5-1"]);
+    refused(&fixture, &linked);
+    assert!(linked.stderr.contains("is a link"), "{}", linked.stderr);
     assert_eq!(fixture.queue(), "");
+    assert!(!fixture.root.join("outside").exists());
+    executable(&fixture.root.join("outside"), "#!/bin/sh\n");
+    std::fs::rename(fixture.root.join("outside"), &copy).expect("a stale copy");
+    let stale = fixture.launch(&["--queue", "w5-1"]);
+    assert_eq!(stale.code, 0, "{}", stale.text());
+    assert_refreshed(&copy);
+    assert_eq!(fixture.queue(), "[\"w5-1\"]\n");
 }
 
 #[test]
@@ -1936,8 +2016,9 @@ fn a_tick_keeps_a_refused_launch_and_starts_the_next() {
     let fixture = Fixture::new("tick-refused");
     fixture.worktree("issue-1");
     fixture.worktree("issue-2");
-    let copy = format!("{}/.claude/bin/claude-hooks", fixture.tree("issue-1"));
-    executable(Path::new(&copy), "#!/bin/sh\n");
+    let copy = PathBuf::from(fixture.tree("issue-1")).join(".claude/bin/claude-hooks");
+    std::fs::remove_file(&copy).expect("remove the copy");
+    symlink(fixture.root.join("outside"), &copy).expect("plant the link");
     fixture.enqueue("[\"w5-1\"]\n[\"w5-2\"]\n");
     let out = fixture.tick();
     assert_eq!(
