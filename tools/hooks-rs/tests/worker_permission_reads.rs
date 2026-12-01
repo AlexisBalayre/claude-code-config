@@ -19,10 +19,6 @@ impl Reads {
         write(&repo.join("src/a.rs"), "fn main() {}\n");
         write(&lead.tmp.path().join("outside/b.rs"), "fn main() {}\n");
         std::os::unix::fs::symlink("../outside", repo.join("away")).expect("link outside");
-        // Directories `cd` would read as an option, so only its own check refuses them.
-        for name in ["-P", "+1"] {
-            std::fs::create_dir(repo.join(name)).expect("create the directory");
-        }
         std::fs::create_dir_all(lead.state().join("handoffs")).expect("create handoffs");
         Reads { lead, repo }
     }
@@ -147,10 +143,11 @@ fn a_pipe_or_chain_of_known_reads_is_allowed() {
         "ls &&\n  pwd\n",
         "grep \"a\\|b\" src/a.rs",
         "echo \"a\\\"; rm x; \\\"b\"",
-        "set -euo pipefail\ncd src && cat a.rs",
+        "set -euo pipefail\ncd ./src && cat a.rs",
         "set -e; set -u; set -o pipefail; set +e; set -o errexit -o nounset; ls",
-        "cd . && ls",
-        "cd src; pwd",
+        "cd ./ && ls",
+        "cd ./src; pwd",
+        "cat -n src/a.rs",
     ]);
     let reads = Reads::new("wpk-chain-absolute");
     let inside = format!("cd {}/src && ls", reads.repo.display());
@@ -245,6 +242,11 @@ fn a_command_outside_the_known_reads_takes_the_grant_route() {
         "jq -nf prog.jq",
         "jq --from-file prog.jq",
         "jq -n \"en\\\nv\"",
+        "jq -n '\"k\" | modulemeta'",
+        "jq -n -L . '\"k\" | modulemeta'",
+        "jq -nL . 1",
+        "jq -n -L/tmp 1",
+        "jq -n --library-path . 1",
     ]);
 }
 
@@ -266,6 +268,11 @@ fn an_option_that_lets_a_listed_program_write_or_run_takes_the_grant_route() {
         "printf -- '%d' a",
         "set -",
         "uniq a out",
+        "uniq a -c",
+        "uniq a -f 1",
+        "cat --paging=always --pager=sh src/a.rs",
+        "cat --number src/a.rs",
+        "cat -P src/a.rs",
         "uniq -c a out",
         "uniq - out",
         "uniq -f 1 a out",
@@ -302,19 +309,21 @@ fn a_cd_that_can_leave_the_worktree_takes_the_grant_route() {
     let outside = format!("cd {}/outside && ls", reads.lead.tmp.path().display());
     reads.assert_grant_route(&[
         &outside,
+        // `pwd` names no file, so only the check of the `cd` target refuses this one.
+        &outside.replace("&& ls", "&& pwd"),
         "cd / && ls",
-        "cd .. && ls",
-        "cd src/.. && ls",
-        "cd away && ls",
-        "cd missing && ls",
-        "cd src/a.rs && ls",
+        "cd ./.. && ls",
+        "cd ./src/.. && ls",
+        "cd ./away && ls",
+        "cd ./missing && ls",
+        "cd ./src/a.rs && ls",
         "cd && ls",
         "cd - && ls",
-        "cd -P src && ls",
+        "cd -P ./src && ls",
         "cd -P && ls",
         "cd +1 && ls",
-        "cd src . && ls",
-        "cd src && cd src",
+        "cd ./src . && ls",
+        "cd ./src && cd src",
     ]);
 }
 
@@ -329,7 +338,7 @@ fn a_read_that_searches_for_files_takes_the_grant_route() {
         "egrep -r main",
         "grep -3 main",
         "grep main src",
-        "cd src && grep main .",
+        "cd ./src && grep main .",
         "git grep --untracked main",
         "git --no-pager grep --untr main",
         "git grep --no-index main",
@@ -354,7 +363,7 @@ fn rustfmt_check_takes_the_grant_route() {
     Reads::new("wpk-rustfmt").assert_grant_route(&[
         "rustfmt --check src/a.rs",
         "rustfmt --edition 2021 --check src/a.rs",
-        "cd src && rustfmt --check a.rs",
+        "cd ./src && rustfmt --check a.rs",
     ]);
 }
 
@@ -367,7 +376,7 @@ fn a_read_of_a_file_with_a_second_hard_link_takes_the_grant_route() {
     std::fs::hard_link(&secret, &own).expect("link the handoff");
     reads.assert_grant_route(&[
         "cat src/x",
-        "cd src && head -1 x",
+        "cd ./src && head -1 x",
         "grep -n main src/a.rs src/x",
         "git diff --no-index src/x src/a.rs",
         &format!("cat {own}"),
@@ -380,7 +389,10 @@ fn a_git_read_of_another_repository_takes_the_grant_route() {
     git(&reads.repo, &["init", "-q", "nested"]);
     let nested = reads.repo.join("nested");
     git(&nested, &["config", "core.fsmonitor", "./run.sh"]);
-    reads.assert_grant_route(&["cd nested && git status", "ls; cd nested; git diff | wc -l"]);
+    reads.assert_grant_route(&[
+        "cd ./nested && git status",
+        "ls; cd ./nested; git diff | wc -l",
+    ]);
     let input = json!({"command": "git status"});
     let verdict = reads.ask_as(reads.lead.tmp.path(), "Bash", input);
     assert!(!verdict.id().is_empty(), "{}", verdict.message);
@@ -403,7 +415,7 @@ fn a_git_read_in_a_linked_worktree_is_allowed_until_its_links_name_another_repos
             .env("AGENT_GIT_COMMON_DIR", main.join(".git"));
         verdict(&run(&mut hook, &payload.to_string()))
     };
-    for command in ["git status", "cd src && git log --oneline -1"] {
+    for command in ["git status", "cd ./src && git log --oneline -1"] {
         let verdict = ask(command);
         assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
     }
@@ -457,7 +469,37 @@ fn a_git_read_of_a_checkout_with_a_submodule_takes_the_grant_route() {
     );
     // A file listed ahead of the submodule, so the whole listing has to be read.
     git(&reads.repo, &["add", "src/a.rs"]);
-    reads.assert_grant_route(&["git status", "cd src && git diff"]);
+    reads.assert_grant_route(&["git status", "cd ./src && git diff"]);
+}
+
+#[test]
+fn a_git_read_of_a_tracked_file_behind_a_linked_directory_takes_the_grant_route() {
+    let reads = Reads::new("wpk-git-linked-dir");
+    write(&reads.repo.join("kept/b.rs"), "fn main() {}\n");
+    git(&reads.repo, &["add", "kept/b.rs", "src/a.rs"]);
+    std::fs::remove_dir_all(reads.repo.join("kept")).expect("remove the directory");
+    reads.assert_allowed(&["git status", "cd ./src && git grep -h -e ''"]);
+    std::os::unix::fs::symlink("src", reads.repo.join("kept")).expect("link inside");
+    reads.assert_allowed(&["git status"]);
+    std::fs::remove_file(reads.repo.join("kept")).expect("remove the link");
+    std::os::unix::fs::symlink("../outside", reads.repo.join("kept")).expect("link outside");
+    reads.assert_grant_route(&["git grep -h -e ''", "cd ./src && git diff"]);
+}
+
+#[test]
+fn a_file_tool_run_from_the_claude_directory_is_judged_by_its_path() {
+    let reads = Reads::new("wpk-claude-cwd");
+    let cwd = reads.repo.join(".claude");
+    std::fs::create_dir_all(&cwd).expect("create .claude");
+    let edit = |path: PathBuf| reads.ask_as(&cwd, "Edit", json!({"file_path": path}));
+    let other = edit(reads.repo.join("src/a.rs"));
+    assert!(!other.id().is_empty(), "{}", other.message);
+    let settings = edit(cwd.join("settings.json"));
+    assert!(
+        settings.message.contains("a file tool aimed at"),
+        "{}",
+        settings.message
+    );
 }
 
 #[test]
@@ -477,7 +519,7 @@ fn a_git_read_after_a_cd_the_shell_may_not_take_is_judged_where_it_may_run() {
     }
     // With the first `cd` skipped, the second enters the other repository.
     std::fs::create_dir_all(reads.repo.join("src/nested")).expect("create the directory");
-    reads.assert_grant_route(&["true || cd src && cd nested; git status"]);
+    reads.assert_grant_route(&["true || cd ./src && cd ./nested; git status"]);
 }
 
 #[test]
@@ -487,7 +529,7 @@ fn a_read_that_names_the_settings_or_the_claude_directory_takes_the_grant_route(
         "grep -n ask .claude/settings.local.json | sort",
         "git status .claude/settings.json",
         "ls .claude",
-        "cd . && wc -l .claude/settings.json",
+        "cd ./ && wc -l .claude/settings.json",
     ]);
 }
 
@@ -507,7 +549,7 @@ fn a_write_under_the_claude_directory_is_still_refused_or_takes_the_grant_route(
 
 #[test]
 fn a_settings_refusal_after_a_cd_names_the_writer_and_not_the_cd() {
-    let verdict = Reads::new("wpk-writer").ask("cd src && cp a .claude/settings.json");
+    let verdict = Reads::new("wpk-writer").ask("cd ./src && cp a .claude/settings.json");
     assert!(
         verdict.message.contains("segment: cp a"),
         "{}",
@@ -516,27 +558,15 @@ fn a_settings_refusal_after_a_cd_names_the_writer_and_not_the_cd() {
 }
 
 #[test]
-fn a_cd_that_cdpath_could_send_elsewhere_takes_the_grant_route() {
-    let mut reads = Reads::new("wpk-cdpath");
-    let ask = |reads: &mut Reads, cdpath: &str, command: String| {
-        let input = json!({"command": command});
-        let payload = json!({"cwd": reads.repo, "tool_name": "Bash", "tool_input": input});
-        let mut hook = reads.lead.hook(WORKER);
-        hook.env("CLAUDE_PROJECT_DIR", &reads.repo)
-            .env("CDPATH", cdpath);
-        verdict(&run(&mut hook, &payload.to_string()))
-    };
-    let other = ask(&mut reads, "/usr", "cd src && ls".to_owned());
-    assert!(!other.id().is_empty(), "{}", other.message);
-    let absolute = format!("cd {}/src && ls", reads.repo.display());
-    for (cdpath, command) in [
-        ("/usr", "cd ./src && ls".to_owned()),
-        ("/usr", absolute),
-        ("", "cd src && ls".to_owned()),
-    ] {
-        let verdict = ask(&mut reads, cdpath, command);
-        assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
-    }
+fn a_cd_to_a_target_a_shell_could_search_for_takes_the_grant_route() {
+    let reads = Reads::new("wpk-cd-searched");
+    std::fs::create_dir(reads.repo.join(".hidden")).expect("create the directory");
+    reads.assert_grant_route(&[
+        "cd src && ls",
+        "cd src/ && pwd",
+        "cd . && ls",
+        "cd .hidden && ls",
+    ]);
 }
 
 #[test]
@@ -573,9 +603,9 @@ fn a_read_of_a_file_outside_the_worktree_takes_the_grant_route() {
         "cat away/b.rs",
         "cat away/missing",
         "cat dangling",
-        "cd src && cat -l",
-        "cd src | cat -l",
-        "cd src | cat link.rs",
+        "cd ./src && cat -l",
+        "cd ./src | cat -l",
+        "cd ./src | cat link.rs",
         "ls /tmp",
         "grep k away/b.rs",
         "jq -n --rawfile k ../outside/b.rs 1",
@@ -625,7 +655,7 @@ fn a_read_of_a_file_in_the_worktree_or_an_own_handoff_is_allowed() {
     reads.assert_allowed(&[
         &format!("cat {own} | tail -1"),
         &format!("cat {root}/src/a.rs near.rs"),
-        "cd src && cat a.rs",
+        "cd ./src && cat a.rs",
         "cat src/../src/a.rs",
         "grep -n -A2 -e main --include=a.rs --color=never src/a.rs",
         "diff -u -U3 --brief src/a.rs near.rs",

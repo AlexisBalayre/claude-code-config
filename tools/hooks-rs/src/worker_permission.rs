@@ -612,7 +612,8 @@ pub fn run() {
     let root = project_dir();
     let work = agent_work(project_dir());
     let reads = known_reads(command, cwd, &root, work.as_deref(), &worker);
-    let reads_only = reads.is_some();
+    // A file tool runs no command, so only its path can aim it at the settings.
+    let reads_only = tool != "Bash" || reads.is_some();
     let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
     // Before the words that keep a call the user's own: the line is text, which may well name a
     // merge. One that names the settings gets no standing allow.
@@ -712,7 +713,6 @@ pub fn run() {
     // worker's handoffs (a key or a token it could then post) or a git read outside the
     // session's own repository.
     if sandboxed
-        && tool == "Bash"
         && !names_settings(&format!("{cwd} {flat}"))
         && reads.is_some_and(|reads| {
             reads.contained && reads.git_dirs.iter().all(|dir| own_repository(dir))

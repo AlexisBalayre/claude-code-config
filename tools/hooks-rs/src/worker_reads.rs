@@ -3,6 +3,10 @@
 
 use crate::common::{git_command, neutral_config, worktree_config_off};
 use regex_lite::Regex;
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -114,14 +118,12 @@ pub(crate) fn known_reads(
         .all(|command| {
             let words: Vec<&str> = command.iter().map(String::as_str).collect();
             if let ["cd", target] = words.as_slice() {
-                // bash searches CDPATH before the current directory, except for a target that
-                // starts at the root or at `.`.
-                let searched = std::env::var_os("CDPATH").is_some_and(|paths| !paths.is_empty())
-                    && !(target.starts_with('/') || Path::new(target).starts_with("."));
+                // bash searches CDPATH, and zsh cdpath, for a target that starts at neither
+                // the root nor `./`, and a shell can set either where this hook cannot see it.
+                let unsearched = target.starts_with('/') || target.starts_with("./");
                 // The shell drops a `..` from the text before it follows links, so a target
                 // with one could resolve here to another directory than it enters.
-                let plain = !searched
-                    && !target.starts_with(['-', '+'])
+                let plain = unsearched
                     && !Path::new(target)
                         .components()
                         .any(|part| part == Component::ParentDir);
@@ -244,9 +246,10 @@ fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool 
     !climbs && !linked && (inside || found == path && own())
 }
 
-/// Whether git, run in `dir`, reads the config of the session's own repository and meets no
-/// submodule. git runs the programs a config names (core.fsmonitor, a diff, textconv or filter
-/// driver), a worker can write another repository's config, and a submodule has its own.
+/// Whether git, run in `dir`, reads the config of the session's own repository, meets no
+/// submodule and reads its tracked files in the checkout. git runs the programs a config names
+/// (core.fsmonitor, a diff, textconv or filter driver), a worker can write another repository's
+/// config, and a submodule has its own.
 pub(crate) fn own_repository(dir: &Path) -> bool {
     let Ok(common) = std::env::var("AGENT_GIT_COMMON_DIR") else {
         return false;
@@ -265,10 +268,36 @@ pub(crate) fn own_repository(dir: &Path) -> bool {
     // A directory with no repository finds none, and fails the listing below.
     found == own
         && worktree_config_off(&common)
-        && asked(&["ls-files", "-z", "--stage", ":/"]).is_some_and(|listed| {
-            !listed
-                .split(|c| *c == 0)
-                .any(|entry| entry.starts_with(b"160000 "))
+        && asked(&["rev-parse", "--show-toplevel"])
+            .and_then(|out| String::from_utf8(out).ok())
+            .and_then(|path| Path::new(path.trim_end_matches('\n')).canonicalize().ok())
+            .zip(asked(&["ls-files", "-z", "--stage", ":/"]))
+            .is_some_and(|(top, listed)| plain_entries(dir, &top, &listed))
+}
+
+/// Whether the listing of the checkout `top`, taken in `dir`, holds no submodule and no file
+/// in a directory that a link takes out of `top`: `git grep` reads a file through such a link.
+fn plain_entries(dir: &Path, top: &Path, listed: &[u8]) -> bool {
+    let mut parents = HashSet::new();
+    listed
+        .split(|c| *c == 0)
+        .filter(|entry| !entry.is_empty())
+        .all(|entry| {
+            let Some(name) = entry.splitn(2, |c| *c == b'\t').nth(1) else {
+                return false;
+            };
+            let mut parent = dir.join(OsStr::from_bytes(name));
+            parent.pop();
+            !entry.starts_with(b"160000 ")
+                && (parents.contains(&parent) || {
+                    let kept = match parent.canonicalize() {
+                        Ok(real) => real.starts_with(top),
+                        // git finds no file there either.
+                        Err(error) => error.kind() == ErrorKind::NotFound,
+                    };
+                    parents.insert(parent);
+                    kept
+                })
         })
 }
 
@@ -287,8 +316,10 @@ pub(crate) fn read_only(command: &[&str]) -> bool {
         return false;
     };
     match program {
-        "true" | "cat" | "head" | "tail" | "ls" | "echo" | "cut" | "tr" | "readlink"
-        | "basename" | "dirname" | "pwd" => true,
+        "true" | "head" | "tail" | "ls" | "echo" | "cut" | "tr" | "readlink" | "basename"
+        | "dirname" | "pwd" => true,
+        // The shell's cat can be an alias of bat, whose long options run a pager program.
+        "cat" => listed_options(args, "AbeEnstTuv", "", &[]),
         "grep" | "egrep" | "fgrep" => {
             const LONG: [&str; 8] = [
                 "color",
@@ -377,14 +408,22 @@ fn git_read(mut rest: &[&str]) -> bool {
         })
 }
 
-// env, $ENV and an imported module print the environment, which can hold a token, and -f takes
-// the filter from a file this check does not read.
+// env and $ENV print the environment, which can hold a token. A module (include, import,
+// modulemeta, sought along -L) and -f read a file this check does not see.
 fn jq_read(args: &[&str]) -> bool {
     !args.iter().any(|arg| {
-        ["env", "ENV", "include", "import", "--from-file"]
-            .iter()
-            .any(|word| arg.contains(word))
-            || arg.starts_with('-') && !arg.starts_with("--") && arg.contains('f')
+        [
+            "env",
+            "ENV",
+            "include",
+            "import",
+            "modulemeta",
+            "--from-file",
+            "--library-path",
+        ]
+        .iter()
+        .any(|word| arg.contains(word))
+            || arg.starts_with('-') && !arg.starts_with("--") && arg.contains(['f', 'L'])
     })
 }
 
@@ -411,12 +450,15 @@ fn sort_read(args: &[&str]) -> bool {
     true
 }
 
-// A second operand is the file uniq writes.
+// A second operand is the file uniq writes, and a uniq that stops at its first operand takes
+// any word after it, `-c` included, as one.
 fn uniq_read(args: &[&str]) -> bool {
     let mut args = args.iter();
     let mut operands = 0;
     while let Some(&arg) = args.next() {
-        if matches!(arg, "-f" | "-s") {
+        if operands > 0 {
+            operands += 1;
+        } else if matches!(arg, "-f" | "-s") {
             let number = |value: &&str| value.bytes().all(|c| c.is_ascii_digit());
             if !args.next().is_some_and(number) {
                 return false;
