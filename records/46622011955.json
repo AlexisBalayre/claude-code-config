@@ -1,0 +1,192 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T10:08:14.842Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46622011955",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46622011955",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ec31066d07f7445dc8be38d2b0e1a73bd6165caf",
+  "source": "pr",
+  "pr_number": 156,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "117-119",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Still present: `head.bytes().all(|b| b.is_ascii_hexdigit())` accepts an uppercase id. git takes it in the fetch refspec and in `worktree add`, so install, lint, cargo and the tests all run. Then `gates()` compares `git rev-parse HEAD` (lowercase) with `Some(head)` (uppercase) and fails as \"HEAD or the tree changed during the run\". Lowercase `head` once at entry, or refuse uppercase.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "166-168",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Still present: in `verify <id>`, an INSTALL_CMD that rewrites a tracked file (a lockfile) is only caught by `clean()` after the whole gate run. The message then says to run `.claude/bin/claude-hooks verify` again: plain verify, which never runs the install, and a rerun of `verify <id>` goes red the same way. `lead_store.rs:152-156` runs the install with no clean check after it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "115",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The usage message reads `usage: claude-hooks verify [<commit id>]`, but this branch is reached only when `verify` got arguments (the no-argument case takes the old path), so the id is not optional here; the README documents it as `verify <commit id>`. Make it `usage: claude-hooks verify <commit id>`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "worker-prompt.md still tells a worker to \"ask the lead to run verify in your worktree, and push once it is green\", but the lead now runs `claude-hooks verify <commit id>` on a checkout of its own store (SKILL.md §4 step 2), not in the worktree. Reword it, for example \"ask the lead to verify your commit\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "260-266",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`runs_no_gate_after_a_red_install` asserts one call and no stamp, but pins neither the `verify: red: stub install` stderr line nor the checkout's removal (`lead_store.rs` 164-167); add `assert!(out.stderr.contains(\"verify: red: stub install\"))` and `assert!(!fixture.checkout().exists())`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "136-138",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a stale checkout left by a crashed run: the only reuse follows a clean removal, so `Pinned::checkout` could stop calling `remove_checkout` first and no test would fail. Add a test that writes a file under `fixture.checkout()` before a green `verify`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "73-79",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test reaches the empty-tree fallback for a branch that shares no commit with the trunk; replacing the fallback with a refusal would pass the suite. An orphan commit pushed to the fixture's origin, with `store` expected to print `base: 4b825dc642cb6eb9a060e54bf8d69288fbee4904`, would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "112-119",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Argument paths without a test: an uppercase hex id, `verify <id> extra`, `store` with zero or two arguments (the usage refusals), and `verify <id> --locked` run directly skipping the gate lock. A table test like `refuses_all_but_a_full_commit_id` would cover the refusals.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "75-80",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Fixture::root()` recomputes the `tmp.path().canonicalize()` that `Fixture::new` already computes; store `root: PathBuf` as a field (keeping `tmp` alive in the struct) and delete the method (about -7 +1 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "17-22, 43-50",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `Lead.common` field is read only by `store()`, never by `verify`; fold `main.join(\".git\")` into `store()` instead of carrying it on the shared struct (narrower scope, about -2 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "190, 302",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_relative_state_directory_holds_the_stamp_and_the_build` and `an_empty_file_left_at_the_verify_directory_does_not_stop_verify` each repeat the first test's whole green run with one variation; folding the relative `AGENT_WORK` case into the first test's second run saves about 10 lines.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "requirements",
+      "description": "requirements did not run: the PR body says `Refs #135`, which is not a closing keyword, and `closingIssuesReferences` is empty, so no ticket was read under §3. The PR's `## Done` list (two items unchecked and narrowed) was therefore not checked against #135."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.6897901000000015,
+  "duration_ms": 492680,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 16874,
+    "cache_read": 356360,
+    "cache_creation": 73407,
+    "total": 446655
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 180,
+      "output": 146740,
+      "cache_read": 3990492,
+      "cache_creation": 467473,
+      "cost_usd": 6.2912044
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 11333,
+      "cache_read": 418317,
+      "cache_creation": 97336,
+      "cost_usd": 0.3985857000000001
+    }
+  ],
+  "permission_denials": []
+}
