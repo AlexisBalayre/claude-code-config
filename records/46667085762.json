@@ -1,0 +1,130 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T14:29:18.688Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46667085762",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46667085762",
+  "actor": "AlexisBalayre",
+  "commit_sha": "741ef98a0c03ae74900585e84b9fa4d37c87d36c",
+  "source": "pr",
+  "pr_number": 173,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "f3be242d1bb470353f53e5d0b36f0dcd5351e0b0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "212-240, 404-422, 510-518",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "279-299",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "286",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "2113",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Nothing pins the `AGENT_LAUNCH_TICKED` branch directly: a launch under a tick takes no lock and leaves its queue line to the tick. The tick tests only cover it indirectly. A mutant that drops the skip would make the tick's child block on the tick's own flock, so the suite would hang instead of failing. A mutant that also dequeues on a ticked launch passes, because the tick rewrites the queue from its in-memory list. Add a test that holds the lock externally and runs a launch with the env var set:\n```rust\n#[test]\nfn a_ticked_launch_takes_no_lock_and_leaves_its_queued_line() {\n    let fixture = Fixture::new(\"ticked-no-lock\");\n    fixture.worktree(\"issue-1\");\n    fixture.enqueue(\"[\\\"w5-1\\\"]\\n\");\n    let held = File::open(fixture.work.join(\"launch-queue.txt\")).expect(\"open the queue\");\n    assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);\n    let mut command = fixture.command(&[\"w5-1\"]);\n    let out = run(command.env(\"AGENT_LAUNCH_TICKED\", \"1\"), \"\");\n    assert_eq!(\n        (out.code, fixture.started(), fixture.queue()),\n        (0, vec![\"w5-1\".to_owned()], \"[\\\"w5-1\\\"]\\n\".to_owned()),\n        \"{}\",\n        out.text()\n    );\n}\n```\nIf `enqueue` has not created the file's parent directory by the time of the `File::open`, create it first, as the sibling lock test does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "226-227",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `append_at_cap` doc comment says it appends `launch` to the queue, then 'return true when as many workers run as the cap allows'. The code (lines 235-249) appends only when `running >= cap`, and otherwise returns false with no append. Read literally, the summary says it always appends. `docs/conventions/core.md` §Comments calls the doc comment the contract. Suggested wording: 'Append `launch` to the queue and return true when the cap is reached; return false, appending nothing, when a slot is free.'",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tmux.rs",
+      "line": "250-254",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Tmux::windows` is a pub wrapper with one caller, `tick` in worker_launch.rs line 280. `worker-launch` `run` still lists windows with its own raw `tmux().args([\"list-windows\", ...])` call, so the wrapper has no second caller. AGENTS.md §Altitude asks for a second caller or a real WHY, and `docs/conventions/core.md` §Altitude says: 'No new file, helper, wrapper, param, option, interface, or generic with a single caller'. It is only two lines over `listed`. The `listed` helper itself is fine, with two callers. Either inline `windows` into `tick` as `tmux.listed(...)`, or have `run` use it. Neither fits cleanly, because `run` needs to distinguish a failed tmux call from a missing session. The lean fix is to inline.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "2044-2056",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "a_launch_holds_the_queue_lock_while_claude_starts is racy and can fail on correct code. The fake claude appends to `started` and exits at once, and the launch then makes only a few quick calls (dequeue, set-option) before it ends and drops the lock. The test polls every 20 ms for `started` and only then tries a non-blocking flock. If the process has already exited by that check, `taken` is 0 and the assertion fails. The test pins nothing reliably either way. Hold claude open so the lock check runs while the launch is provably still inside claude.",
+      "refutation": "The fake tmux runs claude synchronously inside `new-window`, so `started` exists while the launch still holds the lock. After `set-option`, `run` sleeps a fixed 2 s, unconditionally, before it dequeues and exits (`std::thread::sleep(Duration::from_secs(2))` at src/worker_launch.rs:779). The test's 20 ms poll and its non-blocking flock land well inside that window, so `taken == -1` holds reliably. Only a stall of about 2 s between the poll and the flock would make it fail."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality loaded docs/conventions/core.md but did not Read a test file, so testing.md was never injected. This round did not audit the delta's new tests in tools/hooks-rs/tests/worker_launch.rs against testing.md."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7305314,
+  "duration_ms": 214634,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 10083,
+    "cache_read": 442234,
+    "cache_creation": 63038,
+    "total": 515371
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 22083,
+      "cache_read": 896121,
+      "cache_creation": 117806,
+      "cost_usd": 1.3992042
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 9241,
+      "cache_read": 208332,
+      "cache_creation": 87208,
+      "cost_usd": 0.3313272
+    }
+  ],
+  "permission_denials": []
+}
