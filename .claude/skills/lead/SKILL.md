@@ -51,7 +51,7 @@ A refusal with no request id is the user's own to run: hand them the exact comma
 
 ## 3. Protected writes and the trunk merge
 
-A worker cannot write parts of `.claude/`.
+A worker cannot write its worktree's `.claude/`.
 
 **The trunk's commit.** A worker can write the refs of the shared git directory, so `origin/<trunk>` holds only its word. In §3 and §8, `<base>` is the SHA that `git ls-remote origin refs/heads/<trunk>` prints in the main checkout (when that commit is missing, `git fetch origin refs/heads/<trunk>`). Prefix every git command on it with `GIT_NO_REPLACE_OBJECTS=1`: replace refs are the worker's to write too. §4 and §5 read the lead's own store instead.
 
