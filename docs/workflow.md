@@ -62,12 +62,14 @@ One race stays open. `git worktree remove` checks for uncommitted files by runni
 By hand, any git command run in the worktree is unsafe (`status`, `diff`, `log`, `show`, `add`, `commit`, `checkout`, `merge`), and so is whatever runs git there for you: a git-aware shell prompt or an editor. In the main checkout, the worker can write the index too, so `status`, a `diff` against the index or the working tree, and a prompt that runs them can reach a nested repository it planted. Read the branch from the lead's own store instead, after checking that `.git/commondir` does not exist and `extensions.worktreeConfig` is off:
 
 ```sh
-.claude/bin/claude-hooks store feature/issue-<N>                  # prints <store>, <base> and <head>
-test ! -e .git/commondir && git ls-remote origin refs/heads/main  # must print <base>
+test ! -e .git/commondir &&
+  test "$(git config --file .git/config --bool --default false extensions.worktreeConfig)" = false &&
+  .claude/bin/claude-hooks store feature/issue-<N> &&
+  git ls-remote origin refs/heads/main  # must print <base>
 git --git-dir <store> diff <base>...<head>
 ```
 
-When `<base>` is not the SHA `ls-remote` prints, the diff can hide a change the merge makes: run `worker-merge` (below) while the worker waits, then `store` again.
+`store` prints `<store>`, `<base>` and `<head>`. A `<base>` that is the empty tree (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) means the branch shares no commit with the trunk: stop there. When `<base>` is otherwise not the SHA `ls-remote` prints, the diff can hide a change the merge makes: run `worker-merge` (below) while the worker waits, and run these commands again once it exits 0 or the worker has committed its resolution.
 
 For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout while the worker waits: it makes the checks below itself, never pushes, and leaves a conflict for the worker. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
 
