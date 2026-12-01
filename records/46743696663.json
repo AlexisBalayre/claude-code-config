@@ -1,0 +1,91 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T21:02:17.956Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46743696663",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46743696663",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8bd9bef2913d4e29bef0480dc0b4e13909d4a904",
+  "source": "pr",
+  "pr_number": 216,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "145",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins the declared behavior that a ref lock held across both attempts still refuses, so a mutant that raises the bound `(0..2)` to `(0..3)` or loops until success passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "207",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Removing the pre-store step leaves `verifies_two_heads_side_by_side_each_in_a_directory_of_its_own` racing two first trunk fetches. If the retry is reverted it may fail only intermittently, and a lock that outlasts the retry would also flake it; the new deterministic test is what catches a revert.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2904092000000003,
+  "duration_ms": 154389,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 7473,
+    "cache_read": 189750,
+    "cache_creation": 38208,
+    "total": 235441
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 28,
+      "output": 18914,
+      "cache_read": 414419,
+      "cache_creation": 83572,
+      "cost_usd": 0.9937598000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 9315,
+      "cache_read": 217109,
+      "cache_creation": 72685,
+      "cost_usd": 0.2966494
+    }
+  ],
+  "permission_denials": []
+}
