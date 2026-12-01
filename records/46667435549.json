@@ -1,0 +1,103 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-01T14:31:15.004Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46667435549",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46667435549",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2e58430f5f090c23cfffe5dc95d12ba144a65a84",
+  "source": "pr",
+  "pr_number": 182,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "59-60, 166-170",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Between publishing v1.21.0 and deleting the v2.0.0..v9.3.1 tags, any counted dispatch whose range holds a `!` subject or a `BREAKING CHANGE:` footer fails, and only after both platform builds have run. `next-version` takes its base from `git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*'`, which picks the nearest ancestor tag. That is v1.21.0, since v9.3.1 is its ancestor. So it computes `v2.0.0`, a tag that still exists. The counted branch of the version job (`next=$(tools/hooks-rs/target/debug/claude-hooks next-version)`) has no tag-exists check, so the run goes through both builds before the release job refuses it with `ERROR: the tag v2.0.0 already exists.` The failure is loud and nothing wrong gets published. A feat or fix range gives v1.22.0 or v1.21.1 and works. Once the tags are deleted, the collision is gone and a re-run of failed jobs recounts and publishes v2.0.0 correctly. Optional fix: run the same `git rev-parse -q --verify \"refs/tags/$next\"` check on the counted branch of the version job, so the run fails before the builds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "64-76",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "On the explicit-version path, the version job's existing-tag check and `git tag --contains HEAD` check are repeated unconditionally in the release job's \"Tag and publish\" step (lines 166-176), which runs on every publishing run, re-runs of failed jobs included. The version-job copy only makes the failure come earlier, before the build matrix runs. Keep the copy in one job: drop the version-job copy (-9 lines) and accept the later failure, or keep it for fail-fast and say so in its comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "60",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "This PR makes the comment `# A crate change that cuts no release (a refactor, a test) leaves no asset to match the checkout.` stale. It explains the cargo fallback with the old release-on-merge rule. Now every merged `tools/hooks-rs` change, feat and fix included, has no matching asset until someone runs the Release workflow by hand, as docs/workflow.md now says. The code is still correct; only the stated reason is out of date. Suggested wording: `# A crate change merged since the last release has no asset to match the checkout.`",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8982110000000003,
+  "duration_ms": 191470,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 11045,
+    "cache_read": 250070,
+    "cache_creation": 48658,
+    "total": 309785
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 62,
+      "output": 39773,
+      "cache_read": 730870,
+      "cache_creation": 125931,
+      "cost_usd": 1.717511
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 5382,
+      "cache_read": 128450,
+      "cache_creation": 45598,
+      "cost_usd": 0.1807
+    }
+  ],
+  "permission_denials": []
+}
