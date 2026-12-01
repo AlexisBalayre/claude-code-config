@@ -5,9 +5,12 @@ use common::{
     TmuxServer,
 };
 use serde_json::{json, Value};
+use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
@@ -15,20 +18,21 @@ const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
 // A name holding each kind of character the launcher takes.
 const LEAD: &str = "Repo.lead_2-x";
 
-// Logs each call. list-windows prints $FAKE/windows, new-window runs its command, up to the
-// chained one after a lone ';', in its -c directory as the server would and prints the pane
-// id %7, set-option succeeds, source-file does unless SOURCE_FAIL is set, and display-message
-// shows a live pane. A failing new-window prints a pane id too, so only its exit status tells
-// the launch it failed.
+// Logs each call. list-windows prints $FAKE/windows and list-panes $FAKE/panes, new-window runs
+// its command, up to the chained one after a lone ';', in its -c directory as the server would,
+// adds a live worker pane to $FAKE/panes and prints the pane id %7, set-option succeeds,
+// source-file does unless SOURCE_FAIL is set, and display-message shows a live pane. A failing
+// new-window prints a pane id too, so only its exit status tells the launch it failed.
 const TMUX: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/tmux.log"
 shift 2
 case $1 in
   list-windows) [ -z "${TMUX_NO_SESSION:-}" ] || exit 1; cat "$FAKE/windows" 2>/dev/null; exit 0 ;;
+  list-panes) [ -z "${TMUX_NO_SESSION:-}" ] || exit 1; cat "$FAKE/panes" 2>/dev/null; exit 0 ;;
   new-window) [ -z "${NEW_WINDOW_FAIL:-}" ] || { echo %7; exit 1; }
     while [ "$1" != -- ]; do [ "$1" = -c ] && { cd "$2" || exit 1; }; shift; done; shift
     seen=; for a; do shift; [ "$a" = ";" ] && seen=1; [ -n "$seen" ] || set -- "$@" "$a"; done
-    "$@" > /dev/null; echo %7 ;;
+    "$@" > /dev/null; echo '%7 %7 0' >> "$FAKE/panes"; echo %7 ;;
   set-option) case "$*" in *@worker_pane*) [ -z "${SET_FAIL:-}" ] ;; esac ;;
   display-message) echo "${PANE_DEAD:-0}" ;;
   source-file) [ -z "${SOURCE_FAIL:-}" ] ;;
@@ -47,6 +51,7 @@ const CLAUDE: &str = r#"#!/bin/sh
 pwd -P > "$FAKE/cwd"
 printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" "$AGENT_WORKTREE" "$AGENT_LEAD" > "$FAKE/env"
 printf '%s\n' "$@" > "$FAKE/claude.args"
+echo "$AGENT_WORKER" >> "$FAKE/started"
 "#;
 
 struct Fixture {
@@ -117,7 +122,11 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = hook("worker-launch");
+        self.verb("worker-launch", args)
+    }
+
+    fn verb(&self, verb: &str, args: &[&str]) -> Command {
+        let mut command = hook(verb);
         command
             .args(args)
             .current_dir(&self.repo)
@@ -139,6 +148,31 @@ impl Fixture {
         assert_eq!(out.code, 0, "{}", out.text());
         let file = self.work.join(format!("launch/{}.settings.json", args[0]));
         serde_json::from_str(&self.record(&file)).expect("the settings file is JSON")
+    }
+
+    fn tick(&self) -> Output {
+        run(&mut self.verb("launch-tick", &[]), "")
+    }
+
+    /// Set the cap and how many workers the fake tmux shows running.
+    fn capped(&self, cap: usize, running: usize) {
+        self.project_env(&format!("WORKER_CAP={cap}\n"));
+        let panes = (1..=running).fold(String::new(), |panes, n| panes + &format!("%{n} %{n} 0\n"));
+        write(&self.root.join("panes"), &panes);
+    }
+
+    fn enqueue(&self, lines: &str) {
+        write(&self.work.join("launch-queue.txt"), lines);
+    }
+
+    fn queue(&self) -> String {
+        self.record(&self.work.join("launch-queue.txt"))
+    }
+
+    /// The workers the fake claude ran as, in order.
+    fn started(&self) -> Vec<String> {
+        let started = self.record(&self.root.join("started"));
+        started.lines().map(str::to_owned).collect()
     }
 
     fn record(&self, file: &Path) -> String {
@@ -519,6 +553,7 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
         "grant",
         "lead",
         "workers",
+        "launch-tick",
     ] {
         for program in [exe(), "claude-hooks".to_owned()] {
             let rule = format!("Bash({program} {verb} *)");
@@ -1816,6 +1851,416 @@ fn worktree_config_on_refuses_before_any_tmux_call() {
         out.text()
     );
     assert!(fixture.tmux_log().is_empty(), "the launch reached tmux");
+}
+
+#[test]
+fn queue_at_the_cap_appends_the_launch_and_starts_nothing() {
+    let fixture = Fixture::new("queue-full");
+    fixture.capped(1, 1);
+    fixture.enqueue("[\"w5-2\"]\n");
+    let out = fixture.launch(&["--queue", "w5-1", "--add-dir", "two words;"]);
+    let queue = "[\"w5-2\"]\n[\"w5-1\",\"--add-dir\",\"two words;\"]\n";
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (0, vec![], queue.to_owned()),
+        "{}",
+        out.text()
+    );
+    // The worktree is made at queue time, as a direct launch would make it.
+    assert!(Path::new(&fixture.tree("issue-1")).is_dir());
+}
+
+#[test]
+fn queue_under_the_cap_starts_the_launch() {
+    let fixture = Fixture::new("queue-free");
+    fixture.capped(2, 1);
+    fixture.enqueue("[\"w5-2\"]\n");
+    let out = fixture.launch(&["--queue", "w5-1"]);
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (0, vec!["w5-1".to_owned()], "[\"w5-2\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    assert!(!fixture.claude_args().contains(&"--queue".to_owned()));
+}
+
+#[test]
+fn queue_with_an_empty_cap_starts_the_launch() {
+    let fixture = Fixture::new("queue-uncapped");
+    fixture.capped(0, 3);
+    fixture.project_env("WORKER_CAP=\"\"\n");
+    let out = fixture.launch(&["--queue", "w5-1"]);
+    assert_eq!(
+        (out.code, fixture.started()),
+        (0, vec!["w5-1".to_owned()]),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_direct_launch_ignores_the_cap() {
+    let fixture = Fixture::new("direct-capped");
+    fixture.capped(1, 1);
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(
+        (out.code, fixture.started()),
+        (0, vec!["w5-1".to_owned()]),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_cap_that_is_no_number_refuses_before_creating_a_worktree() {
+    let fixture = Fixture::new("queue-bad-cap");
+    fixture.project_env("WORKER_CAP=two\n");
+    let out = fixture.launch(&["--queue", "w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("WORKER_CAP"), "{}", out.stderr);
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn a_queued_launch_is_checked_as_a_direct_one_is() {
+    let fixture = Fixture::new("queue-checks");
+    fixture.capped(1, 1);
+    fixture.worktree("issue-1");
+    let reserved = fixture.launch(&["--queue", "w5-1", "--resume"]);
+    refused(&fixture, &reserved);
+    assert!(
+        reserved.stderr.contains("(got '--resume')"),
+        "{}",
+        reserved.stderr
+    );
+    let copy = format!("{}/.claude/bin/claude-hooks", fixture.tree("issue-1"));
+    executable(Path::new(&copy), "#!/bin/sh\n");
+    let stale = fixture.launch(&["--queue", "w5-1"]);
+    refused(&fixture, &stale);
+    assert!(
+        stale.stderr.contains("refresh it with: cp"),
+        "{}",
+        stale.stderr
+    );
+    assert_eq!(fixture.queue(), "");
+}
+
+#[test]
+fn a_worker_already_queued_is_refused_even_under_the_cap() {
+    let fixture = Fixture::new("queue-twice");
+    let queue = "[\"w5-1\",\"--model\",\"opus\"]\n";
+    fixture.enqueue(queue);
+    let out = fixture.launch(&["--queue", "w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("already queued"), "{}", out.stderr);
+    assert_eq!(fixture.queue(), queue);
+}
+
+#[test]
+fn a_tick_that_frees_one_slot_starts_the_oldest_launch_alone() {
+    let fixture = Fixture::new("tick-one");
+    fixture.capped(2, 1);
+    fixture.worktree("issue-1");
+    fixture.worktree("issue-2");
+    fixture.enqueue("[\"w5-2\",\"--add-dir\",\"two words\"]\n[\"w5-1\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (0, vec!["w5-2".to_owned()], "[\"w5-1\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    assert!(fixture.claude_args().contains(&"two words".to_owned()));
+}
+
+#[test]
+fn a_tick_counts_only_the_live_panes_the_launcher_recorded() {
+    let fixture = Fixture::new("tick-count");
+    fixture.project_env("WORKER_CAP=1\n");
+    // The user's own pane, the pane beside one that has gone, and a dead worker pane.
+    write(&fixture.root.join("panes"), "%1  0\n%3 %2 0\n%4 %4 1\n");
+    fixture.worktree("issue-1");
+    fixture.worktree("issue-2");
+    fixture.enqueue("[\"w5-1\"]\n[\"w5-2\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started()),
+        (0, vec!["w5-1".to_owned()]),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_tick_with_nothing_queued_does_nothing() {
+    let fixture = Fixture::new("tick-empty");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, out.stdout.as_str(), fixture.tmux_log()),
+        (0, "launch-tick: nothing queued\n", vec![]),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_tick_at_the_cap_leaves_the_queue_as_it_is() {
+    let fixture = Fixture::new("tick-full");
+    fixture.capped(1, 1);
+    fixture.worktree("issue-1");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (0, vec![], "[\"w5-1\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    let held = "1 workers run and the cap is 1; 1 queued";
+    assert!(out.stdout.contains(held), "{}", out.text());
+}
+
+#[test]
+fn a_tick_drops_a_launch_whose_worktree_is_gone_and_starts_the_next() {
+    let fixture = Fixture::new("tick-gone");
+    for dir in ["issue-1", "issue-2", "issue-3"] {
+        fixture.worktree(dir);
+    }
+    // Removed with its branch, so a direct launch would create it again.
+    git(
+        &fixture.repo,
+        &["worktree", "remove", "--force", ".worktrees/issue-1"],
+    );
+    git(&fixture.repo, &["branch", "-qD", "b-issue-1"]);
+    // Deleted by hand, so git still lists it.
+    std::fs::remove_dir_all(fixture.tree("issue-3")).expect("delete the worktree");
+    fixture.enqueue("[\"w5-1\"]\n[\"w5-3\"]\n[\"w5-2\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (1, vec!["w5-2".to_owned()], String::new()),
+        "{}",
+        out.text()
+    );
+    for name in ["w5-1", "w5-3"] {
+        let dropped = format!("{name}: dropped, its issue has no worktree");
+        assert!(out.stderr.contains(&dropped), "{}", out.stderr);
+    }
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn a_tick_keeps_a_refused_launch_and_starts_the_next() {
+    let fixture = Fixture::new("tick-refused");
+    fixture.worktree("issue-1");
+    fixture.worktree("issue-2");
+    let copy = format!("{}/.claude/bin/claude-hooks", fixture.tree("issue-1"));
+    executable(Path::new(&copy), "#!/bin/sh\n");
+    fixture.enqueue("[\"w5-1\"]\n[\"w5-2\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (1, vec!["w5-2".to_owned()], "[\"w5-1\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    assert!(out.stderr.contains("w5-1: stays queued"), "{}", out.stderr);
+}
+
+#[test]
+fn a_tick_refuses_a_queue_with_a_line_that_names_no_worker() {
+    let fixture = Fixture::new("tick-unreadable");
+    fixture.worktree("issue-1");
+    for line in ["w5-1", "[]", "[\"--queue\"]"] {
+        let queue = format!("[\"w5-1\"]\n{line}\n");
+        fixture.enqueue(&queue);
+        let out = fixture.tick();
+        assert_eq!(
+            (out.code, fixture.started(), fixture.queue()),
+            (2, vec![], queue),
+            "{line}: {}",
+            out.text()
+        );
+        assert!(out.stderr.contains("line 2"), "{line}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn a_tick_with_no_tmux_session_keeps_the_queue() {
+    let fixture = Fixture::new("tick-no-session");
+    fixture.worktree("issue-1");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let mut command = fixture.verb("launch-tick", &[]);
+    let out = run(command.env("TMUX_NO_SESSION", "1"), "");
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (2, "[\"w5-1\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    assert!(out.stderr.contains("no tmux session"), "{}", out.stderr);
+}
+
+#[test]
+fn a_real_tmux_counts_the_launched_worker_against_the_cap() {
+    let fixture = Fixture::new("real-cap");
+    fixture.project_env("WORKER_CAP=1\n");
+    fixture.worktree("issue-1");
+    fixture.worktree("issue-2");
+    let records = fixture.root.display().to_string();
+    executable(
+        &fixture.root.join("stay/claude"),
+        &format!("{}exec sleep 60\n", CLAUDE.replace("$FAKE", &records)),
+    );
+    let path = path_with(&[&fixture.root.join("stay")]);
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
+        return;
+    };
+    // The server's own first window holds no worker, so the one slot is free.
+    for name in ["w5-1", "w5-2"] {
+        let out = run(fixture.command(&["--queue", name]).env("PATH", &path), "");
+        assert_eq!(out.code, 0, "{}", out.text());
+    }
+    let windows = server.tmux(&["list-windows", "-t", "=workers", "-F", "#W"]);
+    let workers: Vec<&str> = windows
+        .lines()
+        .filter(|name| name.starts_with("w5-"))
+        .collect();
+    assert_eq!(
+        (workers, fixture.queue()),
+        (vec!["w5-1"], "[\"w5-2\"]\n".to_owned())
+    );
+}
+
+#[test]
+fn a_launch_looks_for_a_window_only_once_it_holds_the_queue_lock() {
+    for args in [&["w5-1"][..], &["--queue", "w5-1"]] {
+        let fixture = Fixture::new("lock-window");
+        fixture.worktree("issue-1");
+        std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+        let held = File::create(fixture.work.join("launch-queue.txt")).expect("open the queue");
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let mut command = fixture.command(args);
+        let launch = std::thread::spawn(move || run(&mut command, ""));
+        // Long enough for a launch that does not wait to get past the window check.
+        std::thread::sleep(Duration::from_secs(1));
+        // The holder opens the worker's window before it lets go.
+        write(&fixture.root.join("windows"), "w5-1\n");
+        drop(held);
+        let out = launch.join().expect("the launch thread");
+        refused(&fixture, &out);
+        assert!(
+            out.stderr.contains("a w5-1 window is already open"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn a_launch_holds_the_queue_lock_while_claude_starts() {
+    let fixture = Fixture::new("lock-held");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    let launch = std::thread::spawn(move || run(&mut command, ""));
+    while !fixture.root.join("started").exists() && !launch.is_finished() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let queue = File::open(fixture.work.join("launch-queue.txt")).expect("open the queue");
+    let taken = unsafe { libc::flock(queue.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(taken, -1, "the launch let go of the lock");
+    assert_eq!(launch.join().expect("the launch thread").code, 0);
+}
+
+#[test]
+fn a_plain_launch_removes_its_own_queued_line() {
+    let fixture = Fixture::new("direct-dequeues");
+    fixture.enqueue("[\"w5-2\"]\n[\"w5-1\",\"--model\",\"opus\"]\n");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (0, "[\"w5-2\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_launch_whose_claude_exits_keeps_its_queued_line() {
+    let fixture = Fixture::new("direct-exits");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let mut command = fixture.command(&["w5-1"]);
+    let out = run(command.env("PANE_DEAD", "1"), "");
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (1, "[\"w5-1\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_plain_launch_with_an_unreadable_queue_warns_and_starts() {
+    let fixture = Fixture::new("direct-unreadable");
+    fixture.enqueue("junk\n");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (0, vec!["w5-1".to_owned()], "junk\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    assert!(out.stderr.contains("line 1"), "{}", out.stderr);
+}
+
+#[test]
+fn a_plain_launch_that_cannot_lock_the_queue_warns_and_starts() {
+    let fixture = Fixture::new("direct-unlockable");
+    std::fs::create_dir_all(fixture.work.join("launch-queue.txt")).expect("block the queue");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(
+        (out.code, fixture.started()),
+        (0, vec!["w5-1".to_owned()]),
+        "{}",
+        out.text()
+    );
+    assert!(out.stderr.contains("launch-queue.txt"), "{}", out.stderr);
+}
+
+#[test]
+fn a_tick_drops_a_launch_whose_window_is_open_even_at_the_cap() {
+    let fixture = Fixture::new("tick-open");
+    fixture.capped(1, 1);
+    fixture.worktree("issue-1");
+    fixture.worktree("issue-2");
+    write(&fixture.root.join("windows"), "w5-1\n");
+    fixture.enqueue("[\"w5-1\"]\n[\"w5-2\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (1, vec![], "[\"w5-2\"]\n".to_owned()),
+        "{}",
+        out.text()
+    );
+    let dropped = "w5-1: dropped, it already runs";
+    assert!(out.stderr.contains(dropped), "{}", out.stderr);
+}
+
+#[test]
+fn a_tick_drops_a_launch_whose_issue_number_only_prefixes_another_worktree() {
+    let fixture = Fixture::new("tick-prefix");
+    fixture.worktree("issue-10");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.started(), fixture.queue()),
+        (1, vec![], String::new()),
+        "{}",
+        out.text()
+    );
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
 }
 
 #[test]
