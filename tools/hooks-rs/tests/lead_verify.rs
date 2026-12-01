@@ -223,6 +223,11 @@ fn a_forged_tree_object_does_not_skip_the_crate_gates() {
         )
     };
     let (before, after) = (crate_tree(&fixture.base), crate_tree(&fixture.head));
+    // The lead's store holds the head before the plant, so no copy meets the forged object.
+    let store = fixture.work.join("store.git").display().to_string();
+    git(&fixture.main, &["init", "-q", "--bare", &store]);
+    let held = format!("{0}:refs/lead/{0}", fixture.head);
+    git(&fixture.main, &["push", "-q", &store, &held]);
     forge_object(&fixture.main, &before, &after);
     // Prove the plant fires: in the shared store the branch now leaves the crate alone.
     let diff = [
@@ -236,11 +241,9 @@ fn a_forged_tree_object_does_not_skip_the_crate_gates() {
     let shared = run(git_command(&fixture.main).args(diff), "");
     assert_eq!(shared.code, 0, "{}", shared.text());
 
-    // The forged object can also stop the head's copy, which refuses the run.
     let out = fixture.verify(&fixture.head, &[]);
-    let gated = fixture.ran_the_crate_tests();
-    assert!(gated || out.code != 0, "{}", out.text());
-    assert!(gated || fixture.stamps().is_empty(), "{}", fixture.stamps());
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(fixture.ran_the_crate_tests(), "{:?}", fixture.calls());
 }
 
 #[test]
