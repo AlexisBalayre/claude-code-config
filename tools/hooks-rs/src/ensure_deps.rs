@@ -155,6 +155,13 @@ fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
     fs::rename(new, stamp)
 }
 
+/// The first line of main's stamp: the state and the main checkout, so that two clones sharing a
+/// state directory (it is named for the checkout's folder) never read each other's.
+fn keyed(wanted: &str, main: &Path) -> String {
+    let main = main.canonicalize().unwrap_or_else(|_| main.into());
+    format!("{wanted} {}", main.display())
+}
+
 /// What a stamp path holds.
 #[derive(PartialEq)]
 enum Stamp {
@@ -179,6 +186,12 @@ impl Stamp {
 /// own, or that anyone else can write, is refused too.
 #[allow(unsafe_code)]
 fn read_stamp(path: &Path, private: bool) -> Stamp {
+    read_stamp_as(path, private, unsafe { libc::geteuid() })
+}
+
+/// `read_stamp` for the user `uid`. The owner and mode checks only catch a file another user left:
+/// a worker runs as the lead and can set any mode, so where main's stamp lives is the control.
+fn read_stamp_as(path: &Path, private: bool, uid: u32) -> Stamp {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let opened = fs::File::options()
@@ -193,9 +206,15 @@ fn read_stamp(path: &Path, private: bool) -> Stamp {
     let Ok(meta) = file.metadata() else {
         return Stamp::Refused;
     };
-    let foreign = private && (meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0);
+    let foreign = private && (meta.uid() != uid || meta.mode() & 0o022 != 0);
     let mut text = String::new();
-    if !meta.is_file() || foreign || file.read_to_string(&mut text).is_err() {
+    if !meta.is_file()
+        || foreign
+        || (&mut file)
+            .take(64 * 1024)
+            .read_to_string(&mut text)
+            .is_err()
+    {
         return Stamp::Refused;
     }
     Stamp::Text(text)
@@ -397,13 +416,14 @@ fn sync(
     // Main's stamp is what the lead's unsandboxed gates trust, so it is kept in the lead's state
     // directory, which a worker's sandbox cannot write. A worktree's own lives in its git directory.
     let is_main = git_dir == top.join(".git");
+    let main_stamp = state_dir.join("deps-stamp");
     let stamp = if is_main {
         if state_dir.as_os_str().is_empty() {
             return Err("no state directory for main's deps-stamp: set AGENT_WORK or HOME".into());
         }
         fs::create_dir_all(state_dir)
             .map_err(|error| format!("{}: {error}", state_dir.display()))?;
-        state_dir.join("deps-stamp")
+        main_stamp.clone()
     } else {
         git_dir.join("deps-stamp")
     };
@@ -411,24 +431,28 @@ fn sync(
     // Stamped as read here, before any check or install: after a later change, the next run
     // installs again.
     let wanted = state(top, config);
+    let header = if is_main {
+        keyed(&wanted, top)
+    } else {
+        wanted.clone()
+    };
     if !matches!(mode, Mode::Install(_)) {
         let current = made_for(&stamp).is_some_and(|text| {
             let mut lines = text.lines();
-            lines.next() == Some(&wanted) && lines.all(|dir| top.join(dir).is_dir())
+            lines.next() == Some(&header) && lines.all(|dir| top.join(dir).is_dir())
         });
         if current {
             return Ok(());
         }
     }
     let record = || {
-        let mut text = format!("{wanted}\n");
+        let mut text = format!("{header}\n");
         for dir in dirs.iter().filter(|dir| top.join(dir).is_dir()) {
             text += &format!("{dir}\n");
         }
         write_stamp(&stamp, &text).map_err(|error| format!("{}: {error}", stamp.display()))
     };
 
-    let main_stamp = state_dir.join("deps-stamp");
     let command = config.get(KEYS[2]);
     let mut differs = false;
     if let Some((main, Some(_))) = anchor(top)? {
@@ -449,13 +473,19 @@ fn sync(
         } else if matches_main(top, config, &main) {
             // Main's own run, which changes the folders, holds its tree exclusively.
             let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
-            // No stamp means main was installed by hand, which is trusted. One that is there but
-            // refused is not: it counts as behind.
-            let behind = match read_stamp(&main_stamp, true) {
-                Stamp::Absent if state_dir.as_os_str().is_empty() => true,
-                Stamp::Absent => false,
-                Stamp::Refused => true,
-                Stamp::Text(text) => text.lines().next() != Some(&wanted),
+            // No stamp means main was installed by hand, which is trusted, unless the old one in
+            // main's git directory is still there: it is never read, but its being there means
+            // main was last stamped before this place existed, so it may be half made or stale.
+            // A stamp that is there but refused is not trusted either: it counts as behind.
+            let old = main.join(".git/deps-stamp").symlink_metadata().is_ok();
+            let behind = if state_dir.as_os_str().is_empty() {
+                true
+            } else {
+                match read_stamp(&main_stamp, true) {
+                    Stamp::Absent => old,
+                    Stamp::Refused => true,
+                    Stamp::Text(text) => text.lines().next() != Some(&keyed(&wanted, &main)),
+                }
             };
             if !behind && clone_all(&main, top, &stamp, &dirs, cloner).is_ok() {
                 return record();

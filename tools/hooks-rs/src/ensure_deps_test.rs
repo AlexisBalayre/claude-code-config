@@ -126,12 +126,13 @@ fn a_main_stamp_for_other_lockfiles_installs() {
 }
 
 #[test]
-fn a_stamp_left_in_mains_git_directory_is_not_trusted() {
+fn a_stamp_left_in_mains_git_directory_is_never_read_but_stops_a_clone() {
     let trees = Trees::new("old-place", &["node_modules"]);
-    std::fs::write(trees.main.join(".git/deps-stamp"), "other\n").expect("stamp");
+    // An old stamp for these very lockfiles must not pass for a current one.
+    let good = format!("{}\n", state(&trees.main, &Config::load(&trees.main)));
+    std::fs::write(trees.main.join(".git/deps-stamp"), good).expect("stamp");
     trees.sync(copy);
-    assert_eq!(trees.read("node_modules/pkg"), "main\n");
-    assert_eq!(trees.read("node_modules/log"), "");
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
 }
 
 fn fifo(path: &Path) {
@@ -159,31 +160,80 @@ fn a_fifo_at_the_trees_own_stamp_is_skipped_without_blocking() {
     assert_eq!(trees.read("node_modules/pkg"), "main\n");
 }
 
-#[test]
-fn a_link_or_a_group_writable_file_at_mains_stamp_installs() {
-    use std::os::unix::fs::{symlink, PermissionsExt};
-    let trees = Trees::new("odd-main", &["node_modules"]);
+fn mains_good_stamp(trees: &Trees) -> String {
     std::fs::create_dir_all(&trees.state).expect("state");
-    let stamp = trees.state.join("deps-stamp");
-    let good = format!("{}\n", state(&trees.main, &Config::load(&trees.main)));
+    let wanted = state(&trees.main, &Config::load(&trees.main));
+    format!("{}\n", keyed(&wanted, &trees.main))
+}
+
+#[test]
+fn a_link_at_mains_stamp_installs() {
+    let trees = Trees::new("link-main", &["node_modules"]);
+    let good = mains_good_stamp(&trees);
     std::fs::write(trees.root.join("real"), &good).expect("real");
-    symlink(trees.root.join("real"), &stamp).expect("link");
+    std::os::unix::fs::symlink(trees.root.join("real"), trees.state.join("deps-stamp"))
+        .expect("link");
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/log"), "installed\n");
-    std::fs::remove_file(&stamp).expect("unlink");
-    std::fs::remove_dir_all(trees.wt.join("node_modules")).expect("reset");
-    std::fs::remove_file(trees.main.join(".git/worktrees/x/deps-stamp")).expect("reset");
-    std::fs::write(&stamp, &good).expect("stamp");
+}
+
+#[test]
+fn a_group_writable_mains_stamp_installs() {
+    use std::os::unix::fs::PermissionsExt;
+    let trees = Trees::new("mode-main", &["node_modules"]);
+    let stamp = trees.state.join("deps-stamp");
+    let good = mains_good_stamp(&trees);
+    std::fs::write(&stamp, good).expect("stamp");
     std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(0o666)).expect("mode");
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/log"), "installed\n");
 }
 
 #[test]
+fn a_stamp_of_another_user_is_refused() {
+    let trees = Trees::new("uid", &["node_modules"]);
+    let good = mains_good_stamp(&trees);
+    let stamp = trees.state.join("deps-stamp");
+    write_stamp(&stamp, &good).expect("stamp");
+    use std::os::unix::fs::MetadataExt;
+    let own = std::fs::metadata(&stamp).expect("stat").uid();
+    assert!(matches!(read_stamp_as(&stamp, true, own), Stamp::Text(_)));
+    assert!(read_stamp_as(&stamp, true, own.wrapping_add(1)) == Stamp::Refused);
+    assert!(matches!(
+        read_stamp_as(&stamp, false, own.wrapping_add(1)),
+        Stamp::Text(_)
+    ));
+}
+
+#[test]
+fn a_stamp_made_for_another_checkout_with_the_same_name_installs() {
+    let trees = Trees::new("other-clone", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let wanted = state(&trees.main, &Config::load(&trees.main));
+    let theirs = format!("{}\n", keyed(&wanted, &trees.root.join("elsewhere/main")));
+    write_stamp(&trees.state.join("deps-stamp"), &theirs).expect("stamp");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn without_a_state_directory_main_is_not_trusted_and_gates_in_main_fail() {
+    let trees = Trees::new("no-state", &["node_modules"]);
+    let config = Config::load(&trees.wt);
+    assert_eq!(
+        sync(&trees.wt, &config, Mode::Gate, copy, Path::new("")),
+        Ok(())
+    );
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+    let main = Config::load(&trees.main);
+    assert!(sync(&trees.main, &main, Mode::Gate, copy, Path::new("")).is_err());
+}
+
+#[test]
 fn a_regular_private_stamp_for_these_lockfiles_clones() {
     let trees = Trees::new("good-main", &["node_modules"]);
     std::fs::create_dir_all(&trees.state).expect("state");
-    let good = format!("{}\n", state(&trees.main, &Config::load(&trees.main)));
+    let good = mains_good_stamp(&trees);
     write_stamp(&trees.state.join("deps-stamp"), &good).expect("stamp");
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/pkg"), "main\n");

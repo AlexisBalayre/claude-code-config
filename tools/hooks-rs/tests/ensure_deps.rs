@@ -511,6 +511,28 @@ fn mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking() {
 }
 
 #[test]
+fn a_group_writable_stamp_in_mains_own_gate_installs_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("deps-main-mode");
+    let stamp = fixture
+        .tmp
+        .path()
+        .canonicalize()
+        .expect("scratch")
+        .join("work/deps-stamp");
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    let once = fixture.log();
+    fs::set_permissions(&stamp, fs::Permissions::from_mode(0o666)).expect("mode");
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    assert_ne!(
+        fixture.log(),
+        once,
+        "the refused stamp must not skip the install"
+    );
+}
+
+#[test]
 fn a_fifo_at_mains_stamp_does_not_hang_the_gate() {
     let fixture = Fixture::new("deps-main-fifo");
     let root = fixture.tmp.path().canonicalize().expect("the scratch dir");
