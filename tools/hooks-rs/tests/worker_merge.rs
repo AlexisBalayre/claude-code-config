@@ -819,6 +819,39 @@ fn commits_the_lead_s_resolution_of_every_conflict() {
     git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
 }
 
+/// The index a `--resolved` run writes through lies in the store, which no worker writes, and
+/// never in the state directory: a git on the run's `PATH` records each `GIT_INDEX_FILE`.
+#[test]
+fn writes_the_resolved_index_in_the_store() {
+    let fixture = Fixture::new("merge-index-place");
+    fixture.commit_in_tree("h", "worker\n");
+    let dir = fixture.resolved("copy", &[("h", "both\n")]);
+    assert_eq!(fixture.merge().code, 1);
+    let wrap = fixture.tmp.path().join("wrap");
+    let log = fixture.tmp.path().join("index-files");
+    fs::create_dir(&wrap).unwrap();
+    executable(
+        &wrap.join("git"),
+        &format!(
+            "#!/bin/sh\n[ -z \"$GIT_INDEX_FILE\" ] || echo \"$GIT_INDEX_FILE\" >> '{}'\n\
+             PATH=\"$REAL_PATH\" exec git \"$@\"\n",
+            log.display()
+        ),
+    );
+    let real = std::env::var("PATH").unwrap_or_default();
+    let mut command = fixture.command(&fixture.main, &["w-1", "--resolved", &dir]);
+    command
+        .env("REAL_PATH", &real)
+        .env("PATH", format!("{}:{real}", wrap.display()));
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let files = fs::read_to_string(&log).expect("the run wrote through an index");
+    let slot = format!("{}/merge-index.", fixture.store().display());
+    for file in files.lines() {
+        assert!(file.starts_with(&slot), "{file} is outside {slot}");
+    }
+}
+
 /// A git older than `attr.tree` merges the file by lines: CI's is not.
 #[test]
 fn merges_by_the_trunks_attributes() {
