@@ -1,0 +1,138 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:23:50.350Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46839750533",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46839750533",
+  "actor": "AlexisBalayre",
+  "commit_sha": "485c67bcca64b316b2c37c233d486e8789db8332",
+  "source": "pr",
+  "pr_number": 198,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "165-170",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "An existing target always keeps its old mode, so the installer can never set the executable bit the lead skill asks for. It still exits 0 and prints `installed`, which is a false success.",
+      "body": "**An existing target keeps its old mode, so the executable bit the lead skill asks for never arrives, and the command still reports success.**\n\n```rust\n// As cp does: an existing target keeps its mode, a new one takes the draft's.\nlet written = if to.exists() {\n    fs::write(&to, &bytes)\n} else {\n    fs::copy(&from, &to).map(drop)\n};\n```\n\n`fs::write` truncates an existing file in place, so its permission bits stay as they were. The read-back compares bytes only, and the command then prints `installed <path>` and exits 0.\n\nThis PR's lead skill sends two flows through this command:\n\n1. **Files left to install** (`.claude/skills/lead/SKILL.md` L61). This PR leaves the bullet unchanged, but it now reaches `install-drafts` through \"install each as under **Files**\". It tells the lead to make the copy \"executable where `git --git-dir <store> ls-tree <id> -- <path>` shows `100755`\". `worker-merge` only updates the index for `.claude/` paths (`worker_merge.rs` `take()`, the `--staged` restore). So when trunk changes an existing protected file from `100644` to `100755`, the target already exists with the old mode. The lead chmods the copy and installs it, and the worktree file stays `0644`. The worktree then differs from the index by mode, which plain `verify` refuses, and the lead was told the install worked. The worker cannot fix it, because the path is protected.\n2. **Files.** A worker whose approved draft adds `+x` to an existing protected script loses the bit the same way.\n\nThe README row (\"An existing file keeps its mode and a new one takes the copy's, as with `cp`\") and `installs_the_copy_creating_directories_and_keeping_modes_as_cp_does` document the keep-the-mode rule. Neither weighs it against the skill step that asks for a `100755` result.\n\n**Fix.** Keep the old mode against a draft a file tool wrote, since that draft lost `+x`. For an existing target, also add any execute bit the draft has and never remove one, as `worker_merge.rs` L151-153 already does for `--resolved`. That means `fs::metadata(&from)?.permissions().mode() & 0o111`, OR-ed into the target's mode with `fs::set_permissions`, which needs `std::os::unix::fs::PermissionsExt`. The other route is to change SKILL.md L61 so the lead compares the `ls-tree` mode with the installed file's mode and takes any mismatch to the user.\n\n- https://github.com/AlexisBalayre/claude-code-config/blob/485c67bcca64b316b2c37c233d486e8789db8332/tools/hooks-rs/src/install_drafts.rs#L165-L170\n- https://github.com/AlexisBalayre/claude-code-config/blob/485c67bcca64b316b2c37c233d486e8789db8332/.claude/skills/lead/SKILL.md#L61\n- https://github.com/AlexisBalayre/claude-code-config/blob/485c67bcca64b316b2c37c233d486e8789db8332/tools/hooks-rs/src/worker_merge.rs#L151-L153",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "24-44",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "important",
+      "description": "this walker does the same job as `worker_merge::files_under` at lines 78-100 of `tools/hooks-rs/src/worker_merge.rs`.",
+      "body": "**`files_under` duplicates `worker_merge::files_under`.**\n\nBoth walk with `read_dir`, recurse into directories, keep a plain file's path relative to the root, and refuse anything else, symlinks and special files included. Neither one skips or filters names. They differ only in three ways: `Vec<PathBuf>` against `Vec<String>`, exiting inside the walk against returning `Result<(), String>`, and the wording of the refusal message.\n\n`docs/conventions/core.md` §Altitude: \"**Inline by default.** No new file, helper, wrapper, param ... with a single caller, unless a second caller exists today\". Here the second caller is the function that already exists. This PR already shares `worktree_of` and `is_link` from `worker_merge`, so this helper can be shared the same way.\n\n**Fix (about -21 +4).**\n- Make `worker_merge::files_under` `pub(crate)`.\n- Call it as `files_under(&copy, &copy, &mut files).unwrap_or_else(|reason| refuse(&reason))`, with `files: Vec<String>`.\n- Pass `Path::new(file)` to `check_target`.\n- Change the stderr assertion in `refuses_a_special_file_in_the_copy` (`tests/install_drafts.rs:250`) from \"a link or a special file\" to \"is a link or no plain file\".\n\nOne behaviour changes: a copy file whose name is not UTF-8 is now refused rather than installed, which is the safer result.\n\n- https://github.com/AlexisBalayre/claude-code-config/blob/485c67bcca64b316b2c37c233d486e8789db8332/tools/hooks-rs/src/install_drafts.rs#L24-L44\n- https://github.com/AlexisBalayre/claude-code-config/blob/485c67bcca64b316b2c37c233d486e8789db8332/tools/hooks-rs/src/worker_merge.rs#L78-L100",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "73-76",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`is_link` is new in worker_merge.rs, but nothing in that file calls it. Its only caller is install_drafts.rs:58, so inline `found.is_symlink() || (found.is_file() && found.nlink() > 1)` there and drop the helper and the `Metadata`/`MetadataExt` imports it brought into worker_merge.rs (about -7 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "140",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"The rest of the state directory is the one place the worker's sandbox denies it.\" has no clear referent for \"it\". Reword it to match the README row: the copy must sit below the state directory, the rest of which the worker's sandbox denies it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "159-171",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A draft in the copy that cannot be read (mode 000) is only opened by `fs::read(&from)` inside the write loop, after earlier targets are already written. So the install stops halfway, against the \"a refusal installs nothing\" promise, and no test covers it. Read each draft in the pre-pass, or pin the partial behaviour with a test that skips under root.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "127-141",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hard-link guard (`nlink > 1` in `is_link`) is tested only on an existing target that sorts after the first draft. No test plants the hard link on the first target in sort order and checks that the later targets are not installed.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.6826521,
+  "duration_ms": 375748,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 19753,
+    "cache_read": 431752,
+    "cache_creation": 68397,
+    "total": 519918
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 214,
+      "output": 90382,
+      "cache_read": 3377840,
+      "cache_creation": 315848,
+      "cost_usd": 4.268495
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 11891,
+      "cache_read": 327776,
+      "cache_creation": 104943,
+      "cost_usd": 0.4141571
+    }
+  ],
+  "permission_denials": []
+}
