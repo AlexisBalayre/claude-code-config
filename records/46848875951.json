@@ -1,0 +1,220 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T09:19:19.672Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46848875951",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46848875951",
+  "actor": "AlexisBalayre",
+  "commit_sha": "50a9b0e1d1eadfec8a218c8e19ce6d7c083cc655",
+  "source": "pr",
+  "pr_number": 198,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "165-171",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "install-drafts keeps an existing target's mode, so the executable bit the lead skill says to set on the copy (where ls-tree shows 100755) is dropped whenever the file already exists in the worktree, and verify then refuses the tree.",
+      "body": "**The mode of an existing target is never updated.** The write branch chooses how to write by whether the target exists. A new target takes the draft's mode through `fs::copy`. An existing target is rewritten with `fs::write`, which keeps the mode it already has:\n\n```rust\n// As cp does: an existing target keeps its mode, a new one takes the draft's.\nlet written = if to.exists() {\n    fs::write(&to, &bytes)\n} else {\n    fs::copy(&from, &to).map(drop)\n};\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/50a9b0e1d1eadfec8a218c8e19ce6d7c083cc655/tools/hooks-rs/src/install_drafts.rs#L165-L171\n\nThis PR changes the **Files** bullet of `.claude/skills/lead/SKILL.md` §3 to install through `install-drafts`. The **Files left to install** bullet, which is unchanged, says to install each file \"as under **Files**\", with the copy \"executable where `git --git-dir <store> ls-tree <id> -- <path>` shows `100755`\". After `worker-merge`, a protected file the trunk modified stays in the worktree with its old mode, while the index holds the trunk's mode. When the trunk changed that mode (644 to 755, or back), `install-drafts` keeps the old one:\n\n- a `chmod +x` on the copy has no effect;\n- when the trunk dropped the bit, nothing clears it.\n\nThe tool still prints `installed <path>` and exits 0. Then `git status` shows the mode change, and `verify` refuses the dirty tree (`verify.rs` `clean()`). The same applies to a worker draft that changes an existing protected file's mode: the worker cannot chmod that path, and the install keeps the old mode without saying so.\n\nThe hooks README row documents the `cp`-like rule (\"An existing file keeps its mode\"), so the tool matches its own docs. The skill, though, now sends an instruction through it that the tool cannot carry out.\n\nThere are two ways to fix it. One is to apply the copy's permission bits to an existing target too, for example `fs::set_permissions(&to, fs::metadata(&from)?.permissions())` after the write, and extend the read-back to check the mode. The other is to refuse when the modes differ. With either, update the **Files left to install** wording in SKILL.md to match.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "33-36",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The copy walk checks only file_type, so a file in the copy with a second hard link passes. That is the same 'file with a second name' that is_link refuses on the target side. A worker that hard-linked a staged copy file from handoffs/ could rewrite it after the lead read it. On Linux bubblewrap, link() across the read-only and writable bind mounts gives EXDEV, so this only matters where the sandbox allows that link (macOS Seatbelt not verified).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "155-161",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The pre-pass never opens the drafts. An unreadable copy file is first read at line 161 in the write loop, so it exits 2 with the earlier files already installed, a refusal the pre-pass could have made. The README documents partial installs on a failed write, but not on a failed read of the copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "166-171",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Nothing checks that targets are writable before the first write. A read-only existing target, or a directory create_dir_all cannot write into, fails partway through and leaves the earlier files installed (documented, but avoidable).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "151-157",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Neither the walk nor the target check refuses a `dot-claude` part. A copy the lead forgot to rename installs to `<tree>/dot-claude/...`, prints 'installed', and exits 0, a false success. A copy with no files also exits 0 and prints nothing.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "253-262",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "refuses_a_target_it_cannot_examine_before_writing_any relies on chmod 000 denying access, which root bypasses. As root, the install succeeds with exit 0 and the test fails on `out.code == 2`. Still open from earlier rounds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "296-309",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Nothing covers `worktree_of` failing in install-drafts. The 'no worktree for' error is untested anywhere, and 'several worktrees' is tested only in worker_merge.rs:1147. Reverting `unwrap_or_else(refuse)` on line 112 to a pass-through would go unnoticed. Still open from earlier rounds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "154-161",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The copy's link and fifo are planted only at the top level (`zz`). Nothing exercises `files_under` recursion refusing a link or special file inside a subdirectory. A change that stopped the nested walk from refusing links would pass, because the other tests have only regular files under `.claude`. Still open from earlier rounds. A nested link also never sorts before the installable README, so the nothing-written ordering is not tested for it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "233-240",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Four argument and environment edges are untested. (1) Too few arguments: only the extra-argument case exists. (2) A nonexistent copy-dir argument. (3) A regular file as the copy-dir argument. (4) `AGENT_WORKER=\"\"`, which the code deliberately treats as the lead, so dropping the `!worker.is_empty()` check would pass. An empty copy dir, which should install nothing and exit 0, is also untested. Mostly still open from earlier rounds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "140",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Comment \"The rest of the state directory is the one place the worker's sandbox denies it.\" has no clear referent for \"it\". It is also incomplete: the check requires the copy to sit below the state directory, outside handoffs/ and the worktree, which the lines above already refuse.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "24-44",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Second recursive copy-walk beside worker_merge::files_under, which already does the same job and refuses a link or special file. Make that one pub(crate) and call it as `files_under(&copy, &copy, &mut files).unwrap_or_else(|e| refuse(&e))`, with `files: Vec<String>`. This drops the 21-line walk and the `failed` calls inside it. Net -19 +2; the `PathBuf` import may go too. §Altitude: 'Inline by default... unless a second caller exists today'. Here the second caller is for the existing walk, not the new one. Behaviour changes only for a non-UTF-8 name, which the existing walk refuses. Install already depends on the same one-line-per-name limits in worker-merge.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "90-93",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`holds` is a one-line single-caller helper (`fs::read(file)? == bytes`), and it has its own #[cfg(test)] module that reads Cargo.toml. Inline at line 172 as `fs::read(&to).unwrap_or_else(|e| failed(&to, e)) != bytes`, and delete the helper and the test module (lines 90-93 and 179-190). Net -16 +1. The test covers only `==` on a Vec, and the integration tests already cover the install.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "73-76",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`is_link` has one caller, check_target in install_drafts.rs:58, yet it adds two imports and a pub(crate) item to worker_merge.rs, which never uses it. Inline it at install_drafts.rs:58 as `found.is_symlink() || (found.is_file() && found.nlink() > 1)`. install_drafts.rs already imports MetadataExt. Remove the helper plus the `Metadata` and `MetadataExt` imports from worker_merge.rs. Net -6 +1, and worker_merge.rs ends up with no diff beyond the `worktree_of` Result change.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "security",
+      "description": "In the security reviewer's sandbox, `git show HEAD:<path>` failed because bubblewrap could not find `.git/config.worktree.lock`. The reviewer read the PR's `.claude/` doc changes from the diff instead. The validator's `git show HEAD:` calls succeeded."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.7486476999999994,
+  "duration_ms": 292931,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 16917,
+    "cache_read": 349740,
+    "cache_creation": 60125,
+    "total": 426796
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 174,
+      "output": 71917,
+      "cache_read": 2389677,
+      "cache_creation": 257702,
+      "cost_usd": 3.3858563999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 9553,
+      "cache_read": 303133,
+      "cache_creation": 94744,
+      "cost_usd": 0.3627913
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show HEAD:.claude/hooks/README.md | grep -n -o '.\\{300\\}`install-drafts`,.\\{300\\}'"
+    },
+    {
+      "tool": "Bash",
+      "input": "git diff 42c07d8a51e0805ef8127b031629c8ba55276fbe..HEAD -- .claude/hooks/README.md | grep '^[+-]' | grep -o 'install-drafts.\\{0,1500\\}'"
+    }
+  ]
+}
