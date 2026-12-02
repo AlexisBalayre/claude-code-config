@@ -5,8 +5,9 @@ use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, valid_name};
 use serde_json::{json, Value};
-use std::fs::File;
-use std::io::Write;
+use std::fs::{File, Permissions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::Duration;
@@ -185,6 +186,56 @@ fn write_or_refuse(path: &Path, text: &str) {
     if let Err(error) = std::fs::write(path, text) {
         refuse(&format!("{}: {error}", path.display()))
     }
+}
+
+/// Put the binary `exe` at `.claude/bin/claude-hooks` of the worktree `tree`. A worker wrote that
+/// tree and the lead writes outside any sandbox, so a link on the path would take the write
+/// anywhere. The checks hold while nothing changes the path meanwhile.
+fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
+    let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+    let mut at = tree.to_path_buf();
+    for part in [".claude", "bin", "claude-hooks"] {
+        at.push(part);
+        let found = match at.symlink_metadata() {
+            Ok(found) => found,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(failed(&at, error)),
+        };
+        // A symbolic link is neither a directory nor a file here.
+        let plain = if part == "claude-hooks" {
+            found.is_file() && found.nlink() == 1
+        } else {
+            found.is_dir()
+        };
+        if !plain {
+            return Err(format!(
+                "{} is a link or in the way, so the binary was not refreshed",
+                at.display()
+            ));
+        }
+    }
+    let bin = tree.join(".claude/bin");
+    std::fs::create_dir_all(&bin).map_err(|error| failed(&bin, error))?;
+    // Written beside the target and renamed over it: a rename follows no link, and a new file
+    // leaves no running or signature-cached binary rewritten in place.
+    let next = bin.join("claude-hooks.new");
+    match std::fs::remove_file(&next) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(&next, error)),
+        _ => {}
+    }
+    File::options()
+        .write(true)
+        .create_new(true)
+        .open(&next)
+        .and_then(|mut copy| {
+            std::io::copy(&mut File::open(exe)?, &mut copy)?;
+            copy.set_permissions(Permissions::from_mode(0o755))
+        })
+        .and_then(|()| std::fs::rename(&next, &at))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&next);
+            failed(&at, error)
+        })
 }
 
 /// Fill the workers server's status line and keys, from the main checkout's template, with this
@@ -627,13 +678,11 @@ pub fn run(args: &[String]) {
     };
     // The worktree's settings run its own copy, which a new worktree takes from the main
     // checkout's, and the worker cannot refresh it: one older than this binary may not pin git
-    // to the real repository.
-    let check = |copy: &str| {
-        if !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b) {
-            refuse(&format!(
-                "{copy} is missing or not this binary; refresh it with: cp {exe} '{copy}'"
-            ))
-        }
+    // to the real repository. Only a file is read: the worker can leave a link to a pipe or a
+    // device there, and reading one would hang the launch.
+    let stale = |copy: &str| {
+        !std::fs::metadata(copy).is_ok_and(|found| found.is_file())
+            || !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)
     };
     let start = if let Some(own) = own {
         siblings.remove(own)
@@ -641,7 +690,12 @@ pub fn run(args: &[String]) {
         if branch_exists {
             refuse(&format!("a {prefix}/{key} branch exists with no worktree; remove the branch or add its worktree by hand"))
         }
-        check(&format!("{root}/.claude/bin/claude-hooks"));
+        let copy = format!("{root}/.claude/bin/claude-hooks");
+        if stale(&copy) {
+            refuse(&format!(
+                "{copy} is missing or not this binary; refresh it with: cp {exe} '{copy}'"
+            ))
+        }
         if create(&config, &key).is_err() {
             refuse(&format!(
                 "creating .worktrees/{key} failed (the error is above)"
@@ -658,13 +712,18 @@ pub fn run(args: &[String]) {
         refuse(&format!("{start} is missing or reached through a link"))
     }
     if own.is_some() {
-        check(&format!("{start}/.claude/bin/claude-hooks"));
         // The worktree's own settings name its hooks, and the scripts from before claude-hooks
         // run git with no pin.
         let settings =
             std::fs::read_to_string(format!("{start}/.claude/settings.json")).unwrap_or_default();
         if settings.contains(".claude/hooks/") || settings.contains(".claude/statusline.sh") {
             refuse(&format!("{start}/.claude/settings.json runs the shell hooks from before claude-hooks, which do not pin git; merge the trunk into its branch first"))
+        }
+        // Last, so a launch refused above writes nothing in the worktree.
+        let copy = format!("{start}/.claude/bin/claude-hooks");
+        if stale(&copy) {
+            refresh(Path::new(&start), &exe_path).unwrap_or_else(|error| refuse(&error));
+            eprintln!("worker-launch: refreshed {copy} with this binary");
         }
     }
 
