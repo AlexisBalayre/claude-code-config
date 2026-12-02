@@ -1,0 +1,153 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T10:19:13.620Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46858881772",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46858881772",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e9faec63f55f26e50d13f36b3f77cf3b322ab9df",
+  "source": "pr",
+  "pr_number": 227,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1910",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds` no longer bounds the wait: with the `waited < 15` check removed, a `TITLE_WAIT` raised from 5 s to 60 s still prints `no answer in 60s` and passes; asserting `no answer in 5s` pins the limit deterministically.",
+      "body": "**Test adequacy: the title-hang test no longer catches a longer title wait.**\n\nThe removed `waited < 15` was the only assertion that bounded how long the launch waits for `gh`. The remaining checks are exit code 0, `no issue title`, `no answer in`, the tmux log and `ran`. None of them notices if `TITLE_WAIT` (`tools/hooks-rs/src/worker_launch.rs:18`, `Duration::from_secs(5)`) grows. `gh_json_within` builds the message as `format!(\"no answer in {}s\", limit.as_secs())` (`tools/hooks-rs/src/ready_check.rs:45`), so a limit of 30 s prints `no answer in 30s`. The stub's `exec sleep 60` outlives that limit, the kill still fires, and the test passes after a 30 s wait. Only a limit of about 60 s or more fails, and then only some of the time.\n\nYou can pin the limit by its text instead of by the clock, which keeps the test deterministic:\n\n```rust\nout.stderr.contains(\"no answer in 5s\"),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e9faec63f55f26e50d13f36b3f77cf3b322ab9df/tools/hooks-rs/tests/worker_launch.rs#L1888-L1916",
+      "suggestion": "            out.stderr.contains(\"no answer in 5s\"),"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "554-575",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When an assertion in `waits_for`'s polling loop fails (`ended while the lock was held` or `never waited`), the unwind drops the bare `Child` without killing or reaping it. The still-blocked ensure-deps run then takes the lock and installs into a TempDir that is being removed. Calling `run.kill()` and `run.wait()` before those asserts, or using a kill-on-drop wrapper like gate_lock's `Bg`, avoids this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1891-1916",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `ran` check adds a timing dependence. If `/bin/sh` has not written `$FAKE/gh-pid` within the 5 s `TITLE_WAIT` before the SIGKILL, `ran` is false even though the launch behaved correctly. This window is much smaller than the old `< 15 s` check, but it is the same kind of load sensitivity the PR removes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1891-1900",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `ran` check (the stub's `echo $$ > \"$FAKE/gh-pid\"`, the `ran` binding and its tuple slot) proves what `out.stderr.contains(\"no answer in\")` already proves: the test's own comment says that text appears only when the launch gives up on a live stub. Dropping it saves about 6 lines and removes the pid-file timing window.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": "79-87, 104",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`run` and `git` each repeat `OPEN_FOR_WRITE.read().unwrap_or_else(|e| e.into_inner())`, which is exactly the body of `spawning`. Routing at least `run` through `spawning` leaves one place that knows about the lock and its poison handling.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": "9-14",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The OPEN_FOR_WRITE doc comment ends with \"the binaries that have not flaked keep their direct spawns\". That narrates history rather than a standing WHY (docs/conventions/core.md §Comments), and it goes stale as soon as another binary is routed through the lock. Keep the per-binary explanation, and drop that clause or replace it with the rule itself.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "404-414",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`holds_the_lock_through_an_interrupt_until_the_command_ends` inherits the same ignored SIGINT under a runner started as a background job. Its `interrupt()` then does nothing, so the test passes without exercising the deferred-interrupt path. Moving the `pre_exec` SIG_DFL reset into the shared `start` helper would cover every gate-lock spawn.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "96-100, 113-115",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`Fixture::new` and `Fixture::worktree` copy the `claude-hooks` binary with a bare `std::fs::copy` outside `common::writing_executable`, so a concurrent fork can still inherit the open write descriptor and the \"Text file busy\" flake the PR targets can recur at these sites.",
+      "refutation": "Nothing ever executes these copies, so they cannot cause ETXTBSY. The launcher's `check` (src/worker_launch.rs:629-635) only reads and compares their bytes, and worktree_create only `fs::copy`s them. The tmux window runs `claude` (the fake stub), and hook commands use `current_exe()`. The only `Command::new(&copy)` in the test file runs the apostrophe-path copy, which the PR already wraps in `writing_executable`. These lines also predate the PR."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.018993799999999,
+  "duration_ms": 287954,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 14313,
+    "cache_read": 333608,
+    "cache_creation": 51056,
+    "total": 398991
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 128,
+      "output": 48662,
+      "cache_read": 2433481,
+      "cache_creation": 207749,
+      "cost_usd": 2.6523611999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 10366,
+      "cache_read": 305296,
+      "cache_creation": 92942,
+      "cost_usd": 0.3666326
+    }
+  ],
+  "permission_denials": []
+}
