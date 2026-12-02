@@ -4,8 +4,7 @@
 # worktree-create copies the binary into each worktree).
 # Each git hook runs the binary of the checkout it fires in, and refuses the commit or push when
 # that checkout has none.
-# Run in the main checkout, it ends by printing the lead and workers shell functions and, when
-# settings.local.json lacks it, the claudeMdExcludes line.
+# Run in the main checkout, it ends by printing the lead and workers shell functions.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -84,11 +83,4 @@ if [ -d .git ]; then
   for command in lead workers; do
     printf '  %s() { %q %s "$@"; }\n' "$command" "$PWD/$BIN" "$command"
   done
-  # The main checkout's session would load every worktree's copy of CLAUDE.md too. Never in a
-  # checked-in settings file: it would hide a worktree session's own CLAUDE.md. Printed, not written.
-  if ! grep -qsF .worktrees/ .claude/settings.local.json; then
-    printf '\nTo keep worktree CLAUDE.md files out of the main checkout context, add to\n'
-    printf '%s/.claude/settings.local.json (never a checked-in settings file):\n' "$PWD"
-    printf '  "claudeMdExcludes": ["**/.worktrees/**"]\n'
-  fi
 fi
