@@ -755,7 +755,11 @@ fn names_the_files_under_claude_for_the_lead_to_install() {
     assert_eq!(lines.len(), 2, "{}", out.stdout);
     assert!(lines[0].starts_with("merged "), "{}", out.stdout);
     assert!(lines[1].starts_with("log: "), "{}", out.stdout);
-    assert!(!out.stdout.contains("The worker takes it"), "{}", out.stdout);
+    assert!(
+        !out.stdout.contains("The worker takes it"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[test]
