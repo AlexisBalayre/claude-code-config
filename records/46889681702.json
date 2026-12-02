@@ -1,0 +1,124 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T13:23:38.935Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46889681702",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46889681702",
+  "actor": "AlexisBalayre",
+  "commit_sha": "16bb0d75418f0365c8d719ddf93269445405d30f",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "the check accepts a hand-made link whose resolved target \"ends under `.claude/`\". It never says that this must be the worktree's own `.claude/`. A target like `/tmp/w/.claude/x` passes the check as written. The worker's sandbox can write `/tmp` (`\"allowWrite\": [\"/tmp\", \"/private/tmp\"]` in `worker-settings.json`). So the worker keeps write access to whatever the link serves.",
+      "body": "**The lead's link rule doesn't pin the target to the worktree's own `.claude/`.**\n\nThis PR makes the lead the only one who creates links under a worker's `.claude/`. The lead does it by hand, on the user's word, and checks each link against this rule:\n\n> Refuse a hard link, and a symbolic link whose target, with every link on the way followed (`realpath`, from the link's own directory), does not end under `.claude/`; the one exception is a link in `.claude/rules/` to a file in `docs/conventions/`.\n\nThe rule tests for a bare `.claude/` component. It never names `<worktree>/.claude/`. Three kinds of request pass it as written:\n\n1. **A `.claude` under `/tmp`.** Take `/tmp/w/.claude/x`. `.claude/worker/worker-settings.json` gives the worker's sandbox `\"allowWrite\": [\"/tmp\", \"/private/tmp\"]`, so the worker can write that target.\n2. **A nested `.claude`.** Take `<worktree>/src/.claude/x`. This PR's own security-model row says nested `.claude/` directories stay writable.\n3. **A target that only resolves inside for now.** A link keeps its written text, and `realpath` runs once, when the lead makes the link. Take `.claude/l -> ../docs/a/../../.claude/x`. It resolves to `<worktree>/.claude/x` at check time. Later the worker turns `docs/a` into a link to a writable place, and the same link resolves outside the deny.\n\nWhat a worker reaches this way:\n- `.claude/bin -> /tmp/w/.claude/bin`. `bin/` is gitignored, so only a hand-made link can put it there. Every hook and the status line run `.claude/bin/claude-hooks` outside the sandbox, so code the worker wrote runs unsandboxed.\n- `.claude/settings.local.json`, an agent, or a skill, by the same route.\n\nThe deny only covers `<start>/.claude` (https://github.com/AlexisBalayre/claude-code-config/blob/16bb0d75418f0365c8d719ddf93269445405d30f/tools/hooks-rs/src/worker_launch.rs#L777-L789). A link's target outside that directory stays writable.\n\nThe same wording appears in three places:\n- https://github.com/AlexisBalayre/claude-code-config/blob/16bb0d75418f0365c8d719ddf93269445405d30f/.claude/skills/lead/SKILL.md#L58\n- `.claude/worker/worker-prompt.md:10` (\"whose `realpath` ends under `.claude/`\"): https://github.com/AlexisBalayre/claude-code-config/blob/16bb0d75418f0365c8d719ddf93269445405d30f/.claude/worker/worker-prompt.md#L10\n- `docs/explanation/security-model.md:18`, which states the rule as the guarantee: https://github.com/AlexisBalayre/claude-code-config/blob/16bb0d75418f0365c8d719ddf93269445405d30f/docs/explanation/security-model.md#L18\n\nThe user's approval doesn't close the gap. The threat is a prompt-injected worker, and a target that passes the lead's stated check is exactly what the user would be shown and asked to approve.\n\n**Suggested fix:** require the link's `realpath` to start with the `realpath` of the worktree's own `.claude/` (and, for the rules exception, the same worktree's `docs/conventions/`). Also refuse a written target that is absolute or holds a `..` after another component. Make the same change in all three files.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The doc says the refusal on a link applies only to the refresh, and that a matching copy escapes it: \"It exits 2 instead, copying nothing, on a symbolic link at `.claude`, `.claude/bin` or the binary, and on a hard-linked binary; a copy that already matches is not checked for links.\" The new check at `worker_launch.rs:719-725` runs on every launch, new or reused. It sits before `if own.is_some()` and before `stale(&copy)`. It refuses with `\"{start}/.claude is a link; replace it with a directory\"` whatever the binary's state. So a `.claude` link is refused even when the copy matches or the worktree is brand new. \"A copy that already matches is not checked for links\" is now false for `.claude`.",
+      "body": "**This doc says a `.claude` link is refused only during the binary refresh. The new code refuses it on every launch.**\n\nThe refresh passage at head says:\n\n> It exits 2 instead, copying nothing, on a symbolic link at `.claude`, `.claude/bin` or the binary, and on a hard-linked binary; a copy that already matches is not checked for links.\n\nThe new check runs on every launch, for a new worktree or a reused one. It comes before `if own.is_some()` and before `stale(&copy)`, so it fires whatever state the binary is in:\n\n```rust\nif Path::new(&format!(\"{start}/.claude\")).is_symlink() {\n    // \"{start}/.claude is a link; replace it with a directory\"\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/16bb0d75418f0365c8d719ddf93269445405d30f/tools/hooks-rs/src/worker_launch.rs#L719-L725\n\nSo \"a copy that already matches is not checked for links\" is now false for `.claude`. The doc's exit-2 lists don't mention this refusal anywhere else, and they don't say why it exists: the deny would land on the link's target, and the worker could swap the link. A lead who hits \"is a link; replace it with a directory\" finds nothing about it here.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/16bb0d75418f0365c8d719ddf93269445405d30f/.claude/hooks/commands/worker-launch.md#L5\n\n**Suggested fix:** add a sentence saying that every launch, new or reused, exits 2 when the worktree's `.claude` is a symbolic link, with that reason. Then drop `.claude` from the refresh's link list, so the \"not checked for links\" clause covers only `.claude/bin` and the binary.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "490-502",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_relaunch_refuses_a_worktree_whose_claude_directory_is_a_link` asserts only that stderr contains \"is a link\". `refresh()`'s own refusal (\"... is a link or in the way, so the binary was not refreshed\", worker_launch.rs:217) contains that text too. If the fixture's binary copy is stale, deleting the new `is_symlink` check would leave the test green. Asserting on \".claude is a link; replace it with a directory\" pins it to the new check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `.claude/` trust-boundary row says `worker-launch` denies the whole directory. It doesn't mention that the launch also refuses a worktree whose `.claude` is a link, and the deny only holds because of that refusal: on a link, it would land on the target. Add \"and refuses a worktree whose `.claude` is a link\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "567-579",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`the_own_worktrees_claude_directory_is_write_denied_whole` repeats two existing tests. `deny_write_is_each_sibling_worktree_and_the_guarded_paths` already checks the exact denyWrite list through `guarded()`, which now holds `<tree>/.claude`. `each_write_deny_has_an_edit_deny_and_the_own_worktree_has_none` already checks both Edit rules. Cutting it saves 13 lines (-13 +0). Keeping it is defensible, since the PR's Done list names it as the ticket's pin.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.1421928,
+  "duration_ms": 372140,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 17078,
+    "cache_read": 349267,
+    "cache_creation": 66306,
+    "total": 432665
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 166,
+      "output": 76509,
+      "cache_read": 3487904,
+      "cache_creation": 280726,
+      "cost_usd": 3.8309728
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 8353,
+      "cache_read": 213625,
+      "cache_creation": 82499,
+      "cost_usd": 0.31122000000000005
+    }
+  ],
+  "permission_denials": []
+}
