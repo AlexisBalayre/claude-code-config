@@ -243,6 +243,7 @@ impl Fixture {
             "store.git",
             "verify",
             "stamps",
+            "merge-command.w5-1",
         ]
         .map(|entry| format!("{work}/{entry}"));
         let main = cfg!(target_os = "macos").then(|| format!("{repo}/.git/commondir"));
@@ -1971,6 +1972,20 @@ fn passed(fixture: &Fixture, flag: &str) -> Vec<String> {
     let args = fixture.claude_args();
     let named = |pair: &[String]| (pair[0] == flag).then(|| pair[1].clone());
     args.windows(2).filter_map(named).collect()
+}
+
+#[test]
+fn a_worker_loads_no_lead_mod() {
+    let fixture = Fixture::new("no-lead-mod");
+    let manifest = ".claude/mods/lead-board/.claude-plugin/plugin.json";
+    write(&fixture.repo.join(manifest), "{}\n");
+    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
+    let args = fixture.claude_args();
+    assert!(args.contains(&"--name".to_owned()), "{args:?}");
+    assert!(
+        !args.iter().any(|arg| arg.contains("lead-board")),
+        "{args:?}"
+    );
 }
 
 #[test]

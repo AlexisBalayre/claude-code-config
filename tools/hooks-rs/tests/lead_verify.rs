@@ -1,7 +1,8 @@
 mod common;
 
 use common::{
-    executable, forge_object, git, git_command, git_stdout, hook, run, write, Output, TempDir,
+    executable, find_git, forge_object, git, git_command, git_stdout, hook, run, write, Output,
+    TempDir,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,12 @@ echo \"$1 ${GATE_LOCK_HELD:+locked }in $PWD\" >>\"$STUB_CALLS\"
 if [ \"$1\" = test ]; then
   git rev-parse --path-format=absolute --git-common-dir >\"$STUB_CALLS.common\"
   ls >\"$STUB_CALLS.files\"
+fi
+# With STUB_MEET, the `test` step waits up to 60 s for a second run to reach it too.
+if [ \"$1\" = test ] && [ -n \"${STUB_MEET:-}\" ]; then
+  touch \"$STUB_MEET/$$\"
+  for _ in $(seq 600); do [ \"$(ls \"$STUB_MEET\" | wc -l)\" -ge 2 ] && break; sleep 0.1; done
+  [ \"$(ls \"$STUB_MEET\" | wc -l)\" -ge 2 ] || exit 1
 fi
 [ \"$1\" != \"${STUB_FAIL:-}\" ]
 ";
@@ -187,6 +194,117 @@ fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
 }
 
 #[test]
+fn verifies_two_heads_side_by_side_each_in_a_directory_of_its_own() {
+    let fixture = Fixture::new("lead-two-slots");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        // No lint: it adds nothing here, and a sandbox can refuse the shell it starts.
+        &format!("{ENV}LINT_CMD=\"\"\nGATE_SLOTS=2\n"),
+    );
+    write(&fixture.tree.join("a.ts"), "let b\n");
+    git(&fixture.tree, &["commit", "-qam", "c"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let meet = fixture.root().join("meet");
+    fs::create_dir(&meet).expect("create the meeting place");
+    let meet = meet.display().to_string();
+
+    std::thread::scope(|scope| {
+        let runs = [&fixture.head, &second].map(|head| {
+            let (fixture, meet) = (&fixture, &meet);
+            scope.spawn(move || fixture.verify(head, &[("STUB_MEET", meet)]))
+        });
+        for run in runs {
+            let out = run.join().expect("join the verify");
+            assert_eq!(out.code, 0, "{}", out.text());
+        }
+    });
+
+    let calls = fixture.calls();
+    for dir in ["verify", "verify/slot-2"] {
+        let dir = fixture.work.join(dir);
+        let (checkout, target) = (dir.join("tree"), dir.join("target"));
+        let tests = format!(
+            "cargo test locked in {}/tools/hooks-rs to {}",
+            checkout.display(),
+            target.display()
+        );
+        assert!(calls.contains(&tests), "{calls:?}");
+        assert!(!checkout.exists(), "the checkout was left behind");
+    }
+    assert_eq!(fixture.stamps().lines().count(), 2);
+}
+
+#[test]
+fn takes_over_the_checkout_entry_a_killed_run_left_in_the_store() {
+    let fixture = Fixture::new("lead-stale-entry");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let store = fixture.work.join("store.git").display().to_string();
+    let checkout = fixture.checkout().display().to_string();
+    let git_store = |args: &[&str]| {
+        let args = [&["--git-dir", &store, "worktree"], args].concat();
+        git_stdout(&fixture.main, &args)
+    };
+    let listed = git_store(&["list"]);
+    assert!(
+        !listed.contains(&checkout),
+        "an entry was left behind: {listed}"
+    );
+    // Locked, as a run killed during `worktree add` leaves it. The checkout deleted, then its
+    // parent too.
+    for gone in [fixture.checkout(), fixture.work.join("verify")] {
+        git_store(&["add", "-q", "--detach", "--lock", &checkout, &fixture.head]);
+        fs::remove_dir_all(&gone).expect("delete the checkout");
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "without {}: {}", gone.display(), out.text());
+    }
+}
+
+#[test]
+fn leaves_the_checkout_entry_of_another_run_in_the_store() {
+    let fixture = Fixture::new("lead-other-entry");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    // The store holds the head, for the entry planted before the run.
+    let stored = run(&mut fixture.command(&fixture.main, "store", BRANCH), "");
+    assert_eq!(stored.code, 0, "{}", stored.text());
+    let store = fixture.work.join("store.git").display().to_string();
+    let other = fixture
+        .work
+        .join("verify/slot-2/tree")
+        .display()
+        .to_string();
+    let git_store = |args: &[&str]| {
+        let args = [&["--git-dir", &store, "worktree"], args].concat();
+        git_stdout(&fixture.main, &args)
+    };
+    // An entry with no directory, as another run's is while git makes it.
+    git_store(&["add", "-q", "--detach", &other, &fixture.head]);
+    fs::remove_dir_all(&other).expect("delete the other checkout");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let listed = git_store(&["list"]);
+    assert!(listed.contains(&other), "{listed}");
+}
+
+#[test]
+fn refuses_to_verify_under_a_gate_slots_that_counts_no_slot() {
+    let fixture = Fixture::new("lead-bad-slots");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}GATE_SLOTS=\"0\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    fixture.assert_refused(&out, "verify: GATE_SLOTS must be");
+}
+
+#[test]
 fn a_relative_state_directory_holds_the_stamp_and_the_build() {
     let fixture = Fixture::new("lead-relative-work");
     let mut command = fixture.command(&fixture.main, "verify", &fixture.head);
@@ -211,6 +329,61 @@ fn takes_the_base_from_origin_though_the_tracking_ref_names_the_head() {
     let out = fixture.verify(&fixture.head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(fixture.ran_the_crate_tests(), "{:?}", fixture.calls());
+}
+
+// A git that, when a fetch fails, waits up to 60 s for the fetch of a second run to fail too.
+// One of the two then removes $LOCK, once: a retry may hold a lock of that name next.
+// $PPID is the run, one per run.
+const LOCKED_FETCH_GIT: &str = "#!/bin/bash
+\"$REAL_GIT\" \"$@\"
+status=$?
+if [ $status != 0 ] && [[ \" $* \" == *\" fetch \"* ]]; then
+  touch \"$MEET/$PPID\"
+  for _ in $(seq 600); do
+    [ -e \"$MEET.removed\" ] && break
+    if [ \"$(ls \"$MEET\" | wc -l)\" -ge 2 ] && mkdir \"$MEET.claim\" 2>/dev/null; then
+      rm -f \"$LOCK\"
+      touch \"$MEET.removed\"
+      break
+    fi
+    sleep 0.1
+  done
+fi
+exit $status
+";
+
+#[test]
+fn two_first_fetches_that_meet_a_locked_ref_both_pass() {
+    let fixture = Fixture::new("lead-locked-ref");
+    executable(&fixture.root().join("bin/git"), LOCKED_FETCH_GIT);
+    let store = fixture.work.join("store.git");
+    git(
+        &fixture.main,
+        &["init", "-q", "--bare", &store.display().to_string()],
+    );
+    // As a third run's fetch of the trunk's tip holds it.
+    let lock = store.join(format!("refs/lead/{}.lock", fixture.base));
+    write(&lock, "");
+    let meet = fixture.root().join("meet");
+    fs::create_dir(&meet).expect("create the meeting place");
+
+    std::thread::scope(|scope| {
+        let runs = [(); 2].map(|()| {
+            scope.spawn(|| {
+                let mut command = fixture.command(&fixture.main, "store", BRANCH);
+                command
+                    .env("REAL_GIT", find_git())
+                    .env("MEET", &meet)
+                    .env("LOCK", &lock);
+                run(&mut command, "")
+            })
+        });
+        for run in runs {
+            let out = run.join().expect("join the store");
+            assert_eq!(out.code, 0, "{}", out.text());
+        }
+    });
+    assert!(!lock.exists(), "no fetch met the lock");
 }
 
 #[test]
