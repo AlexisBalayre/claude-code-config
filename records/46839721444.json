@@ -1,0 +1,183 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:34:32.122Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46839721444",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46839721444",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8028ffeabb66cf1affe1f6f3c89170e0759c9cb3",
+  "source": "pr",
+  "pr_number": 196,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "45-49",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "parse() joins adjacent single-quoted strings ('a''b' becomes ab). zsh with the RC_QUOTES option reads them as a'b, so the hook judges a different path than the shell opens or enters.",
+      "body": "**Concern.** `parse()` is meant to accept only words \"the shell runs exactly as written\". Its comments already guard against zsh settings the hook cannot see (`cdpath`, a leading `=`), and `cat` takes only short flags because an alias can turn it into `bat`. zsh's `RC_QUOTES` option is another such setting. With it set, `''` inside a single-quoted string is a literal `'`, so zsh reads `'a''/x'` as `a'/x` while `parse()` returns `a/x`:\n\n```rust\n'\\'' => {\n    let (quoted, after) = rest.split_once('\\'')?;\n    word.get_or_insert_default().push_str(quoted);\n    rest = after;\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8028ffeabb66cf1affe1f6f3c89170e0759c9cb3/tools/hooks-rs/src/worker_reads.rs#L45-L49\n\n**Where the misread word goes:**\n\n1. **File operands (`known_reads`, L156-162).** The worker makes a link `a'` in its worktree pointing at a file outside it, then runs `cat 'a''/f'`. `readable()` judges `<cwd>/a/f`. That path does not exist, so `readable()` falls back to the deepest part that exists (the cwd, inside the worktree), and the call is allowed with no grant. zsh then opens `a'/f`, which is the outside file. That is exactly the read the PR says the file rule blocks.\n2. **`cd` tracking (L120-145).** `cd './a''b' && cat ./x` is judged as `./ab`, while zsh enters `./a'b`. Every later operand is then judged from the wrong directory.\n3. **git directory (L147-153 and `own_repository`).** The same misread puts the wrong directory into `git_dirs`, so `own_repository` checks a directory git does not run in.\n4. **Settings guard (`worker_permission.rs` ~L631).** `reads_only` uses the same parse.\n\nThe practical exposure is smaller than it sounds: the sandbox read-denies `~/.ssh`, `~/.config/gh`, `~/.aws` and similar paths, and the bare `Read` tool is already allowed. It still breaks the parser's own guarantee, and the trigger needs only the user's `setopt rc_quotes`.\n\n**Fix.** Refuse a single-quoted string followed directly by another `'`. That is the only shape where bash and zsh-with-RC_QUOTES read it differently.",
+      "suggestion": "            '\\'' => {\n                let (quoted, after) = rest.split_once('\\'')?;\n                // zsh's RC_QUOTES reads `''` inside single quotes as a literal quote.\n                if after.starts_with('\\'') {\n                    return None;\n                }\n                word.get_or_insert_default().push_str(quoted);\n                rest = after;\n            }"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "675-686",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The settings guard's fallback refusal gives the wrong reason for a call like `cd /tmp && cat .claude/settings.json` (a cd that starts with `/` but leaves the worktree, or names a missing directory, or `cd -P ./x`). The refusal lists only ^, ~, glob, comment, backslash, & and a cd not starting with / or ./, so the worker gets the wrong fix. The decision itself is correct.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The status-line rule forbids only `\"`, `$`, backtick and backslash in the worker's words, but `status_append` also refuses every control byte (a newline included), as the README row says. Add \"or control character\" so a multi-line status doesn't take an unexplained grant route.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "121-122",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment says bash searches CDPATH for a target \"that starts at neither the root nor `./`\". `root` is the worktree parameter elsewhere in this file, while the code tests `starts_with('/')`, the filesystem root. Say \"neither `/` nor `./`\", as the README row does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "632",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: `names_settings` strips quotes before matching, and that is now the only barrier between a quoted settings read such as `cat .claude/sett'ings.json'` and the new standing allow. No test uses a quote-split settings name, so dropping the quote strip would pass the suite. Add a grant-route test for `cat .claude/sett'ings.json'`, `cat .claude/\"settings.json\"` and `cat .cl'aude'/settings.json`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "399",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR removed `grep -rn ssm scripts/` from this file's grant-route list, and `grep -rn GIT_CONFIG_GLOBAL scripts/` from worker_permission_push.rs's (~L153). Both calls still take the grant route, so the \"a recursive grep that only names the word is not denied\" case lost its tests. Restore both lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "635-636",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Drop `&& tool == \"Bash\"` from the status-append allow (-1 line). For any other tool `command` is already \"\" (L575-578), which can never match `status_append`'s anchored regex, and the known-reads allow at L734 already relies on that.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "577-581",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `let Ok(shape) = Regex::new(...) else { return false; }` fallback guards a build failure a constant pattern cannot have. Use the crate's existing `pattern(...)` helper (worker_permission.rs:73, made pub(crate)), as `lone_push` does, and drop the `regex_lite::Regex` import (about -4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "850",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`format!(\"echo {line} >> {other}\")` in `an_append_in_any_other_shape_is_not_allowed` duplicates `an_append_to_another_workers_handoff_takes_the_grant_route` (L889-893), which sends the same append and makes the stronger grant-route assertion. Delete the line (-1).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "282-315",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "own_repository proves git will read the session's own config, but not that the programs that config names lie outside the worker's tree. git runs a relative core.fsmonitor hook (and clean, textconv or diff drivers) with the work tree as its cwd, so a grant-free `git status` or `git diff` runs a script the worker wrote.",
+      "refutation": "This PR does not newly expose it. `HEAD:.claude/settings.json`, which the PR leaves unchanged, already allows `Bash(git status*)`, `Bash(git diff*)` and `Bash(git log*)`, so these calls already ran with no grant under the same repository config. The precondition is a relative program in the user's own main-checkout `.git/config`, which the sandbox write-denies (worker_launch.rs L605-650) and the PR declares trusted. Any such program would run inside the worker's own sandbox, where the worker can already run its own code with no grant (`claude-hooks verify` runs the tests it writes)."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Skipped perf: the change is a per-call permission hook that does small fixed work per call, with no hot path its manifest lists. The prior two rounds skipped it too."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 10.640007000000004,
+  "duration_ms": 1025817,
+  "num_turns": 19,
+  "tokens": {
+    "input": 20,
+    "output": 21848,
+    "cache_read": 556259,
+    "cache_creation": 84807,
+    "total": 662934
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 204,
+      "output": 294719,
+      "cache_read": 4191290,
+      "cache_creation": 640708,
+      "cost_usd": 10.191415000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 15018,
+      "cache_read": 408150,
+      "cache_creation": 103010,
+      "cost_usd": 0.448592
+    }
+  ],
+  "permission_denials": []
+}
