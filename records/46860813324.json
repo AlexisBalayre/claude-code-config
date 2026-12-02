@@ -1,0 +1,101 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T10:27:55.015Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46860813324",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46860813324",
+  "actor": "AlexisBalayre",
+  "commit_sha": "00481b9a7ec003f8bfa8f53c702f28ac9314e06d",
+  "source": "pr",
+  "pr_number": 224,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "97f5aff4023c5de46a826289b1e3ca373a235208",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "198-210, 218-227",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "240",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the stale-takeover print (`taking over the stale lock of pid {holder} ({label})`) escapes the worker-written label through `shown`, but no test plants an escape byte in a taken-over holder's label: `takes_over_a_dead_pid_lock` and `queues_a_nested_call_whose_unsignalable_holder_is_past_two_hours` only assert the prefix, and `prints_a_holders_label_escaped` exercises `holder_name`'s \"waiting for\" line, so reverting line 240 to print `label` raw passes the suite.",
+      "body": "**No test checks that the stale-takeover line escapes the label**\n\nThis fix wraps the worker-written label in `shown` at the takeover print:\n\n```rust\nlet (holder, label) = (shown(holder.as_bytes()), shown(label.as_bytes()));\neprintln!(\"gate-lock: taking over the stale lock of pid {holder} ({label})\");\n```\n\nNo test checks that site:\n- `takes_over_a_dead_pid_lock` (tests/gate_lock.rs:465) and `queues_a_nested_call_whose_unsignalable_holder_is_past_two_hours` (529) write no label. They only check the `taking over the stale lock of pid` prefix.\n- `prints_a_holders_label_escaped` (968) holds the lock with a live `sleeper()`. `clear_stale` therefore returns early on `alive(...)`, and the test only reaches `holder_name`'s `waiting for` line.\n\nSo if line 240 prints `label` without `shown`, every test still passes. The PR body's Proof line says `prints_a_holders_label_escaped` \"covers the label and pid contents the lead's terminal shows\", which goes further than the test does. This PR is a fix, so the gap counts as blocking.\n\nA test for it, placed next to `takes_over_a_dead_pid_lock`. `Dir::read` trims the label's trailing newline (nofollow.rs:169-171), so the expected text is `(a\\u001b[31mb)`:\n\n```rust\n// A worker writes the label, so the escape bytes in it must not reach the lead's terminal.\n#[test]\nfn prints_a_taken_over_holders_label_escaped() {\n    let repo = Repo::new(\"takeover-escape\");\n    repo.fake_lock(&dead_pid());\n    fs::write(repo.lock().join(\"label\"), \"a\\x1b[31mb\\n\").expect(\"write the label\");\n    assert_eq!(repo.waiter(&mut repo.gl(&[\"true\"])).finish(), 0);\n    let err = repo.read(\"err\");\n    assert!(err.contains(r\"(a\\u001b[31mb)\"), \"{err:?}\");\n    assert!(!err.contains('\\x1b'), \"{err:?}\");\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/00481b9a7ec003f8bfa8f53c702f28ac9314e06d/tools/hooks-rs/src/gate_lock.rs#L239-L241",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "329",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `shown(holder)` added to the 30-minute \"pid {holder} (user {user}) holds the lock\" notice has no escape test, so removing it passes the suite. That notice is only reached for a live holder, whose pid reads as numeric, so no input was found that reaches it with an escape byte. The escape is defensive.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported it did not read `.claude/skills/ci-and-agent-config/`, so the `tools/hooks-rs` change was not checked against that checklist this round (same gap as the prior round)."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7208186999999995,
+  "duration_ms": 168298,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 10251,
+    "cache_read": 265569,
+    "cache_creation": 48171,
+    "total": 324003
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 23793,
+      "cache_read": 559213,
+      "cache_creation": 125749,
+      "cost_usd": 1.3611366
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 10777,
+      "cache_read": 531631,
+      "cache_creation": 79458,
+      "cost_usd": 0.35968210000000006
+    }
+  ],
+  "permission_denials": []
+}
