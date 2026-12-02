@@ -9,7 +9,7 @@ use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
 use std::collections::BTreeSet;
 use std::fs::Metadata;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
@@ -99,6 +99,14 @@ fn files_under(top: &Path, dir: &Path, found: &mut Vec<String>) -> Result<(), St
     Ok(())
 }
 
+/// Make `path` as a new directory: it follows no link and refuses a path that exists.
+fn fresh_dir(path: &Path) -> Result<(), String> {
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
 /// The merged `tree` with each of its `conflicts` replaced by the file the lead put under `dir`,
 /// a directory of the state directory `work` that no worker writes.
 fn resolve(
@@ -131,7 +139,13 @@ fn resolve(
     if let Some(missing) = conflicts.iter().find(|path| !files.contains(path)) {
         return Err(format!("{} holds no file for {missing}", dir.display()));
     }
-    let index = work.join(format!("merge-index.{}", std::process::id()));
+    // A directory of the store, which no worker writes: create_dir follows no link and fails on
+    // a path that exists.
+    let slot = pinned
+        .store()
+        .join(format!("merge-index.{}", std::process::id()));
+    fresh_dir(&slot)?;
+    let index = slot.join("index");
     let store = |args: &[&str]| output(pinned.command().env("GIT_INDEX_FILE", &index).args(args));
     let replaced = || -> Result<String, String> {
         store(&["read-tree", tree])?;
@@ -157,7 +171,7 @@ fn resolve(
         store(&["write-tree"])
     };
     let tree = replaced();
-    let _ = std::fs::remove_file(&index);
+    let _ = std::fs::remove_dir_all(&slot);
     tree
 }
 
@@ -458,5 +472,27 @@ pub fn run(args: &[String]) {
             exit(code)
         }
         Err(reason) => refuse(&reason),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fresh_dir;
+
+    #[test]
+    fn a_fresh_directory_is_refused_where_a_path_exists() {
+        let base = std::env::temp_dir().join(format!("fresh-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir(&base).unwrap();
+        let made = base.join("made");
+        assert!(fresh_dir(&made).is_ok());
+        assert!(fresh_dir(&made).is_err());
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&base, &link).unwrap();
+        assert!(fresh_dir(&link).is_err());
+        let dangling = base.join("dangling");
+        std::os::unix::fs::symlink(base.join("nowhere"), &dangling).unwrap();
+        assert!(fresh_dir(&dangling).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
