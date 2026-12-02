@@ -471,7 +471,7 @@ pub(crate) fn deny_rules() -> Vec<String> {
         }
     }
     for runner in SCRIPT_RUNNERS {
-        for verb in ["", "run ", "run-script "] {
+        for verb in ["", "run ", "run-script ", "rum ", "urn "] {
             rules.push(format!("Bash({runner} {verb}secrets*)"));
         }
     }

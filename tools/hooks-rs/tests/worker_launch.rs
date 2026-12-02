@@ -2970,6 +2970,8 @@ fn each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule() {
         "pnpm run secrets.dev",
         "npm run secrets_push",
         "npm run-script secrets-dev",
+        "npm rum secrets:get",
+        "npm urn secrets",
         "yarn secrets",
         "pnpm run secrets",
     ];
