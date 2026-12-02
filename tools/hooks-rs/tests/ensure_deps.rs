@@ -7,7 +7,7 @@ use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const INSTALL: &str = "mkdir -p node_modules && echo installed >node_modules/pkg && echo \"install ${GIT_INDEX_FILE-clean}\" >>\"$LOG\"";
@@ -60,7 +60,7 @@ impl Fixture {
         Fixture { tmp, main, wt }
     }
 
-    fn call(&self, dir: &Path, args: &[&str]) -> Output {
+    fn command(&self, dir: &Path, args: &[&str]) -> Command {
         let root = self.tmp.path().canonicalize().expect("the scratch dir");
         let mut command = hook(args[0]);
         command
@@ -69,7 +69,11 @@ impl Fixture {
             .env("PATH", path_with(&[&root.join("bin")]))
             .env("LOG", root.join("log"))
             .env("AGENT_WORK", root.join("work"));
-        run(&mut command, "")
+        command
+    }
+
+    fn call(&self, dir: &Path, args: &[&str]) -> Output {
+        run(&mut self.command(dir, args), "")
     }
 
     fn ensure(&self, dir: &Path) -> Output {
@@ -541,17 +545,38 @@ fn while_held(fixture: &Fixture, lock: fs::File, command: &str, patience: u64) -
     })
 }
 
-/// Assert that a gate in the worktree ends only once `lock` is dropped.
+/// Assert that a gate in the worktree ends only once `lock` is dropped. The lock is dropped
+/// once the run has said it waits, so a slow start cannot beat the test to it.
 fn waits_for(fixture: &Fixture, lock: fs::File) {
-    let (ended, out) = while_held(fixture, lock, "ensure-deps", 1);
-    assert!(!ended, "{}", out.text());
-    assert_eq!(out.code, 0, "{}", out.text());
+    let err = fixture.tmp.path().join("wait-err");
+    let mut run = fixture
+        .command(&fixture.wt, &["ensure-deps"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&err).expect("create the err file"))
+        .spawn()
+        .expect("start the gate");
+    let said = |text: &str| text.contains("waiting for the lock on");
+    let from = Instant::now();
     // A run that waits says on what: anything that opens the folder can hold its lock.
-    assert!(
-        out.stderr.contains("waiting for the lock on"),
-        "{}",
-        out.text()
-    );
+    while !said(&fs::read_to_string(&err).unwrap_or_default()) {
+        let ended = run.try_wait().expect("poll the gate");
+        let seen = fs::read_to_string(&err).unwrap_or_default();
+        assert!(ended.is_none(), "ended while the lock was held: {seen}");
+        assert!(
+            from.elapsed() < Duration::from_secs(60),
+            "never waited: {seen}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // It has said it waits; hold the lock a moment longer to see that it does not slip past.
+    std::thread::sleep(Duration::from_millis(300));
+    let ended = run.try_wait().expect("poll the gate");
+    drop(lock);
+    let status = run.wait().expect("wait for the gate");
+    let seen = fs::read_to_string(&err).unwrap_or_default();
+    assert!(ended.is_none(), "ended while the lock was held: {seen}");
+    assert_eq!(status.code(), Some(0), "{seen}");
 }
 
 #[test]

@@ -720,7 +720,9 @@ fn a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it
     fixture.worktree("issue-1");
     let copy = fixture.root.join("it's my bin/claude-hooks");
     std::fs::create_dir_all(fixture.root.join("it's my bin")).expect("create the directory");
-    std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &copy).expect("copy the binary");
+    common::writing_executable(|| {
+        std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &copy).expect("copy the binary")
+    });
     let command = fixture.command(&["w5-1"]);
     let out = run(
         Command::new(&copy)
@@ -1810,10 +1812,14 @@ fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
     let fixture = Fixture::new("title-hang");
     fixture.worktree("issue-1");
     // `exec`, so the kill leaves no `sleep` running.
-    executable(&fixture.root.join("bin/gh"), "#!/bin/sh\nexec sleep 60\n");
-    let start = std::time::Instant::now();
+    // The stub names its pid, so the test can see that the launch killed it.
+    executable(
+        &fixture.root.join("bin/gh"),
+        "#!/bin/sh\necho $$ > \"$FAKE/gh-pid\"\nexec sleep 60\n",
+    );
     let out = fixture.launch(&["w5-1"]);
-    let waited = start.elapsed().as_secs();
+    let pid = fixture.record(&fixture.root.join("gh-pid"));
+    let alive = Command::new("kill").args(["-0", pid.trim()]).output();
     let set = fixture
         .tmux_log()
         .iter()
@@ -1823,10 +1829,10 @@ fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
             out.code,
             out.stderr.contains("no issue title"),
             set,
-            waited < 15
+            alive.is_ok_and(|alive| alive.status.success())
         ),
-        (0, true, false, true),
-        "{waited}s: {}",
+        (0, true, false, false),
+        "{}",
         out.text()
     );
 }

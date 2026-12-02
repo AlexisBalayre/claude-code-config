@@ -4,6 +4,18 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::RwLock;
+
+/// A child forked while a file is open for writing holds that descriptor until it execs, and
+/// running the file in that time fails with "Text file busy". Every spawn here holds the read
+/// side, so nothing forks while `writing_executable` has a file open.
+static OPEN_FOR_WRITE: RwLock<()> = RwLock::new(());
+
+/// Run `write`, which creates a file that a test will execute, with no spawn in flight.
+pub fn writing_executable<T>(write: impl FnOnce() -> T) -> T {
+    let _guard = OPEN_FOR_WRITE.write().unwrap_or_else(|e| e.into_inner());
+    write()
+}
 
 /// Own a scratch directory and remove it on drop.
 pub struct TempDir(PathBuf);
@@ -55,12 +67,15 @@ pub fn hook(subcommand: &str) -> Command {
 
 /// Run the command with `stdin` as its input and collect its exit code and output.
 pub fn run(command: &mut Command, stdin: &str) -> Output {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn the hook");
+    let mut child = {
+        let _guard = OPEN_FOR_WRITE.read().unwrap_or_else(|e| e.into_inner());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn the hook")
+    };
     // A hook may exit before it reads its input, so a broken pipe here is not a failure.
     let _ = child
         .stdin
@@ -77,6 +92,7 @@ pub fn run(command: &mut Command, stdin: &str) -> Output {
 
 /// Run a fixture git command in `dir` and panic when it fails.
 pub fn git(dir: &Path, args: &[&str]) {
+    let _guard = OPEN_FOR_WRITE.read().unwrap_or_else(|e| e.into_inner());
     let out = isolated("git")
         .arg("-C")
         .arg(dir)
@@ -130,9 +146,11 @@ pub fn git_stdout(dir: &Path, args: &[&str]) -> String {
 /// Write an executable script at `path`, for a stub on PATH or an installed git hook.
 pub fn executable(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
-    write(path, text);
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .expect("mark the script executable");
+    writing_executable(|| {
+        write(path, text);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .expect("mark the script executable");
+    });
 }
 
 /// The git on PATH, for a wrapper script that runs it.
