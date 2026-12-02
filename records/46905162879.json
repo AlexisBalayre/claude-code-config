@@ -1,0 +1,129 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T14:47:33.441Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46905162879",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46905162879",
+  "actor": "AlexisBalayre",
+  "commit_sha": "31ffbd18cc8365e75159c616c93db72c5bf7a59f",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "737-743",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new `{start}/.claude` `is_symlink()` refusal is dead on every path, because `refuse_links` already refuses a link at `.claude`.",
+      "body": "The new `.claude` link check can never be the one that refuses a launch. Since #241 merged, `refuse_links` lists `\".claude\"` first and checks it with `symlink_metadata` (`tools/hooks-rs/src/worktree_create.rs` L29-L53). It runs on both launch paths:\n\n- **New worktree:** `create()` calls `refuse_links(Path::new(&dir))` right after `git worktree add` and before it writes `.claude/bin` (`worktree_create.rs` L91). A `.claude` link committed on the trunk therefore fails the create, and `run` refuses at L722-L726 before it reaches L739.\n- **Reused worktree:** `refuse_links(Path::new(&start))` is the first statement under `if own.is_some()` (L746). It runs right after the new check, with nothing in between.\n\nThe only difference is the message: `... is a link; replace it with a directory` instead of `... is a link, which the launch does not follow`.\n\nThe new test `a_relaunch_refuses_a_worktree_whose_claude_directory_is_a_link` (`tools/hooks-rs/tests/worker_launch.rs` L632-L643) asserts only `out.stderr.contains(\"is a link\")`. Both messages contain that text, so the test passes with the block deleted and does not pin the check it was written for. The test is still worth keeping: it is the only test that plants a link at `.claude` itself, which makes it the coverage for `refuse_links`' `.claude` entry.\n\nPer `AGENTS.md` §Altitude, a defensive branch is kept only when it has a real WHY, and this one adds no protection. Delete L737-L743 (-7 +0). The worker-launch.md sentence \"That holds on every launch, new or reused\" stays true through `refuse_links`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/31ffbd18cc8365e75159c616c93db72c5bf7a59f/tools/hooks-rs/src/worker_launch.rs#L737-L743",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "708-720",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_own_worktrees_claude_directory_is_write_denied_whole` duplicates two tests that already pin the same facts. `deny_write_is_each_sibling_worktree_and_the_guarded_paths` asserts `denyWrite` equals `fixture.guarded(\"issue-1-own\")` exactly. The PR's `guarded()` change now makes that list contain `{tree}/.claude`, and it would fail if the entry went back to a per-file list. `each_write_deny_has_an_edit_deny_and_the_own_worktree_has_none` loops `guarded()` and asserts both `Edit(/{path})` and `Edit(/{path}/**)`, which covers the Edit rules for `.claude`. The ticket's pin is the `guarded()` edit, which sits in the fixture both tests share, so the dedicated test adds no coverage. Delete the test: -13 +0. The `guarded()` edit stays.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "823",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Denying the whole `{start}/.claude` also covers `{start}/.claude/worktrees/`. As far as I know, Claude Code puts the temporary worktree of a subagent dispatched with `isolation: worktree` there, the same place `--worktree` uses, and docs/workflow.md and .claude/README.md recommend that option. Under the old per-file list, a worker's isolated subagent could write in that worktree through sandboxed Bash. Now both the sandbox deny and the `Edit(/{start}/.claude/**)` rule refuse every write there, so such a subagent can read but cannot change anything. Nothing in the tree triggers this today: no agent sets `isolation`, and the worker prompt says 'Create no worktree yourself'. One line in the worker prompt or worker-launch.md would keep a worker from reaching for it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The new row lists the files that stay worker-writable (`docs/conventions/` through the `.claude/rules/` links, `AGENTS.md`, `CLAUDE.md`, nested `CLAUDE.md`) only as instruction content. A sandboxed worker can make any of them a symbolic link to a read-denied secret (e.g. `ln -sf ~/.git-credentials sub/CLAUDE.md`), because making a link never reads its target. Claude Code then loads that memory or rule file in-process, outside the sandbox. If its loader ignores the `Read(...)` denies, which depends on Claude Code and is unverified, the secret reaches the worker's context, and the default allowed domains include github.com. This predates the PR, but the row now states the accepted model without naming it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "58-60",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "worker-fence resolves links and then admits any landing inside the worktree, `.claude/` included: `landing(&path).is_some_and(|real| roots.iter().any(|root| real.starts_with(root)))`. So after a sandboxed `ln -s .claude/settings.json x`, a Write on `<worktree>/x` is stopped only if Claude Code's own `Edit(//…/.claude/**)` deny or its built-in `.claude` protection resolves the link before it matches. The new row's claim that the whole directory is denied to the file tools rests on that behaviour. Refusing in the fence any landing under `<worktree>/.claude` would make the claim hold whatever Claude Code does.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer reviewed only the Rust diffs: the `gh pr diff 189` output was too long for one read, and it did not use the scoped `git diff <merge_base>..HEAD -- <path>` reads for the prose files. No simplicity pass covered the prose in worker-launch.md, lead SKILL.md, worker-prompt.md or security-model.md. quality did review that prose."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.352503100000001,
+  "duration_ms": 369638,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 16015,
+    "cache_read": 458711,
+    "cache_creation": 73407,
+    "total": 548149
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 164,
+      "output": 77273,
+      "cache_read": 3765412,
+      "cache_creation": 270824,
+      "cost_usd": 3.8735394000000007
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 11280,
+      "cache_read": 412442,
+      "cache_creation": 129923,
+      "cost_usd": 0.4789637
+    }
+  ],
+  "permission_denials": []
+}
