@@ -12,6 +12,7 @@ mod frozen_paths;
 mod gate_lock;
 mod git_safety;
 mod grant;
+mod install_drafts;
 mod lead;
 mod lead_store;
 mod memory_lint;
@@ -106,6 +107,7 @@ fn main() {
         "worker-launch" => worker_launch::run(rest),
         "launch-tick" => worker_launch::tick(rest),
         "worker-merge" => worker_merge::run(rest),
+        "install-drafts" => install_drafts::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         "source-check" => source_check::run(),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
