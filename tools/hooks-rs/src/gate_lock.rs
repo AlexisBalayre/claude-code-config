@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 use crate::common::{git, git_command, kill0, pin_repository, Config};
 use crate::nofollow::{open_at, Dir, Plain};
+use crate::plugin_export::shown;
 use std::ffi::{CStr, CString};
 use std::io::ErrorKind;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -216,15 +217,19 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
     };
     let holder = lock.holder();
     if holder.is_empty() {
-        // No pid, or an empty one, for over a minute: a holder killed between mkdir and the end
-        // of the pid write, or between the release's unlink and rmdir.
+        // No pid for over a minute: a holder killed between mkdir and its pid, or between the
+        // release's unlink and rmdir.
         if lock.dir.mtime().is_none_or(|since| now() - since <= 60) {
             return Ok(false);
         }
-        eprintln!("gate-lock: clearing an empty lock left by a killed holder");
+        // An empty pid may be a holder stopped between creating it and writing it: removing it
+        // would not stop that write, and the slot would have two holders.
         if lock.pid.is_some() {
-            lock.dir.remove("pid")?;
+            return Err(lock
+                .dir
+                .stray("pid", "empty, which a stopped holder may still write"));
         }
+        eprintln!("gate-lock: clearing an empty lock left by a killed holder");
     } else {
         let since = lock.pid.as_ref().map_or_else(now, |pid| pid.mtime);
         // Re-read before clearing: the holder may have released and another run taken it.
@@ -232,6 +237,7 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
             return Ok(false);
         }
         let label = lock.label.as_ref().map_or("", |label| &label.text);
+        let (holder, label) = (shown(holder.as_bytes()), shown(label.as_bytes()));
         eprintln!("gate-lock: taking over the stale lock of pid {holder} ({label})");
         lock.dir.remove("pid")?;
     }
@@ -258,7 +264,7 @@ fn holder_name(root: &Dir, slot: &Slot, pid: &str) -> Result<Option<String>, Str
     let lock = slot.inspect(root)?.filter(|lock| lock.holder() == pid);
     Ok(lock.map(|lock| {
         let label = lock.label.map(|label| label.text);
-        label.unwrap_or_else(|| format!("pid {pid}"))
+        shown(label.unwrap_or_else(|| format!("pid {pid}")).as_bytes())
     }))
 }
 
@@ -320,6 +326,7 @@ fn wait(root: &Dir, slots: &[Slot], entry: &str, label: &str, me: &str) -> Resul
                         String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
                     });
                 let dir = root.path(&slot.name);
+                let holder = shown(holder.as_bytes());
                 eprintln!("gate-lock: pid {holder} (user {user}) holds the lock; if it runs no gate, rm -rf {dir}");
             }
             last_notice = now;

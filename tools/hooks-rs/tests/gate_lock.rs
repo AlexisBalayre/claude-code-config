@@ -946,15 +946,35 @@ fn stops_on_a_foreign_file_in_a_stale_slot() {
     assert!(path.exists() && !Path::new(&ran).exists());
 }
 
-// A holder killed between making its pid file and writing it, or the same file planted.
+// A holder stopped between making its pid file and writing it would write into a removed file and
+// run beside the next holder, so the file is left for someone to remove.
 #[test]
-fn clears_a_stale_slot_whose_pid_is_empty() {
+fn stops_on_an_empty_pid_instead_of_clearing_it() {
     let repo = Repo::new("empty-pid");
     fs::create_dir(repo.lock()).expect("create the lock");
     fs::write(repo.lock().join("pid"), "").expect("write the pid");
     backdate(&repo.lock(), 3600);
     let code = repo.waiter(&mut repo.gl(&["true"])).finish();
-    assert_eq!(code, 0, "{}", repo.read("err"));
+    let err = repo.read("err");
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("/.git/gate-lock/pid is empty"), "{err}");
+    assert!(err.contains("remove all of /"), "{err}");
+    assert!(err.ends_with("/.git/gate-lock\n"), "{err}");
+    assert!(repo.lock().join("pid").exists());
+}
+
+// A worker writes the label, so the escape bytes in it must not reach the lead's terminal.
+#[test]
+fn prints_a_holders_label_escaped() {
+    let repo = Repo::new("label-escape");
+    let old = sleeper();
+    repo.fake_lock(&old.pid());
+    fs::write(repo.lock().join("label"), "a\x1b[31mb\n").expect("write the label");
+    let _waiter = repo.waiter(&mut repo.gl(&["true"]));
+    assert!(wait_for(|| repo.read("err").contains("waiting for")));
+    let err = repo.read("err");
+    assert!(err.contains(r"waiting for a\u001b[31mb "), "{err:?}");
+    assert!(!err.contains('\x1b'), "{err:?}");
 }
 
 #[test]
