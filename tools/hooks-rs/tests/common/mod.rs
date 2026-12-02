@@ -7,9 +7,16 @@ use std::process::{Command, Stdio};
 use std::sync::RwLock;
 
 /// A child forked while a file is open for writing holds that descriptor until it execs, and
-/// running the file in that time fails with "Text file busy". Every spawn here holds the read
-/// side, so nothing forks while `writing_executable` has a file open.
+/// running the file in that time fails with "Text file busy". `run`, `git` and `spawning` hold
+/// the read side, so none of them forks while `writing_executable` has a file open. A spawn
+/// made any other way is not covered.
 static OPEN_FOR_WRITE: RwLock<()> = RwLock::new(());
+
+/// Spawn through `start`, which forks a child that may run a file a test wrote.
+pub fn spawning<T>(start: impl FnOnce() -> T) -> T {
+    let _guard = OPEN_FOR_WRITE.read().unwrap_or_else(|e| e.into_inner());
+    start()
+}
 
 /// Run `write`, which creates a file that a test will execute, with no spawn in flight.
 pub fn writing_executable<T>(write: impl FnOnce() -> T) -> T {

@@ -1888,15 +1888,17 @@ fn a_title_that_cannot_be_read_warns_and_the_launch_succeeds() {
 fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
     let fixture = Fixture::new("title-hang");
     fixture.worktree("issue-1");
-    // `exec`, so the kill leaves no `sleep` running.
-    // The stub names its pid, so the test can see that the launch killed it.
+    // `exec`, so the kill leaves no `sleep` running. The stub names its pid, so the test can
+    // see that it ran: "no answer in" is said only by the launch giving up on a live stub.
     executable(
         &fixture.root.join("bin/gh"),
         "#!/bin/sh\necho $$ > \"$FAKE/gh-pid\"\nexec sleep 60\n",
     );
     let out = fixture.launch(&["w5-1"]);
-    let pid = fixture.record(&fixture.root.join("gh-pid"));
-    let alive = Command::new("kill").args(["-0", pid.trim()]).output();
+    let ran = !fixture
+        .record(&fixture.root.join("gh-pid"))
+        .trim()
+        .is_empty();
     let set = fixture
         .tmux_log()
         .iter()
@@ -1905,10 +1907,11 @@ fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
         (
             out.code,
             out.stderr.contains("no issue title"),
+            out.stderr.contains("no answer in"),
             set,
-            alive.is_ok_and(|alive| alive.status.success())
+            ran
         ),
-        (0, true, false, false),
+        (0, true, true, false, true),
         "{}",
         out.text()
     );

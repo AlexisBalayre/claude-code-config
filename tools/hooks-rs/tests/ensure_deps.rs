@@ -549,13 +549,15 @@ fn while_held(fixture: &Fixture, lock: fs::File, command: &str, patience: u64) -
 /// once the run has said it waits, so a slow start cannot beat the test to it.
 fn waits_for(fixture: &Fixture, lock: fs::File) {
     let err = fixture.tmp.path().join("wait-err");
-    let mut run = fixture
-        .command(&fixture.wt, &["ensure-deps"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(fs::File::create(&err).expect("create the err file"))
-        .spawn()
-        .expect("start the gate");
+    let mut run = common::spawning(|| {
+        fixture
+            .command(&fixture.wt, &["ensure-deps"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&err).expect("create the err file"))
+            .spawn()
+            .expect("start the gate")
+    });
     let said = |text: &str| text.contains("waiting for the lock on");
     let from = Instant::now();
     // A run that waits says on what: anything that opens the folder can hold its lock.

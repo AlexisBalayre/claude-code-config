@@ -418,6 +418,7 @@ fn dies_of_the_interrupt_that_killed_its_command() {
     let repo = Repo::new("interrupt-both");
     let mut command = repo.gl(&["bash", "-c", "kill -INT $PPID; kill -INT $$"]);
     // A runner started as a background job ignores SIGINT, and the call would inherit that.
+    // SAFETY: signal is async-signal-safe.
     unsafe {
         command.pre_exec(|| {
             libc::signal(libc::SIGINT, libc::SIG_DFL);
