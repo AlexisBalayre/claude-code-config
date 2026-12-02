@@ -549,7 +549,7 @@ fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
 /// Take, with its directory unreadable, a merge that adds, changes or deletes a hidden name.
 fn takes_a_hidden_name(test: &str, before: Option<&str>, after: Option<&str>) {
     let fixture = Fixture::new(test);
-    let path = "hidden/.env.example";
+    let path = "credentials/key";
     if let Some(text) = before {
         fixture.move_trunk(path, text);
         fixture.merge_and_take();
@@ -565,7 +565,7 @@ fn takes_a_hidden_name(test: &str, before: Option<&str>, after: Option<&str>) {
         }
     }
     let merged = fixture.merged();
-    let dir = fixture.tree.join("hidden");
+    let dir = fixture.tree.join("credentials");
     let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
     if dir.exists() {
         mode(0o000);
@@ -595,17 +595,51 @@ fn the_printed_command_takes_a_hidden_name_added_changed_or_deleted() {
 #[test]
 fn names_a_hidden_name_for_the_lead_to_install() {
     let fixture = Fixture::new("merge-hidden-names");
-    fixture.move_trunk("deep/credentials.json", "k\n");
-    fixture.move_trunk(".env.example", "k\n");
-    fixture.move_trunk("plain.txt", "k\n");
+    let hidden = [
+        ".env.example",
+        ".ENV.local",
+        "secrets.env.bak",
+        "secrets.prod.env",
+        "deep/credentials.json",
+        "credentials/x",
+        "Sub/Credentials.json",
+    ];
+    let shown = [
+        "frontend/.env.example",
+        "secrets.txt",
+        "env",
+        "plain.txt",
+        "a/.envs/x",
+    ];
+    for path in hidden.iter().chain(&shown) {
+        fixture.move_trunk(path, "k\n");
+    }
     let out = fixture.merge();
     assert_eq!(out.code, 0, "{}", out.text());
-    assert!(
-        out.stdout
-            .contains("read them: .env.example deep/credentials.json\n"),
-        "{}",
-        out.stdout
-    );
+    let line = out
+        .stdout
+        .lines()
+        .find(|line| line.contains("read them:"))
+        .expect("the report names them");
+    let listed: Vec<&str> = line
+        .split("read them: ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .collect();
+    let mut want = hidden.to_vec();
+    want.sort_unstable();
+    let mut got = listed.clone();
+    got.sort_unstable();
+    assert_eq!(got, want, "{}", out.stdout);
+    // The command takes it all, and writes the plain files only.
+    let merged = fixture.merged();
+    let out = fixture.take(&merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    for path in shown {
+        assert!(fixture.tree.join(path).is_file(), "{path}");
+    }
+    assert!(!fixture.tree.join("credentials/x").exists());
 }
 
 #[test]

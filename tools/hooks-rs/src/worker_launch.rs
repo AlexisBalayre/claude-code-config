@@ -115,8 +115,9 @@ const DENIED_READS: [&str; 18] = [
     "~/.azure",
 ];
 
-/// The names a worker's sandbox hides from reads, as `Read` deny patterns. `worker-merge` reads the
-/// same list to leave such a path to the lead, so the two cannot drift.
+/// The paths a worker's sandbox hides from reads, as `Read` deny patterns: `.claude/settings.json`
+/// names the same four, and a deny added there must be added here too. The launch denies them
+/// as well, and `worker-merge` reads the list to leave such a path to the lead.
 pub(crate) const HIDDEN_NAMES: [&str; 4] =
     [".env*", "secrets.env*", "secrets.*.env", "**/credentials*"];
 
@@ -141,8 +142,8 @@ const MOVED_READS: [(&str, &[&str]); 13] = [
     ("KUBECONFIG", &[""]),
 ];
 
-/// `DENIED_READS` and the paths the launcher's environment moves a store to. A relative one is
-/// an error: the worker would resolve it against another directory than a deny of it. One that
+/// `DENIED_READS`, `HIDDEN_NAMES` and the paths the launcher's environment moves a store to. A
+/// relative path that environment names is an error: the worker would resolve it against another directory than a deny of it. One that
 /// names `/dev/null` holds no store, and a deny of it may break a command that reads it.
 fn denied_reads() -> Result<Vec<String>, String> {
     let mut paths = DENIED_READS.map(str::to_owned).to_vec();
