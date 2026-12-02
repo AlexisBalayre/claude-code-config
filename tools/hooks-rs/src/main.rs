@@ -19,6 +19,7 @@ mod lead_store;
 mod memory_lint;
 mod merge_poll;
 mod next_version;
+mod nofollow;
 mod pinned;
 mod plugin_export;
 mod post_compact_state;
