@@ -1,0 +1,96 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T10:30:09.279Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46861182389",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46861182389",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1b19c98506e2cc82866bc475e754e0910792bf7c",
+  "source": "pr",
+  "pr_number": 196,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "8028ffeabb66cf1affe1f6f3c89170e0759c9cb3",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "45-49",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "483-533",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the settings guard has no test for the RC_QUOTES shape. `names_settings` strips quotes, so `cat '.claude/settings''.json'` still names the settings. With the new `None` from `parse`, `reads_only` is false and the call takes the refusal route (no grant route). Without the fix it is a known read and takes the grant route. A revert of worker_reads.rs L47-50 leaves every settings test green, because the quote-split cases added to `a_known_read_of_the_settings_takes_the_grant_route` contain no `''` adjacency. Mutant: delete the `starts_with('\\'')` guard and the whole suite still passes on the settings path.",
+      "body": "**Test adequacy (fix).** The new guard in `parse()` changes what the settings guard does, and no test checks that change.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1b19c98506e2cc82866bc475e754e0910792bf7c/tools/hooks-rs/src/worker_reads.rs#L45-L53\n\nTake `cat '.claude/settings''.json'`:\n\n- `shell_words` joins the quotes, so `parsed` is `Some([[\"cat\", \".claude/settings.json\"]])`.\n- `names_settings` strips the quotes and matches.\n- With the guard, `parse()` returns `None`, so `known_reads` is `None` and `reads_only` is false ([worker_permission.rs#L631](https://github.com/AlexisBalayre/claude-code-config/blob/1b19c98506e2cc82866bc475e754e0910792bf7c/tools/hooks-rs/src/worker_permission.rs#L629-L632)). The call reaches the \"in a shape no known read takes\" refusal with **no grant route** ([L682-L685](https://github.com/AlexisBalayre/claude-code-config/blob/1b19c98506e2cc82866bc475e754e0910792bf7c/tools/hooks-rs/src/worker_permission.rs#L676-L686)).\n- Without the guard, the same call is a known read inside the worktree and takes the grant route.\n\nThe quote-split settings cases this delta adds to `a_known_read_of_the_settings_takes_the_grant_route` have no adjacent `''`, so they pass either way. The new `''` tests in `worker_permission_reads.rs` never name the settings. Revert `worker_reads.rs` L47-50 and every settings test still passes.\n\n**Fix.** Add the RC_QUOTES shapes to the list in `a_shell_use_of_the_settings_that_is_no_known_read_has_no_grant_route`. That list already holds read shapes the strict parser refuses, such as `cd /w; cat .claude/settings.json`:\n\n```rust\n            \"cat '.claude/settings''.json'\",\n            \"cat .claude/'settings.json''x'\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1b19c98506e2cc82866bc475e754e0910792bf7c/tools/hooks-rs/tests/worker_permission_own.rs#L483-L533\n\nBoth cases are refused with no grant route at HEAD. Both take the grant route, and so fail, once the guard is removed.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "572",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Boundary shapes are not pinned: `''` followed by `'` (`echo ''''`), and the shape at the end of a word with nothing after it (`cat 'src/a.rs'''`). Both are allowed without the guard (empty word, or `src/a.rs`) and refused with it. The existing cases all put text after the second quote, so a guard narrowed to require a non-empty `after` would still pass.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4000855999999997,
+  "duration_ms": 152617,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 10224,
+    "cache_read": 345817,
+    "cache_creation": 52910,
+    "total": 408965
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 18387,
+      "cache_read": 512441,
+      "cache_creation": 96881,
+      "cost_usd": 1.1135232000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9680,
+      "cache_read": 313934,
+      "cache_creation": 63314,
+      "cost_usd": 0.2865624
+    }
+  ],
+  "permission_denials": []
+}
