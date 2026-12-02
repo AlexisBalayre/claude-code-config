@@ -734,13 +734,6 @@ pub fn run(args: &[String]) {
     {
         refuse(&format!("{start} is missing or reached through a link"))
     }
-    // The deny on a linked .claude lands on its target, and the worker could replace the link,
-    // which sits in its writable worktree.
-    if Path::new(&format!("{start}/.claude")).is_symlink() {
-        refuse(&format!(
-            "{start}/.claude is a link; replace it with a directory"
-        ))
-    }
     if own.is_some() {
         // Before any read or write there.
         refuse_links(Path::new(&start)).unwrap_or_else(|error| refuse(&error));

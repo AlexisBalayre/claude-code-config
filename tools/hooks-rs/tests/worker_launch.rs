@@ -639,7 +639,13 @@ fn a_relaunch_refuses_a_worktree_whose_claude_directory_is_a_link() {
     std::os::unix::fs::symlink(&moved, &claude).expect("link .claude");
     let out = fixture.launch(&["w5-1"]);
     refused(&fixture, &out);
-    assert!(out.stderr.contains("is a link"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains(&format!(
+            "{claude} is a link, which the launch does not follow"
+        )),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
