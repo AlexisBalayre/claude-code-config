@@ -1089,6 +1089,8 @@ fn the_tree_line_says_how_long_a_worker_has_been_idle_and_nothing_for_a_working_
     assert!(idle.contains(" idle #[default] 5m  "), "{idle}");
     let busy = tree_line("line-busy-age", "busy", "", None);
     assert!(busy.contains(" working #[default]  #["), "{busy}");
+    let compacting = tree_line("line-compacting-age", "compacting", "", None);
+    assert!(!compacting.contains("5m"), "{compacting}");
 }
 
 #[test]
@@ -1105,6 +1107,17 @@ fn a_title_reaches_tmux_as_text_cut_to_60_characters() {
     let long = "é".repeat(70);
     let line = tree_line("line-long", "idle", &long, None);
     assert!(line.ends_with(&format!("  {}", "é".repeat(60))), "{line}");
+}
+
+// The cut comes first, then the `;` trim, then the doubling of `#`: a title that puts either
+// mark on the 60th character tells the orders apart.
+#[test]
+fn a_title_is_cut_before_its_marks_are_trimmed_or_doubled() {
+    let a = "a".repeat(59);
+    let line = tree_line("line-cut-hash", "idle", &format!("{a}#tail"), None);
+    assert!(line.ends_with(&format!("  {a}##")), "{line}");
+    let line = tree_line("line-cut-semicolon", "idle", &format!("{a};;x"), None);
+    assert!(line.ends_with(&format!("  {a}")), "{line}");
 }
 
 #[test]
@@ -1173,6 +1186,14 @@ fn the_tree_line_shows_the_age_of_a_snapshot_over_10_minutes_old() {
         let line = tree_line(&format!("line-old-{old}"), "busy", "", prs);
         assert!(line.contains(shown), "{old}: {line}");
     }
+    // A snapshot with no `at` reads as very old.
+    let fixture = Fixture::new("line-no-at");
+    fixture.windows(&["w5-12"]);
+    fixture.session("w5-12", "busy", 300);
+    write(&fixture.tmp.path().join("board-prs.json"), r#"{"prs":{}}"#);
+    fixture.tmux(&["badge", "@1"]);
+    let log = fixture.log().join("\n");
+    assert!(log.contains("no PR (") && log.contains(" old)"), "{log}");
 }
 
 #[test]
