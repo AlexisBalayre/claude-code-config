@@ -59,6 +59,7 @@ Each subcommand has its own file under [`commands/`](commands/).
 - [`worker-launch`](commands/worker-launch.md): run by the lead
 - [`launch-tick`](commands/launch-tick.md): run by the lead
 - [`worker-merge`](commands/worker-merge.md): run by the lead
+- [`install-drafts`](commands/install-drafts.md): run by the lead
 - [`store`](commands/store.md): run by the lead
 - [`audit`](commands/audit.md): run by the lead
 - [`verify`](commands/verify.md): run before a push
