@@ -5,12 +5,14 @@ use common::{
     TmuxServer,
 };
 use serde_json::{json, Value};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
@@ -135,6 +137,10 @@ impl Fixture {
             .env("AGENT_WORK", &self.work)
             .env("AGENT_LEAD", LEAD)
             .env("FAKE", &self.root);
+        // The user's own shell may set one.
+        for (variable, _) in MOVED {
+            command.env_remove(variable);
+        }
         command
     }
 
@@ -161,12 +167,20 @@ impl Fixture {
         write(&self.root.join("panes"), &panes);
     }
 
+    /// Take the queue's lock, as another launch would, until the file is dropped.
+    fn hold_queue_lock(&self) -> File {
+        std::fs::create_dir_all(self.work.join("launch")).expect("create the launch directory");
+        let lock = File::create(self.work.join("launch/queue.lock")).expect("open the lock");
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+        lock
+    }
+
     fn enqueue(&self, lines: &str) {
-        write(&self.work.join("launch-queue.txt"), lines);
+        write(&self.work.join("launch/queue.txt"), lines);
     }
 
     fn queue(&self) -> String {
-        self.record(&self.work.join("launch-queue.txt"))
+        self.record(&self.work.join("launch/queue.txt"))
     }
 
     /// The workers the fake claude ran as, in order.
@@ -231,7 +245,6 @@ impl Fixture {
             "board-prs.json.tmp",
             "lead-inbox.txt",
             "lead-inbox.read",
-            "launch-queue.txt",
             "tmux.sock",
             "launch",
             "store.git",
@@ -522,7 +535,7 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 7] = [
+const CREDENTIALS: [&str; 15] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -530,6 +543,30 @@ const CREDENTIALS: [&str; 7] = [
     "~/.netrc",
     "~/.docker/config.json",
     "~/.kube",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.npmrc",
+    "~/.cargo/credentials.toml",
+    "~/.cargo/credentials",
+    "~/.pypirc",
+    "~/.config/gcloud",
+    "~/.azure",
+];
+
+// Each variable that moves a credential store, and what it moves under the path it names.
+const MOVED: [(&str, &[&str]); 12] = [
+    ("GH_CONFIG_DIR", &[""]),
+    ("XDG_CONFIG_HOME", &["/gh", "/git/credentials"]),
+    ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
+    ("NPM_CONFIG_USERCONFIG", &[""]),
+    ("npm_config_userconfig", &[""]),
+    ("CLOUDSDK_CONFIG", &[""]),
+    ("AZURE_CONFIG_DIR", &[""]),
+    ("DOCKER_CONFIG", &["/config.json"]),
+    ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
+    ("AWS_CONFIG_FILE", &[""]),
+    ("GNUPGHOME", &[""]),
+    ("KUBECONFIG", &[""]),
 ];
 
 #[test]
@@ -550,6 +587,146 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
     }
+}
+
+#[test]
+fn a_store_an_environment_variable_moves_is_read_denied_where_it_names_it() {
+    let fixture = Fixture::new("deny-moved");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    let mut rules = Vec::new();
+    for (variable, stores) in MOVED {
+        // A trailing slash would leave `//**` in a rule.
+        command.env(variable, format!("/moved/{variable}/"));
+        for store in stores {
+            let path = format!("/moved/{variable}{store}");
+            rules.extend([format!("Read(/{path})"), format!("Read(/{path}/**)")]);
+            want.push(path);
+        }
+    }
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+    let deny = strings(&settings["permissions"]["deny"]);
+    for rule in rules {
+        assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+    }
+}
+
+#[test]
+fn an_empty_store_variable_adds_no_read_deny() {
+    let fixture = Fixture::new("deny-moved-empty");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    for (variable, _) in MOVED {
+        command.env(variable, "");
+    }
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+    );
+}
+
+#[test]
+fn a_store_variable_with_no_absolute_utf8_path_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("deny-moved-relative");
+    let values = [
+        OsStr::new("gh"),
+        OsStr::new("~/gh"),
+        OsStr::from_bytes(b"/moved/\xff"),
+    ];
+    for (variable, _) in MOVED {
+        for value in values {
+            let out = run(fixture.command(&["w5-1"]).env(variable, value), "");
+            refused(&fixture, &out);
+            let named = format!("{variable} must be an absolute UTF-8 path");
+            assert!(out.text().contains(&named), "{}", out.text());
+        }
+    }
+    assert!(fixture.tmux_log().is_empty(), "reached tmux");
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn each_kubeconfig_entry_is_read_denied_and_an_empty_one_adds_nothing() {
+    let fixture = Fixture::new("deny-kubeconfig-list");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("KUBECONFIG", ":/kube/a::/kube/b:");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.extend(["/kube/a", "/kube/b"].map(str::to_owned));
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+}
+
+#[test]
+fn a_colon_splits_no_store_variable_but_kubeconfig() {
+    let fixture = Fixture::new("deny-moved-colon");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("GNUPGHOME", "/moved/a:/moved/b");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.push("/moved/a:/moved/b".to_owned());
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+}
+
+#[test]
+fn a_relative_later_kubeconfig_entry_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("deny-kubeconfig-relative");
+    let mut command = fixture.command(&["w5-1"]);
+    let out = run(command.env("KUBECONFIG", "/kube/a:b"), "");
+    refused(&fixture, &out);
+    let named = "KUBECONFIG must be an absolute UTF-8 path";
+    assert!(out.text().contains(named), "{}", out.text());
+    assert!(fixture.tmux_log().is_empty(), "reached tmux");
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn a_store_variable_that_names_dev_null_adds_no_read_deny() {
+    let fixture = Fixture::new("deny-moved-null");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    for (variable, _) in MOVED {
+        command.env(variable, "/dev/null");
+    }
+    command.env("KUBECONFIG", "/dev/null/:/kube/a");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.push("/kube/a".to_owned());
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+    let deny = strings(&settings["permissions"]["deny"]);
+    let null = |rule: &String| rule.starts_with("Read(") && rule.contains("dev/null");
+    assert!(!deny.iter().any(null), "{deny:?}");
 }
 
 #[test]
@@ -620,7 +797,9 @@ fn a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it
     fixture.worktree("issue-1");
     let copy = fixture.root.join("it's my bin/claude-hooks");
     std::fs::create_dir_all(fixture.root.join("it's my bin")).expect("create the directory");
-    std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &copy).expect("copy the binary");
+    common::writing_executable(|| {
+        std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &copy).expect("copy the binary")
+    });
     let command = fixture.command(&["w5-1"]);
     let out = run(
         Command::new(&copy)
@@ -1709,11 +1888,18 @@ fn a_title_that_cannot_be_read_warns_and_the_launch_succeeds() {
 fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
     let fixture = Fixture::new("title-hang");
     fixture.worktree("issue-1");
-    // `exec`, so the kill leaves no `sleep` running.
-    executable(&fixture.root.join("bin/gh"), "#!/bin/sh\nexec sleep 60\n");
-    let start = std::time::Instant::now();
+    // `exec`, so the kill leaves no `sleep` running. The stub names its pid, so the test can
+    // see that it ran. "no answer in 5s" is said only by the launch giving up on a live stub
+    // after TITLE_WAIT, so it pins the limit without timing a run that load can slow.
+    executable(
+        &fixture.root.join("bin/gh"),
+        "#!/bin/sh\necho $$ > \"$FAKE/gh-pid\"\nexec sleep 60\n",
+    );
     let out = fixture.launch(&["w5-1"]);
-    let waited = start.elapsed().as_secs();
+    let ran = !fixture
+        .record(&fixture.root.join("gh-pid"))
+        .trim()
+        .is_empty();
     let set = fixture
         .tmux_log()
         .iter()
@@ -1722,11 +1908,12 @@ fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
         (
             out.code,
             out.stderr.contains("no issue title"),
+            out.stderr.contains("no answer in 5s"),
             set,
-            waited < 15
+            ran
         ),
-        (0, true, false, true),
-        "{waited}s: {}",
+        (0, true, true, false, true),
+        "{}",
         out.text()
     );
 }
@@ -1740,10 +1927,7 @@ fn the_title_is_read_after_the_bindings_load_and_the_launch_is_reported() {
         "#!/bin/sh\ncat \"$FAKE/tmux.log\" \"$FAKE/out\" > \"$FAKE/at-gh\"\ncat \"$FAKE/title.json\"\n",
     );
     let stdout = std::fs::File::create(fixture.root.join("out")).expect("create the output file");
-    let status = fixture
-        .command(&["w5-1"])
-        .stdout(stdout)
-        .status()
+    let status = common::spawning(|| fixture.command(&["w5-1"]).stdout(stdout).status())
         .expect("run the launch");
     let seen = fixture.record(&fixture.root.join("at-gh"));
     assert_eq!(
@@ -2258,8 +2442,7 @@ fn a_launch_looks_for_a_window_only_once_it_holds_the_queue_lock() {
         let fixture = Fixture::new("lock-window");
         fixture.worktree("issue-1");
         std::fs::create_dir_all(&fixture.work).expect("create the state directory");
-        let held = File::create(fixture.work.join("launch-queue.txt")).expect("open the queue");
-        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let held = fixture.hold_queue_lock();
         let mut command = fixture.command(args);
         let launch = std::thread::spawn(move || run(&mut command, ""));
         // Long enough for a launch that does not wait to get past the window check.
@@ -2286,8 +2469,8 @@ fn a_launch_holds_the_queue_lock_while_claude_starts() {
     while !fixture.root.join("started").exists() && !launch.is_finished() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let queue = File::open(fixture.work.join("launch-queue.txt")).expect("open the queue");
-    let taken = unsafe { libc::flock(queue.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    let lock = File::open(fixture.work.join("launch/queue.lock")).expect("open the lock");
+    let taken = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     assert_eq!(taken, -1, "the launch let go of the lock");
     assert_eq!(launch.join().expect("the launch thread").code, 0);
 }
@@ -2336,7 +2519,7 @@ fn a_plain_launch_with_an_unreadable_queue_warns_and_starts() {
 #[test]
 fn a_plain_launch_that_cannot_lock_the_queue_warns_and_starts() {
     let fixture = Fixture::new("direct-unlockable");
-    std::fs::create_dir_all(fixture.work.join("launch-queue.txt")).expect("block the queue");
+    std::fs::create_dir_all(fixture.work.join("launch/queue.lock")).expect("block the lock");
     let out = fixture.launch(&["w5-1"]);
     assert_eq!(
         (out.code, fixture.started()),
@@ -2344,7 +2527,151 @@ fn a_plain_launch_that_cannot_lock_the_queue_warns_and_starts() {
         "{}",
         out.text()
     );
-    assert!(out.stderr.contains("launch-queue.txt"), "{}", out.stderr);
+    assert!(out.stderr.contains("launch/queue.lock"), "{}", out.stderr);
+}
+
+#[test]
+fn a_queued_launch_and_a_tick_refuse_a_queue_lock_they_cannot_open() {
+    let fixture = Fixture::new("unlockable");
+    fixture.worktree("issue-1");
+    std::fs::create_dir_all(fixture.work.join("launch/queue.lock")).expect("block the lock");
+    for out in [fixture.launch(&["--queue", "w5-1"]), fixture.tick()] {
+        assert_eq!((out.code, fixture.started()), (2, vec![]), "{}", out.text());
+        assert!(out.stderr.contains("cannot lock"), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn a_queue_lock_still_held_after_the_wait_refuses_every_launch_and_the_tick() {
+    let runs: [(&str, &str, &[&str]); 3] = [
+        ("stuck-plain", "worker-launch", &["w5-1"]),
+        ("stuck-queue", "worker-launch", &["--queue", "w5-1"]),
+        ("stuck-tick", "launch-tick", &[]),
+    ];
+    let (done, finished) = std::sync::mpsc::channel();
+    let held: Vec<(Fixture, File)> = runs
+        .iter()
+        .enumerate()
+        .map(|(row, (test, verb, args))| {
+            let fixture = Fixture::new(test);
+            fixture.worktree("issue-1");
+            let lock = fixture.hold_queue_lock();
+            fixture.enqueue("[\"w5-1\"]\n");
+            let mut command = fixture.verb(verb, args);
+            let done = done.clone();
+            let begun = Instant::now();
+            std::thread::spawn(move || {
+                let out = run(&mut command, "");
+                done.send((row, begun.elapsed(), out))
+            });
+            (fixture, lock)
+        })
+        .collect();
+    for _ in &runs {
+        // A run that waits for as long as the lock is held fails here, not by hanging.
+        let (row, took, out) = finished
+            .recv_timeout(Duration::from_secs(90))
+            .expect("every run gives up on the lock");
+        let (fixture, _) = &held[row];
+        assert!(took >= Duration::from_secs(30), "{:?}: {took:?}", runs[row]);
+        assert_eq!(
+            (out.code, fixture.started(), fixture.tmux_log()),
+            (2, vec![], vec![]),
+            "{:?}: {}",
+            runs[row],
+            out.text()
+        );
+        assert_eq!(fixture.queue(), "[\"w5-1\"]\n", "{:?}", runs[row]);
+        let named = format!(
+            "{} is still locked after 30 s",
+            fixture.work.join("launch/queue.lock").display()
+        );
+        assert!(out.stderr.contains(&named), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn a_queue_write_that_fails_leaves_the_queue_as_it_was() {
+    let fixture = Fixture::new("write-fails");
+    fixture.worktree("issue-1");
+    write(&fixture.root.join("windows"), "w5-1\n");
+    let queue = "[\"w5-1\"]\n[\"w5-2\"]\n";
+    fixture.enqueue(queue);
+    std::fs::create_dir_all(fixture.work.join("launch/queue.txt.new")).expect("block the write");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (2, queue.to_owned()),
+        "{}",
+        out.text()
+    );
+    assert!(
+        out.stderr.contains("launch/queue.txt.new"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn a_queue_write_cut_short_keeps_the_queue_and_removes_the_new_file() {
+    use std::os::unix::process::CommandExt;
+    let fixture = Fixture::new("write-short");
+    fixture.worktree("issue-1");
+    write(&fixture.root.join("windows"), "w5-1\n");
+    let queue = format!("[\"w5-1\"]\n[\"w5-2\",\"{}\"]\n", "x".repeat(4096));
+    fixture.enqueue(&queue);
+    let mut command = fixture.verb("launch-tick", &[]);
+    // SAFETY: signal and setrlimit are async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            // Ignored, so a write past the limit fails instead of killing the process.
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let limit = libc::rlimit {
+                rlim_cur: 1024,
+                rlim_max: 1024,
+            };
+            match libc::setrlimit(libc::RLIMIT_FSIZE, &limit) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            }
+        })
+    };
+    let out = run(&mut command, "");
+    assert_eq!((out.code, fixture.queue()), (2, queue), "{}", out.text());
+    assert!(!fixture.work.join("launch/queue.txt.new").exists());
+}
+
+#[test]
+fn a_new_queue_file_left_by_a_crash_is_overwritten() {
+    let fixture = Fixture::new("write-stale-new");
+    write(&fixture.root.join("windows"), "w5-1\n");
+    fixture.enqueue("[\"w5-1\"]\n");
+    let next = fixture.work.join("launch/queue.txt.new");
+    write(&next, "[\"w5-2\"]\n");
+    let out = fixture.tick();
+    assert_eq!(
+        (out.code, fixture.queue()),
+        (1, String::new()),
+        "{}",
+        out.text()
+    );
+    assert!(!next.exists());
+}
+
+#[test]
+fn a_queue_that_cannot_be_read_is_refused_and_kept() {
+    let fixture = Fixture::new("queue-not-text");
+    fixture.capped(1, 1);
+    fixture.worktree("issue-1");
+    std::fs::create_dir_all(fixture.work.join("launch")).expect("create the launch directory");
+    let path = fixture.work.join("launch/queue.txt");
+    let queue: &[u8] = b"[\"w5-2\"]\n\xff\n";
+    std::fs::write(&path, queue).expect("write the queue");
+    for out in [fixture.launch(&["--queue", "w5-1"]), fixture.tick()] {
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert_eq!(std::fs::read(&path).expect("read the queue"), queue);
+    }
 }
 
 #[test]
