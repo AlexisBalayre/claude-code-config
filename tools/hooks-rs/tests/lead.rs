@@ -188,6 +188,24 @@ fn lead_continue_resumes_the_main_checkouts_session() {
 }
 
 #[test]
+fn lead_loads_the_main_checkouts_board_mod() {
+    let fixture = Fixture::new("lead-mod");
+    let board = fixture.repo.join(".claude/mods/lead-board");
+    write(&board.join(".claude-plugin/plugin.json"), "{}\n");
+    let flag = ["--plugin-dir".to_owned(), board.display().to_string()];
+    for dir in fixture.starts() {
+        assert_eq!(
+            fixture.lead(&dir, &[]),
+            [&flag[..], &["--name", "lead", "/lead"].map(str::to_owned)].concat()
+        );
+        assert_eq!(
+            fixture.lead(&dir, &["--continue"]),
+            [&flag[..], &["--continue".to_owned()]].concat()
+        );
+    }
+}
+
+#[test]
 fn a_worktrees_git_files_do_not_move_where_lead_starts() {
     let fixture = Fixture::new("lead-planted");
     git(&fixture.root, &["init", "-q", "-b", "main", "planted"]);

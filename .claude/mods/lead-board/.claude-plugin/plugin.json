@@ -1,0 +1,6 @@
+{
+  "name": "lead-board",
+  "version": "0.1.0",
+  "description": "The lead's PR board (claude-hooks board) in a pane, a toast when a PR turns ready, the lead inbox delivered to the lead, and a status-line summary.",
+  "author": { "name": "AlexisBalayre" }
+}

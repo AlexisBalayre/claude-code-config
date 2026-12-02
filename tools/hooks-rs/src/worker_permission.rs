@@ -486,7 +486,7 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
         .strip_prefix("python")
         .is_some_and(|version| version.bytes().all(|c| c.is_ascii_digit() || c == b'.'));
     match program {
-        "op" | "vault" => true,
+        "op" | "vault" | "security" => true,
         "aws" => args
             .iter()
             .any(|arg| matches!(*arg, "ssm" | "secretsmanager")),
@@ -633,6 +633,20 @@ pub fn run() {
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
         allow();
+    }
+
+    // The one command `worker-merge` printed for this worker, which the state directory holds
+    // and the worker's sandbox cannot write. Any other byte goes through the rules below.
+    if sandboxed && tool == "Bash" && !command.is_empty() {
+        let record =
+            agent_work(project_dir()).map(|dir| dir.join(format!("merge-command.{worker}")));
+        if record
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .as_deref()
+            == Some(command)
+        {
+            allow();
+        }
     }
 
     let flat = command.replace('\n', ";");
