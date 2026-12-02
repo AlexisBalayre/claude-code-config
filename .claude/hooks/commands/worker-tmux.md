@@ -21,7 +21,8 @@ A worker is `waiting` while its pane's last rows show a dialog, as `send` tells 
 `badge` prints the state as a filled pill, black on its colour (red waiting, yellow idle, green working, grey `?`), nothing for a window with no worker, and keeps the window's line of the `w` tree, described below, in the window option `@worker_line`, which it unsets for such a window.
 A session's name and an issue's title reach tmux with every `#` doubled, and a status or a PR state only as one of the words listed here, so none can run a `#(...)` command.
 
-The `w` key of the `workers` server opens tmux's window tree, which shows one line per worker window: the name, the state, how long the worker has been idle or waiting, the issue's PR and its state, and the issue title. tmux cannot hide a window's pane rows, so an expanded window's pane row repeats its line.
+The `w` key of the `workers` server opens tmux's window tree, which shows one line per worker window: the name, the state, how long the worker has been idle or waiting, the issue's PR and its state, and the issue title.
+tmux cannot hide a window's pane rows, so an expanded window's pane row repeats its line.
 The status line's `worker-tmux badge` sets the line on the window every five seconds from what it holds locally, so opening the tree calls neither tmux jobs nor GitHub.
 The PR part is as old as the lead's last `board` run: after 10 minutes it shows its age, `(15m old)`, and `PR ?` stands for no `board` run yet.
 The title is read once, by `worker-launch`, cut to 60 characters.
