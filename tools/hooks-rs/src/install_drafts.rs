@@ -6,7 +6,7 @@ use crate::common::{agent_work, anchor_here, main_pin, pin};
 use crate::worker_merge::{is_link, worktree_of};
 use crate::worker_permission::issue_of;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
@@ -32,7 +32,8 @@ fn files_under(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
             .unwrap_or_else(|error| failed(&path, error));
         if kind.is_dir() {
             files_under(root, &path, files)
-        } else if kind.is_file() {
+        } else if kind.is_file() && !is_link(&entry.metadata().unwrap_or_else(|e| failed(&path, e)))
+        {
             files.extend(path.strip_prefix(root).map(Path::to_path_buf));
         } else {
             refuse(&format!(
@@ -74,6 +75,17 @@ fn check_target(tree: &Path, file: &Path) {
             ))
         }
     }
+}
+
+/// Add the execute bits of the draft `from` to the installed `to`, and clear none: a draft a file
+/// tool wrote has lost them.
+fn add_execute_bits(from: &Path, to: &Path) -> std::io::Result<()> {
+    let wanted = fs::metadata(from)?.permissions().mode() & 0o111;
+    let mode = fs::metadata(to)?.permissions().mode();
+    if mode & wanted != wanted {
+        fs::set_permissions(to, fs::Permissions::from_mode(mode | wanted))?;
+    }
+    Ok(())
 }
 
 /// Whether `dir`, a resolved path, is `holder` or lies under it, by identity: macOS folds case.
@@ -162,9 +174,10 @@ pub fn run(args: &[String]) {
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).unwrap_or_else(|error| failed(parent, error));
         }
-        // As cp does: an existing target keeps its mode, a new one takes the draft's.
+        // An existing target keeps its mode and gains the draft's execute bits, a new one takes
+        // the draft's mode.
         let written = if to.exists() {
-            fs::write(&to, &bytes)
+            fs::write(&to, &bytes).and_then(|()| add_execute_bits(&from, &to))
         } else {
             fs::copy(&from, &to).map(drop)
         };

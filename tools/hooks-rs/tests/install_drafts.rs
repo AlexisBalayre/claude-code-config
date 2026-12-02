@@ -103,6 +103,21 @@ fn installs_the_copy_creating_directories_and_keeping_modes_as_cp_does() {
 }
 
 #[test]
+fn adds_the_copy_s_execute_bits_to_an_existing_target_and_clears_none() {
+    let fixture = Fixture::new("drafts-exec-bits");
+    chmod(&fixture.tree.join(".claude/hooks/README.md"), 0o644);
+    chmod(&fixture.copy.join(".claude/hooks/README.md"), 0o755);
+    write(&fixture.tree.join(SKILL), "old skill\n");
+    chmod(&fixture.tree.join(SKILL), 0o755);
+    chmod(&fixture.copy.join(SKILL), 0o644);
+    let out = fixture.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(mode(&fixture.tree.join(".claude/hooks/README.md")), 0o755);
+    assert_eq!(mode(&fixture.tree.join(SKILL)), 0o755);
+    assert_eq!(fixture.read(SKILL), "new skill\n");
+}
+
+#[test]
 fn refuses_a_linked_directory_on_a_target_s_path() {
     for (test, linked) in [
         ("drafts-link-top", ".claude/skills"),
@@ -158,6 +173,19 @@ fn refuses_a_link_in_the_copy() {
     write(&secret, "secret\n");
     symlink(&secret, fixture.copy.join("zz")).expect("plant the link");
     fixture.assert_refused(fixture.install(), "in the copy is a link");
+}
+
+#[test]
+fn refuses_a_hard_link_or_a_link_deep_in_the_copy() {
+    let hard = Fixture::new("drafts-hard-link-in-copy");
+    let secret = hard.work.join("secret");
+    write(&secret, "secret\n");
+    fs::hard_link(&secret, hard.copy.join(".claude/zz")).expect("plant the hard link");
+    hard.assert_refused(hard.install(), "in the copy is a link");
+
+    let deep = Fixture::new("drafts-link-deep-in-copy");
+    symlink(&deep.work, deep.copy.join(".claude/hooks/zz")).expect("plant the link");
+    deep.assert_refused(deep.install(), "in the copy is a link");
 }
 
 #[test]
@@ -252,6 +280,10 @@ fn refuses_a_special_file_in_the_copy() {
 
 #[test]
 fn refuses_a_target_it_cannot_examine_before_writing_any() {
+    // Root ignores permission bits.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fixture = Fixture::new("drafts-unsearchable");
     let dir = fixture.tree.join(".claude/skills");
     fs::create_dir_all(&dir).expect("create the directory");
