@@ -2,8 +2,10 @@ mod common;
 
 use common::{executable, hook, path_with, run, wait_for_line, write, Output, TempDir, TmuxServer};
 use serde_json::json;
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 
@@ -491,6 +493,28 @@ fn send_exits_1_when_the_state_directory_cannot_be_locked() {
     );
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(out.stderr.contains("cannot lock"), "{}", out.stderr);
+    assert!(fixture.log().is_empty(), "{:?}", fixture.log());
+}
+
+#[test]
+fn a_send_gives_up_on_a_state_directory_lock_still_held_after_the_wait() {
+    let fixture = Fixture::new("lock-stuck");
+    let work = fixture.tmp.path();
+    let held = std::fs::File::open(work).expect("open the state directory");
+    assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let mut command = fixture.command(&["send", "w5-1", "hello"]);
+    let (done, finished) = std::sync::mpsc::channel();
+    let begun = Instant::now();
+    std::thread::spawn(move || done.send(run(&mut command, "")));
+    // A send that waits for as long as the lock is held fails here, not by hanging.
+    let out = finished
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the send gives up on the lock");
+    let took = begun.elapsed();
+    assert!(took >= Duration::from_secs(10), "{took:?}");
+    assert_eq!(out.code, 1, "{}", out.text());
+    let named = format!("{} is still locked after 10 s", work.display());
+    assert!(out.stderr.contains(&named), "{}", out.stderr);
     assert!(fixture.log().is_empty(), "{:?}", fixture.log());
 }
 
