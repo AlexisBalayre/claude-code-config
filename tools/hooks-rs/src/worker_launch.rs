@@ -1,12 +1,12 @@
 use crate::added_lines::git_loud;
-use crate::common::{agent_work, git, main_pin, Config};
+use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, valid_name};
 use serde_json::{json, Value};
 use std::fs::File;
-use std::os::fd::AsRawFd;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::Duration;
@@ -19,7 +19,16 @@ const TITLE_WAIT: Duration = Duration::from_secs(5);
 
 // In the state directory: one launch a line, oldest first, as a JSON array of the worker's name
 // and its claude arguments.
-const QUEUE: &str = "launch-queue.txt";
+// Under launch/, which a worker is denied whole: on Linux, a rename over a file denied by itself
+// removes that deny from a running worker.
+const QUEUE: &str = "launch/queue.txt";
+// The queue's lock, which no rewrite replaces, and beside the queue the next one while it is
+// written.
+const QUEUE_LOCK: &str = "launch/queue.lock";
+const QUEUE_NEXT: &str = "queue.txt.new";
+
+// A launch holds the queue's lock for a few seconds, a tick for as long as all of its launches.
+const QUEUE_WAIT: Duration = Duration::from_secs(30);
 
 // Set by a tick on the launch it spawns: the tick holds the queue's lock and removes the line.
 const TICKED: &str = "AGENT_LAUNCH_TICKED";
@@ -43,7 +52,7 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 15] = [
+const LEAD_ONLY: [&str; 14] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -53,7 +62,6 @@ const LEAD_ONLY: [&str; 15] = [
     "board-prs.json.tmp",
     "lead-inbox.txt",
     "lead-inbox.read",
-    "launch-queue.txt",
     "tmux.sock",
     "launch",
     "store.git",
@@ -85,7 +93,7 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 7] = [
+const DENIED_READS: [&str; 15] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -93,7 +101,65 @@ const DENIED_READS: [&str; 7] = [
     "~/.netrc",
     "~/.docker/config.json",
     "~/.kube",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.npmrc",
+    "~/.cargo/credentials.toml",
+    "~/.cargo/credentials",
+    "~/.pypirc",
+    "~/.config/gcloud",
+    "~/.azure",
 ];
+
+// The variables that move one of those stores, each with what it moves under the path it names.
+// npm reads its own in either case. KUBECONFIG holds a colon-separated list.
+const MOVED_READS: [(&str, &[&str]); 12] = [
+    ("GH_CONFIG_DIR", &[""]),
+    ("XDG_CONFIG_HOME", &["gh", "git/credentials"]),
+    ("CARGO_HOME", &["credentials.toml", "credentials"]),
+    ("NPM_CONFIG_USERCONFIG", &[""]),
+    ("npm_config_userconfig", &[""]),
+    ("CLOUDSDK_CONFIG", &[""]),
+    ("AZURE_CONFIG_DIR", &[""]),
+    ("DOCKER_CONFIG", &["config.json"]),
+    ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
+    ("AWS_CONFIG_FILE", &[""]),
+    ("GNUPGHOME", &[""]),
+    ("KUBECONFIG", &[""]),
+];
+
+/// `DENIED_READS` and the paths the launcher's environment moves a store to. A relative one is
+/// an error: the worker would resolve it against another directory than a deny of it. One that
+/// names `/dev/null` holds no store, and a deny of it may break a command that reads it.
+fn denied_reads() -> Result<Vec<String>, String> {
+    let mut paths = DENIED_READS.map(str::to_owned).to_vec();
+    for (variable, stores) in MOVED_READS {
+        let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        let refused =
+            || format!("{variable} must be an absolute UTF-8 path or empty (got {value:?})");
+        let list = |letter| variable == "KUBECONFIG" && letter == ':';
+        let entries = value.to_str().ok_or_else(refused)?.split(list);
+        for base in entries.filter(|entry| !entry.is_empty()).map(Path::new) {
+            if !base.is_absolute() {
+                return Err(refused());
+            }
+            if base == Path::new("/dev/null") {
+                continue;
+            }
+            paths.extend(stores.iter().map(|store| {
+                // By components, which drops the trailing slash an empty `store` would leave.
+                let path: PathBuf = base
+                    .components()
+                    .chain(Path::new(store).components())
+                    .collect();
+                path.display().to_string()
+            }));
+        }
+    }
+    Ok(paths)
+}
 
 /// Whether the entry `dir` of `.worktrees/` is the worktree of the issue `key`: only <key> or
 /// <key>-* is, since a worktree that merely holds the key belongs to another issue.
@@ -182,26 +248,39 @@ fn cap(config: &Config) -> Result<Option<usize>, String> {
         .map_err(|_| format!("WORKER_CAP must be a number or empty (got '{value}')"))
 }
 
-/// The queue file, locked until dropped.
+/// Why the queue is not locked: another process still holds the lock, or its file is unusable.
+enum Unlocked {
+    Held(String),
+    Unusable(String),
+}
+
+/// The queue's lock in the state directory `work`, held until dropped.
 // A tick's rewrite would drop a line appended between its read and its write, and two launches
 // counting at once could both take the last slot.
-fn lock_queue(path: &Path) -> Result<File, String> {
+fn lock_queue(work: &Path) -> Result<File, Unlocked> {
+    let path = work.join(QUEUE_LOCK);
+    let unusable = |error| Unlocked::Unusable(format!("cannot lock {}: {error}", path.display()));
     let file = File::options()
         .create(true)
         .append(true)
-        .open(path)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    #[allow(unsafe_code)]
-    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0;
-    if !locked {
-        return Err(format!("cannot lock {}", path.display()));
+        .open(&path)
+        .map_err(unusable)?;
+    if !lock_within(&file, QUEUE_WAIT).map_err(unusable)? {
+        return Err(Unlocked::Held(format!(
+            "{} is still locked after {} s: another launch or tick, or another process, holds it",
+            path.display(),
+            QUEUE_WAIT.as_secs()
+        )));
     }
     Ok(file)
 }
 
+/// The queued launches, none when there is no queue file.
 fn queued(path: &Path) -> Result<Vec<Vec<String>>, String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text = match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        read => read.map_err(|error| format!("{}: {error}", path.display()))?,
+    };
     (text.lines().enumerate())
         .map(|(row, line)| {
             serde_json::from_str::<Vec<String>>(line)
@@ -220,13 +299,28 @@ fn queued(path: &Path) -> Result<Vec<Vec<String>>, String> {
         .collect()
 }
 
-// In place: the lock is on this file, which a rename over it would replace.
+// Renamed over the queue once whole, so a write cut short loses no line. The caller holds the
+// queue's lock, so one name for the new file does.
 fn write_queue(path: &Path, launches: &[Vec<String>]) -> Result<(), String> {
     let text: String = launches
         .iter()
         .map(|launch| json!(launch).to_string() + "\n")
         .collect();
-    std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
+    let next = path.with_file_name(QUEUE_NEXT);
+    File::create(&next)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&next, path))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&next);
+            format!(
+                "{}: not rewritten, through {}: {error}",
+                path.display(),
+                next.display()
+            )
+        })
 }
 
 /// Remove `name`'s line from the queue.
@@ -278,11 +372,15 @@ pub fn tick(args: &[String]) {
     let main = main_checkout();
     let cap = cap(&Config::load(&main)).unwrap_or_else(|error| refuse(&error));
     let work = agent_work(".").unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    if let Err(error) = std::fs::create_dir_all(&work) {
-        refuse(&format!("{}: {error}", work.display()))
+    let launch = work.join("launch");
+    if let Err(error) = std::fs::create_dir_all(&launch) {
+        refuse(&format!("{}: {error}", launch.display()))
     }
     let path = work.join(QUEUE);
-    let _held = lock_queue(&path).unwrap_or_else(|error| refuse(&error));
+    let _held = match lock_queue(&work) {
+        Ok(file) => file,
+        Err(Unlocked::Held(error) | Unlocked::Unusable(error)) => refuse(&error),
+    };
     let mut waiting = queued(&path).unwrap_or_else(|error| refuse(&error));
     if waiting.is_empty() {
         println!("launch-tick: nothing queued");
@@ -383,6 +481,9 @@ pub fn run(args: &[String]) {
             refuse("set AGENT_LEAD to the lead session's name, made of letters, digits, '.', '_' and '-': AGENT_LEAD=<name> claude-hooks worker-launch <handle>-<N>")
         });
 
+    // Before anything is created.
+    let denied_reads = denied_reads().unwrap_or_else(|error| refuse(&error));
+
     let main = main_checkout();
     let root = main.display().to_string();
     // The hooks pin a worker's git to this repository, which they cannot do while git also reads
@@ -447,10 +548,12 @@ pub fn run(args: &[String]) {
     let held = if std::env::var_os(TICKED).is_some() {
         None
     } else {
-        match lock_queue(&queue_path) {
+        match lock_queue(Path::new(&work)) {
             Ok(file) => Some(file),
-            Err(error) if queue => refuse(&error),
-            Err(error) => {
+            // A plain launch too: whoever holds the lock may be opening this very window.
+            Err(Unlocked::Held(error)) => refuse(&error),
+            Err(Unlocked::Unusable(error)) if queue => refuse(&error),
+            Err(Unlocked::Unusable(error)) => {
                 eprintln!("worker-launch: warning: {error}");
                 None
             }
@@ -651,7 +754,7 @@ pub fn run(args: &[String]) {
     extend(
         &mut settings,
         &["sandbox", "filesystem", "denyRead"],
-        DENIED_READS.map(str::to_owned).to_vec(),
+        denied_reads.clone(),
     );
     extend(
         &mut settings,
@@ -680,8 +783,13 @@ pub fn run(args: &[String]) {
         deny.extend([format!("Edit(/{path})"), format!("Edit(/{path}/**)")]);
     }
     // The Read tool ignores the sandbox's read deny too.
-    for path in DENIED_READS {
-        deny.extend([format!("Read({path})"), format!("Read({path}/**)")]);
+    for path in &denied_reads {
+        // A rule reads a path with one leading slash as relative to the settings file.
+        let root = if path.starts_with('/') { "/" } else { "" };
+        deny.extend([
+            format!("Read({root}{path})"),
+            format!("Read({root}{path}/**)"),
+        ]);
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
     // which every worker reads too. A worker running grant would grant its own request.
