@@ -5,8 +5,10 @@ use common::{
     TmuxServer,
 };
 use serde_json::{json, Value};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -135,6 +137,10 @@ impl Fixture {
             .env("AGENT_WORK", &self.work)
             .env("AGENT_LEAD", LEAD)
             .env("FAKE", &self.root);
+        // The user's own shell may set one.
+        for (variable, _) in MOVED {
+            command.env_remove(variable);
+        }
         command
     }
 
@@ -531,7 +537,7 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 7] = [
+const CREDENTIALS: [&str; 15] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -539,6 +545,30 @@ const CREDENTIALS: [&str; 7] = [
     "~/.netrc",
     "~/.docker/config.json",
     "~/.kube",
+    "~/.git-credentials",
+    "~/.config/git/credentials",
+    "~/.npmrc",
+    "~/.cargo/credentials.toml",
+    "~/.cargo/credentials",
+    "~/.pypirc",
+    "~/.config/gcloud",
+    "~/.azure",
+];
+
+// Each variable that moves a credential store, and what it moves under the path it names.
+const MOVED: [(&str, &[&str]); 12] = [
+    ("GH_CONFIG_DIR", &[""]),
+    ("XDG_CONFIG_HOME", &["/gh", "/git/credentials"]),
+    ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
+    ("NPM_CONFIG_USERCONFIG", &[""]),
+    ("npm_config_userconfig", &[""]),
+    ("CLOUDSDK_CONFIG", &[""]),
+    ("AZURE_CONFIG_DIR", &[""]),
+    ("DOCKER_CONFIG", &["/config.json"]),
+    ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
+    ("AWS_CONFIG_FILE", &[""]),
+    ("GNUPGHOME", &[""]),
+    ("KUBECONFIG", &[""]),
 ];
 
 #[test]
@@ -559,6 +589,146 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
     }
+}
+
+#[test]
+fn a_store_an_environment_variable_moves_is_read_denied_where_it_names_it() {
+    let fixture = Fixture::new("deny-moved");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    let mut rules = Vec::new();
+    for (variable, stores) in MOVED {
+        // A trailing slash would leave `//**` in a rule.
+        command.env(variable, format!("/moved/{variable}/"));
+        for store in stores {
+            let path = format!("/moved/{variable}{store}");
+            rules.extend([format!("Read(/{path})"), format!("Read(/{path}/**)")]);
+            want.push(path);
+        }
+    }
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+    let deny = strings(&settings["permissions"]["deny"]);
+    for rule in rules {
+        assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+    }
+}
+
+#[test]
+fn an_empty_store_variable_adds_no_read_deny() {
+    let fixture = Fixture::new("deny-moved-empty");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    for (variable, _) in MOVED {
+        command.env(variable, "");
+    }
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+    );
+}
+
+#[test]
+fn a_store_variable_with_no_absolute_utf8_path_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("deny-moved-relative");
+    let values = [
+        OsStr::new("gh"),
+        OsStr::new("~/gh"),
+        OsStr::from_bytes(b"/moved/\xff"),
+    ];
+    for (variable, _) in MOVED {
+        for value in values {
+            let out = run(fixture.command(&["w5-1"]).env(variable, value), "");
+            refused(&fixture, &out);
+            let named = format!("{variable} must be an absolute UTF-8 path");
+            assert!(out.text().contains(&named), "{}", out.text());
+        }
+    }
+    assert!(fixture.tmux_log().is_empty(), "reached tmux");
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn each_kubeconfig_entry_is_read_denied_and_an_empty_one_adds_nothing() {
+    let fixture = Fixture::new("deny-kubeconfig-list");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("KUBECONFIG", ":/kube/a::/kube/b:");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.extend(["/kube/a", "/kube/b"].map(str::to_owned));
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+}
+
+#[test]
+fn a_colon_splits_no_store_variable_but_kubeconfig() {
+    let fixture = Fixture::new("deny-moved-colon");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("GNUPGHOME", "/moved/a:/moved/b");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.push("/moved/a:/moved/b".to_owned());
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+}
+
+#[test]
+fn a_relative_later_kubeconfig_entry_refuses_before_any_worktree_or_tmux_call() {
+    let fixture = Fixture::new("deny-kubeconfig-relative");
+    let mut command = fixture.command(&["w5-1"]);
+    let out = run(command.env("KUBECONFIG", "/kube/a:b"), "");
+    refused(&fixture, &out);
+    let named = "KUBECONFIG must be an absolute UTF-8 path";
+    assert!(out.text().contains(named), "{}", out.text());
+    assert!(fixture.tmux_log().is_empty(), "reached tmux");
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
+fn a_store_variable_that_names_dev_null_adds_no_read_deny() {
+    let fixture = Fixture::new("deny-moved-null");
+    fixture.worktree("issue-1");
+    let mut command = fixture.command(&["w5-1"]);
+    for (variable, _) in MOVED {
+        command.env(variable, "/dev/null");
+    }
+    command.env("KUBECONFIG", "/dev/null/:/kube/a");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let file = fixture.work.join("launch/w5-1.settings.json");
+    let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
+    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    want.push("/kube/a".to_owned());
+    assert_eq!(
+        strings(&settings["sandbox"]["filesystem"]["denyRead"]),
+        sorted(want)
+    );
+    let deny = strings(&settings["permissions"]["deny"]);
+    let null = |rule: &String| rule.starts_with("Read(") && rule.contains("dev/null");
+    assert!(!deny.iter().any(null), "{deny:?}");
 }
 
 #[test]
@@ -629,7 +799,9 @@ fn a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it
     fixture.worktree("issue-1");
     let copy = fixture.root.join("it's my bin/claude-hooks");
     std::fs::create_dir_all(fixture.root.join("it's my bin")).expect("create the directory");
-    std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &copy).expect("copy the binary");
+    common::writing_executable(|| {
+        std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &copy).expect("copy the binary")
+    });
     let command = fixture.command(&["w5-1"]);
     let out = run(
         Command::new(&copy)
@@ -1718,11 +1890,18 @@ fn a_title_that_cannot_be_read_warns_and_the_launch_succeeds() {
 fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
     let fixture = Fixture::new("title-hang");
     fixture.worktree("issue-1");
-    // `exec`, so the kill leaves no `sleep` running.
-    executable(&fixture.root.join("bin/gh"), "#!/bin/sh\nexec sleep 60\n");
-    let start = std::time::Instant::now();
+    // `exec`, so the kill leaves no `sleep` running. The stub names its pid, so the test can
+    // see that it ran. "no answer in 5s" is said only by the launch giving up on a live stub
+    // after TITLE_WAIT, so it pins the limit without timing a run that load can slow.
+    executable(
+        &fixture.root.join("bin/gh"),
+        "#!/bin/sh\necho $$ > \"$FAKE/gh-pid\"\nexec sleep 60\n",
+    );
     let out = fixture.launch(&["w5-1"]);
-    let waited = start.elapsed().as_secs();
+    let ran = !fixture
+        .record(&fixture.root.join("gh-pid"))
+        .trim()
+        .is_empty();
     let set = fixture
         .tmux_log()
         .iter()
@@ -1731,11 +1910,12 @@ fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
         (
             out.code,
             out.stderr.contains("no issue title"),
+            out.stderr.contains("no answer in 5s"),
             set,
-            waited < 15
+            ran
         ),
-        (0, true, false, true),
-        "{waited}s: {}",
+        (0, true, true, false, true),
+        "{}",
         out.text()
     );
 }
@@ -1749,10 +1929,7 @@ fn the_title_is_read_after_the_bindings_load_and_the_launch_is_reported() {
         "#!/bin/sh\ncat \"$FAKE/tmux.log\" \"$FAKE/out\" > \"$FAKE/at-gh\"\ncat \"$FAKE/title.json\"\n",
     );
     let stdout = std::fs::File::create(fixture.root.join("out")).expect("create the output file");
-    let status = fixture
-        .command(&["w5-1"])
-        .stdout(stdout)
-        .status()
+    let status = common::spawning(|| fixture.command(&["w5-1"]).stdout(stdout).status())
         .expect("run the launch");
     let seen = fixture.record(&fixture.root.join("at-gh"));
     assert_eq!(

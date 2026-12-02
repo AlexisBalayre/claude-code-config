@@ -56,6 +56,8 @@ jobs:
             echo "ERROR: releases are cut from main, not $GITHUB_REF." >&2
             exit 1
           fi
+          # The release job repeats the tag checks below before publishing; here they fail the run
+          # before the builds.
           if [ -z "$VERSION" ]; then
             next=$(tools/hooks-rs/target/debug/claude-hooks next-version)
           elif [[ ! $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
