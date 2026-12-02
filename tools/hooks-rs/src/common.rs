@@ -6,17 +6,43 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::sync::OnceLock;
 
-/// Write `text` to the file `path`, which fails on a link instead of following it.
-pub fn write_nofollow(path: &Path, text: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::File::options()
+/// Make the directory `dir` if it is missing, and fail when it is a link or not a directory:
+/// a link a worker planted there would send the lead's files where it chose.
+pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
+    let bad = |what: &str| std::io::Error::other(format!("{}: {what}", dir.display()));
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(bad("a link or not a directory")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir),
+        Err(error) => Err(error),
+    }
+}
+
+/// Open the file `path` empty for writing. It fails on a link, which it does not follow, and on
+/// a file with another hard link, which no flag tells from the file it stands in for.
+pub fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    // Without O_TRUNC: the file is checked before anything of it is lost.
+    let file = std::fs::File::options()
         .write(true)
         .create(true)
-        .truncate(true)
+        .truncate(false)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?
-        .write_all(text)
+        .open(path)?;
+    if file.metadata()?.nlink() > 1 {
+        return Err(std::io::Error::other(format!(
+            "{}: has another hard link",
+            path.display()
+        )));
+    }
+    file.set_len(0)?;
+    Ok(file)
+}
+
+/// Write `text` to the file `path`, as `open_nofollow` opens it.
+pub fn write_nofollow(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    open_nofollow(path)?.write_all(text)
 }
 
 /// The text of `path`, or None when it is missing or a link.

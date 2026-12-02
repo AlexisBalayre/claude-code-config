@@ -162,6 +162,43 @@ fn audits_a_head_in_one_verdict_line() {
 }
 
 #[test]
+fn writes_no_log_through_a_linked_logs_directory() {
+    let fixture = Fixture::new("lead-logs-link");
+    let elsewhere = fixture.root().join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("make the folder");
+    fs::create_dir_all(&fixture.work).expect("make the state directory");
+    std::os::unix::fs::symlink(&elsewhere, fixture.work.join("logs")).expect("plant the link");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("cannot write the log"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_dir(&elsewhere).expect("folder").count(), 0);
+}
+
+#[test]
+fn truncates_no_file_the_log_shares_with_another_name() {
+    let fixture = Fixture::new("lead-log-hardlink");
+    let victim = fixture.root().join("victim");
+    write(&victim, "keep\n");
+    let log = fixture
+        .work
+        .join(format!("logs/verify-{}.log", &fixture.head[..7]));
+    fs::create_dir_all(log.parent().expect("a directory")).expect("make logs");
+    fs::hard_link(&victim, &log).expect("plant the hard link");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("cannot write the log"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_to_string(&victim).expect("victim"), "keep\n");
+}
+
+#[test]
 fn follows_no_link_planted_at_the_log() {
     let fixture = Fixture::new("lead-log-link");
     let victim = fixture.root().join("victim");

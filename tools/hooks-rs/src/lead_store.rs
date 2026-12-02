@@ -173,17 +173,8 @@ fn run_logged(work: &Path, head: &str) -> ! {
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
     };
-    let opened = std::fs::create_dir_all(work.join("logs"))
-        .and_then(|()| {
-            // A link a worker planted at the log's path fails here, and is never followed.
-            use std::os::unix::fs::OpenOptionsExt;
-            std::fs::File::options()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&log)
-        })
+    let opened = crate::common::ensure_dir(&work.join("logs"))
+        .and_then(|()| crate::common::open_nofollow(&log))
         .and_then(|file| Ok((file.try_clone()?, file)));
     let Ok((out, err)) = opened else {
         refuse(
