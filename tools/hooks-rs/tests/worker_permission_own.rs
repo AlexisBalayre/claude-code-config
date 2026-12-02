@@ -486,6 +486,8 @@ fn a_shell_use_of_the_settings_that_is_no_known_read_has_no_grant_route() {
         lead.tmp.path(),
         &[
             "cp a .claude/settings.local.json",
+            "cat '.claude/settings''.json'",
+            "cat .claude/'settings.json''x'",
             "echo x > .claude/settings.json",
             "echo x >.claude/settings.json",
             "echo x >&0/../.claude/settings.json",
