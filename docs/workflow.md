@@ -105,7 +105,7 @@ test ! -e .git/commondir &&
   git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null status --ignore-submodules=all
 ```
 
-A command `worker-merge` printed stops, before the branch moves, on a change or deletion of a file the worker's sandbox hides from reads (`unable to stat` on macOS; `unsupported file type` or `cannot hash` on Linux). You then run it yourself, outside any sandbox, so stop every worker session first: each can write the refs and reflogs the command writes to (this one its admin directory too), and the command looks for planted links only once. Stop each name `.claude/bin/claude-hooks worker-tmux list` prints with `worker-tmux stop <name>`, start none (`worker-launch`, `launch-tick`) until your run has ended, and relaunch them after it. Each `git` in the command is pinned against a `core.fsmonitor` or `core.hooksPath` in the worktree's config, but not against its other keys (a filter or a diff driver), so run it outside the sandbox only for this case. The run is safe only with no worker process left running, one a session left in the background included, so check that none is. Then, from your own terminal and once the checks above pass, run it naming the repository the same way:
+A command `worker-merge` printed stops, before the branch moves, on a change or deletion of a file the worker's sandbox hides from reads (`unable to stat` on macOS; `unsupported file type` or `cannot hash` on Linux). You then run it yourself, outside any sandbox, so stop every worker session first: each can write the refs and reflogs the command writes to (this one its admin directory too), and the command looks for planted links only once. Stop each name `.claude/bin/claude-hooks worker-tmux list` prints with `worker-tmux stop <name>`, start none (`worker-launch`, `launch-tick`) until your run has ended, and relaunch them after it. The run is safe only with no worker process left running, one a session left in the background included, so check that none is. Then, from your own terminal and once the checks above pass, run it naming the repository the same way:
 
 ```sh
 ( test ! -e .git/commondir &&
@@ -117,6 +117,8 @@ A command `worker-merge` printed stops, before the branch moves, on a change or 
 ```
 
 A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.
+
+Each `git` in the printed command is itself pinned with `-c core.fsmonitor= -c core.hooksPath=/dev/null`, so a planted monitor or hooks-path script runs nothing even without the wrapper. That covers those two keys only: a hook defined in the config (`hook.<name>.command`, git 2.54 or later), a URL rewrite and a filter still run. Run the command in the worker's sandbox; outside it, only as above.
 
 ## The quality check
 

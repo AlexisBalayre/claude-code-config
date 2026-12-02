@@ -1148,9 +1148,18 @@ fn refuses_an_issue_with_no_worktree_or_two() {
 }
 
 #[test]
-fn the_printed_command_runs_no_command_the_worktrees_config_names() {
+fn the_printed_command_runs_no_fsmonitor_or_hooks_path_script_the_config_names() {
     let fixture = Fixture::new("merge-take-planted");
     let merged = fixture.merged();
+    // Each git is followed by the pin, the diff-tree ones and the restore steps too, which the
+    // planted config below cannot tell apart.
+    let pin = "git -c core.fsmonitor= -c core.hooksPath=/dev/null ";
+    assert_eq!(
+        merged.command.matches("git ").count(),
+        merged.command.matches(pin).count(),
+        "{}",
+        merged.command
+    );
     let marker = fixture.tree.with_extension("planted");
     let planted = format!("touch '{}'", marker.display());
     let hook = fixture.tree.with_extension("hooks");

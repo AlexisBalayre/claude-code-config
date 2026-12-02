@@ -197,9 +197,9 @@ fn of_the_harness(path: &str) -> bool {
     top.eq_ignore_ascii_case(".claude")
 }
 
-/// Every git call of the take command. `-c` outranks the config a worker can write, so a planted
-/// `core.fsmonitor` or `core.hooksPath` runs no command; the command also exports the two
-/// variables that drop the system and the global config.
+/// Every git call of the take command, as `worker-merge` pins its own: `-c` outranks the config
+/// a worker can write for these two keys only. The user's global and system config stay in
+/// force, since a filter or `core.autocrlf` there decides what `restore` writes.
 const PINNED_GIT: &str = "git -c core.fsmonitor= -c core.hooksPath=/dev/null";
 
 /// What the worker runs in its worktree to move its branch from `head` to `id`. It stops, before
@@ -224,23 +224,21 @@ fn take(
     let quoted = |path: &Path| single(&path.display().to_string());
     let (store, worktree) = (quoted(store), quoted(tree));
     let written = written.map(quoted).join(" ");
-    let git = PINNED_GIT;
-    let diff = format!("{git} diff-tree -r -z --name-only {head} {id}");
-    let adds = format!("{git} diff-tree -r -z --name-only --diff-filter=A {head} {id}");
+    let diff = format!("{PINNED_GIT} diff-tree -r -z --name-only {head} {id}");
+    let adds = format!("{PINNED_GIT} diff-tree -r -z --name-only --diff-filter=A {head} {id}");
     // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
     // git does not track where the commit adds one, and grep prints it and stops the command.
     let mut command = format!(
-        "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-         && ! {{ find {written} \\( -type l -o -type f -links +1 \\) \
+        "! {{ find {written} \\( -type l -o -type f -links +1 \\) \
          || echo 'find failed'; }} | grep . \
-         && {git} update-ref HEAD {head} {head} \
-         && {git} diff --quiet --cached {head} \
-         && {git} fetch --quiet --no-recurse-submodules --no-write-fetch-head \
+         && {PINNED_GIT} update-ref HEAD {head} {head} \
+         && {PINNED_GIT} diff --quiet --cached {head} \
+         && {PINNED_GIT} fetch --quiet --no-recurse-submodules --no-write-fetch-head \
          --no-auto-maintenance {store} refs/lead/{id} \
-         && {diff} | xargs -0r {git} -C {worktree} --literal-pathspecs \
+         && {diff} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
          diff --quiet --ignore-submodules=dirty -- \
-         && {git} read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
-         && ! {adds} | xargs -0r {git} -C {worktree} --literal-pathspecs ls-files --others -- \
+         && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
+         && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs ls-files --others -- \
          | grep ."
     );
     // `restore` deletes a file or a link where it needs a directory, an ignored one too, and
@@ -261,7 +259,7 @@ fn take(
              && {{ test -d {path} || test ! -e {path}; }}"
         ));
     }
-    command.push_str(&format!(" && {git} reset --quiet --soft {id}"));
+    command.push_str(&format!(" && {PINNED_GIT} reset --quiet --soft {id}"));
     // The paths start at the worktree's root, wherever the worker runs the command. `restore`
     // takes no empty list, and the index goes first: the worktree's step can fail on a file.
     let harness = changed.iter().filter(|path| of_the_harness(path));
@@ -276,7 +274,7 @@ fn take(
     ] {
         if needed {
             command.push_str(&format!(
-                " && {diff} -- ':({magic}).claude' | {git} -C {worktree} --literal-pathspecs \
+                " && {diff} -- ':({magic}).claude' | {PINNED_GIT} -C {worktree} --literal-pathspecs \
                  restore --no-recurse-submodules \
                  --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
             ));
