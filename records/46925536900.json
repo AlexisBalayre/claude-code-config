@@ -1,0 +1,94 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T16:34:28.420Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46925536900",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46925536900",
+  "actor": "AlexisBalayre",
+  "commit_sha": "32f56333f8b7caa1dcbfe005e91ee6ed70781d41",
+  "source": "pr",
+  "pr_number": 235,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "3254d6ff8e273f0f6b6dbb0685443d2f4ee0b963",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The user's listing now runs against an empty index. To git, every folder is then untracked, so a folder holding committed files where the worker plants a `.git` counts as a nested repository. `ls-files --others --ignored --directory` then neither enters that folder nor lists it, since the folder itself is not ignored. `ensure-deps --install` builds its index from <head>, so it still enters that folder and skips the `.git` entry. It lets that folder's ignored files through, and the planted `.git` itself is reported by neither command.",
+      "body": "**An empty index lets a planted `.git` hide a tracked folder's ignored files from the user's listing**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/32f56333f8b7caa1dcbfe005e91ee6ed70781d41/.claude/skills/lead/SKILL.md#L62-L62\n\nThe scratch index fixes the last round's finding: the worker can no longer stage a file to keep it out of the list. But an empty index is not the index `ensure-deps --install` builds, and the difference opens a new way to hide files.\n\n- **The user's command (empty index).** Every folder is missing from the index. So in git's directory walk (`dir.c`, `treat_directory`), the nested-repository test runs first on every folder, tracked ones included. Picture a folder such as `packages/web/` that holds committed files and a `.git` the worker planted. The test returns it as `path_untracked`, and under `-o -i` (`DIR_SHOW_IGNORED`) `read_directory_recursive` drops that result. The walk never enters the folder. Its ignored files (a nested `node_modules/.bin`, an `.npmrc`) and the planted `.git` never appear in the output.\n- **What `ensure-deps --install` does.** `Pinned::changes` fills its scratch index from `<head>` (https://github.com/AlexisBalayre/claude-code-config/blob/32f56333f8b7caa1dcbfe005e91ee6ed70781d41/tools/hooks-rs/src/pinned.rs#L285-L339). That index has `packages/web/*`, so the walk enters the folder and skips the `.git` entry. The `--exclude-standard` listing leaves out the ignored files. The gitlink check only looks at `160000` entries, and the `.gitignore` check only at files named `.gitignore`, so neither catches it. Nothing in `as_committed` in `ensure_deps.rs` looks for a nested `.git` either.\n- **It can be reached.** `DEPS_DIRS` is set per project, and a project can leave a workspace package's `node_modules` out of it. `npm install` and `pnpm install` keep existing folders and run that package's lifecycle scripts with its `node_modules/.bin` on `PATH`. `install()` clears the `GIT_*` variables, so a git call from those scripts would also find the planted `packages/web/.git` and read its config.\n\nThe old `status` form read a filled index, so it walked into tracked folders. This change introduced the gap.\n\n**Fix:** fill the user's scratch index from `<head>` out of the lead's store before listing, the way `changes()` does. For example, `GIT_INDEX_FILE=<that path> git --git-dir <store> read-tree <head>`, then the pinned `ls-files` with the same `GIT_INDEX_FILE`. The listing then walks the same folders `ensure-deps` does. The git walk behaviour comes from reading git's `dir.c`, not from a run, so confidence is medium.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The bullet says to run the `ls-files` command \"in place of `status`\" in the pinned form, but that form ends in `status --ignore-submodules=all` (docs/workflow.md:104-105), and `ls-files` rejects that flag. Say to replace `status --ignore-submodules=all`, and to add `GIT_INDEX_FILE=...` to the form's `GIT_DIR=`/`GIT_WORK_TREE=` environment prefix.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.686599,
+  "duration_ms": 379468,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 7457,
+    "cache_read": 257118,
+    "cache_creation": 41400,
+    "total": 305987
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 40222,
+      "cache_read": 615244,
+      "cache_creation": 116569,
+      "cost_usd": 1.6346938
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 1239,
+      "cache_read": 34807,
+      "cache_creation": 14409,
+      "cost_usd": 0.0519052
+    }
+  ],
+  "permission_denials": []
+}
