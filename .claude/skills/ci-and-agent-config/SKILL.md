@@ -47,6 +47,6 @@ Done when the job log shows each changed step doing its work, rather than only a
 
 ## 4. Hooks and settings
 
-Edit hooks in `tools/hooks-rs` in your worktree. `.claude/settings*.json` is the user's: the Edit and Write tools are denied on it, so hand the user the exact change. The user reviews the diff on the PR before merge. Change the tests in `tools/hooks-rs/tests/` with them, and the row of the hook tables in `.claude/README.md` and `.claude/hooks/README.md` whose behaviour the change moves.
+Edit hooks in `tools/hooks-rs` in your worktree. `.claude/settings*.json` is the user's: the Edit and Write tools are denied on it, so hand the user the exact change. The user reviews the diff on the PR before merge. Change the tests in `tools/hooks-rs/tests/` with them, and the row of the hook table in `.claude/README.md` and the file `.claude/hooks/commands/<name>.md` whose behaviour the change moves; a new command also gets an index line in `.claude/hooks/README.md`.
 
-Done when `.claude/bin/claude-hooks verify` passes and the README row matches the new behaviour.
+Done when `.claude/bin/claude-hooks verify` passes and those docs match the new behaviour.
