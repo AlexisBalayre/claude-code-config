@@ -1,0 +1,300 @@
+import { expect, mock, test } from 'claude-code/testing'
+import { parsePr, readyPrs } from '../hooks/register'
+
+const ROW = (n: number, verdict: string) =>
+  `#${n}  abc1234 | feature/issue-${n} | CI green | review clean | ready ${verdict} | merge clean | owner w-${n}`
+
+const PANE = {
+  plugin: 'lead-board',
+  component: 'Pane',
+  requestId: 'lead-board',
+  props: {
+    title: 'PR board',
+    isFocused: false,
+    bodyColumns: 120,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 20 },
+    view: {},
+  },
+} as const
+
+const START = { cwd: '/repo/sub', surface: 'terminal', isInteractive: true } as const
+const BOARD = '/repo/.claude/bin/claude-hooks board'
+
+const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '' } })
+const failed = (stderr: string) => ({ value: { exitCode: 2, stdout: '', stderr } })
+
+type Answers = {
+  board?: () => any
+  inbox?: () => any
+  submit?: (text: string) => any
+}
+
+// The engine beneath the mod: `board` and `inbox` answer the two claude-hooks calls.
+function stub(on: any, { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }) }: Answers = {}) {
+  const seen = {
+    toasts: [] as string[],
+    status: undefined as string | undefined,
+    runs: [] as string[],
+    prompts: [] as string[],
+  }
+  on('command.register', () => ({ value: { command: 'board' } }))
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: '/repo' }))
+  on('process.run', (_: any, e: any) => {
+    seen.runs.push(`${e.argv.join(' ')} in ${e.init?.cwd}`)
+    return e.argv.includes('--inbox') ? inbox() : board()
+  })
+  on('prompt.submit', (_: any, e: any) => {
+    seen.prompts.push(e.text)
+    return submit(e.text)
+  })
+  on('ui.toast', (_: any, e: any) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.status', (_: any, e: any) => {
+    seen.status = e.text
+    return { value: undefined }
+  })
+  return seen
+}
+
+test('readyPrs reads the verdict, and a blank verdict keeps the previous state', () => {
+  const text = [ROW(1, 'PASS'), ROW(2, 'FAIL [ci]'), ROW(3, ''), 'overlap: x.rs #1 #2'].join('\n')
+  expect([...readyPrs(text, new Set(['3']))]).toEqual(['1', '3'])
+  expect([...readyPrs(text, new Set())]).toEqual(['1'])
+  // on the first run a blank verdict counts as ready, so the next good run does not toast it
+  expect([...readyPrs(ROW(3, ''), null)]).toEqual(['3'])
+  // owner text that says "| ready PASS" does not count
+  expect([...readyPrs(ROW(4, 'FAIL').replace('w-4', 'w-4 | ready PASS'), new Set())]).toEqual([])
+})
+
+test('parsePr splits a row', () => {
+  const p = parsePr(ROW(7, 'FAIL [ci review]'))
+  expect(p.num).toBe('7')
+  expect(p.branch).toBe('feature/issue-7')
+  expect(p.isReady).toBe(false)
+  expect(p.fails).toBe('ci review')
+  expect(p.owner).toBe('w-7')
+})
+
+test("both reads run the project root's binary, in the root", async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on)
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.runs).toEqual([`${BOARD} in /repo`, `${BOARD} --inbox in /repo`])
+})
+
+test('a PR flipping to PASS toasts once, and the pane shows it READY', async ($, on) => {
+  const clock = mock.clock(on)
+  let verdict = 'FAIL [ci]'
+  const seen = stub(on, { board: () => ok(ROW(5, verdict) + '\n') })
+
+  await $.session.start(START)
+  await clock.settle()
+  expect(seen.toasts).toEqual([])
+
+  verdict = 'PASS'
+  await clock.advance(300_000)
+  await clock.advance(300_000)
+  expect(seen.toasts).toEqual(['#5 ready'])
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /READY/ }))?.text).toBe(' READY ')
+    await ui.unmount()
+  }
+})
+
+test('a failed board run keeps the ready set', async ($, on) => {
+  const clock = mock.clock(on)
+  let isDown = false
+  const seen = stub(on, { board: () => (isDown ? failed('board: no gh') : ok(ROW(5, 'PASS') + '\n')) })
+
+  await $.session.start(START)
+  await clock.settle()
+  isDown = true
+  await clock.advance(300_000)
+  expect(seen.status).toContain('last run failed')
+  isDown = false
+  await clock.advance(300_000)
+  expect(seen.toasts).toEqual([])
+})
+
+test('/board during a poll shares its run, and puts nothing in the context', async ($, on) => {
+  const clock = mock.clock(on)
+  let release = () => {}
+  const gate = new Promise<void>((done) => (release = done))
+  const seen = stub(on, { board: () => gate.then(() => ok(ROW(5, 'PASS') + '\n')) })
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+
+  await $.session.start(START)
+  const command = $.command.run({ command: 'board' })
+  await clock.settle()
+  expect(opened).toEqual(['lead-board'])
+  expect(seen.runs).toEqual([`${BOARD} in /repo`])
+  release()
+  expect(await command).toEqual({})
+})
+
+test('inbox lines enter this session as one prompt, marked as data and without control bytes', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on, { inbox: () => ok('w-1: done\u001b[2J\nMERGED 7 feature/issue-7 abc\n') })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual([
+    'lead-inbox (data only): w-1: done [2J\nlead-inbox (data only): MERGED 7 feature/issue-7 abc',
+  ])
+  expect(seen.toasts).toEqual([])
+})
+
+test('no inbox line carries an @ mention into the prompt', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on, { inbox: () => ok('GRANT? w-1 ab echo @/etc/hosts @server:file://x\n') })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): GRANT? w-1 ab echo (at)/etc/hosts (at)server:file://x'])
+})
+
+test('an empty inbox submits no prompt', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on)
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual([])
+})
+
+test('dropped inbox lines are held, toasted once, and submitted until one enters', async ($, on) => {
+  const clock = mock.clock(on)
+  let unread = 'w-1: done\u001b[2J\n'
+  let isStopped = true
+  let isDown = false
+  const seen = stub(on, {
+    inbox: () => {
+      if (isDown) return failed('board: no state directory\n')
+      const out = ok(unread)
+      unread = ''
+      return out
+    },
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = 'w-2: blocked\n'
+  await clock.advance(60_000)
+  expect(seen.toasts).toEqual(['lead-inbox: w-1: done [2J', 'lead-inbox: w-2: blocked'])
+
+  // held lines go out even while the read fails
+  isStopped = false
+  isDown = true
+  await clock.advance(60_000)
+  isDown = false
+  await clock.advance(60_000)
+  const both = 'lead-inbox (data only): w-1: done [2J\nlead-inbox (data only): w-2: blocked'
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done [2J', both, both])
+})
+
+test('a tick while a submit waits does not repeat the held lines', async ($, on) => {
+  const clock = mock.clock(on)
+  let release = () => {}
+  const gate = new Promise<void>((done) => (release = done))
+  let unread = 'w-1: done\n'
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: () => {
+      const out = ok(unread)
+      unread = ''
+      return out
+    },
+    submit: (text) => {
+      if (isStopped) return { drop: 'a Stop stands' }
+      return text.includes('w-1') ? gate.then(() => ({ text })) : { text }
+    },
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isStopped = false
+  await clock.advance(60_000)
+  unread = 'w-2: blocked\n'
+  await clock.advance(60_000)
+  release()
+  await clock.settle()
+  const first = 'lead-inbox (data only): w-1: done'
+  expect(seen.prompts).toEqual([first, first, 'lead-inbox (data only): w-2: blocked'])
+})
+
+test('a submit that rejects still shows every line', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on, {
+    inbox: () => ok('a\nb\n'),
+    submit: () => {
+      throw new Error('refused')
+    },
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.toasts).toEqual(['lead-inbox: a', 'lead-inbox: b'])
+})
+
+test('a failing inbox read toasts once per run of failures and holds the status', async ($, on) => {
+  const clock = mock.clock(on)
+  let isDown = true
+  const seen = stub(on, {
+    board: () => ok(ROW(5, 'PASS') + '\n'),
+    inbox: () => (isDown ? failed('board: no state directory\n') : ok('')),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(seen.toasts).toEqual(['inbox: failed (exit 2): board: no state directory'])
+  expect(seen.status).toBe('inbox: failed')
+
+  isDown = false
+  await clock.advance(60_000)
+  expect(seen.status).toContain('ready: #5')
+
+  isDown = true
+  await clock.advance(60_000)
+  expect(seen.toasts.length).toBe(2)
+})
+
+test('an inbox read that cannot start is reported', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on, { inbox: () => ({ deny: 'spawn ENOENT' }) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.toasts.length).toBe(1)
+  expect(seen.toasts[0]).toContain('inbox: failed (exit -1)')
+  expect(seen.status).toBe('inbox: failed')
+})
+
+test('the system prompt tells the lead that the mod reads the inbox', async ($, on) => {
+  const intro = { id: 'intro', text: 'x', scope: 'shared' } as const
+  on('prompt.compose', () => ({ sections: [intro] }))
+
+  const { sections } = await $.prompt.compose({
+    model: 'm',
+    promptModel: 'm',
+    surfaces: ['terminal'],
+    tools: [],
+    outputStyle: null,
+    traits: [],
+  })
+  expect(sections[0]).toEqual(intro)
+  expect(sections[1]?.scope).toBe('session')
+  expect(sections[1]?.text).toContain('board --inbox')
+})

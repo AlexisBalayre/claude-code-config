@@ -592,6 +592,21 @@ pub fn run() {
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
         allow();
     }
+
+    // The one command `worker-merge` printed for this worker, which the state directory holds
+    // and the worker's sandbox cannot write. Any other byte goes through the rules below.
+    if sandboxed && tool == "Bash" && !command.is_empty() {
+        let record =
+            agent_work(project_dir()).map(|dir| dir.join(format!("merge-command.{worker}")));
+        if record
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .as_deref()
+            == Some(command)
+        {
+            allow();
+        }
+    }
+
     let flat = command.replace('\n', ";");
     let parsed = shell_words(&flat).and_then(split_commands);
     let commands: Vec<Vec<&str>> = parsed

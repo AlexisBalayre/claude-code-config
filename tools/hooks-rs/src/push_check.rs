@@ -71,8 +71,9 @@ pub fn check(
 
     let tree = match pinned.merge(&trunk_tip, head) {
         Merge::Clean(tree) => tree,
-        Merge::Conflicts(paths) => {
-            return Err(format!("it conflicts with origin/{trunk} on {paths}"))
+        Merge::Conflicts(_, paths) => {
+            let paths = paths.join(" ");
+            return Err(format!("it conflicts with origin/{trunk} on {paths}"));
         }
         Merge::Failed => return Err(format!("the merge onto origin/{trunk} could not run")),
     };

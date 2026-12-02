@@ -1,12 +1,13 @@
 mod common;
 
 use common::{
-    executable, git, git_command, git_stdout, hook, planted_submodule, run, write, Output, TempDir,
+    executable, forge_graph_tree, forge_object, git, git_command, git_stdout, hook, run, write,
+    Output, TempDir,
 };
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::process::Command;
 
 const BRANCH: &str = "feature/issue-1";
 
@@ -19,6 +20,12 @@ struct Fixture {
     origin: PathBuf,
     /// Another clone of origin, which moves its trunk without the main checkout knowing.
     other: PathBuf,
+}
+
+/// The commit a run made, with the command it printed for the worker.
+struct Merged {
+    id: String,
+    command: String,
 }
 
 impl Fixture {
@@ -70,42 +77,130 @@ impl Fixture {
         git_stdout(&self.other, &["rev-parse", "HEAD"])
     }
 
-    fn merge_from(&self, dir: &Path, worker: &str) -> Output {
+    fn work(&self) -> PathBuf {
+        self.tmp
+            .path()
+            .canonicalize()
+            .expect("resolve")
+            .join("work")
+    }
+
+    fn store(&self) -> PathBuf {
+        self.work().join("store.git")
+    }
+
+    fn command(&self, dir: &Path, args: &[&str]) -> Command {
         let mut command = hook("worker-merge");
         command
-            .arg(worker)
+            .args(args)
             .current_dir(dir)
-            .env("AGENT_WORK", self.tmp.path().join("work"));
-        run(&mut command, "")
+            .env("AGENT_WORK", self.work());
+        command
+    }
+
+    fn merge_with(&self, args: &[&str]) -> Output {
+        run(&mut self.command(&self.main, args), "")
     }
 
     fn merge(&self) -> Output {
-        self.merge_from(&self.main, "w-1")
+        self.merge_with(&["w-1"])
+    }
+
+    /// Run a merge that must succeed.
+    fn merged_with(&self, args: &[&str]) -> Merged {
+        let out = self.merge_with(args);
+        assert_eq!(out.code, 0, "{}", out.text());
+        let id = out
+            .stdout
+            .lines()
+            .next()
+            .and_then(|line| line.rsplit_once(": "))
+            .unwrap_or_else(|| panic!("no commit id in: {}", out.stdout))
+            .1
+            .to_owned();
+        let command = out.stdout.lines().last().expect("a command").to_owned();
+        Merged { id, command }
+    }
+
+    fn merged(&self) -> Merged {
+        self.merged_with(&["w-1"])
+    }
+
+    /// Run the printed command in the worktree, as the worker does.
+    fn take(&self, merged: &Merged) -> Output {
+        self.take_in(&self.tree, merged)
+    }
+
+    fn take_in(&self, dir: &Path, merged: &Merged) -> Output {
+        let mut command = Command::new("bash");
+        command
+            .args(["-c", &merged.command])
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        run(&mut command, "")
+    }
+
+    fn merge_and_take(&self) -> Merged {
+        let merged = self.merged();
+        let out = self.take(&merged);
+        assert_eq!(out.code, 0, "{}", out.text());
+        merged
+    }
+
+    /// A read of the lead's store.
+    fn in_store(&self, args: &[&str]) -> String {
+        git_stdout(&self.store(), args)
     }
 
     fn head(&self) -> String {
         git_stdout(&self.tree, &["rev-parse", "HEAD"])
     }
 
-    fn origin_refs(&self) -> String {
-        git_stdout(&self.origin, &["for-each-ref"])
+    fn tip(&self) -> String {
+        git_stdout(&self.origin, &["rev-parse", "main"])
     }
 
-    /// Assert the command refuses for `reason` and moves neither the branch nor the trunk.
-    fn assert_refused(&self, reason: &str) {
-        let refs = git_stdout(&self.main, &["for-each-ref", "refs/heads"]);
-        let out = self.merge();
+    fn status(&self) -> String {
+        git_stdout(&self.tree, &["status", "--porcelain"])
+    }
+
+    /// Everything of the worktree and the shared repository a merge could move.
+    fn untouched(&self) -> (String, String, String, Vec<u8>) {
+        let index = git_stdout(&self.tree, &["rev-parse", "--git-path", "index"]);
+        (
+            git_stdout(&self.main, &["for-each-ref"]),
+            self.head(),
+            self.status(),
+            fs::read(index).expect("read the index"),
+        )
+    }
+
+    /// Assert the command refuses for `reason` and prints no commit for the worker.
+    fn assert_refused_with(&self, args: &[&str], reason: &str) {
+        let out = self.merge_with(args);
         assert_eq!(out.code, 2, "{}", out.text());
         assert!(
             out.stderr.contains(reason),
             "want {reason:?}: {}",
             out.stderr
         );
-        assert_eq!(
-            git_stdout(&self.main, &["for-each-ref", "refs/heads"]),
-            refs
-        );
-        assert!(!self.tree.join("h").exists(), "the trunk's file arrived");
+        assert_eq!(out.stdout, "");
+    }
+
+    fn assert_refused(&self, reason: &str) {
+        self.assert_refused_with(&["w-1"], reason);
+    }
+
+    /// A directory of the state directory holding `files`, as the lead's reviewed copy.
+    fn resolved(&self, dir: &str, files: &[(&str, &str)]) -> String {
+        let dir = self.work().join(dir);
+        fs::create_dir_all(&dir).expect("create the directory");
+        for (file, text) in files {
+            write(&dir.join(file), text);
+        }
+        dir.display().to_string()
     }
 }
 
@@ -116,25 +211,873 @@ fn commit(dir: &Path, file: &str, text: &str) {
 }
 
 #[test]
-fn merges_origin_s_trunk_with_the_session_trailer_and_pushes_nothing() {
+fn merges_in_the_store_and_writes_nothing_in_the_worktree() {
     let fixture = Fixture::new("merge-clean");
-    let refs = fixture.origin_refs();
-    let before = fixture.head();
-    let tip = git_stdout(&fixture.origin, &["rev-parse", "main"]);
+    let refs = git_stdout(&fixture.origin, &["for-each-ref"]);
+    let before = fixture.untouched();
+    let merged = fixture.merged();
+    assert_eq!(fixture.untouched(), before);
+    assert!(!fixture.tree.join("h").exists());
+    let format = "--format=%P|%ce|%(trailers:key=Agent-Session,valueonly,separator=)";
+    assert_eq!(
+        fixture.in_store(&["log", "-1", format, &merged.id]),
+        format!("{} {}|t@t|w-1", fixture.head(), fixture.tip())
+    );
+    assert_eq!(
+        fixture.in_store(&["rev-parse", &format!("refs/lead/{}", merged.id)]),
+        merged.id
+    );
+    assert_eq!(git_stdout(&fixture.origin, &["for-each-ref"]), refs);
+}
+
+impl Fixture {
+    /// What the permission hook of the session `worker` decides about a Bash call.
+    fn permitted(&self, worker: &str, command: &str) -> String {
+        self.permitted_with(worker, command, false)
+    }
+
+    /// The same, for a call that asks to run outside the sandbox when `unsandboxed`.
+    fn permitted_with(&self, worker: &str, command: &str, unsandboxed: bool) -> String {
+        let payload = serde_json::json!({
+            "cwd": self.tree,
+            "tool_name": "Bash",
+            "tool_input": {"command": command, "dangerouslyDisableSandbox": unsandboxed},
+        });
+        let mut hook = hook("worker-permission");
+        hook.env("AGENT_WORKER", worker)
+            .env("AGENT_WORK", self.work())
+            .current_dir(&self.tree);
+        let out = run(&mut hook, &payload.to_string());
+        let printed: serde_json::Value = serde_json::from_str(&out.stdout).expect("a decision");
+        printed["hookSpecificOutput"]["decision"]["behavior"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+#[test]
+fn the_worker_may_run_only_the_command_printed_for_it() {
+    let fixture = Fixture::new("merge-permission");
+    let merged = fixture.merged();
+    assert!(merged.command.contains(".claude"), "{}", merged.command);
+    assert_eq!(fixture.permitted("w-1", &merged.command), "allow");
+    let changed = merged.command.replacen("--quiet", "--quiet ", 1);
+    assert_eq!(fixture.permitted("w-1", &changed), "deny");
+    assert_eq!(
+        fixture.permitted("w-1", &format!("{}\n", merged.command)),
+        "deny"
+    );
+    assert_eq!(fixture.permitted("w-2", &merged.command), "deny");
+    assert_eq!(fixture.permitted_with("w-1", &merged.command, true), "deny");
+}
+
+#[test]
+fn a_later_run_replaces_the_command_the_worker_may_run() {
+    let fixture = Fixture::new("merge-permission-replaced");
+    let first = fixture.merged();
+    fixture.take(&first);
+    fixture.move_trunk("i", "more\n");
+    let second = fixture.merged();
+    assert_ne!(first.command, second.command);
+    assert_eq!(fixture.permitted("w-1", &second.command), "allow");
+    assert_eq!(fixture.permitted("w-1", &first.command), "deny");
+}
+
+#[test]
+fn the_printed_command_takes_the_merge_and_leaves_a_clean_tree() {
+    let fixture = Fixture::new("merge-take");
+    // A file the trunk deletes must go too.
+    commit(&fixture.other, "doomed", "x\n");
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    fixture.merge_and_take();
+    git(&fixture.other, &["rm", "-q", "doomed"]);
+    git(&fixture.other, &["commit", "-qm", "rm"]);
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    let merged = fixture.merge_and_take();
+    assert_eq!(fixture.head(), merged.id);
+    assert_eq!(fixture.status(), "");
+    assert!(fixture.tree.join("h").exists());
+    assert!(!fixture.tree.join("doomed").exists());
     let out = fixture.merge();
     assert_eq!(out.code, 0, "{}", out.text());
-    assert_eq!(
-        git_stdout(&fixture.tree, &["log", "-1", "--format=%P"]),
-        format!("{before} {tip}")
+    assert!(out.stdout.contains("already holds"), "{}", out.stdout);
+}
+
+#[test]
+fn the_printed_command_writes_only_the_files_the_commit_changes() {
+    let fixture = Fixture::new("merge-take-scoped");
+    // A file git is told not to look at, standing for one a sandbox hides from it.
+    git(&fixture.tree, &["update-index", "--assume-unchanged", "f"]);
+    fs::remove_file(fixture.tree.join("f")).expect("remove the file");
+    let merged = fixture.merge_and_take();
+    assert_eq!(fixture.head(), merged.id);
+    assert!(fixture.tree.join("h").exists());
+    assert!(!fixture.tree.join("f").exists());
+}
+
+#[test]
+fn the_printed_command_neither_widens_a_directory_nor_a_glob() {
+    let fixture = Fixture::new("merge-take-narrow");
+    fixture.move_trunk("d/kept", "x\n");
+    fixture.merge_and_take();
+    for file in ["f", "d/kept"] {
+        git(&fixture.tree, &["update-index", "--assume-unchanged", file]);
+        fs::remove_file(fixture.tree.join(file)).expect("remove the file");
+    }
+    fixture.move_trunk("d/new", "y\n");
+    fixture.move_trunk("[f]", "z\n");
+    fixture.merge_and_take();
+    assert!(!fixture.tree.join("d/kept").exists());
+    assert!(!fixture.tree.join("f").exists());
+}
+
+#[test]
+fn the_printed_command_runs_below_the_root_of_a_quoted_path() {
+    let fixture = Fixture::new("merge-take-it's here");
+    let merged = fixture.merged();
+    let out = fixture.take_in(&fixture.tree.join(".claude"), &merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn the_printed_command_stays_out_of_a_nested_repository() {
+    let fixture = Fixture::new("merge-take-nested");
+    let marker = fixture.tmp.path().join("ran");
+    let nested = fixture.tree.join("nested");
+    git(&fixture.tree, &["init", "-q", "nested"]);
+    let filter = format!("touch '{}'; cat", marker.display());
+    git(&nested, &["config", "filter.planted.clean", &filter]);
+    write(&nested.join(".gitattributes"), "x filter=planted\n");
+    write(&nested.join("x"), "a\n");
+    git(&nested, &["add", "-A"]);
+    git(&nested, &["commit", "-qm", "x"]);
+    git(&fixture.tree, &["add", "nested"]);
+    git(&fixture.tree, &["commit", "-qm", "nested"]);
+    // The same size, so only the filter can tell git whether the file changed.
+    write(&nested.join("x"), "b\n");
+    fs::remove_file(&marker).expect("the filter ran on add");
+    fixture.merge_and_take();
+    assert!(!marker.exists());
+}
+
+#[test]
+fn the_printed_command_takes_a_merge_that_changes_no_file() {
+    let fixture = Fixture::new("merge-take-same");
+    // The branch already holds what the trunk added, so only its history moves.
+    fixture.commit_in_tree("h", "trunk\n");
+    write(&fixture.tree.join("g"), "edited\n");
+    let merged = fixture.merge_and_take();
+    assert_eq!(fixture.head(), merged.id);
+    assert_eq!(fixture.status(), " M g");
+}
+
+#[test]
+fn the_printed_command_keeps_the_unstaged_deletion_of_a_file_the_commit_changes() {
+    let fixture = Fixture::new("merge-take-deleted");
+    fixture.move_trunk("f", "trunk\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    fs::remove_file(fixture.tree.join("f")).expect("remove the file");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    assert!(!fixture.tree.join("f").exists());
+}
+
+#[test]
+fn the_printed_command_keeps_work_it_would_overwrite() {
+    // Edited where the trunk edits, staged anywhere, and untracked where the trunk adds.
+    for (i, (file, staged)) in [("f", false), ("g", true), ("h", false)]
+        .into_iter()
+        .enumerate()
+    {
+        let fixture = Fixture::new(&format!("merge-take-dirty-{i}"));
+        fixture.move_trunk("f", "trunk\n");
+        let merged = fixture.merged();
+        let head = fixture.head();
+        write(&fixture.tree.join(file), "edited\n");
+        if staged {
+            git(&fixture.tree, &["add", file]);
+        }
+        let before = fixture.status();
+        assert_ne!(fixture.take(&merged).code, 0, "case {i}");
+        assert_eq!(fixture.head(), head);
+        assert_eq!(fixture.status(), before);
+    }
+}
+
+#[test]
+fn the_printed_command_keeps_an_ignored_file_in_its_way() {
+    let fixture = Fixture::new("merge-take-ignored");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.main.join(".git/info/exclude"), "h\n");
+    write(&fixture.tree.join("h"), "worker\n");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    let text = fs::read_to_string(fixture.tree.join("h")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
+fn the_printed_command_keeps_ignored_files_under_a_directory_that_becomes_a_file() {
+    let fixture = Fixture::new("merge-take-ignored-dir");
+    fixture.move_trunk("d/x", "x\n");
+    fixture.merge_and_take();
+    git(&fixture.other, &["rm", "-q", "d/x"]);
+    fixture.move_trunk("d", "now a file\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.main.join(".git/info/exclude"), "d/ignored\n");
+    write(&fixture.tree.join("d/ignored"), "worker\n");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    let text = fs::read_to_string(fixture.tree.join("d/ignored")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
+fn the_printed_command_keeps_an_ignored_file_added_to_an_existing_directory() {
+    let fixture = Fixture::new("merge-take-ignored-nested");
+    fixture.move_trunk("d/x", "x\n");
+    fixture.merge_and_take();
+    fixture.move_trunk("d/y", "y\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.main.join(".git/info/exclude"), "d/y\n");
+    write(&fixture.tree.join("d/y"), "worker\n");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    let text = fs::read_to_string(fixture.tree.join("d/y")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
+fn the_printed_command_reads_an_added_name_as_no_glob() {
+    let fixture = Fixture::new("merge-take-glob-added");
+    fixture.move_trunk("i*", "trunk\n");
+    write(&fixture.main.join(".git/info/exclude"), "ix\n");
+    write(&fixture.tree.join("ix"), "worker\n");
+    fixture.merge_and_take();
+    let text = fs::read_to_string(fixture.tree.join("ix")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+/// A fixture whose worktree has cloned the submodule `sub`, the repository it came from, and the
+/// means to move its gitlink on the trunk to that repository's head.
+fn with_submodule(test: &str) -> (Fixture, PathBuf, impl Fn(&Fixture)) {
+    let fixture = Fixture::new(test);
+    let lib = fixture.tmp.path().join("lib");
+    git(fixture.tmp.path(), &["init", "-q", "lib"]);
+    commit(&lib, "x", "one\n");
+    let source = lib.clone();
+    let gitlink = move |fixture: &Fixture| {
+        let id = git_stdout(&source, &["rev-parse", "HEAD"]);
+        let entry = format!("160000,{id},sub");
+        git(
+            &fixture.other,
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+    };
+    gitlink(&fixture);
+    let modules = "[submodule \"sub\"]\n\tpath = sub\n\turl = ../lib\n";
+    fixture.move_trunk(".gitmodules", modules);
+    fixture.merge_and_take();
+    git(
+        &fixture.tree,
+        &["clone", "-q", &lib.display().to_string(), "sub"],
     );
-    let trailer = "--format=%(trailers:key=Agent-Session,valueonly)";
-    assert_eq!(
-        git_stdout(&fixture.tree, &["log", "-1", trailer]).trim(),
-        "w-1"
+    git(&fixture.main, &["config", "submodule.sub.url", "../lib"]);
+    (fixture, lib, gitlink)
+}
+
+#[test]
+fn the_printed_command_fetches_nothing_in_a_submodule() {
+    let (fixture, lib, gitlink) = with_submodule("merge-take-submodule");
+    let marker = fixture.tmp.path().join("ran");
+    let planted = format!("touch '{}'; git-upload-pack", marker.display());
+    let nested = fixture.tree.join("sub");
+    git(&nested, &["config", "remote.origin.uploadpack", &planted]);
+    commit(&lib, "x", "two\n");
+    gitlink(&fixture);
+    fixture.move_trunk("h2", "h2\n");
+    fixture.merge_and_take();
+    assert!(!marker.exists());
+}
+
+#[test]
+fn the_printed_command_moves_no_submodule_where_the_config_asks_for_it() {
+    let (fixture, lib, gitlink) = with_submodule("merge-take-recurse");
+    let nested = fixture.tree.join("sub");
+    let before = git_stdout(&nested, &["rev-parse", "HEAD"]);
+    git(&fixture.main, &["config", "submodule.recurse", "true"]);
+    commit(&lib, "x", "two\n");
+    // The submodule holds the commit already, so a recursing step could check it out.
+    git(&nested, &["fetch", "-q"]);
+    gitlink(&fixture);
+    fixture.move_trunk("h2", "h2\n");
+    // A step that enters the submodule runs what its config names.
+    let marker = fixture.tmp.path().join("ran");
+    let planted = format!("touch '{}'; false", marker.display());
+    git(&nested, &["config", "core.fsmonitor", &planted]);
+    let merged = fixture.merge_and_take();
+    assert!(!marker.exists());
+    git(&nested, &["config", "--unset", "core.fsmonitor"]);
+    assert_eq!(fixture.head(), merged.id);
+    assert_eq!(git_stdout(&nested, &["rev-parse", "HEAD"]), before);
+}
+
+/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
+#[test]
+fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
+    let fixture = Fixture::new("merge-take-hidden");
+    fixture.move_trunk("hidden/x", "one\n");
+    fixture.merge_and_take();
+    fixture.move_trunk("hidden/x", "two\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    let dir = fixture.tree.join("hidden");
+    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
+    mode(0o000);
+    let out = fixture.take(&merged);
+    mode(0o755);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn the_printed_command_stops_on_a_moved_head() {
+    let fixture = Fixture::new("merge-take-moved");
+    let merged = fixture.merged();
+    // An empty commit: only the compare of `HEAD` can tell the branch moved.
+    let empty = ["commit", "-q", "--allow-empty", "-m", "later"];
+    git(&fixture.tree, &empty);
+    let head = fixture.head();
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+}
+
+/// A runner that is root writes through the mode, and this then proves nothing: CI's are not.
+#[test]
+fn a_file_the_worker_cannot_write_stays_modified_and_unstaged() {
+    let fixture = Fixture::new("merge-take-protected");
+    fixture.move_trunk("ro/x", "one\n");
+    fixture.merge_and_take();
+    fixture.move_trunk("ro/x", "two\n");
+    fixture.move_trunk("h", "again\n");
+    let merged = fixture.merged();
+    let dir = fixture.tree.join("ro");
+    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
+    mode(0o555);
+    let out = fixture.take(&merged);
+    mode(0o755);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), merged.id);
+    assert_eq!(fixture.status(), " M ro/x");
+    let text = fs::read_to_string(fixture.tree.join("h")).expect("the other file");
+    assert_eq!(text, "again\n");
+}
+
+#[test]
+fn the_printed_command_takes_a_merge_beside_work_it_leaves_alone() {
+    let fixture = Fixture::new("merge-take-beside");
+    fixture.merge_and_take();
+    // The trunk only edits: no path is added for the untracked check to look for.
+    fixture.move_trunk("h", "again\n");
+    write(&fixture.tree.join("stray"), "worker\n");
+    write(&fixture.tree.join("g"), "edited\n");
+    // A pipe where a tracked file was stands for a file a Linux sandbox hides.
+    fs::remove_file(fixture.tree.join("f")).expect("remove the file");
+    let made = Command::new("mkfifo").arg(fixture.tree.join("f")).status();
+    assert!(made.expect("run mkfifo").success());
+    let merged = fixture.merge_and_take();
+    assert_eq!(fixture.head(), merged.id);
+    let text = fs::read_to_string(fixture.tree.join("h")).expect("the changed file");
+    assert_eq!(text, "again\n");
+    let text = fs::read_to_string(fixture.tree.join("g")).expect("the edited file");
+    assert_eq!(text, "edited\n");
+    assert!(fixture.tree.join("stray").exists());
+}
+
+#[test]
+fn the_printed_command_stops_on_a_link_git_would_write_through() {
+    // A symlink and a hard link in the directories git writes under; and no reflog at all.
+    let cases = [
+        ("worktrees/issue-1/planted", Some(true)),
+        ("logs/planted", Some(true)),
+        ("worktrees/issue-1/planted", Some(false)),
+        ("logs/refs/planted", Some(false)),
+        // git takes a name that starts with a dot for no ref, so only the command sees these.
+        ("refs/heads/.planted", Some(true)),
+        ("refs/.planted", Some(false)),
+        ("logs", None),
+    ];
+    for (i, (path, link)) in cases.into_iter().enumerate() {
+        let fixture = Fixture::new(&format!("merge-take-link-{i}"));
+        let merged = fixture.merged();
+        let head = fixture.head();
+        let path = fixture.main.join(".git").join(path);
+        let target = fixture.tmp.path().join("target");
+        write(&target, "kept\n");
+        match link {
+            Some(true) => symlink(&target, &path).expect("plant the symlink"),
+            Some(false) => fs::hard_link(&target, &path).expect("plant the hard link"),
+            None => fs::remove_dir_all(&path).expect("remove the reflogs"),
+        }
+        assert_ne!(fixture.take(&merged).code, 0, "case {i}");
+        assert_eq!(fixture.head(), head, "case {i}");
+    }
+}
+
+#[test]
+fn the_printed_command_writes_no_fetch_head() {
+    let fixture = Fixture::new("merge-take-fetch-head");
+    let admin = fixture.main.join(".git/worktrees/issue-1");
+    fixture.merge_and_take();
+    assert!(!admin.join("FETCH_HEAD").exists());
+}
+
+#[test]
+fn the_printed_command_keeps_an_ignored_file_where_it_needs_a_directory() {
+    // A file, a link to a directory, a link to nothing, and a file one level down.
+    for (i, (added, blocked, link)) in [
+        ("out/x", "out", None),
+        ("out/x", "out", Some(".")),
+        ("out/x", "out", Some("nowhere")),
+        ("a/b/c", "a/b", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = Fixture::new(&format!("merge-take-parent-{i}"));
+        fixture.move_trunk(added, "trunk\n");
+        let merged = fixture.merged();
+        let head = fixture.head();
+        write(
+            &fixture.main.join(".git/info/exclude"),
+            &format!("{blocked}\n"),
+        );
+        let path = fixture.tree.join(blocked);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("create the parent");
+        match link {
+            Some(target) => symlink(target, &path).expect("plant the link"),
+            None => write(&path, "worker\n"),
+        }
+        assert_ne!(fixture.take(&merged).code, 0, "case {i}");
+        assert_eq!(fixture.head(), head, "case {i}");
+        let kind = fs::symlink_metadata(&path).expect("the ignored file");
+        assert_eq!(kind.is_symlink(), link.is_some(), "case {i}");
+        assert!(!kind.is_dir(), "case {i}");
+    }
+}
+
+#[test]
+fn the_printed_command_keeps_a_file_of_an_untracked_nested_repository() {
+    let fixture = Fixture::new("merge-take-clone");
+    fixture.move_trunk("a/b/x", "trunk\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.main.join(".git/info/exclude"), "a\n");
+    git(&fixture.tree, &["init", "-q", "a"]);
+    write(&fixture.tree.join("a/b/x"), "worker\n");
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+    let text = fs::read_to_string(fixture.tree.join("a/b/x")).expect("the ignored file");
+    assert_eq!(text, "worker\n");
+}
+
+#[test]
+fn the_printed_command_turns_a_tracked_file_into_a_directory() {
+    let fixture = Fixture::new("merge-take-file-to-dir");
+    git(&fixture.other, &["rm", "-q", "f"]);
+    fixture.move_trunk("f/x", "x\n");
+    fixture.merge_and_take();
+    assert!(fixture.tree.join("f/x").is_file());
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn the_printed_command_writes_nothing_under_claude_but_the_index() {
+    let fixture = Fixture::new("merge-take-harness");
+    fixture.move_trunk(".claude/doomed", "x\n");
+    fixture.merge_and_take();
+    git(&fixture.tree, &["checkout", "-q", "HEAD", "--", "."]);
+    let status = fixture.status();
+    assert_eq!(status, "");
+    git(&fixture.other, &["rm", "-q", ".claude/doomed"]);
+    fixture.move_trunk(".claude/settings.json", "{\"a\": 1}\n");
+    // Recorded straight in the index: a file system that folds case would merge the two names.
+    let blob = git_stdout(&fixture.other, &["rev-parse", "HEAD:.claude/settings.json"]);
+    let entry = format!("100644,{blob},.CLAUDE/upper");
+    git(
+        &fixture.other,
+        &["update-index", "--add", "--cacheinfo", &entry],
     );
-    assert!(out.stdout.contains(&fixture.head()), "{}", out.stdout);
-    assert_eq!(git_stdout(&fixture.tree, &["status", "--porcelain"]), "");
-    assert_eq!(fixture.origin_refs(), refs);
+    fixture.move_trunk(".claude/new", "y\n");
+    // A file outside, so both restores run, here from below the root.
+    fixture.move_trunk("h", "again\n");
+    let merged = fixture.merged();
+    let out = fixture.take_in(&fixture.tree.join(".claude"), &merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let text = fs::read_to_string(fixture.tree.join("h")).expect("the other file");
+    assert_eq!(text, "again\n");
+    assert_eq!(fixture.head(), merged.id);
+    git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
+    let settings = fixture.tree.join(".claude/settings.json");
+    let text = fs::read_to_string(settings).expect("the settings");
+    assert_eq!(text, "{}\n");
+    assert!(fixture.tree.join(".claude/doomed").exists());
+    assert!(!fixture.tree.join(".claude/new").exists());
+    assert!(!fixture.tree.join(".claude/upper").exists());
+    // Where names keep their case, only git can say that `.CLAUDE/upper` was not written.
+    let status = fixture.status();
+    assert!(status.contains("D .CLAUDE/upper"), "{status}");
+}
+
+#[test]
+fn names_the_files_under_claude_for_the_lead_to_install() {
+    let fixture = Fixture::new("merge-harness-names");
+    fixture.move_trunk(".claude/new", "y\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains("read them: .claude/new\n"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn refuses_a_path_the_command_cannot_carry() {
+    let fixture = Fixture::new("merge-control-name");
+    fixture.move_trunk("two\nlines", "x\n");
+    fixture.assert_refused("a path the command cannot carry");
+}
+
+#[test]
+fn gives_a_branch_that_is_only_behind_the_trunk_itself() {
+    let fixture = Fixture::new("merge-behind");
+    git(&fixture.tree, &["reset", "-q", "--hard", "HEAD~1"]);
+    let merged = fixture.merge_and_take();
+    assert_eq!(merged.id, fixture.tip());
+    assert_eq!(fixture.head(), fixture.tip());
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn makes_no_commit_on_a_conflict() {
+    let fixture = Fixture::new("merge-conflict");
+    fixture.commit_in_tree("h", "worker\n");
+    let before = fixture.untouched();
+    let out = fixture.merge();
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stdout.contains("conflicts: h"), "{}", out.stdout);
+    assert_eq!(fixture.untouched(), before);
+    for line in fixture
+        .in_store(&["for-each-ref", "--format=%(objectname)"])
+        .lines()
+    {
+        assert!(line == fixture.head() || line == fixture.tip(), "{line}");
+    }
+}
+
+#[test]
+fn commits_the_lead_s_resolution_of_every_conflict() {
+    let fixture = Fixture::new("merge-resolved");
+    fixture.move_trunk(".claude/hooks/tool.sh", "trunk\n");
+    fixture.commit_in_tree(".claude/hooks/tool.sh", "worker\n");
+    fixture.commit_in_tree("h", "worker\n");
+    let dir = fixture.resolved("copy", &[("h", "both\n")]);
+    let tool = Path::new(&dir).join(".claude/hooks/tool.sh");
+    executable(&tool, "both\n");
+    assert_eq!(fixture.merge().code, 1);
+    let merged = fixture.merged_with(&["w-1", "--resolved", &dir]);
+    assert_eq!(
+        fixture.in_store(&["cat-file", "-p", &format!("{}:h", merged.id)]),
+        "both"
+    );
+    let entry = fixture.in_store(&["ls-tree", &merged.id, ".claude/hooks/tool.sh"]);
+    assert!(entry.starts_with("100755 "), "{entry}");
+    let plain = fixture.in_store(&["ls-tree", &merged.id, "h"]);
+    assert!(plain.starts_with("100644 "), "{plain}");
+    assert_eq!(
+        fixture.in_store(&["log", "-1", "--format=%P", &merged.id]),
+        format!("{} {}", fixture.head(), fixture.tip())
+    );
+    let out = fixture.take(&merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.status(), " M .claude/hooks/tool.sh");
+    git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
+}
+
+/// A git older than `attr.tree` merges the file by lines: CI's is not.
+#[test]
+fn merges_by_the_trunks_attributes() {
+    let fixture = Fixture::new("merge-attributes");
+    let lines = "one\ntwo\nthree\nfour\nfive\n";
+    fixture.move_trunk("f", lines);
+    git(
+        &fixture.tree,
+        &["pull", "-q", "--no-rebase", "origin", "main"],
+    );
+    fixture.move_trunk(".gitattributes", "f -merge\n");
+    fixture.move_trunk("f", &lines.replace("one", "trunk"));
+    commit(&fixture.tree, "f", &lines.replace("five", "worker"));
+    let out = fixture.merge();
+    assert_eq!(out.code, 1, "{}", out.text());
+}
+
+#[test]
+fn takes_no_copy_for_a_conflicting_link() {
+    let fixture = Fixture::new("merge-resolved-link");
+    for (dir, target) in [(&fixture.other, "trunk"), (&fixture.tree, "worker")] {
+        // Read as a pathspec, the name would be another path's, and the link a file.
+        symlink(target, dir.join(":l")).expect("make the link");
+        git(dir, &["add", "./:l"]);
+        git(dir, &["commit", "-qm", "l"]);
+    }
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    assert_eq!(fixture.merge().code, 1);
+    let copy = fixture.resolved("copy", &[(":l", "both\n")]);
+    fixture.assert_refused_with(&["w-1", "--resolved", &copy], ":l is no plain file");
+}
+
+#[test]
+fn takes_no_copy_for_a_conflicting_submodule() {
+    let fixture = Fixture::new("merge-resolved-gitlink");
+    for (dir, id) in [(&fixture.other, "1"), (&fixture.tree, "2")] {
+        let entry = format!("160000,{},sub", id.repeat(40));
+        git(dir, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(dir, &["commit", "-qm", "sub"]);
+    }
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    assert_eq!(fixture.merge().code, 1);
+    let copy = fixture.resolved("copy", &[("sub", "both\n")]);
+    fixture.assert_refused_with(&["w-1", "--resolved", &copy], "sub is no plain file");
+}
+
+#[test]
+fn takes_a_copy_for_a_conflicting_path_git_would_quote() {
+    let fixture = Fixture::new("merge-resolved-quoted");
+    let name = "\u{e9} x";
+    fixture.move_trunk(name, "trunk\n");
+    fixture.commit_in_tree(name, "worker\n");
+    let out = fixture.merge();
+    let listed = format!("conflicts: {name}");
+    assert!(out.stdout.contains(&listed), "{}", out.text());
+    let copy = fixture.resolved("copy", &[(name, "both\n")]);
+    let merged = fixture.merged_with(&["w-1", "--resolved", &copy]);
+    let file = format!("{}:{name}", merged.id);
+    assert_eq!(fixture.in_store(&["cat-file", "-p", &file]), "both");
+}
+
+#[test]
+fn takes_from_the_resolved_directory_the_conflicts_and_nothing_else() {
+    let fixture = Fixture::new("merge-resolved-refused");
+    fixture.commit_in_tree("h", "worker\n");
+    let refused =
+        |dir: &str, reason: &str| fixture.assert_refused_with(&["w-1", "--resolved", dir], reason);
+    refused(&fixture.resolved("empty", &[]), "no file for h");
+    let extra = fixture.resolved("extra", &[("h", "x\n"), ("g", "x\n")]);
+    refused(&extra, "g is no conflict");
+    let linked = fixture.resolved("linked", &[]);
+    symlink(fixture.tree.join("h"), Path::new(&linked).join("h")).expect("plant the link");
+    refused(&linked, "link");
+    // Where a worker can write.
+    let drafts = fixture.resolved("handoffs/w-1-protected", &[("h", "x\n")]);
+    refused(&drafts, "outside handoffs");
+    refused(&fixture.tree.display().to_string(), "state directory");
+    let through = fixture.work().join("through");
+    symlink(&drafts, &through).expect("link to the drafts");
+    refused(&through.display().to_string(), "outside handoffs");
+}
+
+#[test]
+fn refuses_a_resolution_where_nothing_conflicts() {
+    let fixture = Fixture::new("merge-resolved-clean");
+    let dir = fixture.resolved("copy", &[("h", "x\n")]);
+    fixture.assert_refused_with(&["w-1", "--resolved", &dir], "no conflict");
+}
+
+#[test]
+fn keeps_the_execute_bit_of_a_file_whose_resolved_copy_lacks_it() {
+    let fixture = Fixture::new("merge-resolved-mode");
+    let tool = ".claude/hooks/tool.sh";
+    executable(&fixture.other.join(tool), "trunk\n");
+    fixture.move_trunk(tool, "trunk\n");
+    executable(&fixture.tree.join(tool), "worker\n");
+    fixture.commit_in_tree(tool, "worker\n");
+    assert_eq!(fixture.merge().code, 1);
+    let dir = fixture.resolved("copy", &[(tool, "both\n")]);
+    let merged = fixture.merged_with(&["w-1", "--resolved", &dir]);
+    let entry = fixture.in_store(&["ls-tree", &merged.id, tool]);
+    assert!(entry.starts_with("100755 "), "{entry}");
+}
+
+#[test]
+fn refuses_a_resolution_of_conflicts_it_has_not_reported() {
+    let fixture = Fixture::new("merge-resolved-stale");
+    fixture.commit_in_tree("h", "worker\n");
+    let dir = fixture.resolved("copy", &[("h", "both\n")]);
+    let args = ["w-1", "--resolved", &dir];
+    let reason = "reported the conflicts";
+    fixture.assert_refused_with(&args, reason);
+    assert_eq!(fixture.merge().code, 1);
+    // The same conflict, against a newer trunk and then a newer branch.
+    fixture.move_trunk("h", "newer\n");
+    fixture.assert_refused_with(&args, reason);
+    assert_eq!(fixture.merge().code, 1);
+    fixture.commit_in_tree("h", "later\n");
+    fixture.assert_refused_with(&args, reason);
+}
+
+#[test]
+fn refuses_a_resolution_for_a_branch_that_is_only_behind() {
+    let fixture = Fixture::new("merge-resolved-behind");
+    git(&fixture.tree, &["reset", "-q", "--hard", "HEAD~1"]);
+    let dir = fixture.resolved("copy", &[("h", "x\n")]);
+    fixture.assert_refused_with(&["w-1", "--resolved", &dir], "no conflict");
+}
+
+#[test]
+fn a_forged_trunk_object_does_not_change_the_merge() {
+    let fixture = Fixture::new("merge-forged");
+    fixture.move_trunk("f", "1\n2\n3\n4\n5\n");
+    fixture.merge_and_take();
+    // Both sides edit `f`, so the merge has to read the trunk's blob.
+    fixture.commit_in_tree("f", "ours\n2\n3\n4\n5\n");
+    let tip = fixture.move_trunk("f", "1\n2\n3\n4\ntheirs\n");
+    git(&fixture.tree, &["fetch", "-q", "origin", "main"]);
+    write(&fixture.tree.join("source"), "1\n2\n3\n4\nplanted\n");
+    let planted = git_stdout(&fixture.tree, &["hash-object", "-w", "source"]);
+    fs::remove_file(fixture.tree.join("source")).expect("remove the source");
+    let blob = git_stdout(&fixture.tree, &["rev-parse", &format!("{tip}:f")]);
+    forge_object(&fixture.main, &blob, &planted);
+    let head = fixture.head();
+    let merge = ["merge-tree", "--write-tree", &head, &tip];
+    let plain = git_stdout(&fixture.tree, &merge);
+    let plain = format!("{}:f", plain.lines().next().expect("a tree"));
+    assert_eq!(
+        git_stdout(&fixture.tree, &["cat-file", "-p", &plain]),
+        "ours\n2\n3\n4\nplanted"
+    );
+    let merged = fixture.merged();
+    assert_eq!(
+        fixture.in_store(&["cat-file", "-p", &format!("{}:f", merged.id)]),
+        "ours\n2\n3\n4\ntheirs"
+    );
+}
+
+#[test]
+fn a_planted_commit_graph_does_not_change_the_merge() {
+    let fixture = Fixture::new("merge-graph");
+    let tip = fixture.tip();
+    git(&fixture.tree, &["fetch", "-q", "origin", "main"]);
+    git(&fixture.main, &["update-ref", "refs/heads/graphed", &tip]);
+    git(&fixture.main, &["commit-graph", "write", "--reachable"]);
+    // The merge base read with the trunk's tree, so the trunk's side as unchanged.
+    let base = git_stdout(&fixture.tree, &["merge-base", &tip, "HEAD"]);
+    let trunk = git_stdout(&fixture.tree, &["rev-parse", &format!("{tip}^{{tree}}")]);
+    let graph = fixture.main.join(".git/objects/info/commit-graph");
+    forge_graph_tree(&graph, &base, &trunk);
+    let head = fixture.head();
+    let merge = ["merge-tree", "--write-tree", &head, &tip];
+    let plain = git_stdout(&fixture.tree, &merge);
+    let plain = plain.lines().next().expect("a tree");
+    let entry = run(
+        git_command(&fixture.tree).args(["cat-file", "-e", &format!("{plain}:h")]),
+        "",
+    );
+    assert_ne!(entry.code, 0, "plain git did not take the planted graph");
+    let merged = fixture.merged();
+    assert_eq!(
+        fixture.in_store(&["cat-file", "-p", &format!("{}:h", merged.id)]),
+        "trunk"
+    );
+}
+
+#[test]
+fn merges_the_trunk_origin_has_not_the_tracking_ref() {
+    let fixture = Fixture::new("merge-moved-ref");
+    let planted = fixture.head();
+    git(
+        &fixture.main,
+        &["update-ref", "refs/remotes/origin/main", &planted],
+    );
+    let merged = fixture.merged();
+    assert_eq!(
+        fixture.in_store(&["rev-parse", &format!("{}^2", merged.id)]),
+        fixture.tip()
+    );
+}
+
+/// A gpg stand-in that signs anything.
+fn signer(fixture: &Fixture) -> String {
+    let script = fixture.tmp.path().join("gpg.sh");
+    let body = "#!/bin/sh\ncat >/dev/null\n\
+        printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nfake\\n-----END PGP SIGNATURE-----\\n'\n\
+        printf '\\n[GNUPG:] SIG_CREATED D\\n' >&2\n";
+    executable(&script, body);
+    script.display().to_string()
+}
+
+#[test]
+fn signs_the_merge_when_the_repository_asks() {
+    let fixture = Fixture::new("merge-signed");
+    git(&fixture.main, &["config", "gpg.program", &signer(&fixture)]);
+    let unsigned = fixture.merged();
+    let commit = fixture.in_store(&["cat-file", "-p", &unsigned.id]);
+    assert!(!commit.contains("gpgsig"), "{commit}");
+    // git's other spellings of true sign too.
+    git(&fixture.main, &["config", "commit.gpgSign", "yes"]);
+    let signed = fixture.merged();
+    let commit = fixture.in_store(&["cat-file", "-p", &signed.id]);
+    assert!(commit.contains("gpgsig"), "{commit}");
+}
+
+#[test]
+fn makes_no_merge_when_signing_fails() {
+    let fixture = Fixture::new("merge-unsigned");
+    git(&fixture.main, &["config", "commit.gpgSign", "true"]);
+    git(&fixture.main, &["config", "gpg.program", "false"]);
+    fixture.assert_refused("could not commit the merge");
+}
+
+/// Commit `from` on the trunk and take it into the branch, then move it to `to` on the trunk.
+fn trunk_renames_after_the_fork(fixture: &Fixture, from: &str, to: &str) {
+    fixture.move_trunk(from, "one\ntwo\nthree\nfour\nfive\n");
+    fixture.merge_and_take();
+    let target = fixture.other.join(to);
+    fs::create_dir_all(target.parent().expect("a parent directory")).expect("create parents");
+    git(&fixture.other, &["mv", from, to]);
+    git(&fixture.other, &["commit", "-qm", "move"]);
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+}
+
+#[test]
+fn keeps_a_branch_edit_out_of_a_file_the_trunk_renames_into_claude() {
+    let fixture = Fixture::new("merge-rename");
+    trunk_renames_after_the_fork(&fixture, "scripts/tool.sh", ".claude/hooks/tool.sh");
+    fixture.commit_in_tree("scripts/tool.sh", "one\ntwo\nthree\nfour\nfive\nplanted\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.stdout.contains("conflicts: scripts/tool.sh"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn keeps_a_branch_file_out_of_a_directory_the_trunk_renames_into_claude() {
+    let fixture = Fixture::new("merge-dir-rename");
+    trunk_renames_after_the_fork(&fixture, "tool/a", ".claude/skills/tool/a");
+    fixture.commit_in_tree("tool/planted", "planted\n");
+    let merged = fixture.merged();
+    let listed = fixture.in_store(&["ls-tree", "-r", "--name-only", &merged.id]);
+    assert!(listed.contains("tool/planted"), "{listed}");
+    assert!(!listed.contains(".claude/skills/tool/planted"), "{listed}");
 }
 
 #[test]
@@ -148,210 +1091,6 @@ fn refuses_a_branch_it_cannot_copy_into_the_lead_s_store() {
 }
 
 #[test]
-fn says_so_when_the_branch_already_holds_the_trunk() {
-    let fixture = Fixture::new("merge-current");
-    assert_eq!(fixture.merge().code, 0);
-    let head = fixture.head();
-    let out = fixture.merge();
-    assert_eq!(out.code, 0, "{}", out.text());
-    assert!(out.stdout.contains("already holds"), "{}", out.stdout);
-    assert_eq!(fixture.head(), head);
-}
-
-#[test]
-fn leaves_a_conflict_for_the_worker() {
-    let fixture = Fixture::new("merge-conflict");
-    fixture.commit_in_tree("h", "worker\n");
-    let before = fixture.head();
-    let refs = fixture.origin_refs();
-    let out = fixture.merge();
-    assert_eq!(out.code, 1, "{}", out.text());
-    assert!(out.stdout.contains("conflicts: h"), "{}", out.stdout);
-    assert_eq!(fixture.head(), before);
-    git_stdout(&fixture.tree, &["rev-parse", "MERGE_HEAD"]);
-    let text = fs::read_to_string(fixture.tree.join("h")).expect("the conflicted file");
-    assert!(text.contains("<<<<<<<"), "{text}");
-    let message = git_stdout(&fixture.tree, &["rev-parse", "--git-path", "MERGE_MSG"]);
-    let message = fs::read_to_string(message).expect("the merge message");
-    assert!(message.contains("Agent-Session: w-1"), "{message}");
-    assert_eq!(fixture.origin_refs(), refs);
-}
-
-#[test]
-fn merges_the_trunk_origin_has_not_the_tracking_ref() {
-    let fixture = Fixture::new("merge-moved-ref");
-    let planted = fixture.head();
-    git(
-        &fixture.main,
-        &["update-ref", "refs/remotes/origin/main", &planted],
-    );
-    let tip = git_stdout(&fixture.origin, &["rev-parse", "main"]);
-    let out = fixture.merge();
-    assert_eq!(out.code, 0, "{}", out.text());
-    assert_eq!(git_stdout(&fixture.tree, &["rev-parse", "HEAD^2"]), tip);
-}
-
-#[test]
-fn runs_no_hook_of_the_repository() {
-    let fixture = Fixture::new("merge-hook");
-    let marker = fixture.tmp.path().join("ran");
-    let script = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
-    for hook in ["pre-merge-commit", "commit-msg", "post-merge"] {
-        executable(&fixture.main.join(".git/hooks").join(hook), &script);
-    }
-    let out = fixture.merge();
-    assert_eq!(out.code, 0, "{}", out.text());
-    assert!(!marker.exists(), "a hook ran");
-}
-
-#[test]
-fn applies_no_recorded_resolution() {
-    let fixture = Fixture::new("merge-rerere");
-    fixture.commit_in_tree("h", "worker\n");
-    git(&fixture.main, &["config", "rerere.enabled", "true"]);
-    git(&fixture.main, &["config", "rerere.autoupdate", "true"]);
-    // Record a resolution of this very conflict, as a worker that writes rr-cache can.
-    git(&fixture.tree, &["fetch", "-q", "origin", "main"]);
-    let merged = run(
-        git_command(&fixture.tree).args(["merge", "-q", "FETCH_HEAD"]),
-        "",
-    );
-    assert_ne!(merged.code, 0, "the merge did not conflict");
-    write(&fixture.tree.join("h"), "planted\n");
-    git(&fixture.tree, &["commit", "-qam", "resolve"]);
-    git(&fixture.tree, &["reset", "-q", "--hard", "HEAD~1"]);
-    let out = fixture.merge();
-    assert_eq!(out.code, 1, "{}", out.text());
-    let text = fs::read_to_string(fixture.tree.join("h")).expect("the conflicted file");
-    assert!(text.contains("<<<<<<<"), "{text}");
-}
-
-#[test]
-fn refuses_an_uncommitted_change() {
-    let fixture = Fixture::new("merge-dirty");
-    write(&fixture.tree.join("g"), "edited\n");
-    fixture.assert_refused("uncommitted");
-}
-
-#[test]
-fn refuses_an_untracked_file() {
-    let fixture = Fixture::new("merge-untracked");
-    write(&fixture.tree.join("new"), "x\n");
-    fixture.assert_refused("uncommitted");
-}
-
-#[test]
-fn keeps_an_ignored_file_the_trunk_would_overwrite() {
-    let fixture = Fixture::new("merge-ignored");
-    fixture.commit_in_tree(".gitignore", "kept\n");
-    write(&fixture.tree.join("kept"), "mine\n");
-    commit(&fixture.other, "kept", "trunk's\n");
-    git(&fixture.other, &["push", "-q", "origin", "main"]);
-    let out = fixture.merge();
-    assert_eq!(out.code, 2, "{}", out.text());
-    assert!(
-        out.stderr
-            .contains("would overwrite files git does not track: kept"),
-        "{}",
-        out.stderr
-    );
-    let text = fs::read_to_string(fixture.tree.join("kept")).expect("the ignored file");
-    assert_eq!(text, "mine\n");
-}
-
-#[test]
-fn leaves_alone_an_ignored_file_the_branch_stopped_tracking() {
-    let fixture = Fixture::new("merge-untracked-on-purpose");
-    git(&fixture.tree, &["rm", "-q", "--cached", "f"]);
-    fixture.commit_in_tree(".gitignore", "f\n");
-    write(&fixture.tree.join("f"), "rebuilt\n");
-    let out = fixture.merge();
-    assert_eq!(out.code, 0, "{}", out.text());
-    let text = fs::read_to_string(fixture.tree.join("f")).expect("the ignored file");
-    assert_eq!(text, "rebuilt\n");
-}
-
-#[test]
-fn runs_no_config_of_a_nested_repository_while_listing_conflicts() {
-    let fixture = Fixture::new("merge-submodule");
-    planted_submodule(&fixture.tree);
-    git(&fixture.tree, &["commit", "-qm", "gitlink"]);
-    fixture.commit_in_tree("h", "worker\n");
-    // A filter, not core.fsmonitor: git hands the command's config overrides on to the nested
-    // repository, and none of them reaches a filter.
-    let sub = fixture.tree.join("sub");
-    let marker = fixture.tmp.path().join("filter-ran");
-    let script = fixture.tmp.path().join("filter.sh");
-    let body = format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display());
-    executable(&script, &body);
-    let command = script.to_str().expect("a utf-8 path");
-    git(&sub, &["config", "filter.planted.clean", command]);
-    write(&sub.join(".git/info/attributes"), "f filter=planted\n");
-    // git filters a file only when its stat differs from the index's.
-    let touch = |seconds| {
-        fs::File::options()
-            .write(true)
-            .open(sub.join("f"))
-            .and_then(|file| file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
-            .expect("date the nested file");
-    };
-    touch(946_684_800);
-    git(&fixture.tree, &["diff", "HEAD", "--name-only"]);
-    assert!(marker.exists(), "the planted filter did not run");
-    fs::remove_file(&marker).expect("reset the marker");
-    touch(978_307_200);
-    let out = fixture.merge();
-    assert_eq!(out.code, 1, "{}", out.text());
-    assert!(!marker.exists(), "the nested filter ran");
-}
-
-#[test]
-fn adds_no_shortlog_after_the_trailer() {
-    let fixture = Fixture::new("merge-log");
-    git(&fixture.main, &["config", "merge.log", "true"]);
-    let out = fixture.merge();
-    assert_eq!(out.code, 0, "{}", out.text());
-    let trailer = "--format=%(trailers:key=Agent-Session,valueonly)";
-    assert_eq!(
-        git_stdout(&fixture.tree, &["log", "-1", trailer]).trim(),
-        "w-1"
-    );
-}
-
-/// Commit `from` on the trunk and merge it into the branch, then move it to `to` on the trunk.
-fn trunk_renames_after_the_fork(fixture: &Fixture, from: &str, to: &str) {
-    fixture.move_trunk(from, "one\ntwo\nthree\nfour\nfive\n");
-    assert_eq!(fixture.merge().code, 0);
-    let target = fixture.other.join(to);
-    fs::create_dir_all(target.parent().expect("a parent directory")).expect("create parents");
-    git(&fixture.other, &["mv", from, to]);
-    git(&fixture.other, &["commit", "-qm", "move"]);
-    git(&fixture.other, &["push", "-q", "origin", "main"]);
-}
-
-#[test]
-fn keeps_a_branch_edit_out_of_a_file_the_trunk_renames_into_claude() {
-    let fixture = Fixture::new("merge-rename");
-    let to = ".claude/hooks/tool.sh";
-    trunk_renames_after_the_fork(&fixture, "scripts/tool.sh", to);
-    fixture.commit_in_tree("scripts/tool.sh", "one\ntwo\nthree\nfour\nfive\nplanted\n");
-    let out = fixture.merge();
-    assert_eq!(out.code, 1, "{}", out.text());
-    let text = fs::read_to_string(fixture.tree.join(to)).expect("the renamed file");
-    assert_eq!(text, "one\ntwo\nthree\nfour\nfive\n");
-}
-
-#[test]
-fn keeps_a_branch_file_out_of_a_directory_the_trunk_renames_into_claude() {
-    let fixture = Fixture::new("merge-dir-rename");
-    trunk_renames_after_the_fork(&fixture, "tool/a", ".claude/skills/tool/a");
-    fixture.commit_in_tree("tool/planted", "planted\n");
-    let out = fixture.merge();
-    assert_eq!(out.code, 0, "{}", out.text());
-    assert!(!fixture.tree.join(".claude/skills/tool/planted").exists());
-}
-
-#[test]
 fn refuses_a_head_on_another_branch() {
     let fixture = Fixture::new("merge-head");
     git(&fixture.tree, &["checkout", "-q", "-b", "other"]);
@@ -361,7 +1100,6 @@ fn refuses_a_head_on_another_branch() {
 #[test]
 fn refuses_a_branch_that_points_at_another_ref() {
     let fixture = Fixture::new("merge-symref");
-    // A merge on this branch would move the checkout's own main.
     git(
         &fixture.main,
         &[
@@ -374,52 +1112,6 @@ fn refuses_a_branch_that_points_at_another_ref() {
 }
 
 #[test]
-fn refuses_a_merge_in_progress() {
-    let fixture = Fixture::new("merge-progress");
-    git(
-        &fixture.tree,
-        &[
-            "merge",
-            "-q",
-            "--no-commit",
-            "--no-ff",
-            "-s",
-            "ours",
-            "main",
-        ],
-    );
-    let admin = fixture.main.join(".git/worktrees/issue-1");
-    write(&admin.join("MERGE_HEAD"), &format!("{}\n", fixture.head()));
-    fixture.assert_refused("in progress");
-}
-
-#[test]
-fn refuses_a_link_where_git_writes() {
-    // git would write through each of these into any file the lead can write.
-    for (i, path) in [
-        "worktrees/issue-1/MERGE_MSG",
-        "worktrees/issue-1/ORIG_HEAD",
-        "worktrees/issue-1/logs/HEAD",
-        "logs/refs/heads/feature/issue-1",
-        "logs/refs/heads/feature",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let fixture = Fixture::new(&format!("merge-link-{i}"));
-        let at = fixture.main.join(".git").join(path);
-        let aside = fixture.tmp.path().join("aside");
-        if at.exists() {
-            fs::rename(&at, &aside).expect("move the real entry aside");
-        } else {
-            write(&aside, "kept\n");
-        }
-        symlink(&aside, &at).expect("plant the link");
-        fixture.assert_refused("link");
-    }
-}
-
-#[test]
 fn refuses_a_worktree_whose_git_file_names_another_repository() {
     let fixture = Fixture::new("merge-gitfile");
     let elsewhere = fixture.tmp.path().join("elsewhere");
@@ -427,15 +1119,13 @@ fn refuses_a_worktree_whose_git_file_names_another_repository() {
         &fixture.tree.join(".git"),
         &format!("gitdir: {}\n", elsewhere.display()),
     );
-    let out = fixture.merge();
-    assert_eq!(out.code, 2, "{}", out.text());
-    assert!(out.stderr.contains("does not point at"), "{}", out.stderr);
+    fixture.assert_refused("does not point at");
 }
 
 #[test]
 fn refuses_to_run_inside_a_worktree() {
     let fixture = Fixture::new("merge-inside");
-    let out = fixture.merge_from(&fixture.tree, "w-1");
+    let out = run(&mut fixture.command(&fixture.tree, &["w-1"]), "");
     assert_eq!(out.code, 2, "{}", out.text());
     assert!(out.stderr.contains("main checkout"), "{}", out.stderr);
 }
@@ -443,12 +1133,8 @@ fn refuses_to_run_inside_a_worktree() {
 #[test]
 fn refuses_to_run_in_a_worker_session() {
     let fixture = Fixture::new("merge-worker");
-    let mut command = hook("worker-merge");
-    command
-        .arg("w-1")
-        .current_dir(&fixture.main)
-        .env("AGENT_WORKER", "w-1");
-    let out = run(&mut command, "");
+    let mut command = fixture.command(&fixture.main, &["w-1"]);
+    let out = run(command.env("AGENT_WORKER", "w-1"), "");
     assert_eq!(out.code, 2, "{}", out.text());
     assert!(out.stderr.contains("worker session"), "{}", out.stderr);
 }
@@ -456,99 +1142,7 @@ fn refuses_to_run_in_a_worker_session() {
 #[test]
 fn refuses_an_issue_with_no_worktree_or_two() {
     let fixture = Fixture::new("merge-which");
-    let out = fixture.merge_from(&fixture.main, "w-2");
-    assert_eq!(out.code, 2, "{}", out.text());
-    assert!(out.stderr.contains("no worktree"), "{}", out.stderr);
+    fixture.assert_refused_with(&["w-2"], "no worktree");
     fs::create_dir(fixture.main.join(".worktrees/issue-1-again")).expect("a second worktree");
     fixture.assert_refused("several worktrees");
-}
-
-#[test]
-fn refuses_a_claude_change_that_is_not_on_disk() {
-    let fixture = Fixture::new("merge-claude");
-    let file = ".claude/settings.json";
-    fixture.commit_in_tree(file, "{\"planted\": true}\n");
-    // The index hides the file from status, as a worker that writes it can.
-    git(&fixture.tree, &["update-index", "--assume-unchanged", file]);
-    write(&fixture.tree.join(file), "{}\n");
-    fixture.assert_refused(file);
-}
-
-#[test]
-fn refuses_a_claude_change_whatever_its_case() {
-    let fixture = Fixture::new("merge-claude-case");
-    let file = ".Claude/planted.json";
-    let blob = git_stdout(&fixture.tree, &["rev-parse", "HEAD:g"]);
-    // Through the index alone: a macOS disk would fold the name into .claude/.
-    let entry = format!("100644,{blob},{file}");
-    git(
-        &fixture.tree,
-        &["update-index", "--add", "--cacheinfo", &entry],
-    );
-    git(&fixture.tree, &["commit", "-qm", "case"]);
-    git(&fixture.tree, &["update-index", "--assume-unchanged", file]);
-    fixture.assert_refused(file);
-}
-
-#[test]
-fn starts_no_maintenance_after_the_merge() {
-    let fixture = Fixture::new("merge-maintenance");
-    let trace = fixture.tmp.path().join("trace");
-    let mut command = hook("worker-merge");
-    command
-        .arg("w-1")
-        .current_dir(&fixture.main)
-        .env("AGENT_WORK", fixture.tmp.path().join("work"))
-        .env("GIT_TRACE", &trace);
-    let out = run(&mut command, "");
-    assert_eq!(out.code, 0, "{}", out.text());
-    let trace = fs::read_to_string(trace).expect("read git's trace");
-    assert!(trace.contains("--no-overwrite-ignore"), "{trace}");
-    assert!(!trace.contains("maintenance run"), "{trace}");
-    assert!(!trace.contains("gc --auto"), "{trace}");
-}
-
-#[test]
-fn leaves_nothing_merged_when_the_merge_commit_fails() {
-    let fixture = Fixture::new("merge-unsigned");
-    git(&fixture.main, &["config", "commit.gpgSign", "true"]);
-    git(&fixture.main, &["config", "gpg.program", "false"]);
-    fixture.assert_refused("the merge failed");
-    assert_eq!(git_stdout(&fixture.tree, &["status", "--porcelain"]), "");
-    let started = git_stdout(&fixture.tree, &["rev-parse", "--git-path", "MERGE_HEAD"]);
-    assert!(!fixture.tree.join(started).exists(), "a merge is left open");
-}
-
-#[test]
-fn refuses_a_claude_file_the_branch_deleted_that_is_still_on_disk() {
-    let fixture = Fixture::new("merge-claude-gone");
-    let file = ".claude/settings.json";
-    git(&fixture.tree, &["rm", "-q", "--cached", file]);
-    git(&fixture.tree, &["commit", "-qm", "rm"]);
-    write(
-        &fixture.main.join(".git/info/exclude"),
-        &format!("{file}\n"),
-    );
-    fixture.assert_refused(file);
-}
-
-#[test]
-fn refuses_a_claude_file_whose_mode_is_not_on_disk() {
-    let fixture = Fixture::new("merge-claude-mode");
-    let file = ".claude/settings.json";
-    git(&fixture.tree, &["update-index", "--chmod=+x", file]);
-    git(&fixture.tree, &["commit", "-qm", "mode"]);
-    git(&fixture.tree, &["update-index", "--assume-unchanged", file]);
-    let mode = fs::Permissions::from_mode(0o644);
-    fs::set_permissions(fixture.tree.join(file), mode).expect("keep the old mode");
-    fixture.assert_refused(file);
-}
-
-#[test]
-fn merges_a_claude_change_that_is_installed() {
-    let fixture = Fixture::new("merge-claude-installed");
-    fixture.commit_in_tree(".claude/settings.json", "{\"copied\": true}\n");
-    let out = fixture.merge();
-    assert_eq!(out.code, 0, "{}", out.text());
-    assert!(fixture.tree.join("h").exists());
 }
