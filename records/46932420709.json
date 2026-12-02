@@ -1,0 +1,166 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T17:19:59.384Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46932420709",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46932420709",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0d39b9bfe88bbdb02aedebaa8f3291654b8be496",
+  "source": "pr",
+  "pr_number": 246,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "bfecae05ac93f3b74f990816090031202e245246",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "263-264, 336",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "265-281, 336",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "243-246",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "197-212, 361-369",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "264",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "336-349",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "272-280",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The smudge/process guard reads every config scope. `git config --get-regexp` without `--local` reads system, global and repository config. `git lfs install` writes `filter.lfs.smudge`, `filter.lfs.process` and `filter.lfs.required` to `~/.gitconfig` by default. So any user who has installed git-lfs once gets exit 2 from trunk-update on every repository, including one whose `.gitattributes` never assigns `filter=lfs`. The same exit 2 replaces the \"already at tip\" exit 0. Before this delta that setup worked: a filter driver runs only for paths whose attributes name it, so nothing would have run against the store. The comment's reason (\"would run against the store\") only holds when an attribute names the driver.",
+      "body": "**The smudge/process guard blocks every git-lfs user, not only repositories that use a filter.**\n\n```rust\nlet pattern = r\"^filter\\..*\\.(smudge|process)$\";\nif read(&[\"config\", \"--get-regexp\", pattern]).is_some_and(|found| !found.is_empty()) {\n```\n\n`read` runs through `shared()`. Nothing in `tools/hooks-rs/src` sets `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM` or `HOME`, so `git config --get-regexp` reads the system and global config as well as the repository's own. By default, `git lfs install` writes `filter.lfs.smudge` and `filter.lfs.process` to `~/.gitconfig`, which is how most git-lfs users are set up. For them, trunk-update now exits 2 (\"a smudge or process filter is configured: move the checkout by hand\") on every repository:\n- **Before the move:** a repository with no `filter=` attribute is refused, even though its move would run no filter. git runs a driver only on paths whose attributes name it, and those attributes are read here with `--attr-source={old}` / `--attr-source={tip}`.\n- **The \"already at tip\" path (L338-342):** it now exits 2 instead of 0, because this check runs before it. The lead skill takes that as a refusal to bring to the user.\n\nThe reason the comment and `trunk-update.md` give (\"the store holds neither such a filter's data ... so the move would fail partway\") holds only when an attribute in the old commit or the tip names the driver.\n\nA narrower check keeps the protection. Run it once the tip is in the store, and after the `old == tip` early return. Run `check-attr filter` with `--attr-source={tip}` (and `{old}` for the compare) over the paths that `diff-tree` lists as added or modified. Refuse only when one of them names a driver with a configured `filter.<value>.smudge` or `filter.<value>.process`. Then align the doc's \"is configured\" wording.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0d39b9bfe88bbdb02aedebaa8f3291654b8be496/tools/hooks-rs/src/lead_store.rs#L272-L280",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "274",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `refuses_when_a_smudge_filter_is_configured` sets only `filter.lfs.smudge`. The mutant `r\"^filter\\..*\\.smudge$\"` leaves every test green. A repository with only `filter.x.process` (LFS's long-running filter protocol) would then reach `read-tree` against the store, which has no filter data.",
+      "body": "**The guard's `process` leg has no test.** The only test that reaches this refusal is `refuses_when_a_smudge_filter_is_configured`. It sets `filter.lfs.smudge` alone, and no test under `tools/hooks-rs` sets a `filter.*.process` key. So dropping `|process` from the pattern still passes the suite:\n\n```rust\nlet pattern = r\"^filter\\..*\\.(smudge|process)$\";\n```\n\ngit-lfs configures `filter.lfs.process` (its long-running filter protocol) next to `smudge`. A setup with only `process` would then reach `read-tree -m -u` against the store. Add a sibling test, and keep it whatever shape the guard takes after the scope finding on L272-280:\n\n```rust\n#[test]\nfn refuses_when_a_process_filter_is_configured() {\n    let fixture = Fixture::new(\"tu-process\");\n    git(&fixture.main, &[\"config\", \"filter.lfs.process\", \"cat\"]);\n    let out = fixture.update();\n    fixture.assert_refused(&out, \"a smudge or process filter is configured\");\n    assert_eq!(fixture.head(), fixture.old);\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0d39b9bfe88bbdb02aedebaa8f3291654b8be496/tools/hooks-rs/src/lead_store.rs#L272-L280",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "223-231",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`in_the_way` calls `symlink_metadata` on the added path, which follows a symlink at an ancestor. An untracked or ignored symlink `x` (dangling, or pointing to a folder without `f`) where the tip adds `x/f` reads as NotFound and passes. `read-tree -m -u` then unlinks an ignored symlink without a word, or refuses on an untracked one and the run exits 1 \"failed after the checks\" with nothing moved. Fix: lstat each ancestor of the path and count any non-directory that is not in `gone` as in the way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "344-353",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`in_the_way` receives the tip's added paths after lossy UTF-8 decoding (`Pinned::read` uses `from_utf8_lossy`). If a path the tip adds is not valid UTF-8, it reaches `main.join(path)` with U+FFFD in place of the bad bytes. `symlink_metadata` then returns NotFound, so the path counts as free. `read-tree -m -u` uses the real bytes and overwrites an ignored file the user has under that exact name. The fix is to treat any added path containing `char::REPLACEMENT_CHARACTER` as in the way, as `pinned::blank` already does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "281-283",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"the old commit is its ancestor, so the store then holds it already\" states as fact what `is_ancestor(&old, &tip)` only checks later. `fetch_local(old)` still runs on the next line, so a reader could take that call for redundant. Soften it to \"is expected to be its ancestor\", or drop the clause.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "284",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: moving `let tip = lead.tip(\"trunk-update\")` back after the `old` read and `fetch_local` passes every test. The tip-first order matters only when the store lacks `old` in a shallow or blobless clone, and no fixture builds that.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not re-read `.claude/skills/lead/SKILL.md`, `.claude/hooks/commands/store.md` or `docs/workflow.md`. Its check for docs this delta made false covers only `.claude/hooks/README.md` and `trunk-update.md`. The delta's new behaviour (smudge refusal, folder refusal, tip-first order) may leave those three docs stale without a finding."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.527097200000001,
+  "duration_ms": 314791,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 12941,
+    "cache_read": 315327,
+    "cache_creation": 62826,
+    "total": 391106
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 58,
+      "output": 52952,
+      "cache_read": 741078,
+      "cache_creation": 179096,
+      "cost_usd": 2.2914456000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 6954,
+      "cache_read": 85301,
+      "cache_creation": 63015,
+      "cost_usd": 0.2356516
+    }
+  ],
+  "permission_denials": []
+}
