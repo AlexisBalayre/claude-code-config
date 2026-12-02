@@ -101,17 +101,23 @@ pub fn run(command: &mut Command, stdin: &str) -> Output {
 
 /// Run a fixture git command in `dir` and panic when it fails.
 pub fn git(dir: &Path, args: &[&str]) {
-    let _guard = OPEN_FOR_WRITE.read().unwrap_or_else(|e| e.into_inner());
-    let out = isolated("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        .output()
-        .expect("spawn git");
+    // The guard covers the fork only, as in `run`: the wait would hold off a writer for no reason.
+    let child = {
+        let _guard = OPEN_FOR_WRITE.read().unwrap_or_else(|e| e.into_inner());
+        isolated("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn git")
+    };
+    let out = child.wait_with_output().expect("wait for git");
     assert!(
         out.status.success(),
         "git {args:?} failed: {}",

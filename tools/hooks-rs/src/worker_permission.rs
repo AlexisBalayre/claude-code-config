@@ -48,8 +48,10 @@ fn named(rule: &str, segment: &str) -> String {
             })
             .collect();
         let head = ends.iter().rfind(|end| **end <= 98).map_or(0, |end| *end);
-        let tail = ends.iter().find(|end| **end >= shown.len() - 99);
-        let tail = tail.map_or(shown.len(), |end| *end);
+        let tail = ends
+            .iter()
+            .find(|end| **end >= shown.len() - 99)
+            .map_or(shown.len(), |end| *end);
         shown = format!("{}...{}", &shown[..head], &shown[tail..]);
     }
     format!("rule: {rule}; segment: {shown}")
@@ -595,7 +597,7 @@ pub fn run() {
 
     // The one command `worker-merge` printed for this worker, which the state directory holds
     // and the worker's sandbox cannot write. Any other byte goes through the rules below.
-    if sandboxed && tool == "Bash" && !command.is_empty() {
+    if sandboxed && tool == "Bash" {
         let record =
             agent_work(project_dir()).map(|dir| dir.join(format!("merge-command.{worker}")));
         if record
@@ -913,5 +915,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("rule: request record. could not record the request");
     }
-    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read any issue there, or to comment on or edit the body of the own; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }
