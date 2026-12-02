@@ -1,10 +1,13 @@
 use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::Read;
+use std::fs::File;
+use std::io::{ErrorKind, Read};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// Make the directory `dir` if it is missing, and fail when it is a link or not a directory:
 /// a link a worker planted there would send the lead's files where it chose.
@@ -374,6 +377,26 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
     })
 }
 
+/// Lock `file` exclusively until it is closed, retrying for `wait` while another process holds
+/// it: false when one still does.
+// Never a blocking flock: a worker can open the lead's state, and one that held a lock there
+// would stall the lead for good.
+#[allow(unsafe_code)]
+pub fn lock_within(file: &File, wait: Duration) -> std::io::Result<bool> {
+    let start = Instant::now();
+    while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() != ErrorKind::WouldBlock {
+            return Err(error);
+        }
+        if start.elapsed() >= wait {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(true)
+}
+
 /// Claude Code's own directory: CLAUDE_CONFIG_DIR, else `.claude` under HOME.
 pub fn claude_dir() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
@@ -449,4 +472,32 @@ pub fn agent_work(dir: impl AsRef<Path>) -> Option<PathBuf> {
             .join(".agent-work")
             .join(checkout),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A descriptor flock rejects: a socket's on macOS, a path-only one on Linux.
+    #[cfg(target_os = "macos")]
+    fn unlockable() -> File {
+        let (socket, _) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+        File::from(std::os::fd::OwnedFd::from(socket))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn unlockable() -> File {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open("/")
+            .expect("a path-only descriptor")
+    }
+
+    #[test]
+    fn a_lock_the_file_cannot_take_is_an_error_not_a_held_lock() {
+        let locked = lock_within(&unlockable(), Duration::ZERO);
+        assert!(locked.is_err(), "{locked:?}");
+    }
 }
