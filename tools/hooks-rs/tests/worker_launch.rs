@@ -251,6 +251,7 @@ impl Fixture {
             "verify",
             "stamps",
             "merge-command.w5-1",
+            "merge-conflict.w5-1",
         ]
         .map(|entry| format!("{work}/{entry}"));
         let main = cfg!(target_os = "macos").then(|| format!("{repo}/.git/commondir"));

@@ -805,6 +805,14 @@ fn commits_the_lead_s_resolution_of_every_conflict() {
         fixture.in_store(&["log", "-1", "--format=%P", &merged.id]),
         format!("{} {}", fixture.head(), fixture.tip())
     );
+    let left = std::fs::read_dir(fixture.store()).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("merge-index.")
+    });
+    assert!(!left, "the merge left its index directory in the store");
     let out = fixture.take(&merged);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.status(), " M .claude/hooks/tool.sh");

@@ -8,7 +8,7 @@ use crate::ready_check::sha7;
 use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
 use std::collections::BTreeSet;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
@@ -125,7 +125,16 @@ fn resolve(
     if let Some(missing) = conflicts.iter().find(|path| !files.contains(path)) {
         return Err(format!("{} holds no file for {missing}", dir.display()));
     }
-    let index = work.join(format!("merge-index.{}", std::process::id()));
+    // A directory of the store, which no worker writes: create_dir follows no link and fails on
+    // a path that exists.
+    let slot = pinned
+        .store()
+        .join(format!("merge-index.{}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&slot)
+        .map_err(|error| format!("{}: {error}", slot.display()))?;
+    let index = slot.join("index");
     let store = |args: &[&str]| output(pinned.command().env("GIT_INDEX_FILE", &index).args(args));
     let replaced = || -> Result<String, String> {
         store(&["read-tree", tree])?;
@@ -151,7 +160,7 @@ fn resolve(
         store(&["write-tree"])
     };
     let tree = replaced();
-    let _ = std::fs::remove_file(&index);
+    let _ = std::fs::remove_dir_all(&slot);
     tree
 }
 
