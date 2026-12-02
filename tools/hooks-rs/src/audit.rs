@@ -11,7 +11,7 @@ const LEAKS: [(&str, &str); 4] = [
     ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+"),
     (
         "token",
-        r"(ghp_|gho_|ghs_|github_pat_|xox[abprs]-|AKIA)[A-Za-z0-9_-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+        r"(gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|AKIA|ASIA|glpat-|AIza|npm_|[sr]k_live_)[A-Za-z0-9_-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
     ),
     ("dash", "[\u{2014}\u{2013}]"),
 ];
@@ -174,6 +174,36 @@ mod tests {
                 "AUDIT hit token pr.md:1",
             ]
         );
+    }
+
+    #[test]
+    fn reads_the_token_shapes_of_the_common_services() {
+        for key in [
+            "ghp_",
+            "gho_",
+            "ghs_",
+            "ghu_",
+            "ghr_",
+            "github_pat_",
+            "xoxb-",
+            "xoxe-",
+            "xapp-",
+            "AKIA",
+            "ASIA",
+            "glpat-",
+            "AIza",
+            "npm_",
+            "sk-",
+            "sk_live_",
+            "rk_live_",
+        ] {
+            let mut audit = Audit::new(&[]);
+            audit.text("m", &format!("key {key}abcdefghij0123"));
+            assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{key}");
+        }
+        let mut audit = Audit::new(&[]);
+        audit.text("m", "ASIA and npm_ and AIza and glpat- alone");
+        assert_eq!(audit.verdict("h"), ["AUDIT ok h"]);
     }
 
     #[test]

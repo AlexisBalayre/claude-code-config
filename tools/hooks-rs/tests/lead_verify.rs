@@ -6,8 +6,10 @@ use common::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const BRANCH: &str = "feature/issue-1";
+const LEAD: (&str, &str) = ("Lead", "lead@own.example");
 const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"stub install\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 // The `test` step also records what the checkout it runs in holds.
 const STUB: &str = "#!/bin/bash
@@ -181,15 +183,15 @@ fn audits_a_head_in_one_verdict_line() {
     assert_eq!(out.code, 2, "{}", out.text());
 }
 
-/// Commit in the worktree as `who`, under the message `message`; the committer is the lead.
-fn commit_as(fixture: &Fixture, who: (&str, &str), message: &str) -> String {
+/// Commit in the worktree as author `who` and committer `by`, under the message `message`.
+fn commit_as(fixture: &Fixture, who: (&str, &str), by: (&str, &str), message: &str) -> String {
     let mut command = git_command(&fixture.tree);
     command
         .args(["commit", "-q", "--allow-empty", "-m", message])
         .env("GIT_AUTHOR_NAME", who.0)
         .env("GIT_AUTHOR_EMAIL", who.1)
-        .env("GIT_COMMITTER_NAME", "Lead")
-        .env("GIT_COMMITTER_EMAIL", "lead@own.example");
+        .env("GIT_COMMITTER_NAME", by.0)
+        .env("GIT_COMMITTER_EMAIL", by.1);
     let out = run(&mut command, "");
     assert_eq!(out.code, 0, "{}", out.text());
     git_stdout(&fixture.tree, &["rev-parse", "--short", "HEAD"])
@@ -201,7 +203,7 @@ fn audits_the_messages_and_identities_of_a_head() {
     git(&fixture.main, &["config", "user.name", "Lead"]);
     git(&fixture.main, &["config", "user.email", "lead@own.example"]);
     // The lead's own identity and a clean message pass.
-    commit_as(&fixture, ("Lead", "lead@own.example"), "clean");
+    commit_as(&fixture, LEAD, LEAD, "clean");
     let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
     assert_eq!(out.code, 0, "{}", out.text());
 
@@ -210,6 +212,7 @@ fn audits_the_messages_and_identities_of_a_head() {
     let id = commit_as(
         &fixture,
         ("Eve", "eve@foreign.example"),
+        LEAD,
         "reach me@example.org",
     );
     let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
@@ -218,6 +221,66 @@ fn audits_the_messages_and_identities_of_a_head() {
         out.stdout,
         format!("AUDIT hit email commit {id} author:1\nAUDIT hit email commit {id}:1\n")
     );
+}
+
+#[test]
+fn audits_the_committer_of_a_commit() {
+    let fixture = Fixture::new("lead-audit-committer");
+    git(&fixture.main, &["config", "user.name", "Lead"]);
+    git(&fixture.main, &["config", "user.email", "lead@own.example"]);
+    let id = commit_as(&fixture, LEAD, ("Eve", "eve@foreign.example"), "clean");
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit email commit {id} committer:1\n")
+    );
+}
+
+#[test]
+fn audits_a_signed_head_whatever_the_users_signature_setting() {
+    let fixture = Fixture::new("lead-audit-signed");
+    git(&fixture.main, &["config", "user.name", "Lead"]);
+    git(&fixture.main, &["config", "user.email", "lead@own.example"]);
+    let key = fixture.root().join("key");
+    let made = run(
+        Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key),
+        "",
+    );
+    assert_eq!(made.code, 0, "{}", made.text());
+    let mut sign = git_command(&fixture.tree);
+    sign.args(["-c", "gpg.format=ssh", "-c"])
+        .arg(format!("user.signingkey={}.pub", key.display()))
+        .args(["commit", "-q", "--allow-empty", "-S", "-m", "clean"])
+        .env("GIT_AUTHOR_NAME", "Lead")
+        .env("GIT_AUTHOR_EMAIL", "lead@own.example")
+        .env("GIT_COMMITTER_NAME", "Lead")
+        .env("GIT_COMMITTER_EMAIL", "lead@own.example");
+    let signed = run(&mut sign, "");
+    assert_eq!(signed.code, 0, "{}", signed.text());
+    // The user's own config, which shows each signature's check before its commit's record.
+    let config = fixture.root().join("gitconfig");
+    write(
+        &config,
+        &format!(
+            "[log]\n\tshowSignature = true\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tallowedSignersFile = {}\n",
+            fixture.root().join("signers").display()
+        ),
+    );
+    write(
+        &fixture.root().join("signers"),
+        &format!(
+            "lead@own.example {}",
+            std::fs::read_to_string(format!("{}.pub", key.display())).expect("public key")
+        ),
+    );
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    command.env("GIT_CONFIG_GLOBAL", &config);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stdout.starts_with("AUDIT ok "), "{}", out.text());
 }
 
 #[test]

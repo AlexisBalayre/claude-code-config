@@ -143,6 +143,7 @@ pub fn audit(args: &[String]) {
     // `-z` ends each message with a NUL, which a message cannot hold.
     let log = read(&[
         "log",
+        "--no-show-signature",
         "-z",
         "--format=%h%n%an <%ae>%n%cn <%ce>%n%B",
         &format!("{base}..{head}"),

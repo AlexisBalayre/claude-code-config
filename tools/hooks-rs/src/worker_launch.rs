@@ -615,6 +615,10 @@ pub fn run(args: &[String]) {
         .unwrap_or_else(|_| exit(2))
         .display()
         .to_string();
+    // The lead's list of private names for `audit --terms`: a worker that read it could write
+    // around the audit, or post the names in a comment on its own issue.
+    let mut denied_reads = denied_reads;
+    denied_reads.push(format!("{work}/audit-terms.txt"));
     let tmux = || {
         let mut command = Command::new("tmux");
         command.arg("-S").arg(&socket).stderr(Stdio::inherit());
