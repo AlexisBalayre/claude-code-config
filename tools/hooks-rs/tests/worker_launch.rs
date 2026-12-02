@@ -388,6 +388,19 @@ fn a_refresh_refuses_a_link_to_a_pipe_without_reading_it() {
 }
 
 #[test]
+fn a_refresh_refuses_a_pipe_in_place_of_the_binary_without_reading_it() {
+    let fixture = Fixture::new("fifo-binary");
+    fixture.worktree("issue-1-own");
+    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+    std::fs::remove_file(&copy).expect("make room");
+    let made = Command::new("mkfifo").arg(&copy).status();
+    assert!(made.expect("run mkfifo").success());
+    let (code, _) = launch_within_a_minute(&fixture);
+    assert_eq!(code, Some(2));
+    assert_eq!(fixture.started_in(), "", "claude started");
+}
+
+#[test]
 fn a_relaunch_refuses_settings_that_are_not_a_regular_file_without_reading_them() {
     type Plant = fn(&Fixture, &Path);
     let cases: [(&str, Plant); 7] = [
