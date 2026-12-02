@@ -144,8 +144,9 @@ pub fn run(args: &[String]) {
             ))
         }
     }
-    // The worker cannot write the state directory outside handoffs/, so a copy staged there is
-    // one it could not change after the lead read it.
+    // The worker's sandbox denies the state directory outside handoffs/ (bar its
+    // WORKER_ALLOWED_WRITES paths), so a copy staged there is one it could not change after the
+    // lead read it.
     if !copy
         .parent()
         .is_some_and(|parent| lies_under(parent, &work))
