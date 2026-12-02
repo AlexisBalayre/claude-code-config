@@ -1,0 +1,154 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T11:06:30.273Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46867086617",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46867086617",
+  "actor": "AlexisBalayre",
+  "commit_sha": "299748612c39208ee5ebe958767c38b759e86a71",
+  "source": "pr",
+  "pr_number": 208,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "681-684, 721-725",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "A reused worktree's `.claude/bin/claude-hooks` that is a symlink to a worker-writable file holding the launcher's bytes passes `stale` and never reaches `refresh`'s link refusal. The worktree's hooks then run that link's target outside the sandbox, and the worker can rewrite the target later. The old `check` passed the same link, and the doc declares it (\"a copy that already matches is not checked for links\"). To close it, make `stale` use `symlink_metadata` so a link always counts as stale and `refresh` refuses it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "5",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc lists links and hard links as the only reasons the refresh refuses. `refresh` also exits 2, copying nothing, when `.claude` or `.claude/bin` exists but is not a directory, or when a directory, FIFO or socket sits at the binary's path (\"is a link or in the way\"). The sentence could add \"or anything other than a directory or a single-link file there\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "5",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR body's Done list says the doc change is in `.claude/hooks/README.md`. Since #228 that README has no `worker-launch` row, and the change is in `.claude/hooks/commands/worker-launch.md`. The ticket's intent holds, but the PR body names the wrong file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "305",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment on `assert_refreshed` (\"Whether `copy` is an executable copy of the launcher...\") reads as if the function returns a bool, but it asserts and returns nothing. `docs/conventions/core.md` §Comments asks for an imperative summary, for example \"Assert that `copy` is ...\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "322, 343, 375, 390, 412, 449, 519, 2416, 2541",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`PathBuf::from(fixture.tree(..)).join(\".claude/bin/claude-hooks\")` is repeated nine times in the new tests, and `Fixture::worktree` at line 113 builds the same path by hand. A single `Fixture::binary(dir)` method would serve all ten. Delta about -9 +5.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "330-346, 376-386",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_relaunch_refreshes_a_binary_that_is_not_the_launchers` and `a_relaunch_leaves_a_binary_that_matches_the_launchers` both define the same `inode` closure and hold an open handle with the same comment. One helper such as `same_inode(path, &file)` would serve both. Delta about -6 +4.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "360-372, 459-495",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two tests repeat the same `if hard { hard_link } else { symlink }` branch to plant a link at the binary, and the second also branches on `name == \"hard-link\"`. A `plant(path, target, hard)` helper would remove both branches and the string compare. Delta about -8 +6.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1725-1728",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `!Path::new(&elsewhere).join(\".claude\").exists()` assertion in `a_start_directory_reached_through_a_link_refuses` re-checks a case the earlier start-directory refusal already covers. The settings-refusal test already pins that the refresh runs last. Delta -4.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.854991900000001,
+  "duration_ms": 222727,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 14485,
+    "cache_read": 287590,
+    "cache_creation": 62830,
+    "total": 364917
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 76,
+      "output": 50231,
+      "cache_read": 1063089,
+      "cache_creation": 220305,
+      "cost_usd": 2.5075568
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9937,
+      "cache_read": 288386,
+      "cache_creation": 87657,
+      "cost_usd": 0.3474351
+    }
+  ],
+  "permission_denials": []
+}
