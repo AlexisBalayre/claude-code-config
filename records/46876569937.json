@@ -1,0 +1,137 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T12:03:48.768Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46876569937",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46876569937",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b1a1357d97bb159cc688a12e39c49af3fcf61069",
+  "source": "pr",
+  "pr_number": 198,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "25-44",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hard-link check on the copy (`is_link`, which tests `nlink() > 1`, called from `files_under`) runs only when the lead installs, not when the lead reads. A worker that can hard-link a copy file into a path it can write can do this while the lead reviews: `ln <work>/<copy>/f <work>/handoffs/x`, then rewrite `handoffs/x` (which changes the inode the copy holds), then `rm handoffs/x` so the link count drops back to 1. After that the worker waits as told, and `install-drafts` installs the rewritten bytes and passes the `nlink` check. The lead SKILL only says \"with the worker waiting\" for the install step, not for the read, so this is not the documented check-to-write race. It can't happen on Linux: under bubblewrap the copy sits on the read-only bind and `handoffs/` on a writable bind, and link(2) across mounts returns EXDEV. On macOS it works only if Seatbelt allows link(2) from a readable, non-writable source into an allowWrite path, which is unverified. A cheap fix is docs only: have the worker wait from the copy step through the install, not only during the install.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "99",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc comment `/// Whether \\`file\\` holds exactly \\`bytes\\`.` on `holds` restates the symbol name and its parameters, which docs/conventions/core.md §Comments rules out (\"Never paraphrase the symbol name or a parameter's type\"). An earlier round flagged it and it is still there. Delete it, or say what the name doesn't (for example, that it errors on an unreadable file instead of returning false).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "185-187",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The read-back after a successful `fs::write`/`fs::copy` refuses only on a silent byte mismatch, which needs a concurrent rewrite. That is the check-to-write race the module doc already says it does not defend against. Cutting it would also remove `holds` and its unit test, and shrink `bytes` to one use (about -7 lines). Ignore this if the read-back is a deliberate integrity check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "170-176",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`refuses_a_link_in_the_copy` asserts the same \"in the copy is a link\" message on the same `files_under` path as `refuses_a_hard_link_or_a_link_deep_in_the_copy` (lines 179-190). The deep symlink case already covers the top-level one through the same recursion, so drop the top-level test (about -8 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "134-140",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`refuses_a_linked_directory_that_stays_inside_the_worktree` exercises the same `check_target` branch as `refuses_a_linked_directory_on_a_target_s_path`, since any link is refused whatever it points at. Fold it in as a third row of that test's table, or delete it (about -7 lines). Keep it if it pins a past regression where links were resolved before being refused.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.7461523000000003,
+  "duration_ms": 232319,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 16708,
+    "cache_read": 378800,
+    "cache_creation": 56844,
+    "total": 452370
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 142,
+      "output": 74972,
+      "cache_read": 2114195,
+      "cache_creation": 265355,
+      "cost_usd": 3.420154000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 9926,
+      "cache_read": 330933,
+      "cache_creation": 77418,
+      "cost_usd": 0.32599829999999996
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "python3 -I -c \"\nimport json\nd=json.load(open('/home/runner/.claude/projects/-home-runner-work-claude-code-config-claude-code-config/7d1d4271-e1cd-42c3-8b32-1952f8018ce6/tool-results/bv491ip6v.txt').re"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 198 -- tools/hooks-rs/src/worker_launch.rs tools/hooks-rs/src/worker_merge.rs tools/hooks-rs/tests/worker_launch.rs"
+    }
+  ]
+}
