@@ -1,0 +1,144 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T15:45:53.191Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46917430477",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46917430477",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d9609288b11d311a8a167c3e4200676a8225bf43",
+  "source": "pr",
+  "pr_number": 231,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "811-831",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The new `merge-conflict` deny, the store-held index and the `merge-command` deny all assume the state directory sits outside every path the worker can write, but nothing checks that. `AGENT_WORK` under `/tmp` (the template's `allowWrite`), under a `WORKER_ALLOWED_WRITES` entry or under the main `.git` leaves the lead's reviewed `--resolved` copy (and the `install-drafts` copy) worker-writable: a worker can rewrite it after the lead approves it. On Linux the worker could also rename the state directory away through its writable parent. Making the launch refuse a canonical `work` under any path the worker can write would close this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "397-401, 462-464",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`worker-merge` writes `merge-conflict.<worker>` and `merge-command.<worker>` with `std::fs::write`, which follows a symlink. The launch denies a worker writes only to its own records. When the state directory is worker-writable (for example `AGENT_WORK` under `/tmp`), worker A can plant a link at `merge-conflict.B-<N>` and the lead's next `worker-merge B-<N>` writes through it to any file the lead can write. This is the same link-planting threat #221 names, here on the records rather than the index.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "142-143",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment above `let slot` (\"create_dir follows no link and fails on a path that exists\") restates `fresh_dir`'s doc comment, and it names `create_dir` while the code calls `DirBuilder::create`. `core.md` §Comments forbids that seam duplication. Delete the two lines (-2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "102",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`fresh_dir`'s doc \"it follows no link and refuses a path that exists\" holds only for the final component: `DirBuilder::create` follows links in the parent. The doc also leaves out the 0o700 mode. \"follows no link at `path`\", with the mode named, would be exact.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "818",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"The two sides worker-merge --resolved reads back.\" says what the entry is, not why a worker must not write it. The reason: `resolve` trusts the copy only when the record equals `{head} {tip}`, so a worker able to forge the record defeats the lead's review (`core.md` §Comments: WHY, never WHAT).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "808-815",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The 8-line no-leftover `read_dir().any()` check in `commits_the_lead_s_resolution_of_every_conflict` could move into `writes_the_resolved_index_in_the_store`, which already runs a successful `--resolved` merge. It could also shrink to `.flatten().any(|e| e.file_name().to_string_lossy().starts_with(\"merge-index.\"))`, about -3 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "147",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a `--resolved` run whose `merge-index.<pid>` already exists in the store, for example one left by a killed run whose pid comes back. A git wrapper could create `$STORE/merge-index.$PPID` on its first call, and the test would assert a non-zero exit with the branch unmoved.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.2224670999999994,
+  "duration_ms": 266609,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 13629,
+    "cache_read": 270494,
+    "cache_creation": 55711,
+    "total": 339846
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 124,
+      "output": 55519,
+      "cache_read": 2463143,
+      "cache_creation": 225641,
+      "cost_usd": 2.898842599999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 8775,
+      "cache_read": 316230,
+      "cache_creation": 81667,
+      "cost_usd": 0.32362449999999987
+    }
+  ],
+  "permission_denials": []
+}
