@@ -977,6 +977,19 @@ fn prints_a_holders_label_escaped() {
     assert!(!err.contains('\x1b'), "{err:?}");
 }
 
+// The same bytes in the label of a dead holder, which the takeover notice prints.
+#[test]
+fn prints_a_taken_over_holders_label_escaped() {
+    let repo = Repo::new("takeover-escape");
+    repo.fake_lock(&dead_pid());
+    fs::write(repo.lock().join("label"), "a\x1b[31mb\n").expect("write the label");
+    let code = repo.waiter(&mut repo.gl(&["true"])).finish();
+    let err = repo.read("err");
+    assert_eq!(code, 0, "{err:?}");
+    assert!(err.contains(r"(a\u001b[31mb)"), "{err:?}");
+    assert!(!err.contains('\x1b'), "{err:?}");
+}
+
 #[test]
 fn stops_on_a_stale_slot_it_may_not_empty() {
     let repo = Repo::new("sealed-slot");
