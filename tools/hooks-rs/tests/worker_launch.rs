@@ -2685,7 +2685,11 @@ fn each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule() {
         "aws ssm get-parameter --name x",
         "aws --profile p ssm put-parameter --name x",
         "aws --region eu-west-1 secretsmanager get-secret-value",
+        "aws --profile p ssm",
+        "aws secretsmanager list-secrets",
         "/usr/local/bin/aws ssm get-parameter --name x",
+        "/opt/homebrew/bin/gcloud secrets list",
+        "gcloud --project p secrets",
         "gcloud secrets list",
         "gcloud --project p secrets versions access latest --secret x",
         "pnpm secrets:dev:set",
@@ -2708,8 +2712,9 @@ fn each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule() {
     );
     for command in [
         "ls docs/security",
-        "git commit -m 'security fix'",
-        "cat security.md",
+        "opencode run x",
+        "vaulted ls",
+        "securityfoo x",
         "aws s3 ls",
         "gcloud compute list",
         "pnpm run build",
