@@ -16,6 +16,11 @@ struct Fixture {
 
 impl Fixture {
     fn new(test: &str) -> Fixture {
+        Fixture::with(test, &[], &[])
+    }
+
+    /// The same, with more files in the old commit and in the tip.
+    fn with(test: &str, in_old: &[(&str, &str)], in_tip: &[(&str, &str)]) -> Fixture {
         let tmp = TempDir::new(test);
         let root = tmp.path().canonicalize().expect("resolve the temp dir");
         let (main, work, other) = (root.join("main"), root.join("work"), root.join("other"));
@@ -26,6 +31,9 @@ impl Fixture {
         write(&main.join(".gitignore"), ".worktrees/\n*.ignored\n");
         write(&main.join("a.txt"), "old\n");
         write(&main.join("d.txt"), "gone\n");
+        for (path, text) in in_old {
+            write(&main.join(path), text);
+        }
         git(&main, &["add", "-A"]);
         git(&main, &["commit", "-qm", "old"]);
         git(&main, &["push", "-q", "origin", "main"]);
@@ -34,6 +42,9 @@ impl Fixture {
         write(&other.join("a.txt"), "new\n");
         write(&other.join("b/c.txt"), "added\n");
         write(&other.join("b/e.ignored"), "added\n");
+        for (path, text) in in_tip {
+            write(&other.join(path), text);
+        }
         git(&other, &["rm", "-q", "d.txt"]);
         git(&other, &["add", "-A", "-f"]);
         git(&other, &["commit", "-qm", "tip"]);
@@ -231,6 +242,69 @@ fn leaves_an_unrelated_untracked_file_alone() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.read("notes.txt"), "mine\n");
     assert_eq!(fixture.head(), fixture.tip);
+}
+
+#[test]
+fn writes_the_files_under_the_tips_attributes() {
+    let tip_files = [(".gitattributes", "b/c.txt text eol=crlf\n")];
+    let fixture = Fixture::with("tu-tip-attr", &[], &tip_files);
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read("b/c.txt"), "added\r\n");
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn an_untracked_attributes_file_does_not_hide_an_edit() {
+    let fixture = Fixture::new("tu-attr-pin");
+    git(
+        &fixture.main,
+        &["config", "filter.hide.clean", "sed s/.*/old/"],
+    );
+    write(&fixture.main.join(".gitattributes"), "a.txt filter=hide\n");
+    write(&fixture.main.join("a.txt"), "mine\n");
+    let out = fixture.update();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("local changes"), "{}", out.stderr);
+    assert_eq!(fixture.read("a.txt"), "mine\n");
+    assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn compares_through_the_repositorys_clean_filter() {
+    let old_files = [(".gitattributes", "a.txt filter=up\n")];
+    let fixture = Fixture::with("tu-filter", &old_files, &[]);
+    git(
+        &fixture.main,
+        &["config", "filter.up.clean", "sed s/mine/old/"],
+    );
+    write(&fixture.main.join("a.txt"), "mine\n");
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), fixture.tip);
+}
+
+#[test]
+fn refuses_when_a_smudge_filter_is_configured() {
+    let fixture = Fixture::new("tu-smudge");
+    git(&fixture.main, &["config", "filter.lfs.smudge", "cat"]);
+    let out = fixture.update();
+    fixture.assert_refused(&out, "a smudge or process filter is configured");
+    assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn a_ref_that_cannot_move_after_the_files_exits_one() {
+    let fixture = Fixture::new("tu-partial");
+    write(&fixture.main.join(".git/refs/heads/main.lock"), "");
+    let out = fixture.update();
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.stderr.contains("failed after the checks"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fixture.head(), fixture.old);
 }
 
 #[test]
