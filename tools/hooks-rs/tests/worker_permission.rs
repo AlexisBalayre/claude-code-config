@@ -136,7 +136,7 @@ fn a_hostile_command_stays_on_one_inbox_line() {
 #[test]
 fn an_inbox_line_shows_at_most_300_characters_of_the_call() {
     let lead = Lead::new("wp-inbox-long");
-    let verdict = lead.bash(lead.tmp.path(), &format!("echo {}", "x".repeat(2000)));
+    let verdict = lead.bash(lead.tmp.path(), &format!("touch {}", "x".repeat(2000)));
     let inbox = std::fs::read_to_string(lead.state().join("lead-inbox.txt")).unwrap_or_default();
     let prefix = format!("GRANT? {WORKER} {} ", verdict.id());
     assert_eq!(inbox.len(), prefix.len() + 300 + 1);
@@ -200,10 +200,10 @@ fn the_request_id_of_a_bash_call_is_the_digest_of_worker_tool_input_directory_he
     let lead = Lead::new("wp-id-bash");
     let repo = lead.repo("repo", "feature/issue-12");
     let head = git_stdout(&repo, &["rev-parse", "HEAD"]);
-    let verdict = lead.bash(&repo, "ls -la /tmp");
+    let verdict = lead.bash(&repo, "du -s /tmp");
     let hashed = format!(
         "{WORKER}\nBash\n{}\n{}\n{head}\n{:x}",
-        r#"{"command":"ls -la /tmp","description":"d"}"#,
+        r#"{"command":"du -s /tmp","description":"d"}"#,
         repo.display(),
         Sha256::digest("")
     );
@@ -218,7 +218,7 @@ fn the_request_id_changes_with_the_directory() {
     let lead = Lead::new("wp-id-directory");
     let inside = lead.tmp.path().join("inside");
     std::fs::create_dir(&inside).expect("create the directory");
-    let ids = [lead.tmp.path(), &inside].map(|cwd| lead.bash(cwd, "ls -la").id().to_owned());
+    let ids = [lead.tmp.path(), &inside].map(|cwd| lead.bash(cwd, "du -s").id().to_owned());
     assert!(!ids[0].is_empty() && !ids[1].is_empty());
     assert_ne!(ids[0], ids[1]);
 }
@@ -679,9 +679,9 @@ fn a_grant_does_not_cover_the_call_from_another_directory() {
 fn the_request_id_changes_when_head_moves() {
     let lead = Lead::new("wp-id-head");
     let repo = lead.repo("repo", "feature/issue-12");
-    let before = lead.bash(&repo, "ls -la /tmp");
+    let before = lead.bash(&repo, "du -s /tmp");
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    let after = lead.bash(&repo, "ls -la /tmp");
+    let after = lead.bash(&repo, "du -s /tmp");
     assert!(!before.id().is_empty() && !after.id().is_empty());
     assert_ne!(before.id(), after.id());
 }
@@ -690,10 +690,10 @@ fn the_request_id_changes_when_head_moves() {
 fn a_directory_with_no_commit_hashes_an_empty_head() {
     let lead = Lead::new("wp-id-unborn");
     git(lead.tmp.path(), &["init", "-q", "empty"]);
-    let verdict = lead.bash(&lead.tmp.path().join("empty"), "ls -la /tmp");
+    let verdict = lead.bash(&lead.tmp.path().join("empty"), "du -s /tmp");
     let hashed = format!(
         "{WORKER}\nBash\n{}\n{}\n\n{:x}",
-        r#"{"command":"ls -la /tmp","description":"d"}"#,
+        r#"{"command":"du -s /tmp","description":"d"}"#,
         lead.tmp.path().join("empty").display(),
         Sha256::digest("")
     );
