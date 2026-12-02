@@ -196,3 +196,15 @@ fn a_worker_session_runs_no_check() {
         "{}",
     ));
 }
+
+#[test]
+fn an_empty_worker_name_is_no_worker_session() {
+    let fixture = Fixture::with_violations("empty-worker");
+    let out = run(
+        hook("convention-spot-check")
+            .env("CLAUDE_PROJECT_DIR", &fixture.repo)
+            .env("AGENT_WORKER", ""),
+        "{}",
+    );
+    assert_eq!(out.code, 2, "{}", out.text());
+}
