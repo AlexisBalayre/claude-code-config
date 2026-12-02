@@ -2,7 +2,7 @@
 //! the worker's sandbox, so a link on a target's path would take a write anywhere. The checks hold
 //! for a worker that waits meanwhile: a live one can plant a link between a check and its write.
 
-use crate::common::{agent_work, anchor_here, main_pin, pin};
+use crate::common::{agent_work, anchor_here, in_worker, main_pin, pin};
 use crate::worker_merge::{is_link, worktree_of};
 use crate::worker_permission::issue_of;
 use std::fs;
@@ -99,13 +99,8 @@ fn lies_under(dir: &Path, holder: &Path) -> bool {
     })
 }
 
-/// Whether `file` holds exactly `bytes`.
-fn holds(file: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-    Ok(fs::read(file)? == bytes)
-}
-
 pub fn run(args: &[String]) {
-    if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+    if in_worker() {
         refuse("run it as the lead, not in a worker session")
     }
     let [worker, copy] = args else {
@@ -149,7 +144,9 @@ pub fn run(args: &[String]) {
             ))
         }
     }
-    // The rest of the state directory is the one place the worker's sandbox denies it.
+    // The worker's sandbox denies the state directory outside handoffs/ (bar its
+    // WORKER_ALLOWED_WRITES paths), so a copy staged there is one it could not change after the
+    // lead read it.
     if !copy
         .parent()
         .is_some_and(|parent| lies_under(parent, &work))
@@ -163,14 +160,34 @@ pub fn run(args: &[String]) {
     let mut files = Vec::new();
     files_under(&copy, &copy, &mut files);
     files.sort();
-    // All targets before the first write, so a refusal installs nothing.
-    for file in &files {
-        check_target(&tree, file);
+    if files.is_empty() {
+        refuse(&format!("{} holds no file to install", copy.display()))
+    }
+    // All targets and drafts before the first write, so a refusal installs nothing.
+    let mut drafts = Vec::new();
+    for file in files {
+        if file
+            .components()
+            .any(|part| part.as_os_str() == "dot-claude")
+        {
+            refuse(&format!(
+                "{} still spells .claude as dot-claude; rename the directory in the copy",
+                file.display()
+            ))
+        }
+        check_target(&tree, &file);
+        let from = copy.join(&file);
+        let bytes = fs::read(&from).unwrap_or_else(|error| failed(&from, error));
+        let to = tree.join(&file);
+        if to.exists() {
+            let opened = fs::OpenOptions::new().write(true).open(&to);
+            opened.unwrap_or_else(|error| failed(&to, error));
+        }
+        drafts.push((file, bytes));
     }
 
-    for file in &files {
-        let (from, to) = (copy.join(file), tree.join(file));
-        let bytes = fs::read(&from).unwrap_or_else(|error| failed(&from, error));
+    for (file, bytes) in drafts {
+        let (from, to) = (copy.join(&file), tree.join(&file));
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).unwrap_or_else(|error| failed(parent, error));
         }
@@ -182,22 +199,9 @@ pub fn run(args: &[String]) {
             fs::copy(&from, &to).map(drop)
         };
         written.unwrap_or_else(|error| failed(&to, error));
-        if !holds(&to, &bytes).unwrap_or_else(|error| failed(&to, error)) {
+        if fs::read(&to).unwrap_or_else(|error| failed(&to, error)) != bytes {
             refuse(&format!("{} differs from the copy", to.display()))
         }
         println!("installed {}", to.display());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn holds_only_the_exact_bytes() {
-        let file = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
-        let bytes = fs::read(file).expect("read the manifest");
-        assert!(holds(file, &bytes).expect("compare"));
-        assert!(!holds(file, &bytes[1..]).expect("compare"));
     }
 }

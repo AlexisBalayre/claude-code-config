@@ -815,6 +815,8 @@ pub fn run(args: &[String]) {
         .chain(LEAD_ONLY.iter().map(|entry| format!("{work}/{entry}")))
         // The command worker-merge printed for this worker, which worker-permission allows.
         .chain([format!("{work}/merge-command.{name}")])
+        // The two sides worker-merge --resolved reads back.
+        .chain([format!("{work}/merge-conflict.{name}")])
         .chain([format!("{start}/.claude"), exe_path.clone()])
         .collect();
 
