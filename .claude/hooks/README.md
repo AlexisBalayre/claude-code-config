@@ -12,7 +12,7 @@ Stack-specific values (commands, generated paths, naming pattern, trunk) come fr
 [`.claude/project.env`](../project.env), filled by `/adapt-to-project`. An empty value turns the
 check off, so every hook no-ops harmlessly until the project is adapted.
 
-Each hook has its own file under [`commands/`](commands/), holding its row.
+Each hook has its own file under [`commands/`](commands/), holding its description.
 
 - [`quality-checks`](commands/quality-checks.md): `Stop`
 - [`convention-spot-check`](commands/convention-spot-check.md): `Stop`
@@ -25,7 +25,6 @@ Each hook has its own file under [`commands/`](commands/), holding its row.
 - [`validate-file-naming`](commands/validate-file-naming.md): `PreToolUse(Write)`
 - [`post-compact-state`](commands/post-compact-state.md): `SessionStart(compact)`
 - [`source-check`](commands/source-check.md): `SessionStart`
-
 
 **Configure / disable:** edit the entry under `hooks` in `settings.json`. To add a hook, see
 [`.claude/README.md`](../README.md) ("New hook").
