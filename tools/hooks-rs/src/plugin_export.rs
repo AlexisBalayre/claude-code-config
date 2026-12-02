@@ -34,7 +34,7 @@ fn export(args: &[String]) -> Result<(), String> {
 
     // A ref name would follow whatever its writer moves it to after the diff is read.
     let commit = format!("{sha}^{{commit}}");
-    if git(&main, &["rev-parse", "--verify", "--quiet", &commit])
+    if pinned_out(&main, &["rev-parse", "--verify", "--quiet", &commit])
         .is_none_or(|found| found.trim_ascii_end() != sha.as_bytes())
     {
         return Err(format!("{sha} is not the full id of a commit here"));
@@ -45,15 +45,16 @@ fn export(args: &[String]) -> Result<(), String> {
         .unwrap_or_else(|| "main".into());
     let head = format!("refs/heads/{trunk}");
     // From origin itself: a worker can rewrite the local refs.
-    let listed = git(&main, &["ls-remote", "origin", &head])
+    let listed = pinned_out(&main, &["ls-remote", "origin", &head])
         .ok_or_else(|| format!("ls-remote origin {trunk} failed"))?;
     // The pattern matches by suffix, so only the exact name counts.
+    let named = format!("\t{head}");
     let base = String::from_utf8_lossy(&listed)
         .lines()
-        .find_map(|line| Some(line.split_once('\t').filter(|(_, name)| *name == head)?.0))
+        .find_map(|line| line.strip_suffix(&named))
         .map(str::to_owned)
         .ok_or_else(|| format!("origin has no branch {trunk}"))?;
-    if git(&main, &["cat-file", "-e", &format!("{base}^{{commit}}")]).is_none() {
+    if pinned_out(&main, &["cat-file", "-e", &format!("{base}^{{commit}}")]).is_none() {
         return Err(format!(
             "origin's {trunk} is {base}, which is missing here: run git fetch origin {head}"
         ));
@@ -62,7 +63,7 @@ fn export(args: &[String]) -> Result<(), String> {
     // git archive applies the attributes of the tree it archives, whatever --attr-source says:
     // export-subst writes commit text into a file, and a filter writes what its driver returns.
     // The whole tree, since a file above the exported paths reaches into them.
-    let changed = git(
+    let changed = pinned_out(
         &main,
         &[
             "diff-tree",
@@ -93,7 +94,7 @@ fn export(args: &[String]) -> Result<(), String> {
 
     check_tree(&main, sha)?;
 
-    let archive = git(
+    let archive = pinned_out(
         &main,
         &[&["archive", sha.as_str()][..], &PATHS[..]].concat(),
     )
@@ -165,7 +166,7 @@ fn show_diff(main: &Path, base: &str, sha: &str) -> Option<()> {
         sha,
         "--",
     ];
-    let diff = git(main, &[&args[..], &PATHS[..]].concat())?;
+    let diff = pinned_out(main, &[&args[..], &PATHS[..]].concat())?;
     print_lines(&mut std::io::stdout().lock(), &diff).ok()
 }
 
@@ -177,7 +178,7 @@ fn check_tree(main: &Path, sha: &str) -> Result<(), String> {
     let unread = || format!("cannot read the tree of {sha}");
     // With -t the folders are listed too, each before what it holds.
     let args = [&["ls-tree", "-r", "-t", "-z", sha, "--"][..], &PATHS[..]].concat();
-    let listed = git(main, &args).ok_or_else(unread)?;
+    let listed = pinned_out(main, &args).ok_or_else(unread)?;
     let mut names = HashMap::new();
     let mut folders = HashSet::new();
     let mut files = HashSet::new();
@@ -213,7 +214,7 @@ fn check_tree(main: &Path, sha: &str) -> Result<(), String> {
         }
     }
     for (path, id) in links {
-        let target = git(main, &["cat-file", "blob", &id]).ok_or_else(unread)?;
+        let target = pinned_out(main, &["cat-file", "blob", &id]).ok_or_else(unread)?;
         if !resolve(path, &target).is_some_and(|found| files.contains(found.as_slice())) {
             return Err(format!(
                 "refused, since the link {} points at {}, not by a relative path to a file the \
@@ -261,7 +262,9 @@ fn resolve(link: &[u8], target: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The path `dir` names, once it is a folder that is empty or still to make, outside the
-/// checkout `main`, whose files a session can write.
+/// checkout `main`, whose files a session can write. A session can write some folders outside
+/// it too, such as its scratch ones, which pass: pick one no session can write, such as a new
+/// folder directly in the user's home.
 fn new_folder(dir: &Path, main: &Path) -> Result<PathBuf, String> {
     let shown = dir.display();
     let target = match dir.symlink_metadata() {
@@ -291,7 +294,7 @@ fn new_folder(dir: &Path, main: &Path) -> Result<PathBuf, String> {
 }
 
 /// The stdout of a git call in the main checkout, or None when it fails; its stderr is printed.
-fn git(main: &Path, args: &[&str]) -> Option<Vec<u8>> {
+fn pinned_out(main: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let out = pinned::git().current_dir(main).args(args).output().ok()?;
     print_stderr(&out.stderr);
     out.status.success().then_some(out.stdout)

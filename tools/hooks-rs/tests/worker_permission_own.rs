@@ -244,6 +244,8 @@ fn a_secrets_tool_as_the_command_word_has_no_grant_route() {
             "gcloud --project p secrets list",
             "vault kv get secret/app",
             "vault read -field=token auth/x",
+            "security find-generic-password -s gh:github.com -w",
+            "/usr/bin/security dump-keychain",
         ],
         NO_ROUTE,
     );
@@ -426,6 +428,7 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
             "bash -lc 'grep -rn JWT_SECRET .env.example'",
             "gcloud compute instances list --filter name=secrets-box",
             "ls vault",
+            "cat docs/explanation/security-model.md",
         ],
     );
 }

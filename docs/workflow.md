@@ -42,7 +42,7 @@ This matters more with an agent in the loop:
 | Mechanism | File | What it guarantees |
 | :-------- | :--- | :----------------- |
 | Branch protection | `claude-hooks git-safety` | Blocks `git checkout -b` on the trunk, blocks pushes to the trunk, blocks `git reset --hard` and `rm -rf`. |
-| Worktree creation | `claude-hooks worktree-create` | `.claude/bin/claude-hooks worktree-create <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`. |
+| Worktree creation | `claude-hooks worktree-create` | `.claude/bin/claude-hooks worktree-create <name>` always makes `.worktrees/<name>` on `feature/<name>` and runs `INSTALL_CMD`, unless [the gates install](#dependencies-at-the-gates). |
 | Worktree removal | `claude-hooks worktree-remove` | `.claude/bin/claude-hooks worktree-remove <name>...` keeps a worktree with uncommitted or untracked files (ignored ones go with it), a detached HEAD, or a branch outside `<prefix>/` (`WORKTREE_BRANCH_PREFIX`). It deletes the branch once a PR merged into `GIT_TRUNK` shipped its tip, along with `origin`'s copy while that is still at the tip, or once `origin`'s copy holds every commit. `--merged` does the same for every worktree whose tip a merged PR shipped, and keeps the rest. |
 | Quality gate | `claude-hooks quality-checks` | On every `Stop`, runs `FORMAT_FIX_CMD` and `LINT_CMD` (from `.claude/project.env`) on the dirty files of the session's checkout or worktree; blocks on a lint failure. An empty key skips that check. In a worker session it runs nothing: the worker runs both inside its sandbox, and `verify` lints. |
 | Push gate | `claude-hooks verify`, `claude-hooks pre-push` | `.claude/bin/claude-hooks verify` runs `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD`, plus the hooks crate's fmt, clippy and tests when the branch touches `tools/hooks-rs` or a file its tests read ([hooks README](../.claude/hooks/README.md)), on the committed tree and records it as green; `pre-push` refuses a tree without that record, and a PR above the size cap. A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches one of these. `setup.sh` installs the git hooks, which run the binary of the checkout they fire in and refuse the commit or push when it has none, and fetches the hooks binary built from the checkout's `tools/hooks-rs` (or builds it with cargo when no release matches; re-run it after a pull that changes the crate), which `worktree-create` copies into each new worktree. |
@@ -50,6 +50,26 @@ This matters more with an agent in the loop:
 | Context survival | `claude-hooks post-compact-state` | Re-injects the session's directory, the project checkout's branch, worktrees and open PRs after compaction. |
 | Visibility | `claude-hooks statusline` | Shows the active worktree branch, context usage, and cost in the statusline. |
 | `CLAUDE.md` | repo root | States the rule in always-on context: PRs only, worktrees only, never the trunk. |
+
+## Dependencies at the gates
+
+With `DEPS_LOCKFILES` and `DEPS_DIRS` both set in `.claude/project.env`, `worktree-create` installs nothing. `claude-hooks ensure-deps` runs instead before `verify`'s gates, before `pre-commit`'s lint and before the `Stop` hook's format and lint; run it yourself before any other command that needs the dependencies. It does nothing while the folders it last made are there and the keys, `INSTALL_CMD` and the lockfiles are unchanged. It records that in the tree's git directory.
+
+Otherwise:
+
+- **A worktree under `.worktrees/` that matches the main checkout** (same keys, `INSTALL_CMD` and lockfile contents) gets copy-on-write clones of the main checkout's folders: `clonefile` on APFS, a reflink on btrfs or XFS. It runs `INSTALL_CMD` instead when the filesystem cannot clone, a folder is missing from the main checkout or holds a virtualenv (`pyvenv.cfg`), or the main checkout's last `ensure-deps` was for other lockfiles or failed.
+- **A worktree under `.worktrees/` that differs** is never installed by a gate, since an install runs the new packages' scripts. The gate fails and prints `ensure-deps --install <commit id>`, naming the worktree's `HEAD`; while `project.env` or a lockfile is uncommitted, it asks for a commit first instead. Close the worker session in that worktree, read the diff of the lockfiles, `project.env` and the package manifests, then run the command there. It refuses unless `HEAD` is that commit, `project.env` and each lockfile on disk equal it, and the tree holds no other change and no untracked file. It compares with the tree's `.gitattributes` and `core.autocrlf` off, since either can make a changed file compare equal: a file they convert at checkout (`eol=crlf`, `ident`, `working-tree-encoding`, Git LFS) differs, so such a tree cannot go through `--install`, and nor can any tree under a git too old for `--attr-source`. It reads the commit from [the lead's store](#commands-in-a-workers-worktree), not from the objects a worker writes. A file that a `.gitignore` or your global excludes ignore passes unchecked, though the install may read it (an ignored `.npmrc`). It does refuse an ignored `.gitignore` outside `DEPS_DIRS` with a package manifest (`package.json`, `pyproject.toml`, `Cargo.toml` and the like) in its folder or below: a new package whose own `.gitignore` holds `*` hides itself, though a workspace glob would install it and run its scripts. A tool's cache that ignores itself (`.ruff_cache`) holds no manifest and passes. It also refuses each submodule path outside `DEPS_DIRS` that is neither missing nor an empty folder, since no listing looks inside one: `git worktree add` leaves them empty, and an install that needs a submodule's files cannot go through `--install`. In your own worktree: commit the lockfile and manifest alone (with no other source file staged, `pre-commit` passes), `git stash push -u -m <tag>`, install, then `git stash apply <sha>`, the `<sha>` from `git stash list --format='%H %gs'`: every worktree shares the stash stack, so a bare `pop` can take another's entry.
+- **The main checkout, or a worktree kept elsewhere,** runs `INSTALL_CMD`.
+- **The `Stop` hook** only clones. Where an install is due, or another `ensure-deps` is running in the tree or in the main checkout it would clone, it skips format and lint, without blocking, and says why. A gate waits for that other run, and names the lock it waits for.
+
+Each folder must be ignored by git, hold no tracked file and be reached through no link, and no two may repeat or hold one another. A worker's sandbox reaches no package registry, so an install there fails unless `WORKER_ALLOWED_DOMAINS` and `WORKER_ALLOWED_WRITES` allow it. In a worker (`AGENT_WORKER` set), or while a merge or a cherry-pick is under way (neither remedy above can run then), `pre-commit` only warns when the dependencies are not ready, and still runs lint; `verify` refuses. When every staged source file is a lockfile, `project.env` or a package manifest, `pre-commit` anywhere warns and skips lint instead: that commit may be the one `--install` waits for.
+
+Limits:
+
+- The lead's `verify <head>` uses neither a worker's dependency folders nor its record: it runs `INSTALL_CMD` in a fresh checkout of that commit, so read the lockfile diff first.
+- A main checkout that ran no `ensure-deps` is trusted to match its lockfiles. After a pull that changes them, install there.
+- A clone keeps absolute paths its files hold: pnpm's `node_modules/.bin` shims still name the main checkout.
+- A clone is made in `.<folder>.deps-staging` beside its destination, and the folder it replaces waits in `.<folder>.deps-old`. A run killed midway can leave either, untracked and not ignored, until the next `ensure-deps` that clones removes it; delete it by hand otherwise.
 
 ## Commands in a worker's worktree
 
@@ -69,9 +89,9 @@ test ! -e .git/commondir &&
 git --git-dir <store> diff <base>...<head>
 ```
 
-`store` prints `<store>`, `<base>` and `<head>`. A `<base>` that is the empty tree (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) means the branch shares no commit with the trunk: stop there. When `<base>` is otherwise not the SHA `ls-remote` prints, the diff can hide a change the merge makes: run `worker-merge` (below) while the worker waits, and run these commands again once it exits 0 or the worker has committed its resolution.
+`store` prints `<store>`, `<base>` and `<head>`. A `<base>` that is the empty tree (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) means the branch shares no commit with the trunk: stop there. When `<base>` is otherwise not the SHA `ls-remote` prints, the diff can hide a change the merge makes: have the worker take the trunk with `worker-merge` (below), and run these commands again once it has.
 
-For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout while the worker waits: it makes the checks below itself, never pushes, and leaves a conflict for the worker. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
+For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>` from the main checkout: it makes the merge in the lead's store, writes nothing in the worktree, never pushes, and prints the command the worker takes the commit with. Under `.claude/` that command updates the index alone: once it has run, and you have read the commit's changes there, write each changed or added file into the worktree from the store (`git --git-dir <store> show <commit>:<path>`, then `chmod +x` for mode `100755`) and delete each deleted one. On a conflict it makes no commit: run it again with `--resolved <dir>`, your reviewed copy of each conflicting file, which it takes only for the head and trunk tip it just reported. When another command has to run in the worktree, name the repository yourself, from the main checkout. Find the admin directory by the `gitdir` files, never through the worktree's `.git` file, which the worker writes: its name can differ from the worktree's. Exactly one must match, and its `HEAD`, which the worker can write too, must still name the worker's branch:
 
 ```sh
 wt="$PWD/.worktrees/issue-<N>"             # the worktree's directory, slug included
@@ -82,7 +102,18 @@ cat "$admin/commondir"                     # ../..
 test ! -e .git/commondir &&
   test "$(git config --file .git/config --bool --default false extensions.worktreeConfig)" = false &&
   GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
-  git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null merge origin/main
+  git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null status --ignore-submodules=all
+```
+
+A command `worker-merge` printed stops, before the branch moves, on a change or deletion of a file the worker's sandbox hides from reads (`unable to stat` on macOS; `unsupported file type` or `cannot hash` on Linux). You then run it yourself, outside any sandbox, so stop every worker session first: each can write the refs and reflogs the command writes to (this one its admin directory too), and the command looks for planted links only once. Stop each name `.claude/bin/claude-hooks worker-tmux list` prints with `worker-tmux stop <name>`, start none (`worker-launch`, `launch-tick`) until your run has ended, and relaunch them after it. The run is safe only with no worker process left running, one a session left in the background included, so check that none is. Then, from your own terminal and once the checks above pass, run it naming the repository the same way:
+
+```sh
+( test ! -e .git/commondir &&
+  export GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
+    GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0= \
+    GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null &&
+  cd "$wt" &&
+  <the printed command> )
 ```
 
 A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.

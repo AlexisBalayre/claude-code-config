@@ -52,7 +52,7 @@ Done when each agreed change is committed and nothing else changed.
 
 In a worker session, push as your worker prompt says; the user's approvals below come to you through the lead. In a solo or lead session, ask the user whether to commit/push.
 
-In every session, a bot thread gets no reply: the one post is REVIEW.md §2's code-evidence answer to an important the user challenges. A human reviewer's thread gets only the reply the user approves. After the push, set each thread's state:
+In every session, a bot thread gets no reply: the one post is REVIEW.md §2's code-evidence answer to an important the user challenges. A human reviewer's thread gets only the reply the user approves. After the push, set each thread's state; a worker resolves and leaves open the same threads as any session, and hands the lead a reply or resolve its sandbox refuses:
 
 - **Addressed by a change**, or **agreed, no change needed**: resolve the thread (GraphQL `resolveReviewThread`).
 - **Conceded challenge** (the finding was a false positive): resolve; the user's 👎 on the bot's comment is the record (REVIEW.md §2).

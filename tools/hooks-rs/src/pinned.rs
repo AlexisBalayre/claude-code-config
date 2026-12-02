@@ -25,8 +25,8 @@ pub fn git() -> Command {
 pub enum Merge {
     /// The id of the merged tree.
     Clean(String),
-    /// The conflicting paths, space separated.
-    Conflicts(String),
+    /// The id of the merged tree, which holds the conflict markers, and the conflicting paths.
+    Conflicts(String, Vec<String>),
     Failed,
 }
 
@@ -70,6 +70,52 @@ const STORE: [&str; 6] = [
 /// The repository's settings that reading origin needs, to reach it and sign in.
 const REMOTE_KEYS: &str = r"^(remote\.origin\.(url|proxy|proxyauthmethod|uploadpack|vcs)|core\.(sshcommand|gitproxy|askpass)|(ssh|http|credential|protocol)\..*|url\..*\.insteadof)$";
 
+/// The files a package manager reads a package from.
+const MANIFESTS: [&str; 15] = [
+    "package.json",
+    "package.json5",
+    "package.yaml",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "Cargo.toml",
+    "go.mod",
+    "Gemfile",
+    "*.gemspec",
+    "composer.json",
+    "deno.json",
+    "deno.jsonc",
+    "mix.exs",
+    "pubspec.yaml",
+];
+
+/// Whether the file `path` names is one a package manager reads a package from.
+pub(crate) fn is_manifest(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    MANIFESTS
+        .iter()
+        .any(|manifest| match manifest.strip_prefix('*') {
+            Some(end) => name.ends_with(end),
+            None => name == *manifest,
+        })
+}
+
+/// Whether `tree` holds nothing, or an empty folder, at `path`, as git listed it.
+fn blank(tree: &Path, path: &str) -> bool {
+    // A name that is not UTF-8 reaches here altered, and its folder would pass for missing.
+    if path.contains(char::REPLACEMENT_CHARACTER) {
+        return false;
+    }
+    let at = tree.join(path);
+    match at.symlink_metadata() {
+        Ok(found) => {
+            found.is_dir()
+                && std::fs::read_dir(at).is_ok_and(|mut entries| entries.next().is_none())
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// A bare repository of the lead's own, which no worker can write. Objects enter it by
 /// `git fetch` alone, which names each by its content, and its `refs/lead/<id>` marks a commit
 /// that arrived with all it reaches.
@@ -97,7 +143,8 @@ impl Pinned {
         })
     }
 
-    fn command(&self) -> Command {
+    /// git on the store, with none of the repository's config.
+    pub fn command(&self) -> Command {
         let mut command = git();
         for setting in STORE {
             command.args(["-c", setting]);
@@ -141,17 +188,20 @@ impl Pinned {
         if self.holds(id) {
             return true;
         }
-        let _ = self
-            .command()
-            .arg("-C")
-            .arg(&self.main)
-            .args(options)
-            .args(["fetch", "--quiet", "--no-write-fetch-head", "--no-tags"])
-            .args(["--no-recurse-submodules", "--no-auto-maintenance"])
-            .args(source)
-            .arg(format!("+{id}:refs/lead/{id}"))
-            .status();
-        self.holds(id)
+        // A second try: another run's fetch of `id` can hold the lock of its ref.
+        (0..2).any(|_| {
+            let _ = self
+                .command()
+                .arg("-C")
+                .arg(&self.main)
+                .args(options)
+                .args(["fetch", "--quiet", "--no-write-fetch-head", "--no-tags"])
+                .args(["--no-recurse-submodules", "--no-auto-maintenance"])
+                .args(source)
+                .arg(format!("+{id}:refs/lead/{id}"))
+                .status();
+            self.holds(id)
+        })
     }
 
     /// Copy the commit `id` from the repository its workers write, as for a commit not pushed.
@@ -175,20 +225,8 @@ impl Pinned {
     /// `-c` options carrying the settings in `REMOTE_KEYS` that git reads in the repository
     /// and not in the store: its own, and those a conditional include adds there.
     fn origin_options(&self) -> Vec<String> {
-        let list = |dir: &Path| -> Vec<String> {
-            let out = git()
-                .args(["config", "--null", "--get-regexp", REMOTE_KEYS])
-                .env("GIT_DIR", dir)
-                .env("GIT_COMMON_DIR", dir)
-                .output();
-            let out = out.map(|out| out.stdout).unwrap_or_default();
-            String::from_utf8_lossy(&out)
-                .split_terminator('\0')
-                .map(str::to_owned)
-                .collect()
-        };
-        let mut shared = list(&self.store);
-        list(&self.common)
+        let mut shared = settings(&self.store, REMOTE_KEYS);
+        let added = settings(&self.common, REMOTE_KEYS)
             .into_iter()
             // Passed a second time, an HTTP header would be sent twice.
             .filter(|entry| match shared.iter().position(|seen| seen == entry) {
@@ -197,9 +235,14 @@ impl Pinned {
                     false
                 }
                 None => true,
-            })
-            .flat_map(|entry| ["-c".to_owned(), entry.replacen('\n', "=", 1)])
-            .collect()
+            });
+        as_options(added)
+    }
+
+    /// `-c` options carrying the repository's settings whose names match `pattern`, for a call
+    /// on the store. A worker cannot write the config they come from.
+    pub fn repo_options(&self, pattern: &str) -> Vec<String> {
+        as_options(settings(&self.common, pattern).into_iter())
     }
 
     fn fetch_origin(&self, id: &str) -> bool {
@@ -214,36 +257,91 @@ impl Pinned {
         self.fetch_origin(id) || self.fetch_local(id)
     }
 
-    /// Copy the commit `id`, which the store holds, into the repository its workers write, for a
-    /// git that runs there.
-    pub fn deliver(&self, id: &str) -> bool {
-        if crate::common::refuse_worktree_config(&self.common).is_err() {
-            return false;
-        }
-        // For the objects alone: FETCH_HEAD, a ref or its reflog would be written through a
-        // symlink a worker put there, into any file the lead can write.
-        git()
-            .arg("-C")
-            .arg(&self.main)
-            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
-            .args(["fetch", "--quiet", "--no-write-fetch-head", "--refmap="])
-            .args([
-                "--no-tags",
-                "--no-recurse-submodules",
-                "--no-auto-maintenance",
-            ])
-            .arg(&self.store)
-            .arg(format!("refs/lead/{id}"))
-            // Named outright, so a `commondir` planted since `common_dir` ran is not read.
-            .env("GIT_DIR", &self.common)
-            .env("GIT_COMMON_DIR", &self.common)
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-
     pub fn store(&self) -> &Path {
         &self.store
+    }
+
+    /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
+    /// untracked ones included, one per line, as is each ignored `.gitignore` outside the
+    /// folders `skip` that has a package manifest in its folder or below, and each submodule
+    /// path outside them that holds anything. The index and excludes are the store's or the
+    /// user's, so none a worker writes hides a file. The tree's attributes are off, since one
+    /// can make a changed file compare equal: a file they or `core.autocrlf` convert differs.
+    /// None when git fails, as one without `--attr-source` does.
+    pub fn changes(&self, tree: &Path, id: &str, skip: &[String]) -> Option<String> {
+        let index = self
+            .store
+            .join(format!("tree-index.{}", std::process::id()));
+        let empty = self.read(&["hash-object", "-t", "tree", "/dev/null"])?;
+        let attributes = format!("--attr-source={empty}");
+        let run = |args: &[&str]| -> Option<String> {
+            let out = self
+                .command()
+                .args(["-c", "core.autocrlf=false", &attributes])
+                .arg("-C")
+                .arg(tree)
+                .args(args)
+                .env("GIT_WORK_TREE", tree)
+                .env("GIT_INDEX_FILE", &index)
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let compare = || -> Option<String> {
+            run(&["read-tree", id])?;
+            run(&["update-index", "-q", "--refresh"])?;
+            let changed = run(&["diff-index", "--name-only", "--ignore-submodules=all", id])?;
+            let outside: Vec<String> = skip
+                .iter()
+                .map(|dir| format!(":(exclude,literal){dir}"))
+                .collect();
+            // Whatever the letter case, which a filesystem may not tell apart.
+            let listed = |flags: &[&str], names: &[&str]| -> Option<String> {
+                let specs: Vec<String> = names
+                    .iter()
+                    .map(|name| format!(":(glob,icase)**/{name}"))
+                    .collect();
+                let mut args = vec!["ls-files", "-z"];
+                args.extend(flags);
+                args.push("--");
+                args.extend(specs.iter().chain(&outside).map(String::as_str));
+                run(&args)
+            };
+            // An ignored `.gitignore` can ignore the folder that holds it, hiding from the
+            // listing above a package a workspace glob still installs. A tool's cache holds
+            // such a file too, and no manifest.
+            let ignored = listed(
+                &["--others", "--ignored", "--exclude-standard"],
+                &[".gitignore"],
+            )?;
+            let manifests = listed(&["--cached", "--others"], &MANIFESTS)?;
+            let hiding: Vec<String> = ignored
+                .split_terminator('\0')
+                .filter(|file| {
+                    let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+                    manifests
+                        .split_terminator('\0')
+                        .any(|manifest| Path::new(manifest).starts_with(folder))
+                })
+                .map(|file| format!("{file}\n"))
+                .collect();
+            // None of the listings looks inside a submodule's folder, so it must hold nothing.
+            let mut args = vec!["ls-files", "-s", "-z", "--"];
+            args.extend(outside.iter().map(String::as_str));
+            let filled: Vec<String> = run(&args)?
+                .split_terminator('\0')
+                .filter_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t'))
+                .filter(|(_, path)| !blank(tree, path))
+                .map(|(_, path)| format!("{path}\n"))
+                .collect();
+            let untracked = run(&["ls-files", "--others", "--exclude-standard"])?;
+            Some(changed + &untracked + &hiding.concat() + &filled.concat())
+        };
+        let found = compare();
+        let _ = std::fs::remove_file(&index);
+        found
     }
 
     /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there.
@@ -279,22 +377,49 @@ impl Pinned {
 
     /// Merge `rev` into `trunk` in memory.
     pub fn merge(&self, trunk: &str, rev: &str) -> Merge {
-        let args = ["merge-tree", "--write-tree", "--name-only", trunk, rev];
-        let Ok(out) = self.command().args(args).output() else {
+        self.merge_tree(&[], &[], '\n', trunk, rev)
+    }
+
+    /// `merge` with rename detection off, so that no side's edit lands on another path, with
+    /// the trunk's attributes, and with each conflicting path as it is, unquoted.
+    pub fn merge_without_renames(&self, ours: &str, trunk: &str) -> Merge {
+        // A bare repository reads no `.gitattributes` unasked, so a `-merge` file would merge by
+        // lines; an older git ignores `attr.tree`. The renames setting stands in for
+        // `merge-tree -X`, which is younger than `--write-tree`.
+        let attributes = format!("attr.tree={trunk}");
+        let config = ["-c", "merge.renames=false", "-c", &attributes];
+        self.merge_tree(&config, &["-z"], '\0', ours, trunk)
+    }
+
+    fn merge_tree(
+        &self,
+        config: &[&str],
+        options: &[&str],
+        end: char,
+        ours: &str,
+        theirs: &str,
+    ) -> Merge {
+        let mut command = self.command();
+        command
+            .args(config)
+            .args(["merge-tree", "--write-tree", "--name-only"])
+            .args(options)
+            .args([ours, theirs]);
+        let Ok(out) = command.output() else {
             return Merge::Failed;
         };
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let mut lines = stdout.lines();
-        // Exit 1 means a conflict only when the first line is the merged tree's id: git also
+        let mut fields = stdout.split(end);
+        // Exit 1 means a conflict only when the first field is the merged tree's id: git also
         // exits 1, with no id, on a rev it cannot merge.
-        let tree = lines
+        let tree = fields
             .next()
             .filter(|tree| tree.len() >= 40 && tree.bytes().all(|b| b.is_ascii_hexdigit()));
         match (out.status.code(), tree) {
             (Some(0), Some(tree)) => Merge::Clean(tree.to_owned()),
-            (Some(1), Some(_)) => {
-                let paths: Vec<&str> = lines.take_while(|line| !line.is_empty()).collect();
-                Merge::Conflicts(paths.join(" "))
+            (Some(1), Some(tree)) => {
+                let paths = fields.take_while(|path| !path.is_empty());
+                Merge::Conflicts(tree.to_owned(), paths.map(str::to_owned).collect())
             }
             _ => Merge::Failed,
         }
@@ -330,6 +455,26 @@ impl Pinned {
         }
         Ok(Some(tip))
     }
+}
+
+/// The entries `name\nvalue` of the repository `dir` whose names match `pattern`.
+fn settings(dir: &Path, pattern: &str) -> Vec<String> {
+    let out = git()
+        .args(["config", "--null", "--get-regexp", pattern])
+        .env("GIT_DIR", dir)
+        .env("GIT_COMMON_DIR", dir)
+        .output();
+    let out = out.map(|out| out.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&out)
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect()
+}
+
+fn as_options(entries: impl Iterator<Item = String>) -> Vec<String> {
+    entries
+        .flat_map(|entry| ["-c".to_owned(), entry.replacen('\n', "=", 1)])
+        .collect()
 }
 
 /// A sandbox that binds over a missing denied path can leave an empty file at `path`, where a

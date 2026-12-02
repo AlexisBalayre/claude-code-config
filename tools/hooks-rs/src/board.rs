@@ -203,7 +203,7 @@ impl Board {
     fn merge(&self, rev: &str) -> String {
         match self.pinned.merge(&self.trunk, rev) {
             Merge::Clean(_) => "clean".to_owned(),
-            Merge::Conflicts(paths) => format!("conflicts: {paths}"),
+            Merge::Conflicts(_, paths) => format!("conflicts: {}", paths.join(" ")),
             Merge::Failed => "failed".to_owned(),
         }
     }

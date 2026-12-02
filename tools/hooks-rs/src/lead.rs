@@ -30,8 +30,13 @@ fn enter(command: &str) -> (PathBuf, PathBuf) {
 
 /// Replace this process with claude as the lead, in the main checkout.
 pub fn lead(args: &[String]) {
-    let (_, work) = enter("lead");
+    let (main, work) = enter("lead");
     let mut claude = Command::new("claude");
+    // A flag, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
+    let board = main.join(".claude/mods/lead-board");
+    if board.join(".claude-plugin/plugin.json").is_file() {
+        claude.arg("--plugin-dir").arg(board);
+    }
     match args.split_first() {
         Some((flag, rest)) if flag == "--continue" || flag == "-c" => {
             claude.arg("--continue").args(rest);
