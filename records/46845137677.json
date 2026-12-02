@@ -1,0 +1,119 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:55:57.561Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46845137677",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46845137677",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f90e34681e537d97a870b0ef12bd4929f1edca4d",
+  "source": "pr",
+  "pr_number": 208,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "620-623",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test pins that a linked copy whose bytes already match the launcher passes, which the PR states as unchanged behaviour.",
+      "body": "**Test adequacy:** The PR body lists \"A linked copy whose bytes already match still passes\" under Unchanged, but no test pins it.\n\n`stale` now gates the read on a check that follows links:\n\n```rust\nlet stale = |copy: &str| {\n    !std::fs::metadata(copy).is_ok_and(|found| found.is_file())\n        || !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)\n};\n```\n\nSuppose `std::fs::metadata` is swapped for `std::fs::symlink_metadata`. A matching symlinked worktree copy then counts as stale and goes to `refresh`, which refuses it with \"is a link or in the way\". A matching symlinked main-checkout copy refuses the first launch. Every test still passes:\n\n- The fixture only plants plain copies (`std::fs::copy(env!(\"CARGO_BIN_EXE_claude-hooks\"), …)`).\n- `a_relaunch_leaves_a_binary_that_matches_the_launchers` uses a plain copy.\n- Every planted link points at differing bytes (`\"keep\"`), a FIFO, or nothing.\n\nThe case can happen. The main checkout goes through the same `stale` check, and someone may symlink its `.claude/bin/claude-hooks` to a local build.\n\nSuggested test, placed after `a_relaunch_leaves_a_binary_that_matches_the_launchers`:\n\n```rust\n#[test]\nfn a_relaunch_leaves_a_linked_binary_whose_bytes_match_the_launchers() {\n    for (name, hard) in [(\"matching-symlink\", false), (\"matching-hard-link\", true)] {\n        let fixture = Fixture::new(name);\n        fixture.worktree(\"issue-1-own\");\n        let copy = PathBuf::from(fixture.tree(\"issue-1-own\")).join(\".claude/bin/claude-hooks\");\n        let outside = fixture.root.join(\"outside\");\n        std::fs::copy(env!(\"CARGO_BIN_EXE_claude-hooks\"), &outside).expect(\"copy the binary\");\n        std::fs::remove_file(&copy).expect(\"make room\");\n        if hard {\n            std::fs::hard_link(&outside, &copy).expect(\"plant the hard link\");\n        } else {\n            symlink(&outside, &copy).expect(\"plant the link\");\n        }\n        let out = fixture.launch(&[\"w5-1\"]);\n        assert_eq!(out.code, 0, \"{name}: {}\", out.text());\n        assert!(!out.stderr.contains(\"refreshed\"), \"{name}: {}\", out.stderr);\n        assert_eq!(copy.symlink_metadata().expect(\"stat\").is_symlink(), !hard, \"{name}\");\n        assert_eq!(fixture.started_in(), fixture.tree(\"issue-1-own\"), \"{name}\");\n    }\n}\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/f90e34681e537d97a870b0ef12bd4929f1edca4d/tools/hooks-rs/src/worker_launch.rs#L615-L624>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "620-623",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stale` checks the path with `metadata` and then opens it again by name with `std::fs::read`. A worker still running in the reused worktree can swap `.claude/bin/claude-hooks` (or `.claude`, or `.claude/bin`) for a link to a FIFO between those two calls. The open then blocks and the lead hangs while holding `launch/queue.lock`, which is the case the new guard says it prevents. This race is between check and read, not the declared one between check and write. Nothing is written or executed; the user can interrupt the hang. Fix: open with `O_NONBLOCK`, check `file.metadata()?.is_file()` on that handle, then read from it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "166-178",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `refresh`, the final `map_err` always reports `failed(&at, error)`. A failure opening the launcher binary (`File::open(exe)`), or creating or writing `claude-hooks.new`, is therefore reported against the worktree's `claude-hooks` instead of the file that actually failed. The effect is cosmetic and hard to reach. Fix: give each step its own path, `failed(Path::new(exe), e)` for the open and `failed(&next, e)` for the create and write.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "157-162",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `refresh`, the `match std::fs::remove_file(&next) { Err(error) if error.kind() != ErrorKind::NotFound => return Err(..), _ => {} }` guard can become `let _ = std::fs::remove_file(&next);`. If the removal really fails, the `create_new(true)` open right after it fails on the existing path, and the launch is still refused. The cost is that the error then names `claude-hooks` rather than `claude-hooks.new`. Delta: -4 +1.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6671595999999997,
+  "duration_ms": 240132,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 16348,
+    "cache_read": 317010,
+    "cache_creation": 52952,
+    "total": 386324
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 114,
+      "output": 47084,
+      "cache_read": 1565383,
+      "cache_creation": 168391,
+      "cost_usd": 2.2560236000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 12704,
+      "cache_read": 510915,
+      "cache_creation": 93157,
+      "cost_usd": 0.411136
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff 7489ae2746881ef3ad0a60ded663d0658f219ffe..HEAD -- .claude/hooks/README.md | grep '^[-+]' | grep -o 'worker-launch.\\{0,50\\}refresh.\\{0,700\\}'"
+    }
+  ]
+}
