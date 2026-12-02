@@ -53,7 +53,7 @@ This matters more with an agent in the loop:
 
 ## Dependencies at the gates
 
-With `DEPS_LOCKFILES` and `DEPS_DIRS` both set in `.claude/project.env`, `worktree-create` installs nothing. `claude-hooks ensure-deps` runs instead before `verify`'s gates, before `pre-commit`'s lint and before the `Stop` hook's format and lint; run it yourself before any other command that needs the dependencies. It does nothing while the folders it last made are there and the keys, `INSTALL_CMD` and the lockfiles are unchanged. It records that in the tree's git directory.
+With `DEPS_LOCKFILES` and `DEPS_DIRS` both set in `.claude/project.env`, `worktree-create` installs nothing. `claude-hooks ensure-deps` runs instead before `verify`'s gates, before `pre-commit`'s lint and before the `Stop` hook's format and lint; run it yourself before any other command that needs the dependencies. It does nothing while the folders it last made are there and the keys, `INSTALL_CMD` and the lockfiles are unchanged. It records that in the tree's git directory, except for the main checkout, whose record is `deps-stamp` in the lead's state directory, where a worker's sandbox cannot write it.
 
 Otherwise:
 
@@ -67,7 +67,7 @@ Each folder must be ignored by git, hold no tracked file and be reached through 
 Limits:
 
 - The lead's `verify <head>` uses neither a worker's dependency folders nor its record: it runs `INSTALL_CMD` in a fresh checkout of that commit, so read the lockfile diff first.
-- A main checkout that ran no `ensure-deps` is trusted to match its lockfiles. After a pull that changes them, install there.
+- A main checkout with no record in the state directory is trusted to match its lockfiles, unless it still has the old `.git/deps-stamp` (never read): then worktrees install instead of cloning until main's own gate runs. After a pull that changes the lockfiles, install there.
 - A clone keeps absolute paths its files hold: pnpm's `node_modules/.bin` shims still name the main checkout.
 - A clone is made in `.<folder>.deps-staging` beside its destination, and the folder it replaces waits in `.<folder>.deps-old`. A run killed midway can leave either, untracked and not ignored, until the next `ensure-deps` that clones removes it; delete it by hand otherwise.
 
