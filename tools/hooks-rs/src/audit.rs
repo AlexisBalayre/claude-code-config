@@ -11,7 +11,7 @@ const LEAKS: [(&str, &str); 4] = [
     ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+"),
     (
         "token",
-        r"(gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|AKIA|ASIA|glpat-|AIza|npm_|[sr]k_live_)[A-Za-z0-9_-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+        r"(^|[^A-Za-z0-9_])((gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY",
     ),
     ("dash", "[\u{2014}\u{2013}]"),
 ];
@@ -178,32 +178,50 @@ mod tests {
 
     #[test]
     fn reads_the_token_shapes_of_the_common_services() {
+        let upper = "ABCDEFGHIJKLMNOP";
+        let mixed = "abcDEF0123".repeat(4);
         for key in [
-            "ghp_",
-            "gho_",
-            "ghs_",
-            "ghu_",
-            "ghr_",
-            "github_pat_",
-            "xoxb-",
-            "xoxe-",
-            "xapp-",
-            "AKIA",
-            "ASIA",
-            "glpat-",
-            "AIza",
-            "npm_",
-            "sk-",
-            "sk_live_",
-            "rk_live_",
+            format!("ghp_{mixed}"),
+            format!("gho_{mixed}"),
+            format!("ghs_{mixed}"),
+            format!("ghu_{mixed}"),
+            format!("ghr_{mixed}"),
+            format!("github_pat_{mixed}"),
+            format!("xoxb-{mixed}"),
+            format!("xoxe-{mixed}"),
+            format!("xapp-{mixed}"),
+            format!("AKIA{upper}"),
+            format!("ASIA{upper}"),
+            format!("glpat-{mixed}"),
+            format!("AIza{}", &mixed[..35]),
+            format!("npm_{}", &mixed[..36]),
+            format!("sk-{mixed}"),
+            format!("sk_live_{mixed}"),
+            format!("rk_live_{mixed}"),
+        ] {
+            for text in [format!("key {key}"), format!("KEY={key}"), key.clone()] {
+                let mut audit = Audit::new(&[]);
+                audit.text("m", &text);
+                assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn reads_no_token_in_an_identifier_or_a_bare_prefix() {
+        for text in [
+            "ASIA and npm_ and AIza and glpat- alone",
+            r#"("npm_config_userconfig", &[""]),"#,
+            "npm_package_version npm_config_registry npm_lifecycle_event",
+            "ASIA_PACIFIC_REGION",
+            "network_live_statistics task_live_updates_enabled",
+            "my_ghp_abcdefghijklmnop",
+            "AKIA_ABCDEFGHIJKLMNOP",
         ] {
             let mut audit = Audit::new(&[]);
-            audit.text("m", &format!("key {key}abcdefghij0123"));
-            assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{key}");
+            audit.text("m", text);
+            assert_eq!(audit.verdict("h"), ["AUDIT ok h"], "{text}");
         }
-        let mut audit = Audit::new(&[]);
-        audit.text("m", "ASIA and npm_ and AIza and glpat- alone");
-        assert_eq!(audit.verdict("h"), ["AUDIT ok h"]);
     }
 
     #[test]

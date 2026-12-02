@@ -255,6 +255,7 @@ impl Fixture {
             "deps-stamp.new",
             "logs",
             "board-seen.txt",
+            "private",
             "merge-command.w5-1",
         ]
         .map(|entry| format!("{work}/{entry}"));
@@ -293,10 +294,10 @@ fn sorted(mut list: Vec<String>) -> Vec<String> {
     list
 }
 
-/// What every worker is denied reading: the credential stores and the lead's audit terms.
+/// What every worker is denied reading: the credential stores and the lead's private directory.
 fn credentials(fixture: &Fixture) -> Vec<String> {
     let mut list = CREDENTIALS.map(str::to_owned).to_vec();
-    list.push(format!("{}/audit-terms.txt", fixture.work.display()));
+    list.push(format!("{}/private", fixture.work.display()));
     list
 }
 
@@ -919,8 +920,14 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
     }
-    let terms = format!("Read(/{}/audit-terms.txt)", fixture.work.display());
-    assert!(deny.contains(&terms), "no {terms} in {deny:?}");
+    // The lead's private directory is denied whole, and the launcher creates it.
+    for rule in [
+        format!("Read(/{}/private)", fixture.work.display()),
+        format!("Read(/{}/private/**)", fixture.work.display()),
+    ] {
+        assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+    }
+    assert!(fixture.work.join("private").is_dir());
 }
 
 #[test]
