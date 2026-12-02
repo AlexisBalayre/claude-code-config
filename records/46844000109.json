@@ -1,0 +1,158 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:52:09.130Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46844000109",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46844000109",
+  "actor": "AlexisBalayre",
+  "commit_sha": "93db2dc9b72fd8376be78d5de079756f7b599b5f",
+  "source": "pr",
+  "pr_number": 198,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "35-37",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`files_under` turns away symlinks and special files in the copy, but it accepts a regular file with a second name (`nlink > 1`). The PR's own `is_link` counts that file as a link and refuses it on the target side. Such a copy file can be the worker's own inode. It passes every check on the copy (not a symlink, not under `handoffs/` or the worktree, below the state dir), yet the worker can still rewrite it through the worktree.",
+      "body": "**The copy's link refusal misses hard links.** `files_under` accepts any `kind.is_file()` ([install_drafts.rs L33-L43](https://github.com/AlexisBalayre/claude-code-config/blob/93db2dc9b72fd8376be78d5de079756f7b599b5f/tools/hooks-rs/src/install_drafts.rs#L33-L43)) and never checks the link count. The PR's own `is_link` ([worker_merge.rs L73-L76](https://github.com/AlexisBalayre/claude-code-config/blob/93db2dc9b72fd8376be78d5de079756f7b599b5f/tools/hooks-rs/src/worker_merge.rs#L73-L76)) says \"A symbolic link, or a file with a second name: a write through either lands elsewhere too\", but it only runs on targets.\n\nThe code's own docs promise more than this:\n- The doc comment on `files_under` says \"A link in the copy is refused, as it would install a file nobody read\".\n- The README row says the command exits 2 \"on a copy holding a link or a special file\".\n\n**How it plays out.** The worker can make a second name for a draft without leaving `handoffs/`, so both names sit on the same mount. Suppose the lead then stages the copy with `mv` (or `cp -l` or `ln`) instead of the skill's `cp -RP`. The worker's second name still reaches the copy's inode. The worker rewrites it after the lead's review, and the unsandboxed install writes the unreviewed bytes into the worktree's `.claude/`. Hooks in that `.claude/` run outside the worker's sandbox.\n\nThis is not the accepted check-versus-write race. The worker changes the source after review, which is what the refusals at [L129-L150](https://github.com/AlexisBalayre/claude-code-config/blob/93db2dc9b72fd8376be78d5de079756f7b599b5f/tools/hooks-rs/src/install_drafts.rs#L129-L150) (a copy under `handoffs/` or the worktree) exist to stop. The skill's `cp -RP` gives every file a fresh inode, so the hole opens only when the lead stages the copy some other way. But catching a badly staged copy is exactly what this backstop is for.\n\n`DirEntry::metadata` does not follow links on Unix, so the suggestion reuses `is_link` on the entry itself. The existing \"is a link or a special file\" message still fits. The same gap in `worker_merge.rs` `files_under` predates this PR and is listed separately.",
+      "suggestion": "        } else if kind.is_file()\n            && !is_link(&entry.metadata().unwrap_or_else(|error| failed(&path, error)))\n        {\n            files.extend(path.strip_prefix(root).map(Path::to_path_buf));"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "61",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "\"Files left to install\" tells the lead to install each file \"as under **Files**\" (which now means install-drafts), \"executable where `git --git-dir <store> ls-tree <id> -- <path>` shows `100755`\". But install-drafts keeps the mode of any file that already exists. So if a trunk merge changes only the executable bit of an existing `.claude/` file, the command prints `installed ...`, exits 0, and the tree is still dirty.",
+      "body": "**The PR's Files step now names `install-drafts` as the install method** ([SKILL.md L58](https://github.com/AlexisBalayre/claude-code-config/blob/93db2dc9b72fd8376be78d5de079756f7b599b5f/.claude/skills/lead/SKILL.md#L58)). The unchanged \"Files left to install\" step ([SKILL.md L61](https://github.com/AlexisBalayre/claude-code-config/blob/93db2dc9b72fd8376be78d5de079756f7b599b5f/.claude/skills/lead/SKILL.md#L61)) says to install each listed path \"as under **Files**\", executable where `ls-tree` shows `100755`. Through the prescribed command, that instruction can no longer be met for a file that already exists.\n\n**What install-drafts does with modes** ([install_drafts.rs L165-L170](https://github.com/AlexisBalayre/claude-code-config/blob/93db2dc9b72fd8376be78d5de079756f7b599b5f/tools/hooks-rs/src/install_drafts.rs#L165-L170)):\n- An existing target goes through `fs::write`, so it keeps its old mode.\n- Only a new target goes through `fs::copy` and takes the copy's mode.\n- The PR's test `installs_the_copy_creating_directories_and_keeping_modes_as_cp_does` pins that behaviour.\n\n**When it triggers.** `worker-merge` lists paths from `git diff-tree --name-only`, which includes mode-only changes. Say a trunk commit flips an existing `.claude/` file from 100644 to 100755, or back. The lead `chmod`s the copy as the skill says, and `install-drafts` prints `installed …` and exits 0. The worktree file keeps its old mode. With the default `core.fileMode=true`, plain `verify` refuses the tree and `worktree-remove` keeps it. The skill gives the lead no next step, and a hand `chmod` follows links, which is the very write this command exists to replace.\n\nBefore this PR the Files step named no method, so the lead could use `install -m` or `chmod`. Fix either side: let `install-drafts` apply the copy's mode on the Files-left-to-install path, or have L61 say how to match the mode safely.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "24-44",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`files_under` here is a second recursive copy walk beside `worker_merge::files_under` (worker_merge.rs:78-100); both read_dir, recurse, collect regular files and refuse links/special files. Making the worker_merge one `pub(crate)` and mapping its `String` names to paths would drop the local walk (about -20 +3).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "90-93, 179-190",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`holds` has one caller, and its body is the one-liner `fs::read(f)? == bytes`; its `#[cfg(test)]` module tests only that. Inline the read-back at the write loop and delete the helper and its test module (about -17 +1). Raised in an earlier round and still present.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "90",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc comment `/// Whether \\`file\\` holds exactly \\`bytes\\`.` restates the name and signature of `holds`, which core.md §Comments rules out (\"Never paraphrase the symbol name or a parameter's type\"). Drop it, or say why the target is re-read after the write.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "140",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"The rest of the state directory is the one place the worker's sandbox denies it.\" still has no clear referent for \"it\" (flagged in an earlier round). Reword it to match the README row: the copy must sit below the state directory, the rest of which the worker's sandbox cannot write.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "1",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a copy directory with no files, or with only empty subdirectories. `run` then exits 0, prints nothing and installs nothing, and that outcome is unpinned either way. Add a test that stages an empty `copy` and asserts the exit code you intend, plus an unchanged `.claude/hooks/README.md`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "78-100",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`worker_merge::files_under`, which reads the `--resolved` copy, also accepts a regular file with a second hard link (`kind.is_file()`, no `nlink` check). A copy staged by `mv` rather than `cp -RP` can therefore carry an inode the worker can still rewrite after the lead's review. Refusing `is_link(&entry.metadata()?)` there would close it, the same fix as in install_drafts.rs.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.946179000000001,
+  "duration_ms": 433841,
+  "num_turns": 22,
+  "tokens": {
+    "input": 20,
+    "output": 20980,
+    "cache_read": 472817,
+    "cache_creation": 67937,
+    "total": 561754
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 218,
+      "output": 99624,
+      "cache_read": 3642794,
+      "cache_creation": 328166,
+      "cost_usd": 4.566551800000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 9659,
+      "cache_read": 363337,
+      "cache_creation": 98643,
+      "cost_usd": 0.37962720000000005
+    }
+  ],
+  "permission_denials": []
+}
