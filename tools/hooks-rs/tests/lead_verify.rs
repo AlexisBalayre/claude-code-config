@@ -146,10 +146,37 @@ impl Fixture {
 }
 
 #[test]
+fn audits_a_head_in_one_verdict_line() {
+    let fixture = Fixture::new("lead-audit");
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(out.stdout, format!("AUDIT ok {}\n", fixture.head));
+
+    // A listed name is a hit by its place, whatever its case; the matched line is not printed.
+    let terms = fixture.root().join("terms");
+    write(&terms, "\nLET\n");
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    let out = run(command.arg("--terms").arg(&terms), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(out.stdout, "AUDIT hit term LET a.ts:1\n");
+}
+
+#[test]
 fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
     let fixture = Fixture::new("lead-green");
     let out = fixture.verify(&fixture.head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
+    // Only the verdict and the log's path: the gates' own output stays in the log.
+    let log = fixture
+        .work
+        .join(format!("logs/verify-{}.log", &fixture.head[..7]));
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", out.stdout);
+    assert!(lines[0].starts_with("verify: tree "), "{}", out.stdout);
+    assert_eq!(lines[1], format!("log: {}", log.display()));
+    assert!(fs::read_to_string(&log)
+        .expect("the log")
+        .contains("is green."));
 
     let checkout = fixture.checkout().display().to_string();
     let target = fixture.work.join("verify/target").display().to_string();

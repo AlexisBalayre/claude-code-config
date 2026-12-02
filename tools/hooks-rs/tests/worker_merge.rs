@@ -118,8 +118,15 @@ impl Fixture {
             .unwrap_or_else(|| panic!("no commit id in: {}", out.stdout))
             .1
             .to_owned();
-        let command = out.stdout.lines().last().expect("a command").to_owned();
+        let report = self.report("w-1");
+        let command = report.lines().last().expect("a command").to_owned();
         Merged { id, command }
+    }
+
+    /// What the last run for `worker` wrote to its log.
+    fn report(&self, worker: &str) -> String {
+        fs::read_to_string(self.work().join(format!("logs/worker-merge-{worker}.log")))
+            .expect("the log")
     }
 
     fn merged(&self) -> Merged {
@@ -741,11 +748,14 @@ fn names_the_files_under_claude_for_the_lead_to_install() {
     fixture.move_trunk(".claude/new", "y\n");
     let out = fixture.merge();
     assert_eq!(out.code, 0, "{}", out.text());
-    assert!(
-        out.stdout.contains("read them: .claude/new\n"),
-        "{}",
-        out.stdout
-    );
+    let report = fixture.report("w-1");
+    assert!(report.contains("read them: .claude/new\n"), "{report}");
+    // The screen holds the verdict and the log's path, not the command.
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", out.stdout);
+    assert!(lines[0].starts_with("merged "), "{}", out.stdout);
+    assert!(lines[1].starts_with("log: "), "{}", out.stdout);
+    assert!(!out.stdout.contains("The worker takes it"), "{}", out.stdout);
 }
 
 #[test]

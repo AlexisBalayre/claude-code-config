@@ -443,7 +443,18 @@ pub fn run(args: &[String]) {
     };
     match merge() {
         Ok((code, report)) => {
-            println!("{report}");
+            // The whole report, the command the worker takes included, goes to a log: the lead
+            // reads it from there when it sends that command.
+            let log = work.join("logs").join(format!("worker-merge-{worker}.log"));
+            std::fs::create_dir_all(work.join("logs"))
+                .and_then(|()| std::fs::write(&log, &report))
+                .unwrap_or_else(|error| refuse(&format!("{}: {error}", log.display())));
+            // A conflict is what the lead acts on, so its list stays on the screen.
+            let shown = match code {
+                0 => report.lines().next().unwrap_or_default(),
+                _ => report.trim_end(),
+            };
+            println!("{shown}\nlog: {}", log.display());
             exit(code)
         }
         Err(reason) => refuse(&reason),

@@ -437,17 +437,71 @@ fn inbox(work: &Path) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", mark.display()))
 }
 
+/// What on a PR's row needs the lead: `(kind, detail)` pairs from its row and state word.
+fn actions(row: &str, word: &str) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    // `ready FAIL [a,b]` names the failing checks of the ready-check.
+    let failing = row
+        .split_once("ready FAIL [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map_or("", |(names, _)| names);
+    if word == "ready" {
+        found.push(("ready", String::new()));
+    }
+    if word == "CI failed" {
+        found.push(("red", failing.to_owned()));
+    }
+    if failing.split(',').any(|check| check == "threads") {
+        found.push(("threads", String::new()));
+    }
+    if let Some((_, rest)) = row.split_once("| merge conflicts: ") {
+        found.push((
+            "conflict",
+            rest.split(" | ").next().unwrap_or_default().to_owned(),
+        ));
+    }
+    found
+}
+
+/// Print one line for each action that is new since the last run, and keep what is current in
+/// `board-seen.txt`: an action that clears and returns prints again.
+fn changed<'a>(
+    work: &Path,
+    rows: impl Iterator<Item = (u64, &'a str, &'a str)>,
+) -> Result<(), String> {
+    let path = work.join("board-seen.txt");
+    let seen = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut current = String::new();
+    let mut shown = String::new();
+    for (number, row, word) in rows {
+        for (kind, detail) in actions(row, word) {
+            let line = clean(&format!("#{number} {kind} {detail}"))
+                .trim_end()
+                .to_owned()
+                + "\n";
+            if !seen.lines().any(|old| old == line.trim_end()) {
+                shown += &line;
+            }
+            current += &line;
+        }
+    }
+    std::fs::write(&path, &current).map_err(|error| format!("{}: {error}", path.display()))?;
+    print!("{shown}");
+    Ok(())
+}
+
 pub fn run(args: &[String]) {
     let fail = |message: String| -> ! {
         eprintln!("board: {message}");
         exit(2)
     };
-    let (sent_file, inbox_only) = match args {
-        [] => (None, false),
-        [flag, file] if flag == "--notify" => (Some(file), false),
-        [flag] if flag == "--inbox" => (None, true),
+    let (sent_file, inbox_only, changes) = match args {
+        [] => (None, false, false),
+        [flag, file] if flag == "--notify" => (Some(file), false, false),
+        [flag] if flag == "--inbox" => (None, true, false),
+        [flag] if flag == "--changes" => (None, false, true),
         _ => {
-            eprintln!("usage: claude-hooks board [--notify <sent-file> | --inbox]");
+            eprintln!("usage: claude-hooks board [--notify <sent-file> | --inbox | --changes]");
             exit(2)
         }
     };
@@ -512,6 +566,16 @@ pub fn run(args: &[String]) {
             })
         })
         .collect();
+    if changes {
+        let rows = prs.iter().zip(&pr_rows).map(|(pr, (row, word, _))| {
+            (
+                pr["number"].as_u64().unwrap_or_default(),
+                row.as_str(),
+                word.as_str(),
+            )
+        });
+        return changed(&work, rows).unwrap_or_else(|error| fail(error));
+    }
     let prefix = Some(Config::load(main).get("WORKTREE_BRANCH_PREFIX"))
         .filter(|prefix| !prefix.is_empty())
         .unwrap_or_else(|| "feature".into());
@@ -568,5 +632,31 @@ pub fn run(args: &[String]) {
             fail(format!("{sent_file}: {error}"))
         }
         println!("{worker}\t{message}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::actions;
+
+    #[test]
+    fn a_quiet_pr_has_no_action() {
+        let row = "#7  abc1234 | feature/issue-7 | CI 1 pending | review none | ready FAIL [ci] | merge clean | owner w-7";
+        assert!(actions(row, "CI pending").is_empty());
+    }
+
+    #[test]
+    fn reads_ready_red_threads_and_conflicts() {
+        let row = "#7  abc | b | CI 1 failed | review r1 | ready FAIL [ci,threads] | merge conflicts: a b | owner w";
+        assert_eq!(
+            actions(row, "CI failed"),
+            [
+                ("red", "ci,threads".to_owned()),
+                ("threads", String::new()),
+                ("conflict", "a b".to_owned())
+            ]
+        );
+        let ready = actions("#7 | ready PASS | merge clean", "ready");
+        assert_eq!(ready, [("ready", String::new())]);
     }
 }
