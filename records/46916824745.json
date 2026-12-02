@@ -1,0 +1,134 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T15:46:24.807Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46916824745",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46916824745",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ae3fac7936e9f629bf75372c39abd7e521dcd5d4",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Every by-hand change acts on a path the worker names. Only renames get a check (`realpath` on the source and destination parent). Deletions get no check at all, and neither the rename destination itself nor a new link's path is checked. The tracked link `.claude/rules/core-conventions.md` points to `../../docs/conventions/core.md`, which the worker can write. So the worker can make `docs/conventions/core.md` a link to any directory, then ask for a deletion \"under `.claude/`\" through it. The lead, outside the worker's sandbox, then deletes a file the sandbox denies the worker. A rename onto such a link moves a file into the link's target directory.",
+      "body": "**The new by-hand procedure can follow links the worker planted, out of the worktree.**\n\nThis PR has the lead, on the user's word, make the links, deletions and renames a worker names under `.claude/`. The lead does this outside the worker's sandbox. Only renames get a guard: \"refuse a rename whose source or destination parent has a `realpath` that differs from the parent as written\". Three steps beside it have none:\n\n1. **Deletion: no check at all.**\n   - `git show HEAD:.claude/rules/core-conventions.md` is the link `../../docs/conventions/core.md`, and `docs/conventions/` stays writable to the worker. The new security-model row says so itself.\n   - From sandboxed Bash, the worker runs `rm docs/conventions/core.md; ln -s <main checkout>/.git/hooks docs/conventions/core.md`.\n   - It then asks for the deletion of `.claude/rules/core-conventions.md/pre-push`.\n   - The system follows a link in any middle part of a path; `rm` only skips one in the last part. So the lead's `rm` removes the main checkout's `.git/hooks/pre-push`, which the worker's sandbox denies it (`worker_launch.rs` L811-813).\n   - The same works for any file the lead can write: another worktree, the state directory's lead-only files, or the main checkout's `.claude/`.\n   - The worker can also make the path look ordinary. It first asks for an allowed link, `.claude/rules/x.md` to `docs/conventions/x.md`, and later turns that target into a directory link.\n2. **Rename destination.** Only the destination's *parent* is checked. If the destination already exists as a link to a directory, `mv src dest` without `-T` moves `src` into that directory. A reviewed `.claude/settings.local.json` or agent file could land in, say, the main checkout's `.claude/`.\n3. **New link.** `ln -s <target> <dest>` without `-n`, onto an existing name that resolves to a directory, creates the link inside that directory.\n\nNothing else covers this. `install-drafts`' link refusal and the \"refuse a copy that holds a link\" rule apply only to drafts. The worker prompt's \"Ask to rename nothing …\" binds only an honest worker. The same gap shows in the security-model row, which says the lead \"refuses a rename through a directory link\" and says nothing about deletions or destinations ([row](https://github.com/AlexisBalayre/claude-code-config/blob/ae3fac7936e9f629bf75372c39abd7e521dcd5d4/docs/explanation/security-model.md#L19-L19)). It also shows in the worker prompt's Protected files bullet ([L10](https://github.com/AlexisBalayre/claude-code-config/blob/ae3fac7936e9f629bf75372c39abd7e521dcd5d4/.claude/worker/worker-prompt.md#L10-L10)).\n\n**Suggested fix.** In §3 Files, refuse a deletion, a rename or a new link when either is true:\n- the `realpath` of the path's parent (both ends' parents for a rename) differs from the parent as written;\n- a rename's or link's destination already exists (`test -e <dest> || test -L <dest>`).\n\nUse `mv -T` and `ln -sn` for the changes. Then make the row say the lead \"refuses a deletion, rename or link through a directory link, or onto an existing name\".\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ae3fac7936e9f629bf75372c39abd7e521dcd5d4/.claude/skills/lead/SKILL.md#L58-L58",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "59",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Trunk merge bullet says that where a conflict ends in a deletion or a move, 'the worker makes that change on its own branch, then run worker-merge <name> again'. Now that the whole worktree .claude/ is denied, a conflict at any .claude/ path hits this, not only at the five files denied before. Skills, agents, rules, README.md and worker/ are the paths this repo's work touches most. There the worker cannot make the change itself. git rm unlinks before it writes the index and dies on the first failed unlink, so nothing is staged; git mv's rename is refused too. The worker has to name the deletion or rename to the lead, who makes it by hand under the new Files paragraph. Then the worker stages it (git rm on a file already gone only updates the index). The worker prompt's Protected files bullet does route deletions and renames to the lead, so the flows fit together. The Trunk merge bullet just doesn't point there. Suggested wording: 'the worker makes that change on its own branch (under .claude/, the disk side comes to you as under Files)'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new row says the whole `.claude/` is denied to both Bash and the file tools, then says nested `.claude/` directories 'stay writable' without saying from which tool. The worker prompt says the file tools refuse writes below any `.claude` directory, so the two read as contradictory. Say 'nested `.claude/` directories stay writable from Bash'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new row's last sentence ('The lead makes no link under `.claude/` but a `.claude/rules/` link to a file in `docs/conventions/`, and refuses a rename through a directory link; any other link comes as a file…') restates the lead skill §3 Files rule, which the row already links. Drop it or reduce it to the link (about -55 words).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "10",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Protected files bullet's added sentences 'Ask to rename nothing that is or holds a symbolic link…' and 'Ask for no other link, and draft that file instead…' repeat from the worker's side the rules lead skill §3 enforces anyway. The worker needs only the request format (name each link, deletion and rename; the lead makes it). Cutting them saves about 70 words. Keep them if the prompt should be self-contained.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "475-499",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The first-launch test `a_first_launch_refuses_a_link_the_trunk_holds_under_claude_before_writing_through_it` plants a trunk-held link only at `.claude/bin`. No new-worktree test plants one at `.claude` itself. The shared `refuse_links` list makes a mutant that breaks only that case unlikely. To cover it, loop the test over `.claude/bin` and `.claude`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.86804,
+  "duration_ms": 500048,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 17608,
+    "cache_read": 499137,
+    "cache_creation": 76760,
+    "total": 593523
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 196,
+      "output": 91629,
+      "cache_read": 4196837,
+      "cache_creation": 309652,
+      "cost_usd": 4.451271399999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 10316,
+      "cache_read": 435026,
+      "cache_creation": 108004,
+      "cost_usd": 0.41676860000000004
+    }
+  ],
+  "permission_denials": []
+}
