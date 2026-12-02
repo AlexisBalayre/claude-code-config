@@ -153,6 +153,7 @@ fn a_call_whose_words_show_no_push_takes_the_grant_route_bound_to_head() {
         "FOO=1 gh pr create --body 'run git push after'",
         "git diff --name-only | xargs grep -n \"git push\"",
         "awk '/git push/ {n++}' x.log",
+        "grep -rn GIT_CONFIG_GLOBAL scripts/",
         "GIT_CONFIG_GLOBAL=/dev/null git -C /tmp/fx commit -q --allow-empty -m one",
         "git commit -F - <<'EOF'\nmention git push here\nEOF",
         "git commit -F - <<'EOF'\nrun `git push` later\nEOF",

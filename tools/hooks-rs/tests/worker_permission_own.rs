@@ -399,6 +399,7 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
             "git diff scripts/secrets.mjs",
             "bash scripts/push-ssm-secrets.test.sh",
             "node --test scripts/secrets.test.mjs",
+            "grep -rn ssm scripts/",
             "gh pr create --body 'run pnpm secrets:dev:set'",
             "git commit -F - <<'EOF'\nop run stays with the user\nEOF",
             "bash -c 'op run -- x'",
@@ -691,6 +692,9 @@ fn a_known_read_of_the_settings_takes_the_grant_route() {
             "git --no-pager show HEAD:.claude/settings.json",
             "git -P show HEAD:.claude/settings.json",
             "git status -s .claude/settings.json",
+            "cat .claude/sett'ings.json'",
+            "cat .claude/\"settings.json\"",
+            "cat .cl'aude'/settings.json",
         ],
     );
 }

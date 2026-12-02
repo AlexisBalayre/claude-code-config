@@ -44,6 +44,10 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
             }
             '\'' => {
                 let (quoted, after) = rest.split_once('\'')?;
+                // zsh's RC_QUOTES reads `''` inside single quotes as a literal quote.
+                if after.starts_with('\'') {
+                    return None;
+                }
                 word.get_or_insert_default().push_str(quoted);
                 rest = after;
             }

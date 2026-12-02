@@ -570,6 +570,22 @@ fn a_cd_the_shell_may_skip_that_would_enter_a_link_out_takes_the_grant_route() {
 }
 
 #[test]
+fn a_single_quoted_string_followed_by_a_quote_takes_the_grant_route() {
+    let reads = Reads::new("wpk-rc-quotes");
+    std::fs::create_dir_all(reads.repo.join("src")).expect("create the directory");
+    std::fs::write(reads.repo.join("src/a.rs"), "x\n").expect("write the file");
+    reads.assert_grant_route(&["cat 'src/a''.rs'", "cd './sr''c' && ls", "echo 'a''b'"]);
+}
+
+#[test]
+fn single_quoted_strings_that_a_shell_reads_one_way_are_allowed() {
+    let reads = Reads::new("wpk-quotes-plain");
+    std::fs::create_dir_all(reads.repo.join("src")).expect("create the directory");
+    std::fs::write(reads.repo.join("src/a.rs"), "x\n").expect("write the file");
+    reads.assert_allowed(&["cat 'src/a.rs'", "cat 'src/a.rs' 'src/a.rs'", "echo ''"]);
+}
+
+#[test]
 fn a_file_tool_run_from_the_claude_directory_is_judged_by_its_path() {
     let reads = Reads::new("wpk-claude-cwd");
     let cwd = reads.repo.join(".claude");
