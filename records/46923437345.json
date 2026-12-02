@@ -1,0 +1,184 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T16:22:19.529Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46923437345",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46923437345",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6c5d09d1c7cec974252461989fc61b5352dabbb7",
+  "source": "pr",
+  "pr_number": 247,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "420-423",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`advance` decides which files to rewrite from the index and attribute files the previous run left behind. A tracked file that the previous run changed and flagged assume-unchanged or skip-worktree is neither refreshed nor rewritten, so verify gates a tree that is not `head` and stamps `head` green.",
+      "body": "**The reset relies on state that the previous run's branch code could write.**\n\n```rust\nrun(&[\"update-index\", \"-q\", \"--refresh\"]);\nrun(&[\"checkout\", \"--quiet\", \"--force\", \"--detach\", id]) && run(&[\"clean\", \"-ffdxq\"])\n```\n\nBefore this PR, every run started from `worktree add`, with a fresh index and an empty tree. Now two things survive from one run to the next:\n\n- the store entry's `index` (`store.git/worktrees/<name>/index`);\n- whatever the previous run left in the tree.\n\nThe previous run's install scripts, build and tests ran in that checkout with the lead's rights. Through the checkout's `.git` they reach that same index, and `advance` uses it to decide what to rewrite. The PR body says \"the next run deletes every untracked file and resets every tracked one before use\". That does not hold in these cases:\n\n1. **Skip-worktree entries** (a script's `git update-index --skip-worktree <path>`, or `git sparse-checkout`, whose `config.worktree` and `info/sparse-checkout` now also persist in the entry):\n   - `update-index --refresh` skips them.\n   - The one-way merge behind `checkout --force` rewrites an entry whose blob is unchanged only when it is not skip-worktree.\n   - `clean -ffdxq` leaves tracked paths alone.\n   - So the edited content survives into every later head that has the same blob at that path.\n2. **Assume-unchanged entries** go the same way when preload-index has already marked them up to date.\n3. **An untracked `.gitattributes`** is removed only by `clean`, which runs last. While `update-index --refresh` hashes files and `checkout` writes them, it is still in the tree. A `text`/`eol` rule can make a changed file hash equal to its blob, and `eol`/`working-tree-encoding` changes the bytes checkout writes. `Pinned::changes` (pinned.rs L268-280) already turns the tree's attributes off for this reason (\"one can make a changed file compare equal\"). `advance` does not.\n\n**Nothing after the move notices.** `verify::clean()` (`tools/hooks-rs/src/verify.rs` L15-23) runs `git status` against the same index, and status hides skip-worktree changes. So `lead_store::verify` runs `INSTALL_CMD` and the gates on a tree that differs from `head`, `record` stamps `head`, and `pre-push` accepts the stamp. A run from scratch would have used the real tree.\n\n**Possible fixes:**\n- Before refreshing, rebuild the entry's index without flags, for example `read-tree` of the current HEAD, or `update-index --no-skip-worktree --no-assume-unchanged` over all paths. Also remove the entry's sparse-checkout state.\n- Run `clean -ffdxq` before the refresh as well as after the checkout, or run the refresh with tree attributes off, as `changes` does.\n- Or, after `advance`, compare the tree to `id` with a fresh index (`Pinned::changes(dir, id, &[])` already reads the tree into its own index), and fall back to `remove_checkout` + `worktree add` if anything differs.\n\nReading the tree once to rehash it costs far less than a cold cargo build.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6c5d09d1c7cec974252461989fc61b5352dabbb7/tools/hooks-rs/src/pinned.rs#L420-L423",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "403-405, 422-423",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The submodule guard reads the tree that is already on disk, which belongs to the previous head, not the head being checked out. When the previous head had no `.gitmodules` and the new one adds a submodule, the kept checkout stays in use. Whatever the previous run left at the new gitlink path survives, and the gates run against a \"submodule\" folder that a fresh `worktree add` would have left empty.",
+      "body": "**The guard checks the old head's tree, not `id`.**\n\n```rust\n            // A submodule's files are not the checkout's to reset: a fresh one starts them empty.\n            && !dir.join(\".gitmodules\").exists()\n            && !entry.join(\"modules\").exists();\n...\n        run(&[\"checkout\", \"--quiet\", \"--force\", \"--detach\", id]) && run(&[\"clean\", \"-ffdxq\"])\n```\n\n`ours` is evaluated before `checkout` runs, so `dir/.gitmodules` belongs to the previous head. Here is how a stale folder gets through:\n\n- Head A has no submodules, and its install or build leaves ignored files at a path `P`, for example a fetched `third_party/foo`.\n- Head B makes `P` a submodule.\n- On B's first verify in that slot, the guard passes.\n- `checkout --force` leaves an existing directory where a gitlink goes as it is; it does not recurse into submodules.\n- `clean -ffdxq` then sees `P` as a tracked gitlink and does not go into it.\n- B's `INSTALL_CMD` and gates run with A's leftovers at `P`, where a fresh `worktree add` (the comment's stated intent) leaves it empty.\n\n**Consequences:**\n- **False green.** `verify::clean()` (`tools/hooks-rs/src/verify.rs` L15-23) uses `--ignore-submodules=dirty`. With no repository inside `P`, status reports the gitlink as unchanged, so a tree that would be red from scratch can be stamped green. The next run of B rebuilds from scratch, because `.gitmodules` now exists, but by then the stamp is written.\n- **Spurious red.** If the leftover at `P` is a clone at another commit, the run fails with \"HEAD or the tree changed during the run\".\n- **A gitlink with no `.gitmodules`** (an embedded repository committed by accident) is never caught on any run.\n\n**Fix.** Check again after the move, so a head that brings a submodule falls back to a fresh checkout:\n\n```rust\n        run(&[\"checkout\", \"--quiet\", \"--force\", \"--detach\", id])\n            && !dir.join(\".gitmodules\").exists()\n            && run(&[\"clean\", \"-ffdxq\"])\n```\n\nTo cover gitlinks without `.gitmodules`, also check the new index for mode-`160000` entries (`ls-files -s`) in place of the file test.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/6c5d09d1c7cec974252461989fc61b5352dabbb7/tools/hooks-rs/src/pinned.rs#L398-L423",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "399-405",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test plants a `.gitmodules`, an entry `modules` directory or a wrong `commondir`, so deleting the submodule guard or the `commondir == \"../..\"` check in `advance` leaves the suite green; add a sibling of `makes_a_checkout_again_when_its_git_file_is_not_an_entry_of_the_store` for each refusal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `makes_a_checkout_again_when_its_git_file_is_not_an_entry_of_the_store`, each case fails more than one guard: the symlink target has no `.git` file, and the `foreign` entry is outside the store and has no `gitdir`. So removing `dir.is_symlink()`, the parent check or the name-back check alone still passes. Give each case a valid-looking `.git` and entry that fail only the one guard it targets.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test leaves a `.git` directory (a plain clone) at the checkout path, which is the case where `!is_file(&link)` makes `advance` refuse reuse. A fallback after `git checkout`/`clean` itself fails is not pinned either.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "After the same head is verified again, the test asserts only that there are 2 stamp lines, not that both name that head. Only the last line's `ends_with(second)` checks which tree a stamp names.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": "18-19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"There it runs `INSTALL_CMD`\" now follows the made-from-scratch sentence, so it reads as if only a rebuilt checkout runs the install and gates; start it \"In the checkout it runs…\". The from-scratch sentence also omits the other fallbacks (a submodule, or a git step that fails).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "364-367",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment on `advance` says it returns false only \"when `dir` is not an entry this store made\". It also returns false when the tree holds `.gitmodules`, when the entry has `modules`, or when a git command fails; add those to the contract.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "385-389, 402",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`named_back` is a one-caller closure that returns `Option<bool>` only to be compared with `Some(true)`. Compute it as a plain `bool` (`.is_some_and(..)`) before `entry` is shadowed and write `&& back` in the chain (about -2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "399",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`is_file(&entry.join(\"commondir\"))` guards against a pipe in the lead's own store entry, which only lead-rights code can write; it could be dropped (-1 line). The same guard on `dir/.git` stays.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "196-212, 249-251",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test code repeats itself: `set_mtime` and `mtime_of` both build `UNIX_EPOCH + Duration::from_secs(..)` (have `set_mtime` call `mtime_of`). `restores_a_tracked_file_the_last_run_changed` repeats the setup of the main reuse test and could fold into its second verify (about -10 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.8627241999999997,
+  "duration_ms": 510170,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 19353,
+    "cache_read": 365680,
+    "cache_creation": 57227,
+    "total": 442276
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 102,
+      "output": 90451,
+      "cache_read": 1681549,
+      "cache_creation": 240099,
+      "cost_usd": 3.5179137999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 9731,
+      "cache_read": 266744,
+      "cache_creation": 88300,
+      "cost_usd": 0.3448104
+    }
+  ],
+  "permission_denials": []
+}
