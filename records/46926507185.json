@@ -1,0 +1,163 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T16:41:15.970Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46926507185",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46926507185",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2e131c35cf88518898e296219aff373c2aa148e5",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The by-hand procedure checks paths part by part for links but never rejects a `.` or `..` part, so a worker-named path that is only spelled as being under `.claude/` passes every check.",
+      "body": "**The by-hand procedure never rejects a `.` or `..` part in a path the worker names.** A path that is only spelled as being under `.claude/` therefore passes every check.\n\nThe new **Files** text says:\n\n> the worker names in its request each symbolic link (with its exact target) and deletion under `.claude/`, and each rename with both ends under it [...] Before any deletion, rename or link, run `ls -ld` on each part of every path it names, from the worktree root down, and refuse on any link [...] refuse a rename or link whose destination exists (`test -e`, `test -L`), and make it with `mv -n` or `ln -sn`\n\nThe rule \"no `..` past the worktree root\" applies only to a link's *target*, not to the paths in a request. Each check is per part and textual, and `..` is a plain directory, so `ls -ld` shows no link.\n\n**Example.** A worker asks to rename `.claude/../src/x.json` to `.claude/settings.local.json`.\n- Both ends read as \"under `.claude/`\".\n- No part is a link.\n- `find <source> -type l` prints nothing.\n- The destination is absent.\n\nThe lead then runs `mv -n` outside the sandbox. That moves a file the worker wrote, and can still rewrite up to the `mv`, into hooks config that runs outside the sandbox. It skips the read that a draft gets before `install-drafts`.\n\nA deletion can also climb out of the worktree with full rights: from `.worktrees/<name>`, the path `.claude/../../../<path>` reaches the main checkout. The user's word does not close this. The user approves a path string, and nothing tells the lead or the user to look for `..` (for example `.claude/rules/../../src/x.json`).\n\n**Suggested fix.** Before \"Before any deletion, rename or link, run `ls -ld` …\", add: \"Refuse a path that does not begin `.claude/` or that holds an empty, `.` or `..` part.\" The same gap is in the worker-facing request rule and in the guard column of the security-model row:\n- https://github.com/AlexisBalayre/claude-code-config/blob/2e131c35cf88518898e296219aff373c2aa148e5/.claude/skills/lead/SKILL.md#L58-L58\n- https://github.com/AlexisBalayre/claude-code-config/blob/2e131c35cf88518898e296219aff373c2aa148e5/.claude/worker/worker-prompt.md#L10-L10\n- https://github.com/AlexisBalayre/claude-code-config/blob/2e131c35cf88518898e296219aff373c2aa148e5/docs/explanation/security-model.md#L19-L19",
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new row claims more of `worker-merge` than it does. It says `worker-merge` \"compares disk with that commit\" when the lead runs it, but its take command only runs `diff --quiet` on paths the trunk merge itself changes (`diff-tree --name-only {head} {id}`), and a `--skip-worktree` index entry hides even that difference. Say that it stops only on a disk difference in a path the merge changes, and that the lead's diff read covers the rest.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new row says nested `.claude/` directories \"stay writable\" without naming the tool. The worker prompt says the file tools refuse writes below a `.claude` directory anywhere, so the two read as contradictory. Say \"nested `.claude/` directories (from Bash)\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new row does not mention that `worker-launch` refuses a worktree whose `.claude` is a link (`refuse_links`, also run on `.claude/bin`, `hooks`, `settings.json`, `settings.local.json` and `project.env`). That refusal is what keeps the deny from landing on a link's target, so a reader checking the guard against the code misses half of it. Add \"and refuses a worktree whose `.claude`, or a path the launch relies on under it, is a link\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new row's last sentence restates the lead skill §3 Files rules on links, deletions and renames, which the row already links. Trim the row to what the guard covers and the residual risk, and leave the procedure to the lead skill (about -60 words).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "10",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Commit 2e131c3 adds about 110 more words to the Protected files bullet that repeat the lead's by-hand refusals: no rename of a link, nothing through a link or onto an existing name, and a moved link sent as a deletion plus a link. The lead enforces these anyway. Keep only \"Drafts carry only file contents: name each link, deletion and rename to the lead, who makes it by hand\" (about -80 words).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The §3 Files bullet grows by about 200 words of by-hand procedure (`ls -ld` on each part, `mv -n`/`ln -sn`, `find -type l`, the link allowlist). Consider moving that procedure to its own paragraph or a command doc, keeping the refusals and dropping the explanatory clauses.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "634-652",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_relaunch_refuses_a_worktree_whose_claude_directory_is_a_link` pins the existing `refuse_links` guard (worktree_create.rs), not the denyWrite change. The sibling `a_relaunch_refuses_a_link_at_each_path_under_claude_the_launch_relies_on` already loops over the paths `refuse_links` checks. Folding `.claude` itself into that loop would drop about 19 lines.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.729678199999999,
+  "duration_ms": 443701,
+  "num_turns": 17,
+  "tokens": {
+    "input": 18,
+    "output": 16548,
+    "cache_read": 466105,
+    "cache_creation": 70887,
+    "total": 553558
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 174,
+      "output": 91298,
+      "cache_read": 4238620,
+      "cache_creation": 307742,
+      "cost_usd": 4.425750999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 7621,
+      "cache_read": 323997,
+      "cache_creation": 78087,
+      "cost_usd": 0.30392719999999995
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cat /home/runner/.claude/projects/-home-runner-work-claude-code-config-claude-code-config/83b32f71-68b5-467f-b26f-ab9a6e1ed56c/tool-results/bu2mzw3pf.txt | python3 -c \"import sys,json; t=sys.stdin.rea"
+    },
+    {
+      "tool": "Bash",
+      "input": "git show HEAD:.claude/hooks/commands/worker-permission.md | sed -n 18p | grep -oE \".{250}(deny|denies)[^.]{0,200}\\.claude[^.]{0,250}\""
+    }
+  ]
+}
