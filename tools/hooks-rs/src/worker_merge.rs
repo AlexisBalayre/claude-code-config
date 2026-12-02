@@ -424,17 +424,21 @@ pub fn run(args: &[String]) {
                 harness.join(" ")
             );
         }
-        report += &format!(
-            "The worker takes it from its worktree, with this one command:\n{}",
-            take(
-                pinned.store(),
-                &tree,
-                written,
-                &changed,
-                &added,
-                [head, &id]
-            )
+        let command = take(
+            pinned.store(),
+            &tree,
+            written,
+            &changed,
+            &added,
+            [head, &id],
         );
+        // The worker's permission hook allows this one command, read from the state directory,
+        // which the worker's sandbox cannot write. A later run replaces it.
+        let record = work.join(format!("merge-command.{worker}"));
+        std::fs::write(&record, &command)
+            .map_err(|error| format!("{}: {error}", record.display()))?;
+        report +=
+            &format!("The worker takes it from its worktree, with this one command:\n{command}");
         Ok((0, report))
     };
     match merge() {

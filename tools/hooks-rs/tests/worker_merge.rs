@@ -230,6 +230,60 @@ fn merges_in_the_store_and_writes_nothing_in_the_worktree() {
     assert_eq!(git_stdout(&fixture.origin, &["for-each-ref"]), refs);
 }
 
+impl Fixture {
+    /// What the permission hook of the session `worker` decides about a Bash call.
+    fn permitted(&self, worker: &str, command: &str) -> String {
+        self.permitted_with(worker, command, false)
+    }
+
+    /// The same, for a call that asks to run outside the sandbox when `unsandboxed`.
+    fn permitted_with(&self, worker: &str, command: &str, unsandboxed: bool) -> String {
+        let payload = serde_json::json!({
+            "cwd": self.tree,
+            "tool_name": "Bash",
+            "tool_input": {"command": command, "dangerouslyDisableSandbox": unsandboxed},
+        });
+        let mut hook = hook("worker-permission");
+        hook.env("AGENT_WORKER", worker)
+            .env("AGENT_WORK", self.work())
+            .current_dir(&self.tree);
+        let out = run(&mut hook, &payload.to_string());
+        let printed: serde_json::Value = serde_json::from_str(&out.stdout).expect("a decision");
+        printed["hookSpecificOutput"]["decision"]["behavior"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+#[test]
+fn the_worker_may_run_only_the_command_printed_for_it() {
+    let fixture = Fixture::new("merge-permission");
+    let merged = fixture.merged();
+    assert!(merged.command.contains(".claude"), "{}", merged.command);
+    assert_eq!(fixture.permitted("w-1", &merged.command), "allow");
+    let changed = merged.command.replacen("--quiet", "--quiet ", 1);
+    assert_eq!(fixture.permitted("w-1", &changed), "deny");
+    assert_eq!(
+        fixture.permitted("w-1", &format!("{}\n", merged.command)),
+        "deny"
+    );
+    assert_eq!(fixture.permitted("w-2", &merged.command), "deny");
+    assert_eq!(fixture.permitted_with("w-1", &merged.command, true), "deny");
+}
+
+#[test]
+fn a_later_run_replaces_the_command_the_worker_may_run() {
+    let fixture = Fixture::new("merge-permission-replaced");
+    let first = fixture.merged();
+    fixture.take(&first);
+    fixture.move_trunk("i", "more\n");
+    let second = fixture.merged();
+    assert_ne!(first.command, second.command);
+    assert_eq!(fixture.permitted("w-1", &second.command), "allow");
+    assert_eq!(fixture.permitted("w-1", &first.command), "deny");
+}
+
 #[test]
 fn the_printed_command_takes_the_merge_and_leaves_a_clean_tree() {
     let fixture = Fixture::new("merge-take");
