@@ -1,0 +1,84 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T15:40:52.458Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46916546467",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46916546467",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3254d6ff8e273f0f6b6dbb0685443d2f4ee0b963",
+  "source": "pr",
+  "pr_number": 235,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "740a480ce6ea996d002b1603701091eb04eb91ae",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The pinned `status` closes the config hole, but adding `--ignored` to it lists ignored files against the worker's own index (`GIT_DIR=\"$admin\"` reads `$admin/index`, which the worker can write). `ensure-deps --install` does not use that index. It builds a new one from `<head>` (`Pinned::changes`: `GIT_INDEX_FILE` set to a scratch file, `read-tree <head>`) and lets through every file that index's `--exclude-standard` ignores. So a file that `ensure-deps` lets through can be missing from the user's list: `status` leaves any path in the index out of `--others`/`--ignored`. Quote: \"The user lists the other ignored files with the pinned `status` of `docs/workflow.md` (Commands in a worker's worktree), `--ignored` added\".",
+      "body": "**The ignored-file listing reads the worker's index, which `ensure-deps --install` does not use**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/3254d6ff8e273f0f6b6dbb0685443d2f4ee0b963/.claude/skills/lead/SKILL.md#L62-L62\n\nThe prior finding is fixed: the pinned form no longer runs config the worker planted. But the list it gives the user is not the same set of files that the install lets through.\n\n- **What the user's command reads.** The pinned form in `docs/workflow.md` (lines 104-105) sets `GIT_DIR=\"$admin\"` and no `GIT_INDEX_FILE`, so `status` reads `$admin/index`. Line 76 says the worker can write its admin directory, so it can write that index. The checks before the command (lines 97-103) cover `gitdir`, `HEAD`, `commondir` and `extensions.worktreeConfig`, and nothing in the index.\n- **What `ensure-deps --install` reads.** `tools/hooks-rs/src/ensure_deps.rs:289` calls `store.changes(...)`. In `tools/hooks-rs/src/pinned.rs`, line 285 sets a scratch `GIT_INDEX_FILE` and line 293 runs `read-tree <head>`. Line 339 lists untracked files with `--exclude-standard`, so ignored files are never listed and pass unchecked. The only ignored files it refuses are a `.gitignore` with a package manifest under it (lines 315-329) and filled submodules (lines 331-338).\n\nHow a hostile worker gets a file past the user:\n\n1. The worker writes an ignored file that the install reads, such as `.npmrc` or `.pnpmfile.cjs`.\n2. It also stages that file in `$admin/index`.\n3. `ensure-deps` never looks at that index, sees the file as ignored and lets it through.\n4. The user's `status --ignored` treats the file as tracked, so it is not under **Ignored files**. At the top level it shows only as a staged `new file`, and the bullet asks the user to act on ignored files only.\n5. In a subdirectory that `<head>` has, the worker can also plant a cache-tree entry carrying `<head>`'s tree id. `status` then skips that directory when it lists staged changes, and the file appears nowhere.\n\nThe install then runs the file outside the sandbox. That is the unchecked-ignored-file channel this step exists to close.\n\n**Fix:** have the user list against an index the worker cannot touch. One way is the pinned command with `GIT_INDEX_FILE` set to a path that does not exist, outside the worktree and `.git`, and `ls-files --others --ignored --exclude-standard --directory` in place of `status`. That matches what `ensure-deps` treats as ignored, whatever the worker staged. Another way is to build the index from `<head>` the same way `Pinned::changes` does.",
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.3101005000000001,
+  "duration_ms": 256375,
+  "num_turns": 10,
+  "tokens": {
+    "input": 14,
+    "output": 6468,
+    "cache_read": 291756,
+    "cache_creation": 38259,
+    "total": 336497
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 48,
+      "output": 26128,
+      "cache_read": 591358,
+      "cache_creation": 96327,
+      "cost_usd": 1.2374356000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 1357,
+      "cache_read": 32479,
+      "cache_creation": 22334,
+      "cost_usd": 0.0726649
+    }
+  ],
+  "permission_denials": []
+}
