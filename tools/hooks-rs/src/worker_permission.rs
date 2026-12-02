@@ -1,5 +1,6 @@
 use crate::common::{agent_work, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
+use crate::worker_reads::{known_reads, own_repository, read_only, status_append};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -353,49 +354,6 @@ fn runs_push(command: &[&str]) -> bool {
     })
 }
 
-/// Whether the command is a known read, which can change no file: a listed program, or a
-/// listed git subcommand with no pager and no option that writes its output to a file.
-fn read_only(command: &[&str]) -> bool {
-    if [
-        "true", "cat", "grep", "egrep", "jq", "head", "tail", "wc", "ls", "diff", "echo",
-    ]
-    .contains(&command[0])
-    {
-        return true;
-    }
-    if command[0] != "git" {
-        return false;
-    }
-    let mut rest = &command[1..];
-    while let ["-c", "core.pager=cat", after @ ..] | ["--no-pager" | "-P", after @ ..] = rest {
-        rest = after;
-    }
-    let [sub, args @ ..] = rest else {
-        return false;
-    };
-    [
-        "show",
-        "diff",
-        "log",
-        "blame",
-        "grep",
-        "cat-file",
-        "ls-tree",
-        "ls-files",
-        "rev-parse",
-    ]
-    .contains(sub)
-        // git takes any prefix of a long option, so `--o` stands for --output and
-        // --open-files-in-pager alike.
-        && !args.iter().any(|arg| {
-            arg.starts_with("--o")
-                || arg
-                    .strip_prefix('-')
-                    .and_then(|flags| flags.split('-').next())
-                    .is_some_and(|flags| flags.contains('O'))
-        })
-}
-
 // Words that run the word after them, each with its options that take a value, and the shell's
 // reserved words, which the split keeps as words.
 const RUN_NEXT: &[(&str, &[&str])] = &[
@@ -709,10 +667,23 @@ pub fn run() {
     // A shell call that names the settings passes only when every command in it is a known
     // read, so a write form the list does not know is refused; a file tool aimed at them is
     // refused whatever it does.
-    let reads_only = parsed.is_some()
-        && !flat.contains(['$', '`'])
-        && commands.iter().all(|command| read_only(command));
+    let root = project_dir();
+    let work = agent_work(project_dir());
+    let reads = known_reads(command, cwd, &root, work.as_deref(), &worker);
+    // A file tool runs no command, so only its path can aim it at the settings.
+    let reads_only = tool != "Bash" || reads.is_some();
     let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
+    // Before the words that keep a call the user's own: the line is text, which may well name a
+    // merge. One that names the settings gets no standing allow.
+    if sandboxed
+        && tool == "Bash"
+        && !names_settings(&format!("{cwd} {flat}"))
+        && work
+            .as_deref()
+            .is_some_and(|work| status_append(command, work, &worker))
+    {
+        allow();
+    }
     // The first rule that keeps the call the user's own, with the part of the call it matched.
     let users_own = || {
         names_merge(&shown)
@@ -744,11 +715,18 @@ pub fn run() {
                 } else {
                     "a call naming .claude settings or the directory, with a command that is no known read"
                 };
-                let writer = commands.iter().find(|words| !read_only(words));
-                Some((
-                    rule,
-                    writer.map_or_else(|| command.to_owned(), |words| words.join(" ")),
-                ))
+                // A `cd` is judged with the chain it starts, so no `cd` is named as the writer.
+                let writer = commands.iter().find(|words| {
+                    words.first() != Some(&"cd") && !read_only(words)
+                });
+                Some(match writer {
+                    Some(words) => (rule, words.join(" ")),
+                    // Each command is a read, so the strict parser refused how it is written.
+                    None => (
+                        "a call naming .claude settings or the directory, in a shape no known read takes (a ^, ~, glob, comment, backslash or &, or a cd that does not start with / or ./ or that holds ..)",
+                        command.to_owned(),
+                    ),
+                })
             })
             .or_else(|| {
                 let secret = commands.iter().find(|words| runs_secret(words))?;
@@ -792,6 +770,19 @@ pub fn run() {
         deny(&format!("{head}. {PUSH_SHAPE}. Run the push on its own."));
     }
 
+    // A call of known reads changes no file, so the worker needs no one's go for it. One that
+    // names the settings still does, as does one that names a file outside the worktree and the
+    // worker's handoffs (a key or a token it could then post) or a git read outside the
+    // session's own repository.
+    if sandboxed
+        && !names_settings(&format!("{cwd} {flat}"))
+        && reads.is_some_and(|reads| {
+            reads.contained && reads.git_dirs.iter().all(|dir| own_repository(dir, &root))
+        })
+    {
+        allow();
+    }
+
     // A grant is for the HEAD the lead saw: a retry after a commit is a new request. A
     // directory with no commit fails here and hashes an empty HEAD.
     let rev = (tool == "Bash")
@@ -801,7 +792,7 @@ pub fn run() {
         .as_deref()
         .and_then(|rev| rev.split_once('\n'))
         .unwrap_or_default();
-    let Some(work) = agent_work(project_dir()) else {
+    let Some(work) = work else {
         deny("rule: state directory. no state directory: AGENT_WORK is unset and the project is no git checkout");
     };
 
@@ -965,5 +956,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("rule: request record. could not record the request");
     }
-    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }
