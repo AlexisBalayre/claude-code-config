@@ -120,7 +120,8 @@ fn a_virtualenv_in_main_is_installed() {
 fn a_main_stamp_for_other_lockfiles_installs() {
     let trees = Trees::new("behind", &["node_modules"]);
     std::fs::create_dir_all(&trees.state).expect("state");
-    std::fs::write(trees.state.join("deps-stamp"), "other\n").expect("stamp");
+    // Through write_stamp, so a umask of 002 does not make it refused instead of behind.
+    write_stamp(&trees.state.join("deps-stamp"), "other\n").expect("stamp");
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/log"), "installed\n");
 }
@@ -332,7 +333,8 @@ fn a_clone_is_staged_beside_its_destination() {
 fn stamp_in(trees: &Trees, text: &str) -> PathBuf {
     std::fs::create_dir_all(&trees.state).expect("state");
     let path = trees.state.join("deps-stamp");
-    std::fs::write(&path, text).expect("stamp");
+    // Written 0600 whatever the umask: a stamp another user can write is refused.
+    write_stamp(&path, text).expect("stamp");
     path
 }
 
