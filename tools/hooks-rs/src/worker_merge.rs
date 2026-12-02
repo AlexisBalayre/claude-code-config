@@ -8,7 +8,8 @@ use crate::ready_check::sha7;
 use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
 use std::collections::BTreeSet;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::Metadata;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
@@ -22,7 +23,7 @@ fn refuse(message: &str) -> ! {
     exit(2)
 }
 
-fn worktree_of(main: &Path, key: &str) -> PathBuf {
+pub(crate) fn worktree_of(main: &Path, key: &str) -> Result<PathBuf, String> {
     let holder = main.join(".worktrees");
     let found: Vec<PathBuf> = std::fs::read_dir(&holder)
         .into_iter()
@@ -38,9 +39,9 @@ fn worktree_of(main: &Path, key: &str) -> PathBuf {
         .map(|entry| entry.path())
         .collect();
     match found.as_slice() {
-        [tree] => tree.clone(),
-        [] => refuse(&format!("no worktree for {key} under {}", holder.display())),
-        _ => refuse(&format!(
+        [tree] => Ok(tree.clone()),
+        [] => Err(format!("no worktree for {key} under {}", holder.display())),
+        _ => Err(format!(
             "several worktrees for {key} under {}",
             holder.display()
         )),
@@ -67,6 +68,11 @@ fn output(command: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
         .to_owned())
+}
+
+/// A symbolic link, or a file with a second name: a write through either lands elsewhere too.
+pub(crate) fn is_link(found: &Metadata) -> bool {
+    found.is_symlink() || (found.is_file() && found.nlink() > 1)
 }
 
 /// The files under `dir`, relative to `top`. A link would bring in a file nobody reviewed.
@@ -312,7 +318,7 @@ pub fn run(args: &[String]) {
     let trunk = or_default("GIT_TRUNK", "main");
     let prefix = or_default("WORKTREE_BRANCH_PREFIX", "feature");
     let key = format!("issue-{issue}");
-    let tree = worktree_of(&main, &key);
+    let tree = worktree_of(&main, &key).unwrap_or_else(|reason| refuse(&reason));
     let env = worktree_pin(&main, &tree).unwrap_or_else(|reason| refuse(&reason));
 
     // Any other branch, the trunk above all, is not this worker's to merge into.
