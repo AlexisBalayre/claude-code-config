@@ -189,6 +189,10 @@ fn read_stamp(path: &Path, private: bool) -> Stamp {
     read_stamp_as(path, private, unsafe { libc::geteuid() })
 }
 
+/// The most a stamp may hold: a hash, a path and a few folder names. A longer one is refused, not
+/// cut, since a cut stamp could still pass for a current one.
+const STAMP_CAP: u64 = 64 * 1024;
+
 /// `read_stamp` for the user `uid`. The owner and mode checks only catch a file another user left:
 /// a worker runs as the lead and can set any mode, so where main's stamp lives is the control.
 fn read_stamp_as(path: &Path, private: bool, uid: u32) -> Stamp {
@@ -206,14 +210,20 @@ fn read_stamp_as(path: &Path, private: bool, uid: u32) -> Stamp {
     let Ok(meta) = file.metadata() else {
         return Stamp::Refused;
     };
+    // The sandbox of a worker binds /dev/null over a denied path that does not exist, so a device
+    // there is a missing stamp. A worker cannot make a device node.
+    if std::os::unix::fs::FileTypeExt::is_char_device(&meta.file_type()) {
+        return Stamp::Absent;
+    }
     let foreign = private && (meta.uid() != uid || meta.mode() & 0o022 != 0);
     let mut text = String::new();
     if !meta.is_file()
         || foreign
         || (&mut file)
-            .take(64 * 1024)
+            .take(STAMP_CAP + 1)
             .read_to_string(&mut text)
             .is_err()
+        || text.len() as u64 > STAMP_CAP
     {
         return Stamp::Refused;
     }
