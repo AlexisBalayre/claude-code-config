@@ -6,8 +6,8 @@ use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, valid_name};
 use serde_json::{json, Value};
 use std::fs::{File, Permissions};
-use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::Duration;
@@ -184,6 +184,23 @@ fn write_or_refuse(path: &Path, text: &str) {
     if let Err(error) = std::fs::write(path, text) {
         refuse(&format!("{}: {error}", path.display()))
     }
+}
+
+/// Read a file of a worktree, which a worker can have replaced with a link to a pipe or a device:
+/// that read would hang the launch while it holds the queue lock. The file is opened without
+/// blocking and read only when the open handle is a regular file, so no swap of the path can come
+/// between the check and the read.
+fn read_regular(path: &str) -> std::io::Result<Vec<u8>> {
+    let mut file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Put the binary `exe` at `.claude/bin/claude-hooks` of the worktree `tree`. A worker wrote that
@@ -676,12 +693,8 @@ pub fn run(args: &[String]) {
     };
     // The worktree's settings run its own copy, which a new worktree takes from the main
     // checkout's, and the worker cannot refresh it: one older than this binary may not pin git
-    // to the real repository. Only a file is read: the worker can leave a link to a pipe or a
-    // device there, and reading one would hang the launch.
-    let stale = |copy: &str| {
-        !std::fs::metadata(copy).is_ok_and(|found| found.is_file())
-            || !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)
-    };
+    // to the real repository.
+    let stale = |copy: &str| !matches!((read_regular(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b);
     let start = if let Some(own) = own {
         siblings.remove(own)
     } else {
@@ -712,8 +725,23 @@ pub fn run(args: &[String]) {
     if own.is_some() {
         // The worktree's own settings name its hooks, and the scripts from before claude-hooks
         // run git with no pin.
-        let settings =
-            std::fs::read_to_string(format!("{start}/.claude/settings.json")).unwrap_or_default();
+        let file = format!("{start}/.claude/settings.json");
+        // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
+        // dangling link, a pipe or a device, a directory.
+        let settings = if Path::new(&file)
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        {
+            String::new()
+        } else {
+            read_regular(&file)
+                .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+                .unwrap_or_else(|error| {
+                    refuse(&format!(
+                        "{file}: {error}; it must be a regular UTF-8 file or absent"
+                    ))
+                })
+        };
         if settings.contains(".claude/hooks/") || settings.contains(".claude/statusline.sh") {
             refuse(&format!("{start}/.claude/settings.json runs the shell hooks from before claude-hooks, which do not pin git; merge the trunk into its branch first"))
         }

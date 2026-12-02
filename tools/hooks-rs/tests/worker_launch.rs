@@ -7,6 +7,7 @@ use common::{
 use serde_json::{json, Value};
 use std::ffi::OsStr;
 use std::fs::File;
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
@@ -336,23 +337,15 @@ fn a_relaunch_refreshes_a_binary_that_is_not_the_launchers() {
     );
 }
 
-#[test]
-fn a_refresh_refuses_a_link_to_a_pipe_without_reading_it() {
-    let fixture = Fixture::new("link-pipe");
-    fixture.worktree("issue-1-own");
-    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
-    let pipe = fixture.root.join("pipe");
-    let made = Command::new("mkfifo").arg(&pipe).status();
-    assert!(made.expect("run mkfifo").success());
-    std::fs::remove_file(&copy).expect("make room");
-    symlink(&pipe, &copy).expect("plant the link");
+/// Launch `w5-1` and wait for it with a limit: a launch that reads a pipe never ends. Returns its
+/// exit code and what it printed.
+fn launch_within_a_minute(fixture: &Fixture) -> (Option<i32>, String) {
     let mut launch = fixture
         .command(&["w5-1"])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("start the launch");
-    // A launch that reads the pipe never ends, so it is waited for with a limit.
     let limit = Instant::now() + Duration::from_secs(60);
     let status = loop {
         if let Some(status) = launch.try_wait().expect("wait for the launch") {
@@ -364,8 +357,87 @@ fn a_refresh_refuses_a_link_to_a_pipe_without_reading_it() {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(status.code(), Some(2));
+    let mut stderr = String::new();
+    launch
+        .stderr
+        .take()
+        .expect("the piped stderr")
+        .read_to_string(&mut stderr)
+        .expect("read what the launch printed");
+    (status.code(), stderr)
+}
+
+fn make_pipe(fixture: &Fixture) -> PathBuf {
+    let pipe = fixture.root.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("run mkfifo").success());
+    pipe
+}
+
+#[test]
+fn a_refresh_refuses_a_link_to_a_pipe_without_reading_it() {
+    let fixture = Fixture::new("link-pipe");
+    fixture.worktree("issue-1-own");
+    let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+    let pipe = make_pipe(&fixture);
+    std::fs::remove_file(&copy).expect("make room");
+    symlink(&pipe, &copy).expect("plant the link");
+    let (code, _) = launch_within_a_minute(&fixture);
+    assert_eq!(code, Some(2));
     assert_eq!(fixture.started_in(), "", "claude started");
+}
+
+#[test]
+fn a_relaunch_refuses_settings_that_are_not_a_regular_file_without_reading_them() {
+    type Plant = fn(&Fixture, &Path);
+    let cases: [(&str, Plant); 5] = [
+        ("link-pipe", |fixture, file| {
+            symlink(make_pipe(fixture), file).expect("plant the link to a pipe")
+        }),
+        ("directory", |_, file| {
+            std::fs::create_dir(file).expect("make a directory")
+        }),
+        ("dangling", |fixture, file| {
+            symlink(fixture.root.join("nowhere"), file).expect("plant a dangling link")
+        }),
+        ("not-utf8", |_, file| {
+            std::fs::write(file, [0xff, 0xfe]).expect("write bytes")
+        }),
+        ("device", |_, file| {
+            symlink("/dev/zero", file).expect("plant the link to a device")
+        }),
+    ];
+    for (name, plant) in cases {
+        let fixture = Fixture::new(name);
+        fixture.worktree("issue-1-own");
+        let file = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/settings.json");
+        plant(&fixture, &file);
+        let (code, stderr) = launch_within_a_minute(&fixture);
+        assert_eq!(code, Some(2), "{name}: {stderr}");
+        assert!(
+            stderr.contains(&file.display().to_string()),
+            "{name}: {stderr}"
+        );
+        assert_eq!(fixture.started_in(), "", "{name}: claude started");
+    }
+}
+
+#[test]
+fn a_relaunch_starts_with_no_settings_or_a_link_to_a_regular_file() {
+    for name in ["no-settings", "link-to-file"] {
+        let fixture = Fixture::new(name);
+        fixture.worktree("issue-1-own");
+        let file = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/settings.json");
+        if name == "link-to-file" {
+            let target = fixture.root.join("settings.json");
+            write(&target, "{}");
+            symlink(&target, &file).expect("plant the link");
+        } else {
+            assert!(!file.exists());
+        }
+        let out = fixture.launch(&["w5-1"]);
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+    }
 }
 
 #[test]
