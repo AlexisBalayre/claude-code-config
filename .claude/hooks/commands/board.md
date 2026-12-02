@@ -1,0 +1,31 @@
+`claude-hooks board [--notify <sent-file> | --inbox]` is the lead's command, not a hook: one screen of what
+every open PR and worktree waits on. It reads the trunk's tip with `ls-remote`, fetching it if
+missing, then prints one row per open PR (head, branch, CI, review round and important count, the
+ready-check verdict, whether the head merges cleanly into origin's trunk, and the owner from the newest `STATUS` line of the handoffs in
+`$AGENT_WORK/handoffs`), and one `wt:` row per worktree with no PR. A row gains `REVIEW UNSEEN`
+when CI posted a review after its owner's last `STATUS` line on that PR. With `--notify`, it then
+prints a `<worker><TAB><message>` line for each such worker, once per reviewed commit: the keys
+already sent are kept in `<sent-file>`. It exits 2 when it cannot build the screen: a usage error,
+a run outside the repository, a failed fetch, a PR list it cannot read, or no state directory.
+
+After the `wt:` rows, the board prints one `overlap: <path> | <names>` line for each file that two or
+more open PRs (`#<n>`) or worktrees (`wt:<dir>`) change. A worktree on an open PR's branch counts as
+that PR, with its unpushed commits and uncommitted files. A committed change counts only while the
+file still differs from the trunk's tip, so a branch left behind by its squash merge drops out until
+the trunk changes that file again. A rename counts under both paths. An
+`overlap: unknown for <name>` line says some of that PR's or worktree's files could not be listed,
+so a missing line there proves nothing.
+
+`claude-hooks board --inbox` prints no screen and calls neither origin nor GitHub. It prints the
+lines of `lead-inbox.txt` in the state directory (the requests `worker-permission` announces) that
+no earlier `--inbox` run printed, with control characters dropped. The file `lead-inbox.read` beside
+it holds the byte offset already printed, moved only after the lines are out, so a run that dies in
+between shows them again. A line with no newline yet waits for the next run. When that offset no
+longer ends a line (the inbox was cut or replaced), the whole inbox is printed. In a lead with the
+`lead-board` mod (see [`lead`](lead.md)), the mod is the one that runs it: a second reader would take
+lines the mod then never delivers.
+
+Each run that prints the screen also leaves the open PRs' states in `board-prs.json` in the state
+directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one
+state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or
+`.../issue-<N>-<slug>`, a fork's PR left out. A failed write warns and changes nothing else.
