@@ -22,6 +22,8 @@ struct Trees {
     root: PathBuf,
     main: PathBuf,
     wt: PathBuf,
+    /// The lead's state directory, where main's stamp lives.
+    state: PathBuf,
 }
 
 impl Drop for Trees {
@@ -59,12 +61,21 @@ impl Trees {
             .join(".worktrees/x")
             .canonicalize()
             .expect("the worktree");
-        Trees { root, main, wt }
+        let state = root.join("work");
+        Trees {
+            root,
+            main,
+            wt,
+            state,
+        }
     }
 
     fn sync(&self, cloner: Cloner) {
         let config = Config::load(&self.wt);
-        assert_eq!(sync(&self.wt, &config, Mode::Gate, cloner), Ok(()));
+        assert_eq!(
+            sync(&self.wt, &config, Mode::Gate, cloner, &self.state),
+            Ok(())
+        );
     }
 
     fn read(&self, file: &str) -> String {
@@ -108,9 +119,75 @@ fn a_virtualenv_in_main_is_installed() {
 #[test]
 fn a_main_stamp_for_other_lockfiles_installs() {
     let trees = Trees::new("behind", &["node_modules"]);
-    std::fs::write(trees.main.join(".git/deps-stamp"), "other\n").expect("stamp");
+    std::fs::create_dir_all(&trees.state).expect("state");
+    std::fs::write(trees.state.join("deps-stamp"), "other\n").expect("stamp");
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_stamp_left_in_mains_git_directory_is_not_trusted() {
+    let trees = Trees::new("old-place", &["node_modules"]);
+    std::fs::write(trees.main.join(".git/deps-stamp"), "other\n").expect("stamp");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/pkg"), "main\n");
+    assert_eq!(trees.read("node_modules/log"), "");
+}
+
+fn fifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path");
+    #[allow(unsafe_code)]
+    let made = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "mkfifo");
+}
+
+#[test]
+fn a_fifo_at_mains_stamp_is_skipped_and_installs() {
+    let trees = Trees::new("fifo-main", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    fifo(&trees.state.join("deps-stamp"));
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_fifo_at_the_trees_own_stamp_is_skipped_without_blocking() {
+    let trees = Trees::new("fifo-own", &["node_modules"]);
+    fifo(&trees.main.join(".git/worktrees/x/deps-stamp"));
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/pkg"), "main\n");
+}
+
+#[test]
+fn a_link_or_a_group_writable_file_at_mains_stamp_installs() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let trees = Trees::new("odd-main", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let stamp = trees.state.join("deps-stamp");
+    let good = format!("{}\n", state(&trees.main, &Config::load(&trees.main)));
+    std::fs::write(trees.root.join("real"), &good).expect("real");
+    symlink(trees.root.join("real"), &stamp).expect("link");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+    std::fs::remove_file(&stamp).expect("unlink");
+    std::fs::remove_dir_all(trees.wt.join("node_modules")).expect("reset");
+    std::fs::remove_file(trees.main.join(".git/worktrees/x/deps-stamp")).expect("reset");
+    std::fs::write(&stamp, &good).expect("stamp");
+    std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(0o666)).expect("mode");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_regular_private_stamp_for_these_lockfiles_clones() {
+    let trees = Trees::new("good-main", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let good = format!("{}\n", state(&trees.main, &Config::load(&trees.main)));
+    write_stamp(&trees.state.join("deps-stamp"), &good).expect("stamp");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/pkg"), "main\n");
+    assert_eq!(trees.read("node_modules/log"), "");
 }
 
 #[test]

@@ -142,14 +142,63 @@ fn clear(path: &Path) -> io::Result<()> {
 /// Rename a new file over the stamp: a worktree reading main's never finds it missing, and a link
 /// a worker planted at either path is replaced, not written through.
 fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
     let new = stamp.with_extension("new");
     let _ = fs::remove_file(&new);
+    // Private, so the read below, which refuses a file others can write, accepts it.
     let mut file = fs::File::options()
         .write(true)
         .create_new(true)
+        .mode(0o600)
         .open(&new)?;
     file.write_all(text.as_bytes())?;
     fs::rename(new, stamp)
+}
+
+/// What a stamp path holds.
+#[derive(PartialEq)]
+enum Stamp {
+    Absent,
+    /// There, but not a file to trust: a link, a FIFO or device, or one another user can write.
+    Refused,
+    Text(String),
+}
+
+impl Stamp {
+    fn text(self) -> Option<String> {
+        match self {
+            Stamp::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+/// Read a stamp without ever blocking: a worker can plant a FIFO at its path, and the open and
+/// read of one wait for a writer. The kind and owner are those of the file opened, not of a path
+/// that can change between a check and the read. With `private`, a file the current user does not
+/// own, or that anyone else can write, is refused too.
+#[allow(unsafe_code)]
+fn read_stamp(path: &Path, private: bool) -> Stamp {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let opened = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path);
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Stamp::Absent,
+        Err(_) => return Stamp::Refused,
+    };
+    let Ok(meta) = file.metadata() else {
+        return Stamp::Refused;
+    };
+    let foreign = private && (meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0);
+    let mut text = String::new();
+    if !meta.is_file() || foreign || file.read_to_string(&mut text).is_err() {
+        return Stamp::Refused;
+    }
+    Stamp::Text(text)
 }
 
 /// Replace each of `top`'s folders with a clone of main's. All are cloned before any is replaced.
@@ -315,7 +364,13 @@ fn install(top: &Path, command: &str) -> Result<(), String> {
     Err(format!("INSTALL_CMD failed: {command}"))
 }
 
-fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), String> {
+fn sync(
+    top: &Path,
+    config: &Config,
+    mode: Mode,
+    cloner: Cloner,
+    state_dir: &Path,
+) -> Result<(), String> {
     if !lazy(config) {
         return Ok(());
     }
@@ -339,8 +394,20 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
     let wait = mode != Mode::Stop;
     let _turn = lock(&git_dir, libc::LOCK_EX, wait)?;
     // The state the folders were made for, then the folders that existed.
-    let stamp = git_dir.join("deps-stamp");
-    let made_for = |stamp: &Path| fs::read_to_string(stamp).ok();
+    // Main's stamp is what the lead's unsandboxed gates trust, so it is kept in the lead's state
+    // directory, which a worker's sandbox cannot write. A worktree's own lives in its git directory.
+    let is_main = git_dir == top.join(".git");
+    let stamp = if is_main {
+        if state_dir.as_os_str().is_empty() {
+            return Err("no state directory for main's deps-stamp: set AGENT_WORK or HOME".into());
+        }
+        fs::create_dir_all(state_dir)
+            .map_err(|error| format!("{}: {error}", state_dir.display()))?;
+        state_dir.join("deps-stamp")
+    } else {
+        git_dir.join("deps-stamp")
+    };
+    let made_for = |stamp: &Path| read_stamp(stamp, is_main).text();
     // Stamped as read here, before any check or install: after a later change, the next run
     // installs again.
     let wanted = state(top, config);
@@ -361,6 +428,7 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
         write_stamp(&stamp, &text).map_err(|error| format!("{}: {error}", stamp.display()))
     };
 
+    let main_stamp = state_dir.join("deps-stamp");
     let command = config.get(KEYS[2]);
     let mut differs = false;
     if let Some((main, Some(_))) = anchor(top)? {
@@ -381,9 +449,14 @@ fn sync(top: &Path, config: &Config, mode: Mode, cloner: Cloner) -> Result<(), S
         } else if matches_main(top, config, &main) {
             // Main's own run, which changes the folders, holds its tree exclusively.
             let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
-            // No stamp means main was installed by hand, which is trusted.
-            let behind = made_for(&main.join(".git/deps-stamp"))
-                .is_some_and(|text| text.lines().next() != Some(&wanted));
+            // No stamp means main was installed by hand, which is trusted. One that is there but
+            // refused is not: it counts as behind.
+            let behind = match read_stamp(&main_stamp, true) {
+                Stamp::Absent if state_dir.as_os_str().is_empty() => true,
+                Stamp::Absent => false,
+                Stamp::Refused => true,
+                Stamp::Text(text) => text.lines().next() != Some(&wanted),
+            };
             if !behind && clone_all(&main, top, &stamp, &dirs, cloner).is_ok() {
                 return record();
             }
@@ -421,7 +494,9 @@ pub(crate) fn ensure(config: &Config, mode: Mode) -> Result<(), String> {
         return Ok(());
     }
     let top = git(".", &["rev-parse", "--show-toplevel"]).ok_or("not in a git work tree")?;
-    sync(Path::new(&top), config, mode, clone_folder)
+    // Empty where HOME is unset: main's stamp is then neither written nor trusted.
+    let state = agent_work(&top).unwrap_or_default();
+    sync(Path::new(&top), config, mode, clone_folder, &state)
 }
 
 pub fn run(args: &[String]) {
