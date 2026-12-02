@@ -1,5 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::{git, git_command, pin_repository, Config};
+use crate::ensure_deps::{self, Mode};
 use crate::lead_store;
 use crate::quality_checks::xargs;
 use regex_lite::Regex;
@@ -37,6 +38,14 @@ pub fn run(args: &[String]) {
 
     if !clean() {
         eprintln!("verify: commit or drop your changes first; a dirty tree is never stamped.");
+        exit(1);
+    }
+    if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
+        eprintln!("verify: red: dependencies: {reason}");
+        exit(1);
+    }
+    if !clean() {
+        eprintln!("verify: INSTALL_CMD changed the tree; commit what it changed, or make it install without writing tracked files.");
         exit(1);
     }
     let head = git_loud(&["rev-parse", "HEAD"]).unwrap_or_else(|code| exit(code));

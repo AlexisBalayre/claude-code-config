@@ -1,5 +1,6 @@
 use crate::check_agent_config::{captured_output, spawn_captured};
 use crate::common::{git, in_worker, project_dir, Config};
+use crate::ensure_deps::{self, Mode};
 use crate::session::{cwd, git_lines, source_regex};
 use std::io::Write;
 use std::path::Path;
@@ -84,6 +85,11 @@ pub fn run() {
     .collect();
     if dirty.is_empty() {
         return;
+    }
+    // Exit 1, not 2: the model cannot clear this by editing, so it must not loop on it.
+    if let Err(reason) = ensure_deps::ensure(&config, Mode::Stop) {
+        eprintln!("Format and lint skipped: {reason}");
+        exit(1)
     }
 
     if !format.is_empty() {

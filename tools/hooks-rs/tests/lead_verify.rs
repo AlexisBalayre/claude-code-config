@@ -1,7 +1,8 @@
 mod common;
 
 use common::{
-    executable, forge_object, git, git_command, git_stdout, hook, run, write, Output, TempDir,
+    executable, find_git, forge_object, git, git_command, git_stdout, hook, run, write, Output,
+    TempDir,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -206,9 +207,6 @@ fn verifies_two_heads_side_by_side_each_in_a_directory_of_its_own() {
     let meet = fixture.root().join("meet");
     fs::create_dir(&meet).expect("create the meeting place");
     let meet = meet.display().to_string();
-    // The store takes the trunk first: two first copies of it at once can refuse a run.
-    let stored = run(&mut fixture.command(&fixture.main, "store", BRANCH), "");
-    assert_eq!(stored.code, 0, "{}", stored.text());
 
     std::thread::scope(|scope| {
         let runs = [&fixture.head, &second].map(|head| {
@@ -331,6 +329,61 @@ fn takes_the_base_from_origin_though_the_tracking_ref_names_the_head() {
     let out = fixture.verify(&fixture.head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(fixture.ran_the_crate_tests(), "{:?}", fixture.calls());
+}
+
+// A git that, when a fetch fails, waits up to 60 s for the fetch of a second run to fail too.
+// One of the two then removes $LOCK, once: a retry may hold a lock of that name next.
+// $PPID is the run, one per run.
+const LOCKED_FETCH_GIT: &str = "#!/bin/bash
+\"$REAL_GIT\" \"$@\"
+status=$?
+if [ $status != 0 ] && [[ \" $* \" == *\" fetch \"* ]]; then
+  touch \"$MEET/$PPID\"
+  for _ in $(seq 600); do
+    [ -e \"$MEET.removed\" ] && break
+    if [ \"$(ls \"$MEET\" | wc -l)\" -ge 2 ] && mkdir \"$MEET.claim\" 2>/dev/null; then
+      rm -f \"$LOCK\"
+      touch \"$MEET.removed\"
+      break
+    fi
+    sleep 0.1
+  done
+fi
+exit $status
+";
+
+#[test]
+fn two_first_fetches_that_meet_a_locked_ref_both_pass() {
+    let fixture = Fixture::new("lead-locked-ref");
+    executable(&fixture.root().join("bin/git"), LOCKED_FETCH_GIT);
+    let store = fixture.work.join("store.git");
+    git(
+        &fixture.main,
+        &["init", "-q", "--bare", &store.display().to_string()],
+    );
+    // As a third run's fetch of the trunk's tip holds it.
+    let lock = store.join(format!("refs/lead/{}.lock", fixture.base));
+    write(&lock, "");
+    let meet = fixture.root().join("meet");
+    fs::create_dir(&meet).expect("create the meeting place");
+
+    std::thread::scope(|scope| {
+        let runs = [(); 2].map(|()| {
+            scope.spawn(|| {
+                let mut command = fixture.command(&fixture.main, "store", BRANCH);
+                command
+                    .env("REAL_GIT", find_git())
+                    .env("MEET", &meet)
+                    .env("LOCK", &lock);
+                run(&mut command, "")
+            })
+        });
+        for run in runs {
+            let out = run.join().expect("join the store");
+            assert_eq!(out.code, 0, "{}", out.text());
+        }
+    });
+    assert!(!lock.exists(), "no fetch met the lock");
 }
 
 #[test]

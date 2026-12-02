@@ -607,6 +607,8 @@ pub fn run(args: &[String]) {
         .map(|entry| format!("{git_dir}/{entry}"))
         .chain(redirects)
         .chain(LEAD_ONLY.iter().map(|entry| format!("{work}/{entry}")))
+        // The command worker-merge printed for this worker, which worker-permission allows.
+        .chain([format!("{work}/merge-command.{name}")])
         .chain(
             [
                 "settings.json",
