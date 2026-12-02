@@ -94,13 +94,16 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 15] = [
+const DENIED_READS: [&str; 18] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
     "~/.gnupg",
     "~/.netrc",
     "~/.docker/config.json",
+    "~/.docker/key.pem",
+    "~/.docker/cert.pem",
+    "~/.docker/contexts/tls",
     "~/.kube",
     "~/.git-credentials",
     "~/.config/git/credentials",
@@ -119,7 +122,7 @@ pub(crate) const HIDDEN_NAMES: [&str; 4] =
 
 // The variables that move one of those stores, each with what it moves under the path it names.
 // npm reads its own in either case. KUBECONFIG holds a colon-separated list.
-const MOVED_READS: [(&str, &[&str]); 12] = [
+const MOVED_READS: [(&str, &[&str]); 13] = [
     ("GH_CONFIG_DIR", &[""]),
     ("XDG_CONFIG_HOME", &["gh", "git/credentials"]),
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
@@ -127,7 +130,11 @@ const MOVED_READS: [(&str, &[&str]); 12] = [
     ("npm_config_userconfig", &[""]),
     ("CLOUDSDK_CONFIG", &[""]),
     ("AZURE_CONFIG_DIR", &[""]),
-    ("DOCKER_CONFIG", &["config.json"]),
+    (
+        "DOCKER_CONFIG",
+        &["config.json", "key.pem", "cert.pem", "contexts/tls"],
+    ),
+    ("DOCKER_CERT_PATH", &[""]),
     ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
     ("AWS_CONFIG_FILE", &[""]),
     ("GNUPGHOME", &[""]),
