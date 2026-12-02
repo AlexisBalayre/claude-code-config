@@ -1,0 +1,184 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T13:41:53.055Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46892957391",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46892957391",
+  "actor": "AlexisBalayre",
+  "commit_sha": "63a4037be2bfbe086118ef928bb338b84d00ac55",
+  "source": "pr",
+  "pr_number": 241,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "90-94",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`create()` also backs the `worktree-create` command, which now exits 1 on a trunk-tracked link at any of the seven `.claude` paths and leaves a registered worktree and branch with no `.claude/bin/claude-hooks`. Rerunning says the worktree already exists, and `worktree-remove` keeps the branch. Recovery then needs a manual `git branch -D`, which AGENTS.md forbids agents, and nothing documents this refusal for `worktree-create`. Running the check against the trunk tree before `git worktree add`, or undoing the add on refusal, would avoid the stuck state.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "203-210",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`read_regular` opens with `O_NONBLOCK | O_NOCTTY` but not `O_NOFOLLOW`, so a link placed at `settings.json` or the binary's path after `refuse_links` runs is still followed, and its target is opened and read. Only the racer already left for #195 can reach this. Adding `| libc::O_NOFOLLOW` refuses a late link with ELOOP and makes the doc comment's 'no swap' claim true for the last path component too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "226",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins the second `refuse_links` call inside `refresh()`. `run()` already refuses at line 739 before `refresh()` runs, so deleting this call passes the suite. Only a link planted between the two calls (the #195 race) exercises it, so it stays untested unless a test seam is added.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "369",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The first-launch link test never checks the documented behavior that the refused worktree is left in place and that a second launch refuses it the same way. Asserting that the tree still exists, then launching again and asserting the same '.claude/bin is a link' refusal, would pin both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "742-758",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `symlink_metadata(...).is_err_and(NotFound)` pre-check before the settings read is redundant. `refuse_links` already refused any link there, and `read_regular`'s own open returns NotFound for a missing file. Matching `Err(e) if e.kind() == NotFound => String::new()` on the `read_regular` result drops the extra stat, about -6 +3 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "521-547",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `(\"matching-symlink\", false)` case repeats the `link-binary` case of the table test at lines 601-637: both plant a symlink at `.claude/bin/claude-hooks` and assert the same 'is a link' refusal. Cutting this test down to the hard-link case drops the `hard` flag, the branch and the loop, about -14 +2 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "19-20",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`SETTINGS_LIMIT` has a single caller, and the refusal message at line 756 repeats '1 MiB' as a literal that can drift from it. Either inline `1 << 20`, or drop the literal from the message and let `read_regular`'s 'larger than N bytes' error carry the number.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "214-219, 735-737",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two added comments, `// A hard link or a directory in the way is refused.` and `// Before any read or write there.`, restate the code next to them and carry no WHY, contrary to docs/conventions/core.md §Comments.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "788",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "While holding the queue lock, the launch still reads `.git/worktrees/<x>/gitdir` with a plain blocking `read_to_string`, and `git worktree list` may read the same file. A worker can create a new admin dir with a FIFO at `gitdir` and hang every later launch, the same root cause `read_regular` fixes for settings.json.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "704-709, 764-767",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "A hard-linked `.claude/bin/claude-hooks` whose bytes match is still left in place: `stale()` returns false, so `refresh()`'s `nlink() == 1` check never runs. That is the same 'the worker may write its target' risk the PR now refuses for a symlink, though only a link planted earlier can reach it. Making `stale()` return true when `nlink() > 1` would hand it to `refresh()`'s refusal.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "366",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: nothing fails if `\".claude\"` is dropped from the list in `refuse_links` (`tools/hooks-rs/src/worktree_create.rs`, lines 162-170). The per-path test covers `hooks`, `settings.json`, `settings.local.json` and `project.env`. The `create()` test covers `.claude/bin`. The matching-binary test covers `.claude/bin/claude-hooks`. No test plants a link at `.claude` itself.",
+      "refutation": "The test `a_refresh_refuses_a_link_on_the_binarys_path_or_a_hard_linked_binary` has a case `(\"link-claude\", \".claude\", \"\")` at tests/worker_launch.rs:611. It replaces the reused worktree's `.claude` with a link and asserts a refusal naming `<tree>/.claude is a link`, with the target left unchanged. Without the `.claude` entry, `refresh()` writes through the link and the launch succeeds, so that case fails and catches the mutant."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.6559148000000015,
+  "duration_ms": 343719,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 17517,
+    "cache_read": 424462,
+    "cache_creation": 53918,
+    "total": 495915
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 106,
+      "output": 66736,
+      "cache_read": 2104156,
+      "cache_creation": 228906,
+      "cost_usd": 3.062259200000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 68,
+      "output": 15293,
+      "cache_read": 563721,
+      "cache_creation": 153687,
+      "cost_usd": 0.5936556000000002
+    }
+  ],
+  "permission_denials": []
+}
