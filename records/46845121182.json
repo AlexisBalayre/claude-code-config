@@ -1,0 +1,149 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:55:25.946Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46845121182",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46845121182",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8829e0ce07f552a532163e9662017fe5ba3bc01a",
+  "source": "pr",
+  "pr_number": 223,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "107-108, 119",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Cargo prefers the legacy extensionless `credentials` whenever that file exists, even if `credentials.toml` exists too (it warns \"Using `credentials`\"). This file's own comment at line 690 and the test at line 425 say Linux binds /dev/null over a missing denied path. If the sandbox does the same for a read deny (that is the sandbox's own code, which I could not check), every Linux worker sees an empty `~/.cargo/credentials`. A worker whose project then lists only `~/.cargo/credentials.toml` in `WORKER_ALLOWED_READS`, which is the remedy the PR body gives for a private registry, would have Cargo read the empty file and fail auth without an obvious cause. The same applies under `CARGO_HOME`. Fix: either have the README say to list both Cargo files, or deny the legacy `credentials` only when it exists.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "587-614",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The expected rules are `Read(/{path})` and `Read(/{path}/**)`, so the test only checks that moved rules appear in `deny`. It never checks that the sandbox `denyRead` entries stay bare. It also never asserts the absence of malformed rules, for example `Read(//moved/...)`. A mutant that always prefixed `/` would still pass, because `contains` finds the right rule among the extra ones. An absent-rule assertion is cheap: `assert!(deny.iter().all(|rule| !rule.starts_with(\"Read(//\")), \"{deny:?}\");`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "128-150",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "An absolute value that needs normalising is untested. Examples are `/moved//x`, `/moved/./x`, or a bare `/`, which gives `Read(//)` and `Read(///**)`. The `components()` join collapses `//` and `.`, so the test's trailing-slash case is the only one pinned. I could not trace this to a real break, so it is a missing test, not a defect.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "649-653",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The refusal test loops every one of the 7 MOVED variables over 3 bad values, which is 21 launcher runs. All 7 variables go through the same `for (variable, stores) in MOVED` branch in `denied_reads()`. It is enough to cover the three value shapes on one variable (for example GH_CONFIG_DIR) and drop the outer loop. That is -1 +0 lines and 18 fewer launches, with the same branch coverage. Keep the loop only if you want per-variable proof that each name is wired in. The first test, `a_store_an_environment_variable_moves_is_read_denied_where_it_names_it`, already proves each name is wired.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "611-626",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`an_empty_store_variable_adds_no_read_deny` is a whole test (about 16 lines) for one `.filter(|value| !value.is_empty())` branch. It can fold into the refusal test as a fourth value. An empty value then fails the 'must be an absolute UTF-8 path' assertion, which is wrong, so the cheaper fold is to set one MOVED variable to \"\" in a scenario that already asserts the baseline denyRead set. About -12 lines. The empty-value path is also the least likely to regress, since without the filter an empty value would hit the refusal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "114-124",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The ticket (#205) asks only for \"a `gh` config named by `GH_CONFIG_DIR`\". The change also follows six more variables (`XDG_CONFIG_HOME`, `CARGO_HOME`, `NPM_CONFIG_USERCONFIG`, `npm_config_userconfig`, `CLOUDSDK_CONFIG`, `AZURE_CONFIG_DIR`), adds a `~/.cargo/credentials` deny the ticket does not list, and adds a new failure mode (exit 2 on a relative or non-UTF-8 value). The README row and the PR's What changed describe this, but the `## Done` list gives no reason for the wider scope.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "114-124",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "MOVED_READS says it lists 'the variables that move one of those stores', but it only covers stores this PR added (plus gh). Stores that were already in DENIED_READS can also be moved by a variable, and those variables are not read: DOCKER_CONFIG moves ~/.docker/config.json to $DOCKER_CONFIG/config.json; KUBECONFIG is a colon-separated list of kubeconfig files, each needing its own deny and its own relative-path refusal; AWS_SHARED_CREDENTIALS_FILE and AWS_CONFIG_FILE move ~/.aws/credentials and ~/.aws/config; GNUPGHOME moves ~/.gnupg. A lead whose shell sets one of these hands the worker a readable store at that path, while the `~` default deny covers only an empty location. GOOGLE_APPLICATION_CREDENTIALS, which names a service-account key file next to the new ~/.config/gcloud deny, belongs to the same class. This gap already existed for those stores before the PR (it is not newly exposed), but it has the same root cause the PR fixes, so the same table and absolute-path check would close it: `(\"DOCKER_CONFIG\", &[\"config.json\"]), (\"AWS_SHARED_CREDENTIALS_FILE\", &[\"\"]), (\"AWS_CONFIG_FILE\", &[\"\"]), (\"GNUPGHOME\", &[\"\"])`, with KUBECONFIG split on ':' first.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer read only the source diff and README. It did not read the test diff, docs/conventions/testing.md or docs/adr/*, so the testing-convention and ADR checks for tools/hooks-rs/tests/worker_launch.rs were not done this round."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8839382999999996,
+  "duration_ms": 231350,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 13528,
+    "cache_read": 197614,
+    "cache_creation": 45765,
+    "total": 256917
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 120,
+      "output": 56576,
+      "cache_read": 1832231,
+      "cache_creation": 183814,
+      "cost_usd": 2.554811199999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9359,
+      "cache_read": 246481,
+      "cache_creation": 84322,
+      "cost_usd": 0.32912709999999995
+    }
+  ],
+  "permission_denials": []
+}
