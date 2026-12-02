@@ -1,6 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::Config;
-use crate::pinned;
+use crate::{ensure_deps, pinned};
 use std::path::Path;
 use std::process::{exit, Command};
 
@@ -90,9 +90,9 @@ pub fn run(args: &[String]) {
     let config = Config::load(".");
     let branch = create(&config, name).unwrap_or_else(|code| exit(code));
 
-    // Fresh worktrees start without installed dependencies.
+    // Fresh worktrees start without installed dependencies; a lazy project's gates see to it.
     let install = config.get("INSTALL_CMD");
-    if !install.is_empty() {
+    if !install.is_empty() && !ensure_deps::lazy(&config) {
         status(
             Command::new("bash")
                 .args(["-c", &install])
