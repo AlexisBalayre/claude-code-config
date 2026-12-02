@@ -1889,7 +1889,8 @@ fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
     let fixture = Fixture::new("title-hang");
     fixture.worktree("issue-1");
     // `exec`, so the kill leaves no `sleep` running. The stub names its pid, so the test can
-    // see that it ran: "no answer in" is said only by the launch giving up on a live stub.
+    // see that it ran. "no answer in 5s" is said only by the launch giving up on a live stub
+    // after TITLE_WAIT, so it pins the limit without timing a run that load can slow.
     executable(
         &fixture.root.join("bin/gh"),
         "#!/bin/sh\necho $$ > \"$FAKE/gh-pid\"\nexec sleep 60\n",
@@ -1907,7 +1908,7 @@ fn a_title_read_that_never_answers_is_given_up_and_the_launch_succeeds() {
         (
             out.code,
             out.stderr.contains("no issue title"),
-            out.stderr.contains("no answer in"),
+            out.stderr.contains("no answer in 5s"),
             set,
             ran
         ),
