@@ -383,6 +383,29 @@ fn a_relaunch_leaves_a_binary_that_matches_the_launchers() {
 }
 
 #[test]
+fn a_relaunch_leaves_a_linked_binary_whose_bytes_match_the_launchers() {
+    for (name, hard) in [("matching-symlink", false), ("matching-hard-link", true)] {
+        let fixture = Fixture::new(name);
+        fixture.worktree("issue-1-own");
+        let copy = PathBuf::from(fixture.tree("issue-1-own")).join(".claude/bin/claude-hooks");
+        let outside = fixture.root.join("outside");
+        std::fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), &outside).expect("copy the binary");
+        std::fs::remove_file(&copy).expect("make room");
+        if hard {
+            std::fs::hard_link(&outside, &copy).expect("plant the hard link");
+        } else {
+            symlink(&outside, &copy).expect("plant the link");
+        }
+        let out = fixture.launch(&["w5-1"]);
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+        assert!(!out.stderr.contains("refreshed"), "{name}: {}", out.stderr);
+        let kept = copy.symlink_metadata().expect("stat the copy").is_symlink();
+        assert_eq!(kept, !hard, "{name}");
+        assert_eq!(fixture.started_in(), fixture.tree("issue-1-own"), "{name}");
+    }
+}
+
+#[test]
 fn a_refresh_that_cannot_write_refuses_the_launch() {
     let fixture = Fixture::new("read-only-bin");
     fixture.worktree("issue-1-own");
