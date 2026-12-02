@@ -1,0 +1,138 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T12:05:54.808Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46876372364",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46876372364",
+  "actor": "AlexisBalayre",
+  "commit_sha": "01f2879541e459d40a53eeede6ae497811ca78a5",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The lead's link and rename checks look only at the last component of a path. They never check for links along the way, and `.claude/rules/` already holds such links into worker-writable `docs/conventions/`. So a link or rename that the procedure accepts can leave a path under `.claude/` whose content the worker writes. That includes `.claude/bin/claude-hooks`, which the worktree's statusline and hooks run outside the sandbox. Quote: \"Refuse a hard link, and a symbolic link whose target, resolved from the link's own directory, leaves `.claude/` (the one exception is a `.claude/rules/` link into `docs/conventions/`)\" and \"rename only a source for which `find <source> -type l` prints nothing\". The same rule is in .claude/worker/worker-prompt.md line 10.",
+      "body": "**The by-hand link and rename checks miss links along the path, and `.claude/rules/` already holds such links**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/01f2879541e459d40a53eeede6ae497811ca78a5/.claude/skills/lead/SKILL.md#L58-L58\n\nBoth by-hand checks in §3 **Files** look only at the final component of the path:\n\n- **New links:** the target is \"resolved from the link's own directory\". The rule never says to follow the links that target passes through.\n- **Renames:** the only check is `find <source> -type l`. It tests the source itself, not a linked directory above it.\n\nAt HEAD, `.claude/rules/core-conventions.md` and `testing-conventions.md` are links (mode `120000`) to `../../docs/conventions/*.md`, and the worker can write those targets. That opens two routes:\n\n1. **Link to a link.** The worker asks the lead to delete `.claude/bin/claude-hooks` and create `.claude/bin/claude-hooks -> ../rules/core-conventions.md`. Resolved from `.claude/bin/`, the target is `.claude/rules/core-conventions.md`, which is under `.claude/`, so the rule as written accepts it. The chain really ends at `docs/conventions/core.md`, which the worker can make an executable script. The worktree's `settings.json` statusline and hooks run `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks` outside the sandbox. `worker-launch` checks `.claude/bin` and the binary for links only at the next launch, and only when it refreshes a differing copy, so the running worker has already run the payload by then.\n2. **Rename through a linked directory.** The rules/ exception also permits a directory link such as `.claude/rules/conv -> ../../docs/conventions`. A rename of `.claude/rules/conv/payload` to `.claude/bin/claude-hooks` then has both ends under `.claude/`, and `find` on the regular-file source prints nothing. The result is a file the worker wrote, sitting at a protected path that gets executed, with no content review.\n\nThe user's word is still needed, but the procedure tells the lead the request is acceptable, so neither has a reason to refuse it. It also contradicts the new row in `docs/explanation/security-model.md`: \"The lead makes no other link out of `.claude/`, since its target would be writable\". The same rule appears in `.claude/worker/worker-prompt.md` line 10 and needs the same fix.\n\n**Fix:**\n\n- Resolve a link's target with every link on the way followed (`realpath -m`) before checking that it stays under `.claude/`.\n- Limit the rules/ exception to file links into `docs/conventions/`.\n- Refuse a rename whose source or destination path passes through a link: the `realpath` of its parent must equal the parent as written.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "10",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker prompt restates the lead's link rule (\"a symbolic link whose target ... leaves `.claude/`\", the rules/ exception, and renames only of a source with no link), which checks only the last path component. A link such as `.claude/bin/claude-hooks -> ../rules/core-conventions.md` would pass it, though it chains to worker-writable `docs/conventions/`. Align it with the fix to the lead skill's §3 Files rule: resolve with links followed, allow only file links under rules/, and refuse renames through a linked directory.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc mentions the linked-`.claude` refusal only inside the binary-refresh sentence (\"It exits 2 instead, copying nothing, on a symbolic link at `.claude`, `.claude/bin` or the binary ...; a copy that already matches is not checked for links\"). The new check in `worker_launch.rs` (L712-718) runs on every launch, before the refresh, on new and reused worktrees, and even when the copy already matches. So the second half is now false for `.claude` itself. Add the refusal to the \"it also exits 2 when ...\" list (\"and when the worktree's `.claude` is a symbolic link\"), and limit the refresh clause to `.claude/bin` and the binary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new row says nested `.claude/` directories stay writable, with no qualifier. That is true of sandboxed Bash, since the deny is only on `<worktree>/.claude`. The PR's worker prompt says the file tools refuse writes below a `.claude` directory anywhere. Say \"writable from Bash\" so the row does not contradict the worker prompt.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "567-579",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`the_own_worktrees_claude_directory_is_write_denied_whole` duplicates two existing tests and can be deleted (-13 +0) without losing coverage. `deny_write_is_each_sibling_worktree_and_the_guarded_paths` already asserts the exact denyWrite set from `guarded()`, which now holds `<tree>/.claude`. `each_write_deny_has_an_edit_deny_and_the_own_worktree_has_none` already asserts `Edit(/{path})` and `Edit(/{path}/**)` for every guarded path.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "A `git diff ... -- tools/hooks-rs` call failed with a bwrap error on `.git/config.worktree.lock`; the reviewer narrowed the paths and did not read the post-change Edit-deny generation beyond the diff."
+    },
+    {
+      "component": "simplicity",
+      "description": "The full `gh pr diff` output exceeded one read; the reviewer read only the Rust diff and did not audit the prose files for cuts."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.7867397,
+  "duration_ms": 409386,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 19204,
+    "cache_read": 515724,
+    "cache_creation": 72986,
+    "total": 607932
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 188,
+      "output": 90696,
+      "cache_read": 4164519,
+      "cache_creation": 324582,
+      "cost_usd": 4.489443799999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 7395,
+      "cache_read": 317079,
+      "cache_creation": 76620,
+      "cost_usd": 0.29729589999999995
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 189 -- tools/hooks-rs/src/worker_launch.rs"
+    }
+  ]
+}
