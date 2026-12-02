@@ -1,0 +1,169 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:31:42.329Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46841127855",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46841127855",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9b9d4a21cdb62b6ca9d02f93a554ccc6d2e1fc2b",
+  "source": "pr",
+  "pr_number": 223,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "106-116",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "`MOVED_READS` follows the variables that move the newly added stores and `gh`, but not those that move stores #184 already denied or that name a credential file directly: `DOCKER_CONFIG` (`$DOCKER_CONFIG/config.json`), `KUBECONFIG` (a colon-separated file list), `AWS_SHARED_CREDENTIALS_FILE` / `AWS_CONFIG_FILE`, `GNUPGHOME`, `NETRC`, and `GOOGLE_APPLICATION_CREDENTIALS`. A launch whose environment sets any of these leaves that store readable to the worker's sandbox and Read tool. Those files were readable before this PR too, but the new comment (\"The variables that move one of those stores\") and the README sentence (\"where the launch's environment moves one of those\") read as complete; extend the table (splitting `KUBECONFIG` on `:`) or narrow the wording.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "120-143",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When a variable restates the default location (`XDG_CONFIG_HOME=$HOME/.config`, `CARGO_HOME=$HOME/.cargo`, or the `npm_config_userconfig=$HOME/.npmrc` npm sets for a lead started through `npx`), `denied_reads()` adds an absolute copy of a `~` deny already present. Nothing checks that a `~` entry in `WORKER_ALLOWED_READS` (e.g. `~/.config/gh/hosts.yml`) still lifts the sandbox deny when the same directory is also denied by its absolute path; if the sandbox applies the second deny after the allow, the worker silently loses `gh`. Skipping a moved path equal to the expanded default would remove the question.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "99",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`~/.npmrc` holds more than tokens (`cache=`, `prefix=`, pnpm's `store-dir=`, a mirror `registry=`). Once it is denied, a worker's npm/pnpm falls back to defaults, so a project that moved npm's cache and listed it in `WORKER_ALLOWED_WRITES` now writes to `~/.npm` outside the sandbox and fails `npm ci`. The README names only the private-registry reason to list `~/.npmrc` in `WORKER_ALLOWED_READS`, not relocated cache or store settings.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "126-140",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A variable's value becomes the deny path and the `Read(...)` glob exactly as written: `Path::components` keeps `..`, and glob characters (`*`, `?`, `[`) pass through unescaped. `CARGO_HOME=/home/u/.rustup/../cargo` gives `Read(//home/u/.rustup/../cargo/credentials.toml)`, which a normalized tool path never matches, so the Read-tool deny is void while cargo reads the real file. Refusing a value with a `..` component or a glob character, as a relative one already is, keeps the launch fail-closed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "88-104",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Some common plaintext stores in the same ecosystems stay readable: `~/.yarnrc.yml` (Yarn Berry's `npmAuthToken`), pnpm's `~/.config/pnpm/rc` (or `$XDG_CONFIG_HOME/pnpm/rc`), npm's globalconfig `$PREFIX/etc/npmrc`, Poetry's `~/.config/pypoetry/auth.toml`, and gsutil's `~/.boto`. Issue #205 lists a narrower set, so this goes beyond the ticket rather than being a regression.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "717-729",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `env_remove` isolation in `Fixture::verb` does not reach `a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it`: it builds a fresh `Command::new(&copy)` and copies only `command.get_envs()` entries that have a value, so the `None` that `env_remove` records is dropped and the runner's `XDG_CONFIG_HOME`, `CARGO_HOME` etc. leak in. A relative value on the runner makes the test exit 2; add `env_remove` for each `MOVED` name on the new command.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "a_store_variable_with_no_absolute_utf8_path_refuses_before_any_worktree_or_tmux_call",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The refusal test loops every `MOVED` variable × 3 values (21 launcher processes), but every variable takes the same `denied_reads()` branch; running the three values against one variable covers the same code with 18 fewer spawns.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "733-739",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new inner `let root = if path.starts_with('/') { \"/\" } else { \"\" };` shadows the outer `root` (the main checkout path, line 437), a trap for the next editor; rename it (e.g. `slash`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "104-116",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Issue #205 asks for the listed paths plus the `gh` config `GH_CONFIG_DIR` names; the change also adds `~/.cargo/credentials`, follows `XDG_CONFIG_HOME`, `CARGO_HOME`, `NPM_CONFIG_USERCONFIG`/`npm_config_userconfig`, `CLOUDSDK_CONFIG` and `AZURE_CONFIG_DIR`, and makes the launch exit 2 on a relative or non-UTF-8 value in any of them. The README documents it, but the PR body's `## Done` gives no reason for going beyond the ticket.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.1830483000000003,
+  "duration_ms": 289448,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 15637,
+    "cache_read": 239600,
+    "cache_creation": 49569,
+    "total": 304818
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 108,
+      "output": 72714,
+      "cache_read": 1424177,
+      "cache_creation": 184247,
+      "cost_usd": 2.8094894000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 54,
+      "output": 9424,
+      "cache_read": 432409,
+      "cache_creation": 94388,
+      "cost_usd": 0.37355889999999997
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff -U0 e357dcc4c7d5c0b3d4b2c5854a6082c9008b7cb2..HEAD -- .claude/hooks/README.md | grep -o 'denyRead[^|]\\{0,900\\}\\|\\.ssh[^|]\\{0,900\\}' | head"
+    }
+  ]
+}
