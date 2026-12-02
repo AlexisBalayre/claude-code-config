@@ -25,11 +25,13 @@ fn clones(dir: &Path) -> bool {
         return true;
     }
     write(&dir.join("probe"), "x\n");
-    Command::new("cp")
-        .args(["--reflink=always", "probe", "probe-copy"])
-        .current_dir(dir)
-        .output()
-        .is_ok_and(|out| out.status.success())
+    common::spawning(|| {
+        Command::new("cp")
+            .args(["--reflink=always", "probe", "probe-copy"])
+            .current_dir(dir)
+            .output()
+    })
+    .is_ok_and(|out| out.status.success())
 }
 
 struct Fixture {
@@ -904,9 +906,7 @@ fn pre_commit_warns_while_a_merge_or_a_cherry_pick_is_under_way() {
             git(dir, &["commit", "-qm", "a"]);
         }
         commit_lock(&fixture.wt, "v2\n");
-        let out = git_command(&fixture.wt)
-            .args([stopped, "main"])
-            .output()
+        let out = common::spawning(|| git_command(&fixture.wt).args([stopped, "main"]).output())
             .expect("run git");
         assert!(!out.status.success(), "{stopped} must conflict");
         write(&fixture.wt.join("a.ts"), "let c\n");

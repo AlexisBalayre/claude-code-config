@@ -1926,10 +1926,7 @@ fn the_title_is_read_after_the_bindings_load_and_the_launch_is_reported() {
         "#!/bin/sh\ncat \"$FAKE/tmux.log\" \"$FAKE/out\" > \"$FAKE/at-gh\"\ncat \"$FAKE/title.json\"\n",
     );
     let stdout = std::fs::File::create(fixture.root.join("out")).expect("create the output file");
-    let status = fixture
-        .command(&["w5-1"])
-        .stdout(stdout)
-        .status()
+    let status = common::spawning(|| fixture.command(&["w5-1"]).stdout(stdout).status())
         .expect("run the launch");
     let seen = fixture.record(&fixture.root.join("at-gh"));
     assert_eq!(

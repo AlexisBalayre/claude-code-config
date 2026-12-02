@@ -8,8 +8,10 @@ use std::sync::RwLock;
 
 /// A child forked while a file is open for writing holds that descriptor until it execs, and
 /// running the file in that time fails with "Text file busy". `run`, `git` and `spawning` hold
-/// the read side, so none of them forks while `writing_executable` has a file open. A spawn
-/// made any other way is not covered.
+/// the read side, so none of them forks while `writing_executable` has a file open. The lock
+/// is per test binary, since another binary is another process: worker_launch, ensure_deps
+/// and ready_check_ci send every spawn through one of them, and the binaries that have not
+/// flaked keep their direct spawns.
 static OPEN_FOR_WRITE: RwLock<()> = RwLock::new(());
 
 /// Spawn through `start`, which forks a child that may run a file a test wrote.
@@ -444,11 +446,13 @@ impl TmuxServer {
 
 impl Drop for TmuxServer {
     fn drop(&mut self) {
-        let _ = Command::new(&self.tmux)
-            .arg("-S")
-            .arg(&self.socket)
-            .arg("kill-server")
-            .output();
+        let _ = spawning(|| {
+            Command::new(&self.tmux)
+                .arg("-S")
+                .arg(&self.socket)
+                .arg("kill-server")
+                .output()
+        });
     }
 }
 
@@ -687,12 +691,14 @@ pub fn plant_commondir(repo: &Path) {
         .parent()
         .expect("a parent directory")
         .join("planted.git");
-    let copied = Command::new("cp")
-        .arg("-R")
-        .arg(repo.join(".git"))
-        .arg(&copy)
-        .status()
-        .expect("spawn cp");
+    let copied = spawning(|| {
+        Command::new("cp")
+            .arg("-R")
+            .arg(repo.join(".git"))
+            .arg(&copy)
+            .status()
+    })
+    .expect("spawn cp");
     assert!(copied.success(), "copy the repository");
     write(
         &repo.join(".git/commondir"),
