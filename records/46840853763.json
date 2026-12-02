@@ -1,0 +1,157 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:28:23.439Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46840853763",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46840853763",
+  "actor": "AlexisBalayre",
+  "commit_sha": "40a0727bad254524b540093c5fca8a588a4b133c",
+  "source": "pr",
+  "pr_number": 208,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "424-460",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: 'a linked copy with matching bytes still passes' is pinned by no test. The mutant is `stale` using `symlink_metadata` (or a link check outside `refresh`), which would refresh or refuse a matching link.",
+      "body": "**Test adequacy:** the PR body says *\"A linked copy whose bytes already match still passes\"*, but no test pins it. Every `symlink(` in `tests/worker_launch.rs` (lines 335, 417, 451, 1514, 2211, 2336) points at a pipe, a `claude-hooks.new` link, `\"keep\"` content, a missing target or a worktree directory. None points at a copy of the launcher. The hard-link case (L449) also links to `\"keep\"`, so that file is stale either way. `a_relaunch_leaves_a_binary_that_matches_the_launchers` covers only a regular file.\n\nThe mutant: `stale` switches to `symlink_metadata(copy).is_ok_and(|f| f.is_file())`, which is easy to do because the `refresh` next to it uses `symlink_metadata` on purpose. A matching link would then count as stale, reach `refresh`, and be refused with exit 2. The whole suite would still pass. `docs/conventions/testing.md` asks that a bug fix land with a regression test that fails without the fix, and this behavior is one of the fix's declared outcomes.\n\nSource: https://github.com/AlexisBalayre/claude-code-config/blob/40a0727bad254524b540093c5fca8a588a4b133c/tools/hooks-rs/src/worker_launch.rs#L574-L582\n\nA test along these lines would pin it (check it against the fixture's helpers):\n\n```rust\n#[test]\nfn a_relaunch_passes_a_link_to_a_copy_that_matches_the_launchers() {\n    let fixture = Fixture::new(\"linked-match\");\n    fixture.worktree(\"issue-1-own\");\n    let copy = PathBuf::from(fixture.tree(\"issue-1-own\")).join(\".claude/bin/claude-hooks\");\n    let same = fixture.root.join(\"same\");\n    std::fs::copy(env!(\"CARGO_BIN_EXE_claude-hooks\"), &same).expect(\"copy the binary\");\n    std::fs::remove_file(&copy).expect(\"make room\");\n    symlink(&same, &copy).expect(\"plant the link\");\n    let out = fixture.launch(&[\"w5-1\"]);\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert!(copy.symlink_metadata().expect(\"stat\").file_type().is_symlink());\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "579-582",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The regular-file guard in `stale` stops a hang on a pipe or device, but not on a huge regular file. A worker can leave a large sparse file at `.claude/bin/claude-hooks` (a `truncate -s` in its own worktree). The lead then runs `std::fs::read(copy)` on it, reserving memory for the whole size and reading the zeros before the compare fails, which can stall or OOM the launch. The quoted code: `!std::fs::metadata(copy).is_ok_and(|found| found.is_file()) || !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)`. Fix: compare `found.len()` with the binary's length from `std::fs::metadata(&exe_path)` before reading, and count a different length as stale. A same-size file still costs only one binary's worth of read.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "124-172",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`refresh`'s loop compares `part == \"claude-hooks\"` to choose between the directory check and the file and hard-link check. Checking the two directories in the loop and the binary once after it would remove that string comparison, for about the same line count.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "322-358",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_refresh_refuses_a_link_to_a_pipe_without_reading_it` writes its own `try_wait` poll loop with a 60-second limit (about 35 lines). If the fixture gains a launch with a bounded timeout, about 10 lines and the `Stdio` and `Instant` imports could go.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "613-614",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "The lead reads a reused worktree's `.claude/settings.json` with `std::fs::read_to_string` without checking that it is a regular file. A worker that leaves a FIFO (or a link to one) there hangs `worker-launch` while it holds the queue lock, which stalls every other launch and every `launch-tick`. This is the same hang the new `stale` guard prevents for the binary. Gate the read on `std::fs::metadata(..).is_ok_and(|m| m.is_file())`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "326-356",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `stale` closure's `is_file()` guard (src/worker_launch.rs ~L577-579) also guards the main-checkout path, but only the worktree path is tested against a pipe.",
+      "refutation": "`stale` is one closure, called both for the main checkout (~L589) and for the worktree (~L620). If the `is_file()` guard is dropped, `a_refresh_refuses_a_link_to_a_pipe_without_reading_it` reads the FIFO, hangs and panics. The gap only exists if a later change splits the closure, which is not a mutant of the shipped code."
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "2226-2234",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: 'a later refusal (--queue for an already-queued worker) comes after the refresh' is unpinned. `a_worker_already_queued_is_refused_even_under_the_cap` has no worktree, so the refresh never runs.",
+      "refutation": "The refresh ends the `if own.is_some()` block (~L618-623), before `append_at_cap` (L626), which raises the already-queued refusal. The test `a_queued_launch_is_checked_as_a_direct_one_is` (tests L2198-2223) catches moving the refresh after `append_at_cap`: it asserts `assert_refreshed` on a queued launch that returns from `append_at_cap`. Putting the already-queued check ahead of the refresh would require splitting `append_at_cap`, which is not a realistic mutant."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "`docs/conventions/testing.md` is an empty skeleton apart from the regression-test principle, so test-adequacy findings could cite only that one clause."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer searched only `docs/` and `.claude/` for prose made stale by the removed refusal. It did not search `tools/` or check `docs/adr/` for an ADR covering worker-launch."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3409120999999997,
+  "duration_ms": 214465,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 16775,
+    "cache_read": 312877,
+    "cache_creation": 53378,
+    "total": 383044
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 64,
+      "output": 37979,
+      "cache_read": 795334,
+      "cache_creation": 139812,
+      "cost_usd": 1.7780968000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 68,
+      "output": 18172,
+      "cache_read": 571893,
+      "cache_creation": 129508,
+      "cost_usd": 0.5628153000000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 208 -- .claude/hooks/README.md"
+    }
+  ]
+}
