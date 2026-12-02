@@ -1,0 +1,311 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T16:26:49.713Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46923955453",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46923955453",
+  "actor": "AlexisBalayre",
+  "commit_sha": "feab4d59b2bc95c37418bc8918b1ce8aa9a7b871",
+  "source": "pr",
+  "pr_number": 230,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "9-17",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The lead skill now hands token and private-path checks to the `token` and `path` regexes and stops asking the lead to read the diff for them, but those regexes miss common secrets. A GitLab PAT, a Google API key, a `ghu_`/`ghr_` GitHub token, an AWS `ASIA` key or a non-home private path passes as `AUDIT ok`.",
+      "body": "**The audit replaces the lead's own read of the diff, but it covers fewer kinds of secret than that read did.**\n\nBefore this PR, §5 of the lead skill had the lead read every added line, message and PR text for \"home and private paths; email addresses; tokens and keys\". The PR's §5 hands that job to `audit`:\n- The new **Not checked** list names only \"ticket keys, and content from handoffs, grants or requests\".\n- **Done when** now asks the lead to read the diff only \"for what the audit does not check\".\n\nThe token rule only matches a short list of prefixes:\n\n```rust\nr\"(ghp_|gho_|ghs_|github_pat_|xox[abprs]-|AKIA)[A-Za-z0-9_-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY\",\n```\n\nThese all pass as `AUDIT ok`:\n- GitHub `ghu_` and `ghr_` tokens. `audit.md` L7 says the token kind covers \"a GitHub, OpenAI, Slack or AWS key\".\n- AWS `ASIA` temporary keys.\n- GitLab `glpat-`, Google `AIza`, Slack `xapp-` and `xoxe-`, npm `npm_`, Stripe `sk_live_` and `rk_live_`.\n\nThe path rule `/(Users|home)/...` also passes private paths outside home, such as `/opt/<org>/...` or `/Volumes/<name>/...`. The skill no longer tells the lead to look for them.\n\nAll of these go through `Audit::line`, so a missed shape is missed everywhere audit looks: added lines, commit messages, identities and `--text`.\n\n**Fix:** widen the prefixes (suggestion below). Also add \"tokens and keys of other shapes, and private paths outside home\" back to §5's **Not checked** list, so the lead still reads the diff for them.\n\nLinks:\n- https://github.com/AlexisBalayre/claude-code-config/blob/feab4d59b2bc95c37418bc8918b1ce8aa9a7b871/tools/hooks-rs/src/audit.rs#L9-L17\n- https://github.com/AlexisBalayre/claude-code-config/blob/feab4d59b2bc95c37418bc8918b1ce8aa9a7b871/.claude/skills/lead/SKILL.md#L76-L82",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "76",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The skill tells the lead to keep the private-names list in a file of the state directory, which every worker can read.",
+      "body": "§5 now says:\n\n> Keep your list of private names (organisation, product and person names) one a line in a file of the state directory outside `handoffs/`, and pass it with `--terms`.\n\n**Workers can read that file.**\n- A worker sandbox puts `LEAD_ONLY` entries under `denyWrite` only (`worker_launch.rs:817`).\n- `denyRead` holds only `denied_reads()`, which is `DENIED_READS` (credential stores under `~`) plus the moved copies (`worker_launch.rs:104-123`, `:861`).\n- Nothing denies reads of `$AGENT_WORK`, and every worker gets that path in its environment.\n- A sandboxed `cat` that `autoAllowBashIfSandboxed` lets through needs no grant.\n\n**This is new in the PR.** The base skill had the lead keep these names in its own context. The PR puts on disk the one file that lists exactly the names the audit exists to keep private. Keeping it outside `handoffs/` stops worker writes, not worker reads. The launcher's own comment on `DENIED_READS` names this risk: a worker \"could read and post in a comment on its own issue\", and an issue comment never goes through the audit. A worker that knows the list can also write around it, for example by splitting a word.\n\n**Fix:** give the terms file a fixed path, such as `{work}/audit-terms.txt`, and add it to the worker's `denyRead` next to the `DENIED_READS` extend in `worker_launch.rs`. Then point the skill and `audit.md` at that path.\n\nLinks:\n- https://github.com/AlexisBalayre/claude-code-config/blob/feab4d59b2bc95c37418bc8918b1ce8aa9a7b871/.claude/skills/lead/SKILL.md#L76-L76\n- https://github.com/AlexisBalayre/claude-code-config/blob/feab4d59b2bc95c37418bc8918b1ce8aa9a7b871/tools/hooks-rs/src/worker_launch.rs#L102-L123",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "143-149",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`audit` misreads every signed commit when the user has `log.showSignature=true`",
+      "body": "`audit`'s `git log` does not pass `--no-show-signature`:\n\n```rust\n    let log = read(&[\n        \"log\",\n        \"-z\",\n        \"--format=%h%n%an <%ae>%n%cn <%ce>%n%B\",\n        &format!(\"{base}..{head}\"),\n    ]);\n```\n\n**Why it reads the user's setting.** `Pinned::command()` (`pinned.rs:147-161`) shuts out the repository's config but not the user's global config. When that config sets `log.showSignature=true`, git prints each signed commit's signature-check lines before its formatted record, even with a custom `--format` and `-z`.\n\n**What goes wrong.** The `splitn(4, '\\n')` parse at L171-184 then reads signature lines as `id`, `author` and `committer`. Signed commits are common here: `worker-merge` signs its merges under `commit.gpgsign`.\n- **False hits.** The `who != own` exemption never sees the real identity. The lead's own address, now part of the message, comes out as `AUDIT hit email commit <garbage>:2`, so a clean signed head never gets `AUDIT ok`.\n- **Wrong places.** `commit <id>` holds signature text, so the lead cannot find the commit, and message line numbers are off by three.\n- **Matched text printed.** With SSH signing, the first line is `Good \"git\" signature for <email> with ...`. That line becomes `id` and is printed in the `commit <id>` place, which breaks the rule that a hit never prints the text it matched.\n\n`push_check.rs:52` already passes `\"--no-show-signature\"` for this reason.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/feab4d59b2bc95c37418bc8918b1ce8aa9a7b871/tools/hooks-rs/src/lead_store.rs#L143-L149",
+      "suggestion": "    let log = read(&[\n        \"log\",\n        \"--no-show-signature\",\n        \"-z\",\n        \"--format=%h%n%an <%ae>%n%cn <%ce>%n%B\",\n        &format!(\"{base}..{head}\"),\n    ]);"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "572-581",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test runs `board --changes` end to end; `actions`/`changed` are unit-tested on hand-built values only, so `run`'s wiring and the new `Report.red`/`Report.threads` fields are unpinned.",
+      "body": "`board --changes` reads from `gh`, ready_check and `board-seen.txt`, but no test calls `fixture.board(&[\"--changes\"])`. The board integration tests (`tests/board.rs`, `tests/board_status.rs`, `tests/common/mod.rs`) never pass the flag. The unit tests in `board::tests` give `actions` and `changed` hand-built values. `pr_row`'s fourth value, the actions, is only used inside `if changes`.\n\nEvery one of these changes passes the whole suite:\n- `ready_check.rs` sets `red: Vec::new()`, or swaps or zeroes `threads`.\n- `run` pairs `prs` with the wrong `pr_rows`.\n- `run` drops the `if changes { return print!(..) }` branch, so `--changes` prints the whole board.\n- `run` stops passing `&merge` into `actions`.\n\nAdd a test to `tests/board.rs` like `lists_the_paths_a_pr_head_conflicts_on_with_the_trunk`. It should run `--changes` twice, check the ready or conflict lines on the first run, and check that the second run prints nothing.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/feab4d59b2bc95c37418bc8918b1ce8aa9a7b871/tools/hooks-rs/src/board.rs#L572-L581",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "178-182",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the `(\"committer\", committer)` entry of the identity loop is never exercised, because `commit_as` always sets the committer to the lead; dropping it passes the suite.",
+      "body": "In `audits_the_messages_and_identities_of_a_head` (`tests/lead_verify.rs:199-221`), `commit_as` sets `GIT_COMMITTER_NAME=Lead` and `GIT_COMMITTER_EMAIL=lead@own.example`. That is the same as `own`, so the `who != own` check skips every committer. The fixture's other commit is by `t <t@t>`, which has no dotted domain and so never matches the email rule. Only the author role can ever hit.\n\nThe suite therefore passes if `for (role, who) in [(\"author\", author), (\"committer\", committer)]` loses its committer entry, or if the two bindings are swapped. If that broke, a foreign committer (for example a worker rewriting history) would go unreported.\n\n**Fix:** give `commit_as` a committer parameter, or add a case that commits with a foreign `GIT_COMMITTER_EMAIL` and expects `AUDIT hit email commit <id> committer:1`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/feab4d59b2bc95c37418bc8918b1ce8aa9a7b871/tools/hooks-rs/src/lead_store.rs#L178-L182",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "133-142",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When the head shares no commit with origin's trunk, `Lead::base` returns the empty tree on purpose (its doc says so, and `verify` handles it with a plain `diff base HEAD`). The three-dot range here needs two commits, so git stops with \"Invalid symmetric difference expression\" and `audit` exits 2 with \"git could not read the range\" instead of auditing. The audit never passes wrongly, but it can never audit such a head. `base` already is the merge-base, so passing `base` and `head` as two separate arguments gives the same diff and also works with the empty tree. `git log {base}..{head}` would then list every commit of the head.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "223-228",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`run_logged` now sends all of the child's stderr to the log, and that includes `gate_lock::hold`'s waiting notices (`gate-lock: waiting for ...` and, past 30 minutes, `holds the lock; if it runs no gate, rm -rf <dir>`). The wait loop has no timeout. When a hung holder keeps the store's lock, `verify <head>` now hangs with no output and never prints `log:`, and the only recovery hint is in a file the lead is never told to open. Before this PR that hint appeared on the lead's terminal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "103-107",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "For a typechange (file to symlink or back), `git diff` writes two `diff --git` headers, a deletion and a creation, while `--name-only` lists the path once. So `count` runs ahead of `names()`'s numbering, and a `binary filename:<n>` hit after a typechange names the wrong file. The hit is still raised; only its location is wrong.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "470-474",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When worker-merge exits 0, the screen now shows only the first line, so the list of `.claude/` paths for the lead to install now appears only in the log. The SKILL's \"Files left to install\" step depends on that list but only tells the lead to send \"the log's last line\". `verify` and `worktree-remove` still refuse the tree later, so this is a missed hint rather than lost work. Fix: print the harness line too, or tell the lead to read the whole log.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "15-26",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`ensure_dir` races with itself only while `logs` is first created, or while it replaces the sandbox's empty placeholder file. If two lead commands run at once at that moment (two background `verify`s, or `verify` alongside `worker-merge`), the loser gets an `AlreadyExists`/`NotFound` error. `verify` then refuses with \"cannot write the log\", and `worker-merge` falls back to printing the whole report. Fix: treat `create_dir` `AlreadyExists` (and a `remove_file` `NotFound`) as success, then check again that the path is a real directory and not a link.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "15-27",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The empty-file case in ensure_dir deletes the empty file the sandbox mounts its deny on, which lifts the `logs` deny from any worker process still running, the same Linux effect the worker_launch.rs:24-27 comment on launch/ guards against. Simplest fix: add \"logs\" to the `for dir in [\"handoffs\", \"launch\"]` loop at worker_launch.rs:606, so no worker ever starts with `logs` missing and the empty file never appears.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "214-232",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "ensure_dir checks `logs` by path, then open_nofollow opens `logs/<name>` by path again, and O_NOFOLLOW guards only the last component. A `logs` swapped for a link between the two calls is followed, and run_logged then re-reads the log with a plain `std::fs::read(&log)`, which follows links too. The existing `nofollow::Dir` (openat/mkdirat on a directory descriptor) closes both gaps. Reachable only under the same condition as finding 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "11, 35",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The email rule needs a dotted domain, and the `<name>@<version>` exemption is any all-digit-and-dot domain. So `deploy@buildhost`, `alice@localhost` and the login-plus-internal-IP `deploy@10.0.0.5` all pass. Excluding a 4-part dotted quad from the version exemption would close the IP case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "136",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The audit's `git diff` runs without `--no-textconv` and reads the user's global config and `core.attributesFile`. A user's textconv driver (for example pandoc for docx, exiftool for images) therefore turns a binary file into converted text. That file escapes the `binary` hit, and metadata the converter drops is published unread. Add `--no-textconv` next to `--no-ext-diff`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "938-1025",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No integration test of `audit` on a real binary file or rename: `names` numbering (`binary filename:<n>`) is checked only against hand-built diff text in audit::tests, so a git order mismatch would go unseen. Add a test that commits a file with a NUL byte and a term-named rename, then expects `AUDIT hit binary filename:<n>` with n matching the `--name-only` order.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "642-663",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `audit` usage and refusal paths have no test: no args, a flag without a file, an unknown flag, an unreadable `--terms` file, and a missing branch (`no branch X`, exit 2). Extend `audits_a_head_in_one_verdict_line` with `run(&mut fixture.command(&fixture.main, \"audit\", \"nope\"), \"\")` and assert code 2 and `no branch nope` on stderr.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/board.md",
+      "line": "57",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The line \"A PR whose state `gh` could not read has no action that run, so its actions print again at the next good read\" is not true for a conflict. In tools/hooks-rs/src/board.rs `pr_row` (about lines 225 and 318-327), `actions(head, &word, &report.red, report.threads, &merge)` runs even when `state` is an Err. `word` is then \"unknown\", so no `ready` or `red` action comes out. `merge` comes from git (`self.merge(head)`), not from `gh`, so a `conflicts: ` PR still yields `#<n> conflict <paths>`, is recorded in `board-seen.txt` and does not reprint. Narrow the sentence to the ready, red and threads actions, or skip `actions` when `state.is_err()`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "255-293",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`truncates_no_file_the_log_shares_with_another_name` and `follows_no_link_planted_at_the_log` are the same 18 lines and differ only in `fs::hard_link` vs `std::os::unix::fs::symlink`. Make them one test that loops over the two planting calls; both refusal branches of `open_nofollow` stay covered (-19 +4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "715-739",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_same_red_on_a_new_head_is_new` tests nothing the other two tests miss. `reads_ready_red_threads_and_conflicts` already shows the head in the `red` detail (`\"abcdef0 build=FAILURE\"`), and `prints_an_action_once_and_again_after_it_clears` already shows that `changed` prints a line whose detail changed. Delete it (-25).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "220-226",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The second half of `reads_the_names_and_binaries_of_a_diff` (the added empty file) re-tests `names()` alone, which the first half already does at `filename:2`. The end-to-end case is covered by `audits_the_name_of_an_added_empty_file` in tests/lead_verify.rs. Drop those 7 lines (-7).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "50-62",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The fallbacks in `Audit::new` cannot be reached: the four `LEAKS` patterns are constants and each term pattern goes through `regex_lite::escape`. Yet `.filter_map(... Regex::new(pattern).ok()?)` and `if let Ok(regex) = Regex::new(&pattern) { rules.push(..) }` would silently drop a check if one ever failed. Use `.map(...)` with `Regex::new(..).expect(\"a valid pattern\")`, the form board.rs, memory_lint.rs and next_version.rs already use, and push the term rule directly (-3 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "111-113, 387-388",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `red: Vec<String>` on `Report` carries the same data as the existing `failed: usize`, which is set to `failed.len()` from the same vector (`failed: failed.len(), red: failed`). Its only readers are board.rs:240 and :252. Remove `failed` and read `report.red.len()` at those two places (-2 +0).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "requirements",
+      "description": "Not spawned: the PR says it is \"Part of #219\" and uses no closing keyword, and closingIssuesReferences is empty, so there was no ticket to check against. The PR body's Done list was still in scope for the other reviewers."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported that it audited from the diff and the injected core.md text. It did not read the testing conventions or the full `.claude/` docs, so it may have missed convention citations on the test files."
+    }
+  ],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.693030700000001,
+  "duration_ms": 585512,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 26711,
+    "cache_read": 337457,
+    "cache_creation": 65812,
+    "total": 429994
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 246,
+      "output": 154348,
+      "cache_read": 5411506,
+      "cache_creation": 562030,
+      "cost_usd": 7.177831200000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 13170,
+      "cache_read": 682300,
+      "cache_creation": 126063,
+      "cost_usd": 0.5151995
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 230 -- tools/hooks-rs"
+    }
+  ]
+}
