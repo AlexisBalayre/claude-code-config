@@ -118,6 +118,8 @@ A command `worker-merge` printed stops, before the branch moves, on a change or 
 
 A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.
 
+Each `git` in the printed command is itself pinned with `-c core.fsmonitor= -c core.hooksPath=/dev/null`, so a planted monitor or hooks-path script runs nothing even without the wrapper. That covers those two keys only: a hook defined in the config (`hook.<name>.command`, git 2.54 or later), a URL rewrite and a filter still run. Run the command in the worker's sandbox; outside it, only as above.
+
 ## The quality check
 
 `.github/workflows/quality.yml` runs on every PR, on its head merged into the base, so a green result no longer rests on the local stamp alone. It runs `claude-hooks check-dashes` and `check-agent-config` against the PR's base, `check-plugins` against the base's tip, `claude plugin validate --strict` on the marketplace and each plugin, then, from `.claude/project.env`, `INSTALL_CMD`, `LINT_CMD` on the source files the PR changes, `TYPECHECK_CMD` and `TEST_CMD`; an empty one logs that it was skipped. Add your toolchain's setup steps where the workflow marks them, then require the `Quality` check in the trunk's ruleset or branch protection: until then a red run does not block a merge. A repository that publishes plugins also requires branches to be up to date, or two PRs can release the same plugin version. Like any `pull_request` workflow it runs the PR's own copy, so review a diff to it or to `project.env`.
