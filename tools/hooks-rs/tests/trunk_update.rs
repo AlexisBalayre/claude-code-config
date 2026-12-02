@@ -213,13 +213,54 @@ fn refuses_a_local_edit() {
 }
 
 #[test]
-fn refuses_an_untracked_file() {
+fn refuses_an_untracked_file_the_tip_adds() {
     let fixture = Fixture::new("tu-untracked");
-    write(&fixture.main.join("e.txt"), "mine\n");
+    write(&fixture.main.join("b/c.txt"), "mine\n");
     let out = fixture.update();
     assert_eq!(out.code, 2, "{}", out.text());
-    assert!(out.stderr.contains("local changes"), "{}", out.stderr);
+    assert!(out.stderr.contains("would overwrite"), "{}", out.stderr);
+    assert_eq!(fixture.read("b/c.txt"), "mine\n");
     assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn leaves_an_unrelated_untracked_file_alone() {
+    let fixture = Fixture::new("tu-unrelated");
+    write(&fixture.main.join("notes.txt"), "mine\n");
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read("notes.txt"), "mine\n");
+    assert_eq!(fixture.head(), fixture.tip);
+}
+
+#[test]
+fn leaves_a_file_the_repository_excludes_alone() {
+    let fixture = Fixture::new("tu-exclude");
+    write(&fixture.main.join(".git/info/exclude"), "scratch.txt\n");
+    write(&fixture.main.join("scratch.txt"), "kept\n");
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read("scratch.txt"), "kept\n");
+    assert_eq!(fixture.head(), fixture.tip);
+}
+
+#[test]
+fn leaves_an_ignored_file_with_a_non_ascii_name_alone() {
+    let fixture = Fixture::new("tu-unicode");
+    write(&fixture.main.join("dépôt.ignored"), "kept\n");
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read("dépôt.ignored"), "kept\n");
+}
+
+#[test]
+fn reads_a_file_through_the_repositorys_line_ending_setting() {
+    let fixture = Fixture::new("tu-crlf");
+    git(&fixture.main, &["config", "core.autocrlf", "true"]);
+    write(&fixture.main.join("a.txt"), "old\r\n");
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), fixture.tip);
 }
 
 #[test]

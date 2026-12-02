@@ -6,7 +6,7 @@ use crate::common::{agent_work, anchor_here, main_pin, Config};
 use crate::pinned::{self, Pinned};
 use crate::ready_check::sha7;
 use crate::{gate_lock, verify};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn refuse(command: &str, message: &str) -> ! {
@@ -187,14 +187,27 @@ pub fn verify(args: &[String]) {
     }
 }
 
-/// A file the tip adds that the checkout already has, ignored or not: `read-tree` would write
-/// over an ignored one without a word.
-fn in_the_way(main: &std::path::Path, added: &str) -> bool {
-    added.lines().any(|path| {
-        !matches!(
+/// The repository's settings that decide whether a file counts as changed: its filters and how
+/// it reads line endings, modes and links. A worker cannot write the config they come from.
+const COMPARE_KEYS: &str = r"^(filter\..*|core\.(autocrlf|eol|safecrlf|ignorecase|filemode|symlinks|trustctime|checkstat))$";
+
+/// Whether the checkout holds a file the tip adds, ignored or not: `read-tree` writes over an
+/// ignored one without a word. A path the tip puts where it deletes another (a file for a
+/// folder, a folder for a file, or the same name in other letter case) is not one.
+fn in_the_way(main: &Path, added: &[String], deleted: &[String]) -> bool {
+    let gone: Vec<String> = deleted.iter().map(|path| path.to_lowercase()).collect();
+    added.iter().any(|path| {
+        let low = path.to_lowercase();
+        let replaced = gone.iter().any(|old| {
+            low == *old
+                || low.starts_with(&format!("{old}/"))
+                || old.starts_with(&format!("{low}/"))
+        });
+        let absent = matches!(
             main.join(path).symlink_metadata(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound
-        )
+        );
+        !replaced && !absent
     })
 }
 
@@ -212,7 +225,8 @@ pub fn trunk_update(args: &[String]) {
         command
             .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor="])
             .env("GIT_DIR", &lead.common)
-            .env("GIT_COMMON_DIR", &lead.common);
+            .env("GIT_COMMON_DIR", &lead.common)
+            .env_remove("GIT_INDEX_FILE");
         command
     };
     let read = |args: &[&str]| {
@@ -239,44 +253,66 @@ pub fn trunk_update(args: &[String]) {
             ),
         )
     }
-    // Compared with what the store holds for the old commit: the index in the repository, which
-    // a worker can write, can claim a file unchanged.
-    let skip = [".worktrees".to_owned()];
-    match lead.pinned.changes(main, &old, &skip) {
-        Some(changed) if changed.is_empty() => {}
-        Some(changed) => refuse(
-            "trunk-update",
-            &format!(
-                "local changes: {}",
-                changed.lines().collect::<Vec<_>>().join(", ")
-            ),
-        ),
-        None => refuse("trunk-update", "git could not compare the checkout"),
+    // The store's git on the checkout's files, through an index of the lead's own: the one in
+    // the repository, which a worker can write, could claim a file unchanged. The old commit's
+    // attributes decide how a file is read, and the repository's own filter and line-ending
+    // settings come along.
+    let index = lead
+        .work
+        .join(format!("trunk-index.{}", std::process::id()));
+    let mut options = lead.pinned.repo_options(COMPARE_KEYS);
+    options.push(format!("--attr-source={old}"));
+    let run = |args: &[&str]| -> Option<String> {
+        let out = lead
+            .pinned
+            .command()
+            .args(&options)
+            .arg("-C")
+            .arg(main)
+            .args(args)
+            .env("GIT_WORK_TREE", main)
+            .env("GIT_INDEX_FILE", &index)
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    // The index file goes before the run ends, whatever the way out.
+    let stop = |reason: &str| -> ! {
+        let _ = std::fs::remove_file(&index);
+        refuse("trunk-update", reason)
+    };
+    let changed = run(&["read-tree", &old])
+        .and_then(|_| run(&["update-index", "-q", "--refresh"]))
+        .and_then(|_| run(&["diff-index", "--name-only", "--ignore-submodules=all", &old]))
+        .unwrap_or_else(|| stop("git could not compare the checkout"));
+    if !changed.is_empty() {
+        stop(&format!(
+            "local changes: {}",
+            changed.lines().collect::<Vec<_>>().join(", ")
+        ))
     }
     if old == tip {
+        let _ = std::fs::remove_file(&index);
         println!("trunk-update: {trunk} is at {}", sha7(&tip));
         return;
     }
-    let added = lead
-        .pinned
-        .read(&[
-            "diff-tree",
-            "-r",
-            "--no-renames",
-            "--name-only",
-            "--diff-filter=A",
-            &old,
-            &tip,
-        ])
-        .unwrap_or_else(|| refuse("trunk-update", "git could not list the files to add"));
-    if in_the_way(main, &added) {
-        refuse(
-            "trunk-update",
-            "would overwrite a file the tip adds: move it first",
-        )
+    // NUL-separated, so that no name is quoted or split.
+    let names = |filter: &str| -> Vec<String> {
+        let args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only"];
+        let out = lead
+            .pinned
+            .read(&[&args[..], &[filter, &old, &tip]].concat());
+        let out = out.unwrap_or_else(|| stop("git could not list the files to change"));
+        let paths = out.split('\0').filter(|path| !path.is_empty());
+        paths.map(str::to_owned).collect()
+    };
+    if in_the_way(main, &names("--diff-filter=A"), &names("--diff-filter=D")) {
+        stop("would overwrite a file the tip adds: move it first")
     }
     // Objects first: a ref never names one the repository lacks.
-    let objects = format!("refs/lead/{tip}");
     let delivered = shared()
         .args([
             "-c",
@@ -284,56 +320,51 @@ pub fn trunk_update(args: &[String]) {
             "fetch",
             "--quiet",
             "--no-write-fetch-head",
-        ])
-        .args([
             "--no-tags",
             "--no-recurse-submodules",
             "--no-auto-maintenance",
         ])
         .arg(lead.pinned.store())
-        .arg(&objects)
+        .arg(format!("refs/lead/{tip}"))
         .status()
         .is_ok_and(|status| status.success());
     if !delivered {
-        refuse("trunk-update", "could not copy the tip into the repository")
+        stop("could not copy the tip into the repository")
     }
-    let index = lead
-        .work
-        .join(format!("trunk-index.{}", std::process::id()));
-    let step = |args: &[&str]| {
-        lead.pinned
-            .command()
-            .arg("-C")
-            .arg(main)
-            .args(["-c", "core.autocrlf=false"])
-            .args(args)
-            .env("GIT_WORK_TREE", main)
-            .env("GIT_INDEX_FILE", &index)
-            .stderr(std::process::Stdio::inherit())
-            .status()
-            .is_ok_and(|status| status.success())
-    };
-    // The index of the store's old tree, refreshed, then moved to the tip: it updates the files
-    // from the store's objects alone.
-    let moved = step(&["read-tree", &old])
-        && step(&["update-index", "-q", "--refresh"])
-        && step(&["read-tree", "-m", "-u", &old, &tip]);
-    // Into place by a rename within the git directory, so the repository never holds half of it.
-    let stage = lead
-        .common
-        .join(format!("index.trunk-update.{}", std::process::id()));
-    let installed = moved
-        && std::fs::copy(&index, &stage).is_ok()
-        && std::fs::rename(&stage, lead.common.join("index")).is_ok()
+    // The files, from the store's objects alone; then the ref, from the commit read; then the
+    // repository's index, which git writes under its own lock.
+    let moved = run(&["read-tree", "-m", "-u", &old, &tip]).is_some()
         && shared()
             .args(["update-ref", "-m", "trunk-update", &branch, &tip, &old])
             .status()
+            .is_ok_and(|status| status.success())
+        && shared()
+            .args(["read-tree", &tip])
+            .status()
             .is_ok_and(|status| status.success());
     let _ = std::fs::remove_file(&index);
-    let _ = std::fs::remove_file(&stage);
-    if !installed {
-        eprintln!("trunk-update: failed partway: read `git status` before anything else");
+    if !moved {
+        eprintln!("trunk-update: failed after the checks: read `git status` before anything else");
         exit(1)
     }
     println!("trunk-update: {trunk} moved to {}", sha7(&tip));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_the_way;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_file_the_tip_puts_where_it_deletes_a_folder_is_not_in_the_way() {
+        let dir = std::env::temp_dir().join(format!("tu-way-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("x")).unwrap();
+        std::fs::write(dir.join("x/f"), "").unwrap();
+        assert!(!in_the_way(&dir, &names(&["x"]), &names(&["x/f"])));
+        assert!(in_the_way(&dir, &names(&["x/f"]), &names(&[])));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
