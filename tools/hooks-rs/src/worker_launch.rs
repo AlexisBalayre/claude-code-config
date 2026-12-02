@@ -56,7 +56,7 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 14] = [
+const LEAD_ONLY: [&str; 16] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -71,6 +71,8 @@ const LEAD_ONLY: [&str; 14] = [
     "store.git",
     "verify",
     "stamps",
+    "deps-stamp",
+    "deps-stamp.new",
 ];
 
 fn refuse(message: &str) -> ! {
@@ -899,6 +901,9 @@ pub fn run(args: &[String]) {
             format!("Bash(claude-hooks {verb} *)"),
         ]);
     }
+    // A sandboxed call that Claude Code runs without asking never reaches worker-permission, so
+    // the secrets tools it refuses are denied here as well.
+    deny.extend(crate::worker_permission::deny_rules());
     extend(&mut settings, &["permissions", "deny"], deny);
     // With no prompt to show, a call that would open one reaches this hook, and the lead
     // answers it. 30 s, not the 600 s default: a hung hook must not hold a worker's call.
