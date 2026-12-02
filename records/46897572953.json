@@ -1,0 +1,126 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T14:04:36.589Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46897572953",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46897572953",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8d9e0eabc28dd7935df4c86f2b8f1907e3b96617",
+  "source": "pr",
+  "pr_number": 233,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "71-72",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "214",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "152, 209",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps_test.rs",
+      "line": "332-337",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`stamp_in` writes the stamp with `std::fs::write`, so its mode comes from the process umask. `a_stamp_of_the_cap_reads_and_one_byte_more_is_refused` then reads it with `private = true` and expects `Stamp::Text`. Under a umask of 002 the file is 0664, `foreign` is true, and the test fails every time. The same test can also fail at random while the new umask test briefly sets umask 0 on another thread.",
+      "body": "**The cap test passes or fails depending on the umask of whoever runs it.**\n\n`stamp_in` creates the stamp with `std::fs::write`. That gives the file mode 0666 minus the process umask:\n\n```rust\nfn stamp_in(trees: &Trees, text: &str) -> PathBuf {\n    std::fs::create_dir_all(&trees.state).expect(\"state\");\n    let path = trees.state.join(\"deps-stamp\");\n    std::fs::write(&path, text).expect(\"stamp\");\n    path\n}\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8d9e0eabc28dd7935df4c86f2b8f1907e3b96617/tools/hooks-rs/src/ensure_deps_test.rs#L332-L337\n\n`a_stamp_of_the_cap_reads_and_one_byte_more_is_refused` reads that file with `read_stamp_as(&path, true, uid)` and asserts it gets `Stamp::Text`:\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8d9e0eabc28dd7935df4c86f2b8f1907e3b96617/tools/hooks-rs/src/ensure_deps_test.rs#L364-L373\n\nA private read refuses any file where `meta.mode() & 0o022 != 0` (`ensure_deps.rs:218`). Two realistic setups trip that check:\n\n1. **A umask of 002**, the default on Ubuntu with user-private groups. The file comes out 0664, the read returns `Refused`, and the first assert fails on every run. `claude-hooks verify` runs this suite and the pre-push hook needs its stamp, so anyone with that umask can no longer push.\n2. **A race inside the suite.** `a_stamp_is_written_private_whatever_the_umask` (L380) calls `libc::umask(0)`, which changes the umask for the whole process. `cargo test --release --locked` runs tests on parallel threads, and nothing here runs them one at a time (no `--test-threads`, no `serial_test`, no mutex). If the cap test's `stamp_in` runs during that window, its file is 0666 and the test fails at random.\n\nThe mode-bits test is not affected: it also uses `stamp_in`, but it sets each mode explicitly before every read.\n\n**Fix:** create the stamp with `write_stamp`. It opens with `.create_new(true).mode(0o600)`, and a umask can only clear bits, never add them. The cap test's later `std::fs::write` overwrites the existing file and keeps that mode.",
+      "suggestion": "fn stamp_in(trees: &Trees, text: &str) -> PathBuf {\n    std::fs::create_dir_all(&trees.state).expect(\"state\");\n    let path = trees.state.join(\"deps-stamp\");\n    write_stamp(&path, text).expect(\"stamp\");\n    path\n}"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "169",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `Stamp::Refused` doc comment still lists \"a link, a FIFO or device\". A character device now reads as `Stamp::Absent`, so only a block device is still refused. Say \"a link, a FIFO, a block device\" instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps_test.rs",
+      "line": "356",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment in `a_main_with_no_stamp_clones` (\"What a worker's sandbox shows for main's missing stamp is a device, which reads as this.\") suggests the test covers a device, but the test syncs with no stamp file at all. The device-to-`Absent` mapping is tested by `a_device_reads_as_a_missing_stamp_and_a_fifo_stays_refused`, so drop the comment or point it at that test.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps_test.rs",
+      "line": "355-361",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `a_main_with_no_stamp_clones` never places a device at main's stamp, so it passes with the `is_char_device` → `Stamp::Absent` branch (`ensure_deps.rs` 213-217) deleted.",
+      "refutation": "A test already catches this mutant. `a_device_reads_as_a_missing_stamp_and_a_fifo_stays_refused` (ensure_deps_test.rs:345-352) asserts `read_stamp(Path::new(\"/dev/null\"), true) == Stamp::Absent`. With the device branch deleted, /dev/null fails `meta.is_file()` and returns `Refused`, so that assert fails. The caller's `Absent` arm is already covered by tests where the stamp is really missing. A device test at the caller level cannot be written anyway: O_NOFOLLOW makes a symlink to /dev/null read as Refused, and a test cannot bind-mount."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9060878000000006,
+  "duration_ms": 204990,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 13550,
+    "cache_read": 403633,
+    "cache_creation": 54508,
+    "total": 471707
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 62,
+      "output": 33282,
+      "cache_read": 763175,
+      "cache_creation": 136500,
+      "cost_usd": 1.6645470000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 6754,
+      "cache_read": 146723,
+      "cache_creation": 63709,
+      "cost_usd": 0.24154079999999997
+    }
+  ],
+  "permission_denials": []
+}
