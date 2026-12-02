@@ -11,10 +11,32 @@ const LEAKS: [(&str, &str); 4] = [
     ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+"),
     (
         "token",
-        r"(ghp_|gho_|ghs_|github_pat_|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+        r"(ghp_|gho_|ghs_|github_pat_|xox[abprs]-|AKIA)[A-Za-z0-9_-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
     ),
     ("dash", "[\u{2014}\u{2013}]"),
 ];
+
+/// Whether `text` holds an address, less three exact shapes that are not one: the
+/// `noreply@anthropic.com` address ending a `Co-Authored-By:` trailer, a `git@<host>:` remote
+/// and `<name>@<version>`, whose domain is digits and dots. No domain is exempt.
+fn email_hit(regex: &Regex, text: &str) -> bool {
+    let body = text
+        .trim_end()
+        .strip_suffix("<noreply@anthropic.com>")
+        .filter(|rest| {
+            rest.trim_start()
+                .to_ascii_lowercase()
+                .starts_with("co-authored-by:")
+        })
+        .unwrap_or(text);
+    regex.find_iter(body).any(|found| {
+        let address = found.as_str();
+        let domain = address.split_once('@').map_or("", |(_, domain)| domain);
+        let version = domain.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let remote = address.starts_with("git@") && body[found.end()..].starts_with(':');
+        !version && !remote
+    })
+}
 
 /// The text to read, and what to read it for.
 pub struct Audit {
@@ -46,20 +68,36 @@ impl Audit {
 
     fn line(&mut self, place: &str, text: &str) {
         for (kind, regex) in &self.rules {
-            if regex.is_match(text) {
+            let hit = if kind.as_str() == "email" {
+                email_hit(regex, text)
+            } else {
+                regex.is_match(text)
+            };
+            if hit {
                 self.hits.insert(format!("{kind} {place}"));
             }
         }
     }
 
-    /// Each added line of a `git diff -U0 --no-prefix` listing.
+    /// Each added line, and each added or renamed file's name, of a `git diff -U0 --no-prefix`
+    /// listing. A binary file has no line to read: it is a hit of its own. A name is a place
+    /// `filename:<n>` for the nth file, never the name, which may be what the rule matched.
     pub fn diff(&mut self, diff: &str) {
-        let (mut file, mut at, mut header) = (String::new(), 0u64, false);
+        let (mut file, mut at, mut header, mut count) = (String::new(), 0u64, false, 0);
         for line in diff.split('\n') {
             if line.starts_with("diff --git ") {
                 header = true;
+                count += 1;
+            } else if let Some(name) = line
+                .strip_prefix("rename to ")
+                .or_else(|| line.strip_prefix("copy to "))
+            {
+                self.line(&format!("filename:{count}"), name);
+            } else if header && line.starts_with("Binary files ") {
+                self.hits.insert(format!("binary filename:{count}"));
             } else if header && line.starts_with("+++ ") {
                 file = line[4..].to_owned();
+                self.line(&format!("filename:{count}"), &file);
                 header = false;
             } else if let Some(hunk) = line.strip_prefix("@@ ") {
                 // `-a,b +c,d @@`: the added side starts at c.
@@ -131,6 +169,47 @@ mod tests {
                 "AUDIT hit email commit 1234567:1",
                 "AUDIT hit token commit 1234567:2",
                 "AUDIT hit token pr.md:1",
+            ]
+        );
+    }
+
+    #[test]
+    fn exempts_only_the_exact_shapes_that_are_no_address() {
+        let mut audit = Audit::new(&[]);
+        audit.text(
+            "m",
+            "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n\
+             url = git@github.com:o/r.git\n\
+             npx @anthropic-ai/claude-code@2.1.332\n\
+             task-management and risk-assessment-plan",
+        );
+        assert_eq!(audit.verdict("h"), ["AUDIT ok h"]);
+        for real in [
+            "mail a@b.example",
+            "git@example.com",
+            "Co-Authored-By: A <a@anthropic.com>",
+            "Co-Authored-By: A <a@b.example> <noreply@anthropic.com>",
+            "noreply@anthropic.com",
+        ] {
+            let mut audit = Audit::new(&[]);
+            audit.text("m", real);
+            assert_eq!(audit.verdict("h"), ["AUDIT hit email m:1"], "{real}");
+        }
+    }
+
+    #[test]
+    fn reads_the_names_and_binaries_of_a_diff() {
+        let mut audit = Audit::new(&["Acme".to_owned()]);
+        audit.diff(
+            "diff --git x x\nBinary files /dev/null and x differ\n\
+             diff --git y z\nsimilarity index 90%\nrename from y\nrename to acme/z\n\
+             diff --git d d\ndeleted file mode 100644\n--- d\n+++ /dev/null\n",
+        );
+        assert_eq!(
+            audit.verdict("h"),
+            [
+                "AUDIT hit binary filename:1",
+                "AUDIT hit term Acme filename:2"
             ]
         );
     }

@@ -446,9 +446,15 @@ pub fn run(args: &[String]) {
             // The whole report, the command the worker takes included, goes to a log: the lead
             // reads it from there when it sends that command.
             let log = work.join("logs").join(format!("worker-merge-{worker}.log"));
-            crate::common::ensure_dir(&work.join("logs"))
-                .and_then(|()| crate::common::write_nofollow(&log, report.as_bytes()))
-                .unwrap_or_else(|error| refuse(&format!("{}: {error}", log.display())));
+            // The merge is done by now: a log that cannot be written must not hide its result,
+            // so the whole report goes to the screen instead.
+            let logged = crate::common::ensure_dir(&work.join("logs"))
+                .and_then(|()| crate::common::write_nofollow(&log, report.as_bytes()));
+            if let Err(error) = logged {
+                eprintln!("worker-merge: {}: {error}", log.display());
+                println!("{}", report.trim_end());
+                exit(code)
+            }
             // A conflict is what the lead acts on, so its list stays on the screen.
             let shown = match code {
                 0 => report.lines().next().unwrap_or_default(),

@@ -111,8 +111,10 @@ pub fn audit(args: &[String]) {
         let (Some(file), true) = (options.next(), flag == "--terms" || flag == "--text") else {
             refuse("audit", USAGE)
         };
-        let read = std::fs::read_to_string(file)
-            .unwrap_or_else(|error| refuse("audit", &format!("{file}: {error}")));
+        // A PR text lies where a worker writes: a link there must not send the read elsewhere.
+        let read = crate::common::read_nofollow(Path::new(file)).unwrap_or_else(|| {
+            refuse("audit", &format!("{file}: cannot read it, or it is a link"))
+        });
         if flag == "--terms" {
             let lines = read.lines().map(str::trim);
             terms.extend(lines.filter(|term| !term.is_empty()).map(str::to_owned));
@@ -188,7 +190,10 @@ fn run_logged(work: &Path, head: &str) -> ! {
         .stdout(out)
         .stderr(err)
         .status();
-    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    // Lossy: output that is not UTF-8 must not blank the verdict.
+    let text = std::fs::read(&log)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
     let verdict = |prefix: &str| text.lines().rev().find(|line| line.starts_with(prefix));
     match status {
         Ok(status) if status.success() => {

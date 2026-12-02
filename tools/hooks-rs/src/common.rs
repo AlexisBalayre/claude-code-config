@@ -10,11 +10,16 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// Make the directory `dir` if it is missing, and fail when it is a link or not a directory:
-/// a link a worker planted there would send the lead's files where it chose.
+/// a link a worker planted there would send the lead's files where it chose. An empty file is
+/// what the sandbox of a worker leaves at a denied path that was missing, so it makes way.
 pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     let bad = |what: &str| std::io::Error::other(format!("{}: {what}", dir.display()));
     match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(meta) if meta.is_file() && meta.len() == 0 => {
+            std::fs::remove_file(dir)?;
+            std::fs::create_dir(dir)
+        }
         Ok(_) => Err(bad("a link or not a directory")),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir),
         Err(error) => Err(error),
@@ -477,6 +482,21 @@ pub fn agent_work(dir: impl AsRef<Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ensure_dir_replaces_only_an_empty_file() {
+        let root = std::env::temp_dir().join(format!("ensure-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (empty, full, linked) = (root.join("e"), root.join("f"), root.join("l"));
+        std::fs::write(&empty, "").unwrap();
+        std::fs::write(&full, "x").unwrap();
+        std::os::unix::fs::symlink(&root, &linked).unwrap();
+        assert!(ensure_dir(&empty).is_ok() && empty.is_dir());
+        assert!(ensure_dir(&full).is_err() && full.is_file());
+        assert!(ensure_dir(&linked).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     // A descriptor flock rejects: a socket's on macOS, a path-only one on Linux.
     #[cfg(target_os = "macos")]

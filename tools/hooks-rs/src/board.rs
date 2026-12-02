@@ -209,7 +209,7 @@ impl Board {
     }
 
     /// The PR's row, its state word for the workers' window tree, and who to tell of a review.
-    fn pr_row(&self, pr: &Value) -> (String, String, Vec<Notice>) {
+    fn pr_row(&self, pr: &Value) -> (String, String, Vec<Notice>, Vec<Action>) {
         let number = pr["number"].as_u64().unwrap_or_default();
         let head = pr["headRefOid"].as_str().unwrap_or_default();
         // gh pr list keeps a PR's oldest 100 reviews and pr view pages them all, so the rounds
@@ -315,14 +315,15 @@ impl Board {
             }
         }
 
+        let merge = self.merge(head);
         let row = format!(
-            "#{number}  {} | {} | {ci} | {review} | {ready} | merge {} | owner {}{tag}",
+            "#{number}  {} | {} | {ci} | {review} | {ready} | merge {merge} | owner {}{tag}",
             sha7(head),
             pr["headRefName"].as_str().unwrap_or_default(),
-            self.merge(head),
             self.statuses.owner(&format!(r"#{number}\b")),
         );
-        (row, word, notices)
+        let found = actions(&word, &report.red, report.threads, &merge);
+        (row, word, notices, found)
     }
 
     /// The files `rev` changed since it left the trunk, less those the trunk now holds the
@@ -437,44 +438,38 @@ fn inbox(work: &Path) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", mark.display()))
 }
 
-/// What on a PR's row needs the lead: `(kind, detail)` pairs from its row and state word.
-fn actions(row: &str, word: &str) -> Vec<(&'static str, String)> {
+/// One thing on a PR that needs the lead: a kind and a detail that changes with the thing.
+type Action = (&'static str, String);
+
+/// What on a PR needs the lead, from the values its row is built of and never from the row's
+/// text, which holds what a worker wrote. `threads` is `(unresolved, all)`: the line is keyed
+/// on the total, so a thread that opens beside another still prints once.
+fn actions(word: &str, red: &[String], threads: (usize, u64), merge: &str) -> Vec<Action> {
     let mut found = Vec::new();
-    // `ready FAIL [a,b]` names the failing checks of the ready-check.
-    let failing = row
-        .split_once("ready FAIL [")
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map_or("", |(names, _)| names);
     if word == "ready" {
         found.push(("ready", String::new()));
     }
     if word == "CI failed" {
-        found.push(("red", failing.to_owned()));
+        found.push(("red", red.join(",")));
     }
-    if failing.split(',').any(|check| check == "threads") {
-        found.push(("threads", String::new()));
+    if threads.0 > 0 {
+        found.push(("threads", format!("open, {} in all", threads.1)));
     }
-    if let Some((_, rest)) = row.split_once("| merge conflicts: ") {
-        found.push((
-            "conflict",
-            rest.split(" | ").next().unwrap_or_default().to_owned(),
-        ));
+    if let Some(paths) = merge.strip_prefix("conflicts: ") {
+        found.push(("conflict", paths.to_owned()));
     }
     found
 }
 
-/// Print one line for each action that is new since the last run, and keep what is current in
-/// `board-seen.txt`: an action that clears and returns prints again.
-fn changed<'a>(
-    work: &Path,
-    rows: impl Iterator<Item = (u64, &'a str, &'a str)>,
-) -> Result<(), String> {
+/// One line for each action that is new since the last run, and keep what is current in
+/// `board-seen.txt`: an action that clears and returns shows again.
+fn changed(work: &Path, prs: &[(u64, Vec<Action>)]) -> Result<String, String> {
     let path = work.join("board-seen.txt");
     let seen = crate::common::read_nofollow(&path).unwrap_or_default();
     let mut current = String::new();
     let mut shown = String::new();
-    for (number, row, word) in rows {
-        for (kind, detail) in actions(row, word) {
+    for (number, found) in prs {
+        for (kind, detail) in found {
             let line = clean(&format!("#{number} {kind} {detail}"))
                 .trim_end()
                 .to_owned()
@@ -487,8 +482,7 @@ fn changed<'a>(
     }
     crate::common::write_nofollow(&path, current.as_bytes())
         .map_err(|error| format!("{}: {error}", path.display()))?;
-    print!("{shown}");
-    Ok(())
+    Ok(shown)
 }
 
 pub fn run(args: &[String]) {
@@ -568,14 +562,15 @@ pub fn run(args: &[String]) {
         })
         .collect();
     if changes {
-        let rows = prs.iter().zip(&pr_rows).map(|(pr, (row, word, _))| {
-            (
-                pr["number"].as_u64().unwrap_or_default(),
-                row.as_str(),
-                word.as_str(),
-            )
-        });
-        return changed(&work, rows).unwrap_or_else(|error| fail(error));
+        let found: Vec<_> = prs
+            .iter()
+            .zip(pr_rows)
+            .map(|(pr, (_, _, _, found))| (pr["number"].as_u64().unwrap_or_default(), found))
+            .collect();
+        return print!(
+            "{}",
+            changed(&work, &found).unwrap_or_else(|error| fail(error))
+        );
     }
     let prefix = Some(Config::load(main).get("WORKTREE_BRANCH_PREFIX"))
         .filter(|prefix| !prefix.is_empty())
@@ -583,7 +578,7 @@ pub fn run(args: &[String]) {
     let words = prs
         .iter()
         .zip(&pr_rows)
-        .map(|(pr, (_, word, _))| (pr, word.as_str()));
+        .map(|(pr, (_, word, _, _))| (pr, word.as_str()));
     // The board is whole without it: only the tree shows what it holds.
     if let Err(error) = worker_tree::save(&work, &prefix, words) {
         eprintln!("board: the window tree keeps its older PR states: {error}");
@@ -600,7 +595,7 @@ pub fn run(args: &[String]) {
     }
 
     println!("INFO trunk: origin/{trunk} {}", sha7(&board.trunk));
-    for (row, _, _) in &pr_rows {
+    for (row, _, _, _) in &pr_rows {
         println!("{}", clean(row));
     }
     for row in board.worktree_rows(&common, &pr_branches, &mut overlap) {
@@ -623,7 +618,7 @@ pub fn run(args: &[String]) {
         .create(true)
         .open(sent_file)
         .unwrap_or_else(|error| fail(format!("{sent_file}: {error}")));
-    for [worker, key, message] in pr_rows.into_iter().flat_map(|(_, _, notices)| notices) {
+    for [worker, key, message] in pr_rows.into_iter().flat_map(|(_, _, notices, _)| notices) {
         if !sent.insert(key.clone()) {
             continue;
         }
@@ -638,26 +633,79 @@ pub fn run(args: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::actions;
+    use super::{actions, changed};
+    use std::path::PathBuf;
 
     #[test]
     fn a_quiet_pr_has_no_action() {
-        let row = "#7  abc1234 | feature/issue-7 | CI 1 pending | review none | ready FAIL [ci] | merge clean | owner w-7";
-        assert!(actions(row, "CI pending").is_empty());
+        assert!(actions("CI pending", &[], (0, 2), "clean").is_empty());
     }
 
     #[test]
     fn reads_ready_red_threads_and_conflicts() {
-        let row = "#7  abc | b | CI 1 failed | review r1 | ready FAIL [ci,threads] | merge conflicts: a b | owner w";
+        let red = ["build=FAILURE".to_owned()];
         assert_eq!(
-            actions(row, "CI failed"),
+            actions("CI failed", &red, (1, 3), "conflicts: a b"),
             [
-                ("red", "ci,threads".to_owned()),
-                ("threads", String::new()),
+                ("red", "build=FAILURE".to_owned()),
+                ("threads", "open, 3 in all".to_owned()),
                 ("conflict", "a b".to_owned())
             ]
         );
-        let ready = actions("#7 | ready PASS | merge clean", "ready");
+        let ready = actions("ready", &[], (0, 0), "clean");
         assert_eq!(ready, [("ready", String::new())]);
+    }
+
+    fn state(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("board-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn red(checks: &str) -> Vec<(u64, Vec<(&'static str, String)>)> {
+        vec![(
+            7,
+            actions("CI failed", &[checks.to_owned()], (0, 0), "clean"),
+        )]
+    }
+
+    #[test]
+    fn prints_an_action_once_and_again_after_it_clears() {
+        let work = state("once");
+        let seen = work.join("board-seen.txt");
+        let shown = |prs: Vec<_>| changed(&work, &prs).unwrap();
+        assert_eq!(shown(red("a=FAILURE")), "#7 red a=FAILURE\n");
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap(),
+            "#7 red a=FAILURE\n"
+        );
+        // Unchanged: nothing new, and the record stands.
+        assert_eq!(shown(red("a=FAILURE")), "");
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap(),
+            "#7 red a=FAILURE\n"
+        );
+        // Another check going red is new.
+        assert_eq!(
+            shown(red("a=FAILURE,b=FAILURE")),
+            "#7 red a=FAILURE,b=FAILURE\n"
+        );
+        // Cleared: the record empties, so a return shows again.
+        assert_eq!(shown(vec![]), "");
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), "");
+        assert_eq!(shown(red("a=FAILURE")), "#7 red a=FAILURE\n");
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn follows_no_link_planted_at_the_record() {
+        let work = state("link");
+        let target = work.join("elsewhere");
+        std::fs::write(&target, "keep\n").unwrap();
+        std::os::unix::fs::symlink(&target, work.join("board-seen.txt")).unwrap();
+        assert!(changed(&work, &red("a=FAILURE")).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+        let _ = std::fs::remove_dir_all(&work);
     }
 }
