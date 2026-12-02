@@ -3,11 +3,11 @@ use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
-use crate::worktree_create::{create, valid_name};
+use crate::worktree_create::{create, refuse_links, valid_name};
 use serde_json::{json, Value};
 use std::fs::{File, Permissions};
-use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::Duration;
@@ -15,6 +15,9 @@ use std::time::Duration;
 const USAGE: &str = "usage: claude-hooks worker-launch [--queue] <handle>-<N> [claude args...]";
 
 const SESSION: &str = "workers";
+
+// A settings.json is a few kilobytes.
+const SETTINGS_LIMIT: u64 = 1 << 20;
 
 const TITLE_WAIT: Duration = Duration::from_secs(5);
 
@@ -195,31 +198,45 @@ fn write_or_refuse(path: &Path, text: &str) {
     }
 }
 
+/// Read a file of a worktree, which a worker can have replaced with a link to a pipe or a device
+/// (a read would hang the launch while it holds the queue lock) or with a file of any size. The
+/// file is opened without blocking and read only when the open handle is a regular file of at most
+/// `limit` bytes, so no swap of the path can come between the check and the read.
+fn read_regular(path: &str, limit: u64) -> std::io::Result<Vec<u8>> {
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::Error::other(format!("larger than {limit} bytes")));
+    }
+    Ok(bytes)
+}
+
 /// Put the binary `exe` at `.claude/bin/claude-hooks` of the worktree `tree`. A worker wrote that
 /// tree and the lead writes outside any sandbox, so a link on the path would take the write
 /// anywhere. The checks hold while nothing changes the path meanwhile.
 fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
     let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
-    let mut at = tree.to_path_buf();
-    for part in [".claude", "bin", "claude-hooks"] {
-        at.push(part);
-        let found = match at.symlink_metadata() {
-            Ok(found) => found,
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(error) => return Err(failed(&at, error)),
-        };
-        // A symbolic link is neither a directory nor a file here.
-        let plain = if part == "claude-hooks" {
-            found.is_file() && found.nlink() == 1
-        } else {
-            found.is_dir()
-        };
-        if !plain {
+    // Again, right before the write: the settings read and the binary comparison since the first
+    // check took time a worker of another handle could use to put a link there.
+    refuse_links(tree)?;
+    // A hard link or a directory in the way is refused.
+    let at = tree.join(".claude/bin/claude-hooks");
+    match at.symlink_metadata() {
+        Ok(found) if !(found.is_file() && found.nlink() == 1) => {
             return Err(format!(
                 "{} is a link or in the way, so the binary was not refreshed",
                 at.display()
-            ));
+            ))
         }
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(&at, error)),
+        _ => {}
     }
     let bin = tree.join(".claude/bin");
     std::fs::create_dir_all(&bin).map_err(|error| failed(&bin, error))?;
@@ -685,11 +702,12 @@ pub fn run(args: &[String]) {
     };
     // The worktree's settings run its own copy, which a new worktree takes from the main
     // checkout's, and the worker cannot refresh it: one older than this binary may not pin git
-    // to the real repository. Only a file is read: the worker can leave a link to a pipe or a
-    // device there, and reading one would hang the launch.
+    // to the real repository.
     let stale = |copy: &str| {
-        !std::fs::metadata(copy).is_ok_and(|found| found.is_file())
-            || !matches!((std::fs::read(copy), std::fs::read(&exe_path)), (Ok(a), Ok(b)) if a == b)
+        let Ok(own) = std::fs::read(&exe_path) else {
+            return true;
+        };
+        read_regular(copy, own.len() as u64).map_or(true, |found| found != own)
     };
     let start = if let Some(own) = own {
         siblings.remove(own)
@@ -719,10 +737,27 @@ pub fn run(args: &[String]) {
         refuse(&format!("{start} is missing or reached through a link"))
     }
     if own.is_some() {
+        // Before any read or write there.
+        refuse_links(Path::new(&start)).unwrap_or_else(|error| refuse(&error));
         // The worktree's own settings name its hooks, and the scripts from before claude-hooks
         // run git with no pin.
-        let settings =
-            std::fs::read_to_string(format!("{start}/.claude/settings.json")).unwrap_or_default();
+        let file = format!("{start}/.claude/settings.json");
+        // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
+        // dangling link, a pipe or a device, a directory.
+        let settings = if Path::new(&file)
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        {
+            String::new()
+        } else {
+            read_regular(&file, SETTINGS_LIMIT)
+                .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+                .unwrap_or_else(|error| {
+                    refuse(&format!(
+                        "{file}: {error}; it must be a regular UTF-8 file of at most 1 MiB, or absent"
+                    ))
+                })
+        };
         if settings.contains(".claude/hooks/") || settings.contains(".claude/statusline.sh") {
             refuse(&format!("{start}/.claude/settings.json runs the shell hooks from before claude-hooks, which do not pin git; merge the trunk into its branch first"))
         }
