@@ -973,6 +973,21 @@ fn stops_on_an_empty_pid_instead_of_clearing_it() {
     assert!(repo.lock().join("pid").exists());
 }
 
+// A holder that has made its pid file and not yet written it is healthy: only a minute of that
+// is refused.
+#[test]
+fn waits_on_a_fresh_empty_pid() {
+    let repo = Repo::new("fresh-empty-pid");
+    fs::create_dir(repo.lock()).expect("create the lock");
+    fs::write(repo.lock().join("pid"), "").expect("write the pid");
+    let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
+    repo.polled(&waiter);
+    // Past a poll, which is when a refusal would come.
+    sleep(Duration::from_secs(3));
+    assert!(waiter.alive(), "{}", repo.read("err"));
+    assert!(repo.lock().join("pid").exists());
+}
+
 // A worker writes the label, so the escape bytes in it must not reach the lead's terminal.
 #[test]
 fn prints_a_holders_label_escaped() {
