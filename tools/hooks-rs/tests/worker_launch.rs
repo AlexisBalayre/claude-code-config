@@ -251,6 +251,8 @@ impl Fixture {
             "store.git",
             "verify",
             "stamps",
+            "deps-stamp",
+            "deps-stamp.new",
             "logs",
             "board-seen.txt",
             "merge-command.w5-1",

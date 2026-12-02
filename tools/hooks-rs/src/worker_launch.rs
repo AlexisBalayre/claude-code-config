@@ -56,7 +56,7 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 16] = [
+const LEAD_ONLY: [&str; 18] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -71,6 +71,8 @@ const LEAD_ONLY: [&str; 16] = [
     "store.git",
     "verify",
     "stamps",
+    "deps-stamp",
+    "deps-stamp.new",
     "logs",
     "board-seen.txt",
 ];
