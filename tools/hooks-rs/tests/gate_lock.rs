@@ -3,6 +3,7 @@ mod common;
 use common::{git, hook, TempDir};
 use std::fs::{self, File};
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -445,7 +446,16 @@ fn holds_the_lock_through_an_interrupt_until_the_command_ends() {
 #[test]
 fn dies_of_the_interrupt_that_killed_its_command() {
     let repo = Repo::new("interrupt-both");
-    let mut call = repo.waiter(&mut repo.gl(&["bash", "-c", "kill -INT $PPID; kill -INT $$"]));
+    let mut command = repo.gl(&["bash", "-c", "kill -INT $PPID; kill -INT $$"]);
+    // A runner started as a background job ignores SIGINT, and the call would inherit that.
+    // SAFETY: signal is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut call = repo.waiter(&mut command);
     call.finish();
     let status = call.0.wait().expect("read the status");
     assert_eq!(status.signal(), Some(libc::SIGINT));
