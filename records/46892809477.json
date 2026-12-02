@@ -1,0 +1,123 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T13:39:23.388Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46892809477",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46892809477",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5f66096f910753ccecf0fb2a2c34661de83066ac",
+  "source": "pr",
+  "pr_number": 240,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "473-477",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "deny_rules() denies npm scripts only after the verbs \"\", \"run \" and \"run-script \" (`for verb in [\"\", \"run \", \"run-script \"] { rules.push(format!(\"Bash({runner} {verb}secrets*)\")); }`). npm also documents `rum` and `urn` as aliases of run-script, so `npm rum secrets:get` or `npm urn secrets` runs the secrets script with no deny rule matching. In a sandboxed worker with autoAllowBashIfSandboxed, that call runs unasked. The hook would refuse it (lines 496-505: any runner argument before exec that starts with `secrets` counts), but auto-allow never asks the hook. This is the exact shape the PR says it denies (`npm [run|run-script] secrets*`), not an option or wrapper, so it is outside the declared Merge danger list. A glob can close it. Related paths to the same sink, at lower confidence: the hook also refuses `bun run secrets*` / `bun secrets*` and `deno task secrets*` through its interpreter branch (line 516-519, secret_file on a non-option argument), and no rule covers bun or deno. Whether those count as the declared 'script file named for secrets' is a scope call.",
+      "body": "**npm's `rum` and `urn` aliases let a worker run a package's secrets script without matching any deny rule**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5f66096f910753ccecf0fb2a2c34661de83066ac/tools/hooks-rs/src/worker_permission.rs#L473-L477\n\n`deny_rules()` covers a package script in three forms only: after the bare runner, after `run`, and after `run-script`. npm documents `rum` and `urn` as aliases of `run-script`, so `npm rum secrets:get` is a secrets call that no rule matches.\n\nUnder `autoAllowBashIfSandboxed`, a sandboxed call that matches no rule runs without asking. That means `worker-permission` never sees it, even though the hook would refuse it: `invokes_secret` gets `args = [\"rum\", \"secrets:get\"]`, finds no `exec`/`dlx`, and `secrets:get` passes the `secrets` prefix test at L496-505.\n\nThis is the shape the PR says it denies (`npm|pnpm|yarn [run|run-script] secrets*`). It is not an option, a wrapper or a path, so the Merge danger list does not cover it, and one glob per alias closes it. For pnpm and yarn the extra rules can at most over-deny, and the hook refuses those calls anyway.\n\nThe test at `tools/hooks-rs/tests/worker_launch.rs` (`each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule`) could add `npm rum secrets:get` to `refused`.\n\nThe suggestion below is for L474, the `for verb in [...]` line.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "456-479",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Every generated rule is anchored on the program's name at the start of the command (`Bash(aws ssm *)`, `Bash(aws * ssm *)`, `Bash(op *)`). So a call with an inline variable before it, like `AWS_PROFILE=prod aws ssm get-parameter --name x --with-decryption`, matches no rule unless Claude Code strips any leading `VAR=value` before matching a deny rule. The hook skips such variables (`runs_secret` steps over `assignment`), but the rules can't. This gap is not in the PR's declared list, the doc or the planned post-merge probe.",
+      "body": "**A leading `VAR=value` may keep a secrets call out of every deny rule**\n\nEvery rule `deny_rules()` generates starts with the program's own text:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5f66096f910753ccecf0fb2a2c34661de83066ac/tools/hooks-rs/src/worker_permission.rs#L456-L479\n\nThe hook steps over leading assignments (`} else if word.starts_with('-') || assignment || duration { at += 1;` in `runs_secret`, around L527-551). So it refuses `AWS_PROFILE=prod aws ssm get-parameter --with-decryption`, `AWS_REGION=eu-west-1 aws secretsmanager get-secret-value ...` and `OP_ACCOUNT=x op read op://v/i`.\n\nUnder the launch settings, those calls hit a deny rule only if Claude Code drops a leading `VAR=value` before it matches. The documented list the PR relies on (`timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin`, bare `xargs`) does not mention assignments. If Claude Code does not strip them, these sandboxed calls are auto-allowed and run with no prompt. That is the #204 bypass, through the most common way `aws` is invoked.\n\nThis is not the declared `env` wrapper: `env VAR=x cmd` runs a separate program, and a bare `VAR=x cmd` does not. The PR's Merge danger list doesn't name this form, and neither does the `worker-permission.md` list of what the rules miss. The test's `rule_matches` uses `strip_prefix`, and none of the `refused` samples has an assignment, so the test does not show it either.\n\nThis depends on Claude Code internals, so it is medium confidence. It can be settled in the post-merge probe: add `AWS_PROFILE=p aws ssm get-parameter --name x` and `FOO=1 security help` to the probe worker's calls. If they run, add \"a leading `VAR=value`\" to the list of missed forms in `.claude/hooks/commands/worker-permission.md` and the PR's Merge danger section.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "2982-2986",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new test `each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule` also asserts that the hook refuses each sample, through `Lead::new(\"secrets-deny-hook\").assert_no_grant_route(...)`. `worker_permission_refusal.rs` and `worker_permission_own.rs` already pin those refusals, and the test name does not mention this check. Dropping the call and the `Lead` import (about -6 lines) gives the test one reason to fail. testing.md asks for \"one reason to fail per test\". If you keep the check, move it into its own test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "2914-2925",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `strip_suffix(\":*\")` branch of the test matcher `rule_matches` emulates the legacy `:*` form, which `deny_rules` never emits, so nothing exercises it. You can delete it and its comment sentence (about -3 lines), and a regressed `secrets:*` rule still fails the `refused` assertion.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "The Read of tools/hooks-rs/tests/worker_launch.rs came back truncated at line 1326 of 3001. The reviewer reviewed the new test from its diff (L2908 onward) and did not read the rest of the file."
+    },
+    {
+      "component": "perf",
+      "description": "perf was not spawned: worker-launch and the PermissionRequest hook run once per launch or per call, and the perf manifest lists no hot path under tools/hooks-rs."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6887121,
+  "duration_ms": 244411,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 17823,
+    "cache_read": 308730,
+    "cache_creation": 52894,
+    "total": 379461
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 90,
+      "output": 46098,
+      "cache_read": 1055351,
+      "cache_creation": 178263,
+      "cost_usd": 2.1833872000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 11242,
+      "cache_read": 261729,
+      "cache_creation": 146664,
+      "cost_usd": 0.5053249000000001
+    }
+  ],
+  "permission_denials": []
+}
