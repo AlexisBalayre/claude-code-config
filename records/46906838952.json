@@ -1,0 +1,154 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T14:53:37.805Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46906838952",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46906838952",
+  "actor": "AlexisBalayre",
+  "commit_sha": "524bdac0f14c6aee296a1d5fb1198f0b92574ce9",
+  "source": "pr",
+  "pr_number": 231,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "808-815",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the \"no `merge-index.*` left in the store\" assertion passes if the fix is reverted. It does not pin the index's new location.",
+      "body": "**Test adequacy: no test fails if the fix is reverted.**\n\nThis PR is a fix, so it needs a regression test that fails without the fix (`docs/conventions/testing.md`). The new assertion does not do that.\n\n**The revert.** Put back the pre-fix lines in `resolve`. They still compile, because `work` is still a parameter of `resolve`:\n\n```rust\nlet index = work.join(format!(\"merge-index.{}\", std::process::id()));\n// ...\nlet _ = std::fs::remove_file(&index);\n```\n\n**Why every test still passes.**\n- The new assertion only scans `fixture.store()`. Under the revert, nothing named `merge-index.*` is ever created in the store, so `left` is false and the test stays green.\n- The other `--resolved` tests check only the merged tree, its parents, modes and refusal messages. The index location does not change any of those.\n- `a_fresh_directory_is_refused_where_a_path_exists` calls `fresh_dir` directly and never calls `resolve`.\n- No test reads the state directory, and no test plants a link at either path.\n\nThe assertion catches a leaked slot directory. It cannot tell the worker-writable placement that #221 is about from the new one.\n\n[`tests/worker_merge.rs` L808-L815](https://github.com/AlexisBalayre/claude-code-config/blob/524bdac0f14c6aee296a1d5fb1198f0b92574ce9/tools/hooks-rs/tests/worker_merge.rs#L808-L815) · [`src/worker_merge.rs` L142-L148](https://github.com/AlexisBalayre/claude-code-config/blob/524bdac0f14c6aee296a1d5fb1198f0b92574ce9/tools/hooks-rs/src/worker_merge.rs#L142-L148)\n\n**Two ways to pin the location.**\n- Record `$GIT_INDEX_FILE` from a `git` wrapper on the test's `PATH`, and assert that it starts with `<store>/merge-index.`.\n- Or make the state directory unwritable for the `--resolved` step, if the fixture allows it, so that a write to `work/merge-index.<pid>` fails.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "144-147",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The slot `store.git/merge-index.<pid>` is named by the pid alone, and `fresh_dir` refuses an existing path. A `--resolved` run killed between `fresh_dir` and `remove_dir_all` (a tool timeout or Ctrl-C) leaves the directory behind. A later run with the same pid, likely across pid namespaces, then fails with `File exists` until someone deletes it by hand. The old code used a plain file that git overwrote. Adding the time to the name, as `pinned::create` does for `store.git.<pid>.<nanos>`, avoids the collision.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "142-143",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment \"A directory of the store, which no worker writes: create_dir follows no link and fails on a path that exists\" restates `fresh_dir`'s doc comment, which is the seam duplication that `core.md` §Comments forbids. It also names `create_dir`, but the code calls `DirBuilder::create`. Keep only \"which no worker writes\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "102-108, 477-498",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`fresh_dir` has a single caller (`resolve`), and its unit test only checks that `mkdir` refuses an existing path or link, which tests std rather than repo code. Inlining `DirBuilder::new().mode(0o700).create(&slot).map_err(...)?` into `resolve` and dropping the test cuts about 27 lines (§Altitude: inline by default).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "814-817",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `merge-command.{name}` and `merge-conflict.{name}` denies are two separate `.chain([format!(..)])` calls with a comment each. One `.chain([..])` holding both paths under one comment is about line-neutral and reads as the single \"worker-merge's per-worker files\" entry it is.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "813-817",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The launch denies a worker writes only to its own `merge-conflict.{name}` (and `merge-command.{name}`), not to other workers' records. When the state directory sits under a worker-writable path (say `AGENT_WORK` under `/tmp`, which the template allows), worker `a-7` can still rewrite `merge-conflict.b-9`. The new worker-launch.md parenthetical \"`merge-command.<handle>-<N>` and `merge-conflict.<handle>-<N>` ... included\" reads as every worker's records. Say \"its own\" there, or deny the records of all workers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "485-497",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_fresh_directory_is_refused_where_a_path_exists` builds `temp_dir()/fresh-dir-<pid>` and removes it only at the end, so a failed assert leaves the directory behind. A small `Drop` guard (or the `tempfile` crate, if it is already a dev-dependency) would clean up on panic.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "131-137",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Every state-directory deny is a rule on a path under `{work}`, so nothing stops a worker from renaming or replacing `{work}` itself when its parent is worker-writable (such as `AGENT_WORK=/tmp/...`). The comment at `worker_launch.rs:794-795` already concedes this. `Pinned::new` would then use the worker's `store.git`, and the new slot would land in it. The old index path had the same dependency, and the default `$HOME/.agent-work/<checkout>` is not reachable.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.0729216000000004,
+  "duration_ms": 265793,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 15097,
+    "cache_read": 337940,
+    "cache_creation": 56306,
+    "total": 409357
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 126,
+      "output": 50436,
+      "cache_read": 2228467,
+      "cache_creation": 236227,
+      "cost_usd": 2.8049704
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 8053,
+      "cache_read": 161697,
+      "cache_creation": 68475,
+      "cost_usd": 0.2679512
+    }
+  ],
+  "permission_denials": []
+}
