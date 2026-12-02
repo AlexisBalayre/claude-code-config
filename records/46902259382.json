@@ -1,0 +1,84 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T14:29:35.391Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46902259382",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46902259382",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f3f414159d503f0bc8fac31749bf6abe907ff716",
+  "source": "pr",
+  "pr_number": 235,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "67a24f9a60f4bdf7c67979571ad63cb80e8054b0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new DEPS_DIRS delete comes before the user's check that no worker process is left, so a surviving background worker can refill the folder before the install. It also has no check for a link on the folder's path, so a worker-planted link can make the lead's delete remove files outside the worktree and the worker's sandbox.",
+      "body": "The new sentence in **Stale dependencies** (\"Once the workers are stopped, delete each `DEPS_DIRS` folder in the worktree before the install, and take any other ignored file, or a folder that is a link, to the user\") closes the prior finding's gap only in part. It opens two new holes.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f3f414159d503f0bc8fac31749bf6abe907ff716/.claude/skills/lead/SKILL.md#L62-L62\n\n**1. Order.** The delete sentence comes *before* \"Stop every worker (`worker-tmux stop`) and have the user check that no worker process is left, as under **Hidden path**\".\n\n- **Hidden path** (line 60) says `worker-tmux stop` alone is not enough: \"The run is safe only with no worker process left running, a background one included\".\n- So \"once the workers are stopped\" can only mean the bare `worker-tmux stop`, and the user's check lands after the delete.\n- A background process that survived the stop can refill `node_modules` / `.venv` between the delete and the install. The user's later check then finds no process, but the planted contents stay.\n- Nothing in `ensure-deps --install` catches that. `as_committed` leaves `DEPS_DIRS` out of `changes`, and `sync` in `Mode::Install` goes straight to `write_stamp` and `install()` without clearing anything: https://github.com/AlexisBalayre/claude-code-config/blob/f3f414159d503f0bc8fac31749bf6abe907ff716/tools/hooks-rs/src/ensure_deps.rs#L366-L414\n\n**2. No link check on the delete path.** The only link guard is `check_folder` / `unlinked`: https://github.com/AlexisBalayre/claude-code-config/blob/f3f414159d503f0bc8fac31749bf6abe907ff716/tools/hooks-rs/src/ensure_deps.rs#L53-L99\n\n- That guard runs inside `ensure-deps --install`, which is *after* the lead has already deleted the folder by hand.\n- For a nested entry such as `DEPS_DIRS=web/node_modules`, a worker can replace the parent `web` with a link to a path outside the worktree. The lead's unsandboxed `rm -rf <worktree>/web/node_modules` then deletes the target's `node_modules`: files the sandboxed worker could not write itself.\n- The clause \"a folder that is a link\" covers a link at the folder itself, not at a parent part of its path.\n\n**Also (minor).** \"Take any other ignored file … to the user\" names no way to find one. The obvious tool, `git status --ignored` in the worktree, is ruled out by the paragraph after the bullets (\"run no git inside its worktree\").\n\n**Fix:**\n\n- Move the delete after \"Stop every worker … no worker process is left\", and gate it on the user's check.\n- Before deleting, check each part of each `DEPS_DIRS` path from the worktree root down (e.g. `ls -ld`), and take any link to the user rather than deleting through it.\n- Name a git-free way to list ignored files, or say the user does it.",
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2437223999999998,
+  "duration_ms": 195347,
+  "num_turns": 9,
+  "tokens": {
+    "input": 10,
+    "output": 6205,
+    "cache_read": 201378,
+    "cache_creation": 37515,
+    "total": 245108
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 42,
+      "output": 20664,
+      "cache_read": 504384,
+      "cache_creation": 109665,
+      "cost_usd": 1.1751947999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 1347,
+      "cache_read": 64886,
+      "cache_creation": 19418,
+      "cost_usd": 0.06852760000000001
+    }
+  ],
+  "permission_denials": []
+}
