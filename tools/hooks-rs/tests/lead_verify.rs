@@ -266,6 +266,92 @@ fn mtime_of(seconds: u64) -> std::time::SystemTime {
 }
 
 #[test]
+fn restores_a_tracked_file_the_last_run_changed() {
+    let fixture = Fixture::new("lead-tampered-file");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    write(&kept.join("a.ts"), "tampered\n");
+    write(&kept.join("tools/hooks-rs/src/a.rs"), "tampered\n");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+    assert_eq!(
+        fs::read_to_string(kept.join("tools/hooks-rs/src/a.rs")).unwrap(),
+        "fn b() {}\n"
+    );
+}
+
+#[test]
+fn makes_a_checkout_again_when_its_git_file_is_not_an_entry_of_the_store() {
+    let fixture = Fixture::new("lead-foreign-git");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    let store = fixture.work.join("store.git").display().to_string();
+
+    // An entry elsewhere that does not name the checkout back, and a checkout that is a link to
+    // a directory holding a file the clean must not delete.
+    let foreign = fixture.root().join("foreign/worktrees/x");
+    write(&foreign.join("commondir"), "../..\n");
+    write(&foreign.join("marker"), "mine\n");
+    let outside = fixture.root().join("outside");
+    write(&outside.join("sentinel"), "mine\n");
+    for plant in ["foreign", "link"] {
+        if plant == "foreign" {
+            write(
+                &kept.join(".git"),
+                &format!("gitdir: {}\n", foreign.display()),
+            );
+        } else {
+            fs::remove_dir_all(&kept).expect("delete the checkout");
+            std::os::unix::fs::symlink(&outside, &kept).expect("link the checkout");
+        }
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "{plant}: {}", out.text());
+        assert!(foreign.join("marker").exists(), "{plant}");
+        assert!(outside.join("sentinel").exists(), "{plant}");
+        let text = fs::read_to_string(kept.join(".git")).expect("the git file");
+        assert!(
+            text.contains(&format!("{store}/worktrees/")),
+            "{plant}: {text}"
+        );
+    }
+}
+
+#[test]
+fn keeps_the_checkout_under_a_relative_state_directory_with_a_parent_step() {
+    let fixture = Fixture::new("lead-dotdot-work");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let verify = || {
+        let mut command = fixture.command(&fixture.main, "verify", &fixture.head);
+        run(command.env("AGENT_WORK", "../work"), "")
+    };
+    let out = verify();
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = fixture.checkout().join("tools/hooks-rs/src/a.rs");
+    set_mtime(&source, 1000);
+    let out = verify();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        mtime(&source),
+        mtime_of(1000),
+        "the checkout was made again"
+    );
+}
+
+#[test]
 fn verifies_two_heads_side_by_side_each_in_a_directory_of_its_own() {
     let fixture = Fixture::new("lead-two-slots");
     write(

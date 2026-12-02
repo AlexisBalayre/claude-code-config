@@ -368,29 +368,45 @@ impl Pinned {
     fn advance(&self, dir: &Path, id: &str) -> bool {
         let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_file());
         let link = dir.join(".git");
+        // The type first: a read of a pipe would block.
+        if dir.is_symlink() || !is_file(&link) {
+            return false;
+        }
         let Ok(text) = std::fs::read_to_string(&link) else {
             return false;
         };
-        let entry = Path::new(
+        // Git writes the paths it resolved, or ones relative to the file that holds them, where
+        // `dir` and the store keep a link or a `..` of the state directory's path.
+        let entry = dir.join(
             text.trim_end_matches('\n')
                 .strip_prefix("gitdir: ")
                 .unwrap_or(""),
         );
         let named_back = || {
-            std::fs::read_to_string(entry.join("gitdir"))
-                .is_ok_and(|back| Path::new(back.trim_end_matches('\n')) == link)
+            let back = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+            let back = entry.join(back.trim_end_matches('\n'));
+            Some(back.canonicalize().ok()? == link.canonicalize().ok()?)
         };
-        let ours = !dir.is_symlink()
-            && is_file(&link)
-            && entry.parent() == Some(self.store.join("worktrees").as_path())
-            && !entry.is_symlink()
+        let (Ok(dir), Ok(store), Ok(entry)) = (
+            dir.canonicalize(),
+            self.store.canonicalize(),
+            entry.canonicalize(),
+        ) else {
+            return false;
+        };
+        let entry = entry.as_path();
+        let ours = entry.parent() == Some(store.join("worktrees").as_path())
             && is_file(&entry.join("commondir"))
             && std::fs::read_to_string(entry.join("commondir"))
                 .is_ok_and(|text| text.trim_end() == "../..")
-            && named_back();
+            && named_back() == Some(true)
+            // A submodule's files are not the checkout's to reset: a fresh one starts them empty.
+            && !dir.join(".gitmodules").exists()
+            && !entry.join("modules").exists();
         if !ours {
             return false;
         }
+        let dir = dir.as_path();
         let run = |args: &[&str]| {
             self.command()
                 .env("GIT_DIR", entry)
