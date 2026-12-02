@@ -1,0 +1,78 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T12:52:36.319Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46885199396",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46885199396",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8982d3185a0a1b5c751d6723fcc9577019c6222e",
+  "source": "pr",
+  "pr_number": 224,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ea940688cafac6f4858603b9c4db1ee61ca76146",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "222-233",
+      "status": "resolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read a file in tools/hooks-rs/tests/ to inject docs/conventions/testing.md as briefed. It grepped testing.md for sleep/wait/deterministic clauses instead, so its testing-convention check rests on a partial read. For a 15-line test-only delta the impact is low."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5192776,
+  "duration_ms": 46758,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 3601,
+    "cache_read": 199498,
+    "cache_creation": 37147,
+    "total": 240256
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 3601,
+      "cache_read": 199498,
+      "cache_creation": 37147,
+      "cost_usd": 0.4091356
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3524,
+      "cache_read": 100960,
+      "cache_creation": 25908,
+      "cost_usd": 0.11014199999999999
+    }
+  ],
+  "permission_denials": []
+}
