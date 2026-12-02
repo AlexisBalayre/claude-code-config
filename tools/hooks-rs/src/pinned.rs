@@ -344,8 +344,13 @@ impl Pinned {
         found
     }
 
-    /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there.
+    /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there. A
+    /// checkout the store made at `dir` earlier moves to `id` in place, so that only the files
+    /// that differ get a new mtime, which is all cargo judges a build's freshness by.
     pub fn checkout(&self, dir: &Path, id: &str) -> bool {
+        if self.advance(dir, id) {
+            return true;
+        }
         self.remove_checkout(dir);
         self.command()
             .args(["worktree", "add", "--quiet", "--detach"])
@@ -354,6 +359,52 @@ impl Pinned {
             .stderr(Stdio::inherit())
             .status()
             .is_ok_and(|status| status.success())
+    }
+
+    /// Move the checkout at `dir` to `id` and delete what it holds beyond that, and say whether
+    /// it did. False when `dir` is not an entry this store made: its `.git` is a plain file
+    /// naming an entry of the store, which names `dir` back. Git then runs as in `command`, on
+    /// that entry, so a hook or a config the branch left in the tree is not read.
+    fn advance(&self, dir: &Path, id: &str) -> bool {
+        let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_file());
+        let link = dir.join(".git");
+        let Ok(text) = std::fs::read_to_string(&link) else {
+            return false;
+        };
+        let entry = Path::new(
+            text.trim_end_matches('\n')
+                .strip_prefix("gitdir: ")
+                .unwrap_or(""),
+        );
+        let named_back = || {
+            std::fs::read_to_string(entry.join("gitdir"))
+                .is_ok_and(|back| Path::new(back.trim_end_matches('\n')) == link)
+        };
+        let ours = !dir.is_symlink()
+            && is_file(&link)
+            && entry.parent() == Some(self.store.join("worktrees").as_path())
+            && !entry.is_symlink()
+            && is_file(&entry.join("commondir"))
+            && std::fs::read_to_string(entry.join("commondir"))
+                .is_ok_and(|text| text.trim_end() == "../..")
+            && named_back();
+        if !ours {
+            return false;
+        }
+        let run = |args: &[&str]| {
+            self.command()
+                .env("GIT_DIR", entry)
+                .env("GIT_WORK_TREE", dir)
+                .current_dir(dir)
+                .args(args)
+                .stderr(Stdio::inherit())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        // A file whose stat changed but not its content is not rewritten once the index knows it.
+        // Exit 1 means a file differs, which the checkout then restores.
+        run(&["update-index", "-q", "--refresh"]);
+        run(&["checkout", "--quiet", "--force", "--detach", id]) && run(&["clean", "-ffdxq"])
     }
 
     pub fn remove_checkout(&self, dir: &Path) {

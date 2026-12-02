@@ -185,12 +185,84 @@ fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
         "{stamps}"
     );
     fixture.assert_no_worktree_stamp();
-    assert!(!fixture.checkout().exists(), "the checkout was left behind");
+    assert!(fixture.checkout().join("a.ts").exists());
 
     // The checkout's path serves again.
     let out = fixture.verify(&fixture.head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.stamps().lines().count(), 2);
+}
+
+fn set_mtime(path: &Path, seconds: u64) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(time))
+        .expect("set the mtime");
+}
+
+fn mtime(path: &Path) -> std::time::SystemTime {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .expect("read the mtime")
+}
+
+#[test]
+fn moves_the_kept_checkout_to_the_next_head_touching_only_the_files_that_changed() {
+    let fixture = Fixture::new("lead-kept-checkout");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    // A second head that changes a.ts alone.
+    write(&fixture.tree.join("a.ts"), "let b\n");
+    git(&fixture.tree, &["commit", "-qam", "c"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    let (source, changed) = (kept.join("tools/hooks-rs/src/a.rs"), kept.join("a.ts"));
+    // What a build already made reads as old, a file the next run must not touch.
+    set_mtime(&source, 1000);
+    set_mtime(&changed, 1000);
+    write(&kept.join("junk.txt"), "left by the branch's code\n");
+    write(&kept.join("dep.ignored"), "left by the branch's code\n");
+
+    // The same head again: nothing in the tree is written, and the build folder stays.
+    let target = fixture.work.join("verify/target");
+    write(&target.join("kept"), "a build\n");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(mtime(&source), mtime_of(1000));
+    assert_eq!(mtime(&changed), mtime_of(1000));
+    assert!(!kept.join("junk.txt").exists() && !kept.join("dep.ignored").exists());
+    assert!(target.join("kept").exists());
+    assert_eq!(fixture.stamps().lines().count(), 2);
+
+    // A head that changes one file: that file is new, the other is as the build left it.
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        mtime(&source),
+        mtime_of(1000),
+        "an unchanged file was rewritten"
+    );
+    assert!(
+        mtime(&changed) > mtime_of(1000),
+        "a changed file kept its old mtime"
+    );
+    assert_eq!(fs::read_to_string(&changed).expect("read"), "let b\n");
+    assert_eq!(git_stdout(&kept, &["rev-parse", "HEAD"]), second);
+    // Only the trees that went green are stamped.
+    let stamps = fixture.stamps();
+    assert_eq!(stamps.lines().count(), 3, "{stamps}");
+    assert!(stamps.ends_with(&format!(" {second}\n")), "{stamps}");
+}
+
+fn mtime_of(seconds: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)
 }
 
 #[test]
@@ -229,7 +301,7 @@ fn verifies_two_heads_side_by_side_each_in_a_directory_of_its_own() {
             target.display()
         );
         assert!(calls.contains(&tests), "{calls:?}");
-        assert!(!checkout.exists(), "the checkout was left behind");
+        assert!(checkout.join("a.ts").exists(), "the checkout was not kept");
     }
     assert_eq!(fixture.stamps().lines().count(), 2);
 }
@@ -249,14 +321,10 @@ fn takes_over_the_checkout_entry_a_killed_run_left_in_the_store() {
         let args = [&["--git-dir", &store, "worktree"], args].concat();
         git_stdout(&fixture.main, &args)
     };
-    let listed = git_store(&["list"]);
-    assert!(
-        !listed.contains(&checkout),
-        "an entry was left behind: {listed}"
-    );
     // Locked, as a run killed during `worktree add` leaves it. The checkout deleted, then its
     // parent too.
     for gone in [fixture.checkout(), fixture.work.join("verify")] {
+        git_store(&["remove", "--force", "--force", &checkout]);
         git_store(&["add", "-q", "--detach", "--lock", &checkout, &fixture.head]);
         fs::remove_dir_all(&gone).expect("delete the checkout");
         let out = fixture.verify(&fixture.head, &[]);
@@ -318,7 +386,6 @@ fn a_relative_state_directory_holds_the_stamp_and_the_build() {
         calls.iter().any(|call| call.ends_with(&target)),
         "{calls:?}"
     );
-    assert!(!fixture.checkout().exists(), "the checkout was left behind");
 }
 
 #[test]
@@ -426,7 +493,6 @@ fn stamps_nothing_for_a_red_crate_gate() {
     assert_ne!(out.code, 0, "{}", out.text());
     assert!(out.stderr.contains("verify: red:"), "{}", out.stderr);
     assert_eq!(fixture.stamps(), "");
-    assert!(!fixture.checkout().exists(), "the checkout was left behind");
 }
 
 #[test]
