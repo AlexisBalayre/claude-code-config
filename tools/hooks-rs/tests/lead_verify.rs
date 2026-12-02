@@ -181,6 +181,59 @@ fn audits_a_head_in_one_verdict_line() {
     assert_eq!(out.code, 2, "{}", out.text());
 }
 
+/// Commit in the worktree as `who`, under the message `message`; the committer is the lead.
+fn commit_as(fixture: &Fixture, who: (&str, &str), message: &str) -> String {
+    let mut command = git_command(&fixture.tree);
+    command
+        .args(["commit", "-q", "--allow-empty", "-m", message])
+        .env("GIT_AUTHOR_NAME", who.0)
+        .env("GIT_AUTHOR_EMAIL", who.1)
+        .env("GIT_COMMITTER_NAME", "Lead")
+        .env("GIT_COMMITTER_EMAIL", "lead@own.example");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    git_stdout(&fixture.tree, &["rev-parse", "--short", "HEAD"])
+}
+
+#[test]
+fn audits_the_messages_and_identities_of_a_head() {
+    let fixture = Fixture::new("lead-audit-commits");
+    git(&fixture.main, &["config", "user.name", "Lead"]);
+    git(&fixture.main, &["config", "user.email", "lead@own.example"]);
+    // The lead's own identity and a clean message pass.
+    commit_as(&fixture, ("Lead", "lead@own.example"), "clean");
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+
+    // A foreign author is a hit by its place, and so is an address in a message: neither is
+    // printed.
+    let id = commit_as(
+        &fixture,
+        ("Eve", "eve@foreign.example"),
+        "reach me@example.org",
+    );
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit email commit {id} author:1\nAUDIT hit email commit {id}:1\n")
+    );
+}
+
+#[test]
+fn audits_the_name_of_an_added_empty_file() {
+    let fixture = Fixture::new("lead-audit-empty");
+    write(&fixture.tree.join("acme/.keep"), "");
+    git(&fixture.tree, &["add", "acme/.keep"]);
+    git(&fixture.tree, &["commit", "-qm", "keep"]);
+    let terms = fixture.root().join("terms");
+    write(&terms, "Acme\n");
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    let out = run(command.arg("--terms").arg(&terms), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(out.stdout, "AUDIT hit term Acme filename:2\n");
+}
+
 #[test]
 fn writes_no_log_through_a_linked_logs_directory() {
     let fixture = Fixture::new("lead-logs-link");

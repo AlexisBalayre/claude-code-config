@@ -237,6 +237,22 @@ fn merges_in_the_store_and_writes_nothing_in_the_worktree() {
     assert_eq!(git_stdout(&fixture.origin, &["for-each-ref"]), refs);
 }
 
+#[test]
+fn shows_the_whole_report_when_its_log_cannot_be_written() {
+    let fixture = Fixture::new("merge-log-link");
+    let victim = fixture.work().join("victim");
+    write(&victim, "keep\n");
+    fs::create_dir_all(fixture.work().join("logs")).expect("make the logs directory");
+    std::os::unix::fs::symlink(&victim, fixture.work().join("logs/worker-merge-w-1.log"))
+        .expect("plant the link");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stdout.contains("merged "), "{}", out.stdout);
+    assert!(out.stdout.lines().count() > 1, "{}", out.stdout);
+    assert!(out.stderr.contains("worker-merge:"), "{}", out.stderr);
+    assert_eq!(fs::read_to_string(&victim).expect("read it"), "keep\n");
+}
+
 impl Fixture {
     /// What the permission hook of the session `worker` decides about a Bash call.
     fn permitted(&self, worker: &str, command: &str) -> String {

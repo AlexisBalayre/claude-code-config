@@ -79,25 +79,28 @@ impl Audit {
         }
     }
 
-    /// Each added line, and each added or renamed file's name, of a `git diff -U0 --no-prefix`
-    /// listing. A binary file has no line to read: it is a hit of its own. A name is a place
-    /// `filename:<n>` for the nth file, never the name, which may be what the rule matched.
+    /// The names of the files a diff changes, from `git diff --name-only -z` in the order of the
+    /// patch. A name is a place `filename:<n>` for the nth file, never the name, which may be
+    /// what the rule matched. Git's own list holds the names the patch headers leave out (an
+    /// added empty file, a binary one).
+    pub fn names(&mut self, list: &str) {
+        for (at, name) in list.split('\0').filter(|name| !name.is_empty()).enumerate() {
+            self.line(&format!("filename:{}", at + 1), name);
+        }
+    }
+
+    /// Each added line of a `git diff -U0 --no-prefix` listing, by `<file>:<line>`. A binary
+    /// file has no line to read: it is a hit of its own, at `filename:<n>` as `names` numbers it.
     pub fn diff(&mut self, diff: &str) {
         let (mut file, mut at, mut header, mut count) = (String::new(), 0u64, false, 0);
         for line in diff.split('\n') {
             if line.starts_with("diff --git ") {
                 header = true;
                 count += 1;
-            } else if let Some(name) = line
-                .strip_prefix("rename to ")
-                .or_else(|| line.strip_prefix("copy to "))
-            {
-                self.line(&format!("filename:{count}"), name);
             } else if header && line.starts_with("Binary files ") {
                 self.hits.insert(format!("binary filename:{count}"));
             } else if header && line.starts_with("+++ ") {
                 file = line[4..].to_owned();
-                self.line(&format!("filename:{count}"), &file);
                 header = false;
             } else if let Some(hunk) = line.strip_prefix("@@ ") {
                 // `-a,b +c,d @@`: the added side starts at c.
@@ -205,6 +208,7 @@ mod tests {
              diff --git y z\nsimilarity index 90%\nrename from y\nrename to acme/z\n\
              diff --git d d\ndeleted file mode 100644\n--- d\n+++ /dev/null\n",
         );
+        audit.names("x\0acme/z\0d\0");
         assert_eq!(
             audit.verdict("h"),
             [
@@ -212,6 +216,14 @@ mod tests {
                 "AUDIT hit term Acme filename:2"
             ]
         );
+
+        // An added empty file has no `+++` header: its name comes from the list alone.
+        let mut audit = Audit::new(&["Acme".to_owned()]);
+        audit.diff(
+            "diff --git acme/.keep acme/.keep\nnew file mode 100644\nindex 0000000..e69de29\n",
+        );
+        audit.names("acme/.keep\0");
+        assert_eq!(audit.verdict("h"), ["AUDIT hit term Acme filename:1"]);
     }
 
     #[test]

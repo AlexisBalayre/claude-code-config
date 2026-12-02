@@ -322,7 +322,7 @@ impl Board {
             pr["headRefName"].as_str().unwrap_or_default(),
             self.statuses.owner(&format!(r"#{number}\b")),
         );
-        let found = actions(&word, &report.red, report.threads, &merge);
+        let found = actions(head, &word, &report.red, report.threads, &merge);
         (row, word, notices, found)
     }
 
@@ -444,13 +444,21 @@ type Action = (&'static str, String);
 /// What on a PR needs the lead, from the values its row is built of and never from the row's
 /// text, which holds what a worker wrote. `threads` is `(unresolved, all)`: the line is keyed
 /// on the total, so a thread that opens beside another still prints once.
-fn actions(word: &str, red: &[String], threads: (usize, u64), merge: &str) -> Vec<Action> {
+fn actions(
+    head: &str,
+    word: &str,
+    red: &[String],
+    threads: (usize, u64),
+    merge: &str,
+) -> Vec<Action> {
     let mut found = Vec::new();
+    // The head is in the line, so a new head that is ready or red again is new.
+    let head = sha7(head);
     if word == "ready" {
-        found.push(("ready", String::new()));
+        found.push(("ready", head.to_owned()));
     }
     if word == "CI failed" {
-        found.push(("red", red.join(",")));
+        found.push(("red", format!("{head} {}", red.join(","))));
     }
     if threads.0 > 0 {
         found.push(("threads", format!("open, {} in all", threads.1)));
@@ -638,22 +646,22 @@ mod tests {
 
     #[test]
     fn a_quiet_pr_has_no_action() {
-        assert!(actions("CI pending", &[], (0, 2), "clean").is_empty());
+        assert!(actions("abcdef0123", "CI pending", &[], (0, 2), "clean").is_empty());
     }
 
     #[test]
     fn reads_ready_red_threads_and_conflicts() {
         let red = ["build=FAILURE".to_owned()];
         assert_eq!(
-            actions("CI failed", &red, (1, 3), "conflicts: a b"),
+            actions("abcdef0123", "CI failed", &red, (1, 3), "conflicts: a b"),
             [
-                ("red", "build=FAILURE".to_owned()),
+                ("red", "abcdef0 build=FAILURE".to_owned()),
                 ("threads", "open, 3 in all".to_owned()),
                 ("conflict", "a b".to_owned())
             ]
         );
-        let ready = actions("ready", &[], (0, 0), "clean");
-        assert_eq!(ready, [("ready", String::new())]);
+        let ready = actions("abcdef0123", "ready", &[], (0, 0), "clean");
+        assert_eq!(ready, [("ready", "abcdef0".to_owned())]);
     }
 
     fn state(name: &str) -> PathBuf {
@@ -666,7 +674,13 @@ mod tests {
     fn red(checks: &str) -> Vec<(u64, Vec<(&'static str, String)>)> {
         vec![(
             7,
-            actions("CI failed", &[checks.to_owned()], (0, 0), "clean"),
+            actions(
+                "abcdef0123",
+                "CI failed",
+                &[checks.to_owned()],
+                (0, 0),
+                "clean",
+            ),
         )]
     }
 
@@ -675,26 +689,52 @@ mod tests {
         let work = state("once");
         let seen = work.join("board-seen.txt");
         let shown = |prs: Vec<_>| changed(&work, &prs).unwrap();
-        assert_eq!(shown(red("a=FAILURE")), "#7 red a=FAILURE\n");
+        assert_eq!(shown(red("a=FAILURE")), "#7 red abcdef0 a=FAILURE\n");
         assert_eq!(
             std::fs::read_to_string(&seen).unwrap(),
-            "#7 red a=FAILURE\n"
+            "#7 red abcdef0 a=FAILURE\n"
         );
         // Unchanged: nothing new, and the record stands.
         assert_eq!(shown(red("a=FAILURE")), "");
         assert_eq!(
             std::fs::read_to_string(&seen).unwrap(),
-            "#7 red a=FAILURE\n"
+            "#7 red abcdef0 a=FAILURE\n"
         );
         // Another check going red is new.
         assert_eq!(
             shown(red("a=FAILURE,b=FAILURE")),
-            "#7 red a=FAILURE,b=FAILURE\n"
+            "#7 red abcdef0 a=FAILURE,b=FAILURE\n"
         );
         // Cleared: the record empties, so a return shows again.
         assert_eq!(shown(vec![]), "");
         assert_eq!(std::fs::read_to_string(&seen).unwrap(), "");
-        assert_eq!(shown(red("a=FAILURE")), "#7 red a=FAILURE\n");
+        assert_eq!(shown(red("a=FAILURE")), "#7 red abcdef0 a=FAILURE\n");
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn the_same_red_on_a_new_head_is_new() {
+        let work = state("head");
+        let on = |head: &str| {
+            vec![(
+                7,
+                actions(
+                    head,
+                    "CI failed",
+                    &["a=FAILURE".to_owned()],
+                    (0, 0),
+                    "clean",
+                ),
+            )]
+        };
+        assert_eq!(
+            changed(&work, &on("abcdef0123")).unwrap(),
+            "#7 red abcdef0 a=FAILURE\n"
+        );
+        assert_eq!(
+            changed(&work, &on("1234567abc")).unwrap(),
+            "#7 red 1234567 a=FAILURE\n"
+        );
         let _ = std::fs::remove_dir_all(&work);
     }
 

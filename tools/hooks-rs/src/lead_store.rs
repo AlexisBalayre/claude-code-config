@@ -131,20 +131,56 @@ pub fn audit(args: &[String]) {
             .unwrap_or_else(|| refuse("audit", "git could not read the range"))
     };
     let range = format!("{base}...{head}");
-    let diff = read(&[
-        "diff",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-prefix",
-        &range,
+    let quote = ["-c", "core.quotePath=false"];
+    let diff = |extra: &[&str]| {
+        let mut args = [&quote[..], &["diff", "-U0", "--no-color", "--no-ext-diff"]].concat();
+        args.extend_from_slice(extra);
+        args.push(&range);
+        read(&args)
+    };
+    let patch = diff(&["--no-prefix"]);
+    let names = diff(&["--name-only", "-z"]);
+    // `-z` ends each message with a NUL, which a message cannot hold.
+    let log = read(&[
+        "log",
+        "-z",
+        "--format=%h%n%an <%ae>%n%cn <%ce>%n%B",
+        &format!("{base}..{head}"),
     ]);
-    let log = read(&["log", "--format=%x01%h%n%B", &format!("{base}..{head}")]);
+    // The lead's own identity is the one the repository's config names: a worker cannot write it.
+    let own = {
+        let settings = lead.pinned.repo_options(r"^user\.(name|email)$");
+        let get = |key: &str| {
+            let mut command = lead.pinned.command();
+            command.args(&settings).args(["config", "--get", key]);
+            command
+                .output()
+                .ok()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        match (get("user.name"), get("user.email")) {
+            (Some(name), Some(email)) if !name.is_empty() && !email.is_empty() => {
+                format!("{name} <{email}>")
+            }
+            _ => String::new(),
+        }
+    };
     let mut audit = crate::audit::Audit::new(&terms);
-    audit.diff(&diff);
-    for message in log.split('\x01').filter(|message| !message.is_empty()) {
-        let (id, body) = message.split_once('\n').unwrap_or((message, ""));
-        audit.text(&format!("commit {id}"), body);
+    audit.diff(&patch);
+    audit.names(&names);
+    for message in log.split('\0').filter(|message| !message.is_empty()) {
+        let mut parts = message.splitn(4, '\n');
+        let (id, author, committer) = (
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+        );
+        for (role, who) in [("author", author), ("committer", committer)] {
+            if who != own {
+                audit.text(&format!("commit {id} {role}"), who);
+            }
+        }
+        audit.text(&format!("commit {id}"), parts.next().unwrap_or(""));
     }
     for (file, text) in &texts {
         audit.text(file, text);
