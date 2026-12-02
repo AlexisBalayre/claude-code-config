@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T19:10:09.058Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46947038719",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46947038719",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0c61ee2cb6440c09a9d67f58875ea61eb85c8af0",
+  "source": "pr",
+  "pr_number": 230,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "fcd917c020ad9079f275a5847d8c0721b4478912",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "12-15",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "618-621",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new left boundary `(^|[^A-Za-z0-9_])` now wraps every token prefix, and the old regex had no boundary there (`sk-` had `[^A-Za-z0-9]`). Two common encodings put a letter or digit right before a token: escaped string text (`\\n`, `\\t`, `\\r`, `\"`) and URL percent-encoding (`%3D`, `%20`, `%22`). A real key after either is now `AUDIT ok`. `\"x\\nghp_<36>\"` and `token%3Dghp_<36>` matched before this delta and are missed now, and the same holds for every bounded prefix (`AKIA`, `AIza`, `sk-`, `xoxb-`, `glpat-`, `npm_`). audit.md:7 still says a `ghp_` token is read. Only the private-key header, which sits outside the boundary group, is unaffected. The audit only calls `is_match` for tokens, so the boundary does not move any reported place.",
+      "body": "**The left boundary added to fix the snake_case false positives also makes the audit miss real tokens that follow an escape or a percent-encoding.**\n\n```rust\nr\"(^|[^A-Za-z0-9_])((gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY\",\n```\n\nThe audit never unescapes its input. `Audit::diff` passes each raw `+` line to `line()`, and `Audit::text` only splits on `.lines()`. So a fixture or source string like `\"header\\nghp_<36>\"` reaches the regex as a backslash, then `n`, then `ghp_…`. The character before `g` is the letter `n`, so the boundary group can't match. The same goes for a pasted URL or log with `token%3Dghp_…` or `%20AKIA…`, where the character before is `D` or `0`.\n\nAt fcd917c, every prefix except `sk-` matched anywhere in the line, so these were hits. Now they return `AUDIT ok`. This affects `gh[pousr]_`, `github_pat_`, `xox[abeprs]-`, `xapp-`, `glpat-`, `AKIA`/`ASIA`, `AIza`, `npm_` and `[sr]k_live_`. `.claude/hooks/commands/audit.md` still says all of those shapes are read.\n\nValidation corrected the scope:\n- `sk-` is not a regression. It already had a `[^A-Za-z0-9]` boundary, so it was missed after a letter before this delta too.\n- `\\\"` (and `\"`) is not affected. `\"` falls outside `[A-Za-z0-9_]`, so it already counts as a boundary.\n- The escapes that are affected are the ones ending in a letter (`\\n`, `\\t`, `\\r`) and percent-encodings ending in a letter or digit.\n\nThe delta's other changes already reject the identifiers the fix was meant to stop: the per-service lengths and charsets, and the `_` exclusion. So also counting an escape or a `%XX` as a boundary brings back the encoded cases without bringing back `npm_config_userconfig`, `ASIA_PACIFIC_REGION` or `my_ghp_…`. Add `\\nghp_…` and `%3Dghp_…` positives to `reads_the_token_shapes_of_the_common_services`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c61ee2cb6440c09a9d67f58875ea61eb85c8af0/tools/hooks-rs/src/audit.rs#L12-L15",
+      "suggestion": "        r\"(^|[^A-Za-z0-9_]|\\\\[nrt]|%[0-9A-Fa-f]{2})((gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY\","
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the exact-length quantifiers `(AKIA|ASIA)[A-Z0-9]{16}`, `AIza[A-Za-z0-9_-]{35}` and `npm_[A-Za-z0-9]{36}` are not pinned from below. Reverting any of them to `{10,}` still passes the suite, because the positive cases use exactly 16, 35 and 36 characters and no negative case is a too-short body.",
+      "body": "**Test adequacy: nothing pins the exact lengths this fix introduced.**\n\nThe fix tightened AWS keys to `AKIA`/`ASIA` plus 16, Google to `AIza` plus 35, and npm to `npm_` plus 36. The positives in `reads_the_token_shapes_of_the_common_services` use exactly those lengths, and a `{10,}` quantifier still matches them.\n\nThe negatives in `reads_no_token_in_an_identifier_or_a_bare_prefix` don't catch a revert either, because something other than length rejects each of them:\n- `AKIA_ABCDEFGHIJKLMNOP` and `ASIA_PACIFIC_REGION` fail on the `_`, which the body class excludes.\n- `npm_config_userconfig`, `npm_package_version` and `npm_lifecycle_event` stop at the next `_` after 6, 7 and 9 alphanumeric characters, all under 10.\n- The bare `ASIA`, `npm_` and `AIza` have no body.\n\nThis was traced for all three mutants: `(AKIA|ASIA)[A-Z0-9]{10,}`, `AIza[A-Za-z0-9_-]{10,}` and `npm_[A-Za-z0-9]{10,}`. The whole suite passes each of them, while each would flag strings like `AKIAABCDEFGHIJKL` or `npm_abcdefghij1234` as tokens.\n\n**Fix:** add too-short negatives, one character under each length:\n- `AKIA` plus 15 uppercase characters\n- `format!(\"AIza{}\", \"a\".repeat(34))`\n- `format!(\"npm_{}\", \"a\".repeat(35))`\n\nThe list then needs to hold `String`s, or the format cases can go in a second loop.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c61ee2cb6440c09a9d67f58875ea61eb85c8af0/tools/hooks-rs/src/audit.rs#L14",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`[sr]k_live_[A-Za-z0-9]{10,}` no longer accepts `_` or `-` in the body, which the old class did, but no test pins that. The `{10,}` minimum is not pinned either, because the bare `sk_live_` positive uses a 40-character body.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "607",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The launcher creates `private/` with `std::fs::create_dir_all` (lines 607-611), which accepts a link to a directory already at that path. `audit --terms` then reads through it, because `read_nofollow` (lead_store.rs:115) refuses a link only at the last part of the path. A linked `private/` would put the lead's term list wherever the link points, outside the sandbox `denyRead` and the `Read(//…/private/**)` rules on the real path. I found no way for a worker to plant that link (the state directory is not sandbox-writable, and the Write tool makes no links), so this is hardening, not a reachable issue. `crate::common::ensure_dir` (common.rs:15) already refuses a link and is what `logs/` uses (lead_store.rs:215, worker_merge.rs:462). Using it for `private` (or all three directories) instead of `create_dir_all` would keep the check consistent.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-launch doc lists each sandbox read deny and its `Read` rule, but it never names the state directory's `private/`. It also doesn't say the launcher now creates `private/` beside `launch/`. worker_launch.rs:607 creates it and worker_launch.rs:624 adds the read deny on `{work}/private`. Only audit.md and the lead skill describe it, so the launcher's own doc leaves out a deny it sets.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR body is now stale: it still says the lead keeps its names in `audit-terms.txt` in the state directory and the launcher denies reading that file, and its Merge danger line says a running worker can still read `audit-terms.txt`. The file now lives in `<state>/private/`, which the launcher creates and denies whole for reading and writing. The body's token list also leaves out the new exact lengths (`AKIA`/`ASIA` +16, `AIza` +35, `npm_` +36) and the left boundary.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1169628,
+  "duration_ms": 263709,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 13830,
+    "cache_read": 289491,
+    "cache_creation": 57870,
+    "total": 361203
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 62,
+      "output": 39322,
+      "cache_read": 842084,
+      "cache_creation": 151362,
+      "cost_usd": 1.8855247999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 6523,
+      "cache_read": 128760,
+      "cache_creation": 61312,
+      "cost_usd": 0.23143800000000003
+    }
+  ],
+  "permission_denials": []
+}
