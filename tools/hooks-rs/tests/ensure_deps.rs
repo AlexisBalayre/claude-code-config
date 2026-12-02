@@ -501,6 +501,52 @@ fn a_link_planted_at_the_stamp_is_not_written_through() {
 }
 
 #[test]
+fn mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking() {
+    let fixture = Fixture::new("deps-main-stamp");
+    let out = fixture.call(&fixture.main, &["ensure-deps"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let root = fixture.tmp.path().canonicalize().expect("the scratch dir");
+    assert!(root.join("work/deps-stamp").is_file());
+    assert!(!fixture.main.join(".git/deps-stamp").exists());
+}
+
+#[test]
+fn a_group_writable_stamp_in_mains_own_gate_installs_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("deps-main-mode");
+    let stamp = fixture
+        .tmp
+        .path()
+        .canonicalize()
+        .expect("scratch")
+        .join("work/deps-stamp");
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    let once = fixture.log();
+    fs::set_permissions(&stamp, fs::Permissions::from_mode(0o666)).expect("mode");
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    assert_ne!(
+        fixture.log(),
+        once,
+        "the refused stamp must not skip the install"
+    );
+}
+
+#[test]
+fn a_fifo_at_mains_stamp_does_not_hang_the_gate() {
+    let fixture = Fixture::new("deps-main-fifo");
+    let root = fixture.tmp.path().canonicalize().expect("the scratch dir");
+    fs::create_dir_all(root.join("work")).expect("state");
+    let made = Command::new("mkfifo")
+        .arg(root.join("work/deps-stamp"))
+        .status();
+    assert!(made.is_ok_and(|status| status.success()), "mkfifo");
+    let out = fixture.call(&fixture.main, &["ensure-deps"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(root.join("work/deps-stamp").is_file());
+}
+
+#[test]
 fn a_leftover_staging_folder_is_removed() {
     let fixture = Fixture::new("deps-leftover");
     let staging = fixture.wt.join(".node_modules.deps-staging");
@@ -789,6 +835,7 @@ fn the_install_runs_without_the_git_hooks_variables() {
     command
         .current_dir(&fixture.main)
         .env("LOG", root.join("log"))
+        .env("AGENT_WORK", root.join("work"))
         .env("GIT_INDEX_FILE", fixture.main.join(".git/index"));
     let out = run(&mut command, "");
     assert_eq!(out.code, 0, "{}", out.text());
