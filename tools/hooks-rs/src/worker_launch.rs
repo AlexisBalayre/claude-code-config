@@ -112,6 +112,11 @@ const DENIED_READS: [&str; 15] = [
     "~/.azure",
 ];
 
+/// The names a worker's sandbox hides from reads, as `Read` deny patterns. `worker-merge` reads the
+/// same list to leave such a path to the lead, so the two cannot drift.
+pub(crate) const HIDDEN_NAMES: [&str; 4] =
+    [".env*", "secrets.env*", "secrets.*.env", "**/credentials*"];
+
 // The variables that move one of those stores, each with what it moves under the path it names.
 // npm reads its own in either case. KUBECONFIG holds a colon-separated list.
 const MOVED_READS: [(&str, &[&str]); 12] = [
@@ -134,6 +139,7 @@ const MOVED_READS: [(&str, &[&str]); 12] = [
 /// names `/dev/null` holds no store, and a deny of it may break a command that reads it.
 fn denied_reads() -> Result<Vec<String>, String> {
     let mut paths = DENIED_READS.map(str::to_owned).to_vec();
+    paths.extend(HIDDEN_NAMES.map(str::to_owned));
     for (variable, stores) in MOVED_READS {
         let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) else {
             continue;

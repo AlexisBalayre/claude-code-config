@@ -5,7 +5,7 @@
 use crate::common::{agent_work, anchor_here, main_pin, pin, worktree_pin, Config, GitEnv};
 use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::sha7;
-use crate::worker_launch::belongs_to;
+use crate::worker_launch::{belongs_to, HIDDEN_NAMES};
 use crate::worker_permission::issue_of;
 use std::collections::BTreeSet;
 use std::fs::Metadata;
@@ -197,10 +197,53 @@ fn commit(
     Ok(id)
 }
 
-/// Whether the harness reads `path` as its own: macOS folds the case of the directory's name.
-fn of_the_harness(path: &str) -> bool {
+/// The names a worker's sandbox hides, as one extended regular expression over a whole path.
+fn hidden_pattern() -> String {
+    let names: Vec<String> = HIDDEN_NAMES
+        .iter()
+        .map(|name| {
+            let name = name.trim_start_matches("**/");
+            name.chars()
+                .map(|letter| match letter {
+                    '*' => "[^/]*".to_owned(),
+                    '.' => r"\.".to_owned(),
+                    other => other.to_string(),
+                })
+                .collect()
+        })
+        .collect();
+    format!("(^|/)({})$", names.join("|"))
+}
+
+/// Whether the sandbox hides the file name of `path` from a worker's reads.
+fn hidden(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+    HIDDEN_NAMES.iter().any(|pattern| {
+        let mut parts = pattern.trim_start_matches("**/").split('*');
+        let Some(rest) = name.strip_prefix(parts.next().unwrap_or_default()) else {
+            return false;
+        };
+        let mut rest = rest;
+        let parts: Vec<&str> = parts.collect();
+        let Some((last, middle)) = parts.split_last() else {
+            return rest.is_empty();
+        };
+        for part in middle {
+            match rest.find(part) {
+                Some(at) => rest = &rest[at + part.len()..],
+                None => return false,
+            }
+        }
+        rest.ends_with(last)
+    })
+}
+
+/// Whether the command updates the index alone for `path`, and the lead installs it: the harness
+/// reads `.claude/` as its own (macOS folds the case of the directory's name), and a worker's
+/// sandbox hides a name from `HIDDEN_NAMES`.
+fn left_to_the_lead(path: &str) -> bool {
     let top = path.split('/').next().unwrap_or_default();
-    top.eq_ignore_ascii_case(".claude")
+    top.eq_ignore_ascii_case(".claude") || hidden(path)
 }
 
 /// Every git call of the take command, as `worker-merge` pins its own: `-c` outranks the config
@@ -232,6 +275,9 @@ fn take(
     let written = written.map(quoted).join(" ");
     let diff = format!("{PINNED_GIT} diff-tree -r -z --name-only {head} {id}");
     let adds = format!("{PINNED_GIT} diff-tree -r -z --name-only --diff-filter=A {head} {id}");
+    // The worker cannot read a hidden name, so no step stats one that exists in its tree.
+    let hidden = single(&hidden_pattern());
+    let lead = single(&format!(r"^\.claude(/|$)|{}", hidden_pattern()));
     // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
     // git does not track where the commit adds one, and grep prints it and stops the command.
     let mut command = format!(
@@ -241,9 +287,9 @@ fn take(
          && {PINNED_GIT} diff --quiet --cached {head} \
          && {PINNED_GIT} fetch --quiet --no-recurse-submodules --no-write-fetch-head \
          --no-auto-maintenance {store} refs/lead/{id} \
-         && {diff} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
+         && {diff} | grep -zivE {hidden} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
          diff --quiet --ignore-submodules=dirty -- \
-         && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
+         && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -m {head} {id} \
          && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs ls-files --others -- \
          | grep ."
     );
@@ -268,19 +314,14 @@ fn take(
     command.push_str(&format!(" && {PINNED_GIT} reset --quiet --soft {id}"));
     // The paths start at the worktree's root, wherever the worker runs the command. `restore`
     // takes no empty list, and the index goes first: the worktree's step can fail on a file.
-    let harness = changed.iter().filter(|path| of_the_harness(path));
-    let harness = harness.count();
-    for (needed, magic, to) in [
-        (harness > 0, "top,icase", "--staged"),
-        (
-            harness < changed.len(),
-            "top,icase,exclude",
-            "--staged --worktree",
-        ),
+    let left = changed.iter().filter(|path| left_to_the_lead(path)).count();
+    for (needed, filter, to) in [
+        (left > 0, "-ziE", "--staged"),
+        (left < changed.len(), "-zivE", "--staged --worktree"),
     ] {
         if needed {
             command.push_str(&format!(
-                " && {diff} -- ':({magic}).claude' | {PINNED_GIT} -C {worktree} --literal-pathspecs \
+                " && {diff} | grep {filter} {lead} | {PINNED_GIT} -C {worktree} --literal-pathspecs \
                  restore --no-recurse-submodules \
                  --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
             ));
@@ -426,7 +467,7 @@ pub fn run(args: &[String]) {
         let harness: Vec<&str> = changed
             .iter()
             .copied()
-            .filter(|path| of_the_harness(path))
+            .filter(|path| left_to_the_lead(path))
             .collect();
         if !harness.is_empty() {
             report += &format!(

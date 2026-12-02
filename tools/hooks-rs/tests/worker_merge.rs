@@ -546,6 +546,80 @@ fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
     assert_eq!(fixture.head(), head);
 }
 
+/// Take, with its directory unreadable, a merge that adds, changes or deletes a hidden name.
+fn takes_a_hidden_name(test: &str, before: Option<&str>, after: Option<&str>) {
+    let fixture = Fixture::new(test);
+    let path = "hidden/.env.example";
+    if let Some(text) = before {
+        fixture.move_trunk(path, text);
+        fixture.merge_and_take();
+    }
+    match after {
+        Some(text) => {
+            fixture.move_trunk(path, text);
+        }
+        None => {
+            git(&fixture.other, &["rm", "-q", path]);
+            git(&fixture.other, &["commit", "-qm", "rm"]);
+            git(&fixture.other, &["push", "-q", "origin", "main"]);
+        }
+    }
+    let merged = fixture.merged();
+    let dir = fixture.tree.join("hidden");
+    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
+    if dir.exists() {
+        mode(0o000);
+    }
+    let out = fixture.take(&merged);
+    if dir.exists() {
+        mode(0o755);
+    }
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), merged.id);
+    git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
+    assert!(
+        merged.command.contains("--source=HEAD --staged --pathspec"),
+        "{}",
+        merged.command
+    );
+}
+
+/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
+#[test]
+fn the_printed_command_takes_a_hidden_name_added_changed_or_deleted() {
+    takes_a_hidden_name("merge-hidden-add", None, Some("one\n"));
+    takes_a_hidden_name("merge-hidden-change", Some("one\n"), Some("two\n"));
+    takes_a_hidden_name("merge-hidden-delete", Some("one\n"), None);
+}
+
+#[test]
+fn names_a_hidden_name_for_the_lead_to_install() {
+    let fixture = Fixture::new("merge-hidden-names");
+    fixture.move_trunk("deep/credentials.json", "k\n");
+    fixture.move_trunk(".env.example", "k\n");
+    fixture.move_trunk("plain.txt", "k\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout
+            .contains("read them: .env.example deep/credentials.json\n"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name() {
+    let fixture = Fixture::new("merge-hidden-untracked");
+    fixture.move_trunk(".env.example", "k\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.tree.join(".env.example"), "mine\n");
+    let out = fixture.take(&merged);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), head);
+}
+
 #[test]
 fn the_printed_command_stops_on_a_moved_head() {
     let fixture = Fixture::new("merge-take-moved");
