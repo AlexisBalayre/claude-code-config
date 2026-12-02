@@ -1,0 +1,153 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T09:28:39.127Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46850587064",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46850587064",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bc26bbc3975e1eb9e9822fe971c529a4e2928066",
+  "source": "pr",
+  "pr_number": 208,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "670-673",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stale` checks only that the worktree's `.claude/bin/claude-hooks` is a regular file, then reads it whole with `std::fs::read(copy)`. A worker can leave a large sparse file there (or a link to one). The lead then allocates and reads all of it while holding `launch/queue.lock`, which stalls the launch or puts memory pressure on the host. Fix: compare `found.len()` with the length of `std::fs::metadata(&exe_path)` before reading, and treat a different length as stale.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "671-672",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stale` runs `metadata(copy)` and then `std::fs::read(copy)`, and each resolves the path on its own. A process that can rewrite the worktree can swap in a FIFO, or a link to one, between the two calls. The read then blocks with no writer and the lead hangs under `launch/queue.lock`. That is the hang the new guard says it prevents, and it is a check-to-read race, not the check-to-write race the PR declares. Fix: open the file once with `O_NONBLOCK`, check `is_file()` (and the length) on that handle's `metadata()`, then read from the same handle.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "221-224",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "If any step of `refresh`'s copy-and-rename chain fails, the error always names the target binary. That includes failing to create `claude-hooks.new` and failing to open the launcher's own `exe`. So an unreadable launcher binary shows up as `<worktree>/.claude/bin/claude-hooks: Permission denied`, which sends the lead to the wrong file. Give each step its own path in `failed(..)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "190-208",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The loop `for part in [\".claude\", \"bin\", \"claude-hooks\"] { ... let plain = if part == \"claude-hooks\" { found.is_file() && found.nlink() == 1 } else { found.is_dir() }; ... }` branches on the loop variable to treat the last element differently. Check the two directories in the loop and the binary after it, which drops the string compare and the `if/else`. A small `refuse_link(path)` closure or a repeated `format!` serves both checks, and the `found` / `plain` bindings go away. Delta about -4 +2, or net 0 if the message closure is added.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "199-202",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`match std::fs::remove_file(&next) { Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(&next, error)), _ => {} }` can be `let _ = std::fs::remove_file(&next);`. If the removal fails for any reason other than NotFound, the following `create_new(true)` open fails on the same path and its error is returned through `failed`, so the early return reports nothing the open would not. Delta -4 +1. `ErrorKind` is still used by the `symlink_metadata` NotFound arm, so the import stays.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "305-306",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment `/// Whether `copy` is an executable copy of the launcher, with nothing left beside it.` is worded as a predicate, but `assert_refreshed` returns nothing and panics on failure. `docs/conventions/core.md` §Comments says: \"Doc comments (docstrings, JSDoc, `///`): an imperative one-line summary is the contract.\" Suggested wording: `/// Assert that `copy` is an executable copy of the launcher with no `claude-hooks.new` left beside it.`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "704-705",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "The lead reads a reused worktree's `.claude/settings.json` with `std::fs::read_to_string(format!(\"{start}/.claude/settings.json\"))`. That follows a link and does not check for a regular file. A worker that leaves a FIFO there, or a link to one or to a huge file, hangs or stalls `worker-launch` while it holds `launch/queue.lock`. Fix: open it non-blocking and check `is_file()` on the handle before reading.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3968043000000003,
+  "duration_ms": 197995,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 15150,
+    "cache_read": 356360,
+    "cache_creation": 53340,
+    "total": 424866
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 68,
+      "output": 42399,
+      "cache_read": 880272,
+      "cache_creation": 165003,
+      "cost_usd": 2.0093414
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 74,
+      "output": 12192,
+      "cache_read": 569924,
+      "cache_creation": 83361,
+      "cost_usd": 0.3874628999999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show HEAD:.claude/hooks/README.md | grep -n \"^| \\`worker-launch\\`\""
+    },
+    {
+      "tool": "Bash",
+      "input": "git diff 42c07d8a51e0805ef8127b031629c8ba55276fbe..HEAD -- tools/hooks-rs/src/worker_launch.rs | head -400; git diff 42c07d8a51e0805ef8127b031629c8ba55276fbe..HEAD -- .claude/hooks/README.md | grep -o"
+    }
+  ]
+}
