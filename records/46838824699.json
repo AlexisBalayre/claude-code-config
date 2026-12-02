@@ -1,0 +1,143 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:17:47.807Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46838824699",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46838824699",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d074986cdaea305c9930ebf0f92bd525794d746b",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new by-hand route has the lead create, on the user's word, any symbolic link the worker names 'with its exact target', with no rule on where that target resolves. A link such as `.claude/settings.json -> ../tmp-settings.json`, `.claude/hooks/x -> ../../scripts/x` or one into `handoffs/` is approved once against what the target holds that day. The worker can still write the target afterwards, so content it controls sits behind the whole-directory deny and runs outside the sandbox as settings, a hook or the status line. The same procedure refuses a hard link and requires a draft for 'a file from outside `.claude/`', but a symbolic link out of `.claude/` gives the same persistent channel and is not refused.",
+      "body": "**Concern.** This PR denies the worker every write below `<worktree>/.claude` (`tools/hooks-rs/src/worker_launch.rs` L619) and adds a by-hand route for what drafts cannot carry: links, deletions and renames. That route checks where a *moved* link resolves (`find <source> -type l`) and refuses a hard link. It sets no rule for where a *new* link points, so the lead creates whatever target the worker names.\n\nA link from inside `.claude/` to a path outside it puts that path back within the worker's reach. The deny is a path deny on `<worktree>/.claude`, so the worker's sandboxed Bash, and its file tools (`worker-fence` allows anything inside the worktree), can still write the target. Claude Code then loads that content from `.claude/`, outside the sandbox. Examples: `.claude/hooks/x -> ../../scripts/x`, or `.claude/bin/claude-hooks -> ../x`. The launch's content check of `.claude/bin/claude-hooks` (L526, `fs::read` follows links) runs only at launch, and the worker can change the target after that.\n\nThe launch does not catch this either: it refuses only a link at `{start}/.claude` itself (L557). The user's approval covers the target's content on the day it is made, not what the worker writes there later. A draft does not have this problem, because the lead installs the copy that was read.\n\n**Same root cause, other places:**\n- `.claude/worker/worker-prompt.md` L10 tells the worker to ask for such links with no limit: \"name to the lead each symbolic link (with its exact target) [...] you need there\".\n- `docs/explanation/security-model.md` L18 names only \"The links in `.claude/rules/` lead to `docs/conventions/`\" as what the deny leaves writable. Any link the lead makes out of `.claude/` belongs in that list.\n\n**Suggested fix.** Refuse a symbolic link whose target, resolved from the link's own directory, leaves `.claude/`. The `.claude/rules/` links into `docs/conventions/` are the one exception, and a new convention area legitimately needs one more. Otherwise, have the worker draft the file instead.\n\nCode: https://github.com/AlexisBalayre/claude-code-config/blob/d074986cdaea305c9930ebf0f92bd525794d746b/.claude/skills/lead/SKILL.md#L58-L58\nRelated: https://github.com/AlexisBalayre/claude-code-config/blob/d074986cdaea305c9930ebf0f92bd525794d746b/.claude/worker/worker-prompt.md#L10-L10 and https://github.com/AlexisBalayre/claude-code-config/blob/d074986cdaea305c9930ebf0f92bd525794d746b/docs/explanation/security-model.md#L18-L18",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "59",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `worker-launch` row lists each condition that makes it exit 2 (a missing or stale `.claude/bin/claude-hooks`, a reused worktree whose `settings.json` still runs the shell hooks, and so on). It leaves out the new refusal of a worktree whose `.claude` is a symlink, so a lead who hits \"is a link; replace it with a directory\" finds nothing about it in the catalog. Add that refusal next to the `.claude/settings.json` shell-hooks condition.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "13",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "After an earlier `worker-merge` command, the `.claude/` paths its commit changed stay modified, deleted or untracked on disk until the lead installs them. Under the whole-directory deny, `git restore .` exits non-zero on each of those paths with `unable to unlink old '.claude/...'`, though it still restores the other paths. The prompt presents `restore` as a plain step, so the worker may take that failure for a new problem. Say in the prompt that `restore` errors on `.claude/` paths are expected and that those paths are the lead's to fix.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new trust-boundary row says `worker-launch` denies the whole directory, but it does not mention that the launcher also refuses a worktree whose `.claude` is a link. That refusal is what makes the deny hold, because a deny on a link lands on the link's target. Add a clause such as \"and refuses a worktree whose `.claude` is a link\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "307-319",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `.claude` link refusal (`worker_launch.rs` L555-561) sits outside `if own.is_some()`, so it also guards a first launch, but only the relaunch path is tested. A mutant that moves the check inside `if own.is_some()` passes the whole suite. Add a test that commits `.claude` as a symlink on the trunk, launches under a fresh issue, and asserts the exit-2 refusal with `is a link`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "381-395",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`the_own_worktrees_claude_directory_is_write_denied_whole` duplicates two existing tests. `deny_write_is_each_sibling_worktree_and_the_guarded_paths` already asserts the exact `denyWrite` list against `guarded()`, which now holds `<tree>/.claude`. `each_write_deny_has_an_edit_deny_and_the_own_worktree_has_none` already asserts `Edit(/{path})` and `Edit(/{path}/**)` for every guarded path. Deleting the test (-14 +0) loses no coverage.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.6234977000000015,
+  "duration_ms": 392460,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 16749,
+    "cache_read": 481763,
+    "cache_creation": 96460,
+    "total": 594988
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 170,
+      "output": 76274,
+      "cache_read": 3378232,
+      "cache_creation": 331796,
+      "cost_usd": 4.150166400000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 64,
+      "output": 11544,
+      "cache_read": 775858,
+      "cache_creation": 112071,
+      "cost_usd": 0.4733313
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff e357dcc4c7d5c0b3d4b2c5854a6082c9008b7cb2..HEAD -- .claude/hooks/README.md | grep -o \"worker-launch[^|]\\{0,200\\}\" | head; git diff e357dcc4c7d5c0b3d4b2c5854a6082c9008b7cb2..HEAD -- .claude/hoo"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 189 -- tools/hooks-rs/src/worker_launch.rs docs/explanation/security-model.md"
+    }
+  ]
+}
