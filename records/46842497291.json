@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T08:42:23.658Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46842497291",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46842497291",
+  "actor": "AlexisBalayre",
+  "commit_sha": "97f5aff4023c5de46a826289b1e3ca373a235208",
+  "source": "pr",
+  "pr_number": 224,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "198-210, 218-227",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A holder that stalls for more than 60 s between creating `pid` and writing into it gets its slot cleared by the new head. When it resumes, its write still succeeds, so `take` returns true and two runs hold the same slot.",
+      "body": "**Two runs can hold one slot after an empty `pid` is cleared**\n\nThe doc comment on `take` says \"the pid write is part of the acquire: it fails when a waiter cleared the fresh lock as empty\". `Dir::create` does not guarantee that. It is `openat(O_WRONLY|O_CREAT|O_EXCL)` followed by a separate `write_all` on the same fd (`nofollow.rs` 176-181), so for a moment `pid` exists and is empty. This PR now has `clear_stale` remove a present-but-empty `pid`, and that removal does not stop the holder's later `write_all` on the fd it already opened.\n\n```rust\n    Ok(made.is_ok()\n        && dir.create(\"label\", &format!(\"{label}\\n\")).is_ok()\n        && dir.create(\"pid\", &format!(\"{me}\\n\")).is_ok())\n```\n```rust\n        eprintln!(\"gate-lock: clearing an empty lock left by a killed holder\");\n        if lock.pid.is_some() {\n            lock.dir.remove(\"pid\")?;\n        }\n```\n\n**How it happens (traced statically, not run):**\n1. Holder H runs `take`: `mkdir`, `label`, then `openat(\"pid\", O_EXCL)`. Before `write_all`, H is stopped, for example by Ctrl-Z (SIGTSTP is not handled), SIGSTOP or a laptop suspend.\n2. H stops touching its queue entry. After 60 s, waiter W's `count_ahead` drops that entry by age (\"a stale entry is dead whatever kill says\"), and W becomes the head.\n3. W's `take` hits EEXIST and calls `clear_stale`. `inspect` reads `pid` as `Some(\"\")`. The slot directory's mtime is more than 60 s old, so W removes `pid` and `label`, the `rmdir` succeeds, it returns `Ok(true)`, and on the next poll W takes a fresh slot directory.\n4. H resumes. `write_all` to the unlinked file succeeds, so `take` returns true and `hold` runs H's command with the same `GATE_SLOT` as W.\n\n**Consequences:**\n- `GATE_SLOTS` is exceeded.\n- Under `verify <commit id>`, both runs share `verify/tree` or `verify/slot-<n>/tree` and its cargo target dir (`lead_store.rs`), so each one's checkout and removal clobbers the other's tree.\n- H's release reads W's pid, sees it does not match and leaves the slot alone. The overlap ends with no sign that it happened.\n\nThe base could not double-hold here. Its empty-holder branch left `pid` in place, so `remove_dir` failed with ENOTEMPTY and the waiter looped instead. The new `remove(\"pid\")` opens the window. The PR body clears an empty pid \"left by a killed holder\", but a stopped holder is alive.\n\n**Possible fixes:**\n- Publish `pid` atomically: write it under a temp name, then `linkat` it to `pid`. The link fails with EEXIST if something is already there and ENOENT if the directory was cleared. Keep the temp name out of the foreign-file check.\n- Or, in the empty branch, refuse a present-but-empty `pid` as a stray (exit 1, asking to remove the slot) instead of removing it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/97f5aff4023c5de46a826289b1e3ca373a235208/tools/hooks-rs/src/gate_lock.rs#L198-L227\nhttps://github.com/AlexisBalayre/claude-code-config/blob/97f5aff4023c5de46a826289b1e3ca373a235208/tools/hooks-rs/src/nofollow.rs#L176-L181",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "801-806",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`refuses_a_file_at_the_queue_path` covers no branch another test misses. A file at the queue path and a link there both land in the same arm of `Dir::dir` (`Some(libc::ENOTDIR | libc::ELOOP)`). `refuses_a_linked_queue_and_deletes_nothing_where_it_points` already sends the queue through that arm via `open_queue`. `refuses_a_file_at_a_slot_path_instead_of_spinning` already sends a plain file (ENOTDIR) through it. Delete the test (-6 +0); coverage of `open_queue` and of the ENOTDIR refusal stays.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "225-236",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Both branches end by removing `pid`. In the `else` branch `lock.pid` is always `Some`, because a non-empty `holder()` needs it, so one guarded removal after the if/else covers both. Hoist `if lock.pid.is_some() { lock.dir.remove(\"pid\")?; }` to sit just before `lock.dir.remove(\"label\")?` and drop line 236 (-4 +3). Keep the guard: it stops the empty branch from unlinking a pid written after `inspect`. Leaving that pid in place makes `rmdir` fail with ENOTEMPTY, which returns `Ok(false)` instead of freeing a slot someone holds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/nofollow.rs",
+      "line": "189-197",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test reaches the `EISDIR | ENXIO` arm of `Dir::touch`: only a link is planted at the waiter's own queue entry (`refuses_its_own_entry_swapped_for_a_link`), so dropping that arm would still exit 1 with a raw errno and no test would see the \"not a plain file\" message lost. A test that swaps the waiter's own entry for a directory mid-poll would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "252-258",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `clear_stale`'s `ENOTEMPTY | EEXIST` arm, only the foreign-file `Err` result has a test. The `None => Ok(false)` branch, where another run re-created `pid` or `label` in the meantime, has none, so a change that turned it into a refusal of a healthy lock would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "234-235, 257-262, 306-311, 323",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "The lead's stderr prints the contents of a slot's `label` and `pid` files without escaping. A worker writes both under `.git`. The PR escapes worker-picked file names with `plugin_export::shown` but not these file contents, which reach the same lead output. Reachable: a worker writes `.git/gate-lock/pid` containing any live pid (or a non-numeric one) and `.git/gate-lock/label` holding ESC/OSC sequences or extra lines, up to the 4096-byte read cap. Any lead `gate-lock` or `verify` waiter then prints them raw to the lead's terminal, or to the lead agent as text it may follow. The paths: `eprintln!(\"gate-lock: taking over the stale lock of pid {holder} ({label})\")` (235); `holder_name` returns `label.text` raw (260), printed by `eprintln!(\"gate-lock: waiting for {name} ...\")` (307); `eprintln!(\"gate-lock: pid {holder} (user {user}) holds the lock; ...\")` (323), which needs an mtime over 30 minutes old, and the worker can set the mtime. The base code printed `read(&slot.label_file)` and `holder` the same way, so this is pre-existing. The PR rewrote exactly these lines and its new security-model row covers these files, so the fix is to wrap `label.text` and `holder` in `shown(...as_bytes())` where they are printed.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported it did not open `docs/adr/` or `.claude/skills/ci-and-agent-config/`, so the change was not audited against the accepted ADRs or the CI/agent-config checklist for `tools/hooks-rs`."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.832372599999999,
+  "duration_ms": 440222,
+  "num_turns": 17,
+  "tokens": {
+    "input": 18,
+    "output": 19730,
+    "cache_read": 411730,
+    "cache_creation": 61563,
+    "total": 493041
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 118,
+      "output": 111288,
+      "cache_read": 1790866,
+      "cache_creation": 332399,
+      "cost_usd": 4.431089199999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 10276,
+      "cache_read": 269889,
+      "cache_creation": 108585,
+      "cost_usd": 0.40128339999999996
+    }
+  ],
+  "permission_denials": []
+}
