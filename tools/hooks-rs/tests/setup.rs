@@ -320,3 +320,22 @@ fn removes_the_size_counter_an_earlier_setup_installed() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(!counter.exists(), "{}", out.text());
 }
+
+// The line is printed, never written, and only while the main checkout's local settings lack it.
+#[test]
+fn prints_the_claude_md_excludes_line_until_the_local_settings_hold_it() {
+    let repo = Repo::new("setup-excludes", Some(0));
+    let main = repo.path("repo");
+    let line = r#""claudeMdExcludes": ["**/.worktrees/**"]"#;
+    let out = run(repo.command("fail", "fail").current_dir(&main), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stdout.contains(line), "{}", out.text());
+    assert!(!main.join(".claude/settings.local.json").exists());
+
+    write(
+        &main.join(".claude/settings.local.json"),
+        "{ \"claudeMdExcludes\": [] }\n",
+    );
+    let out = run(repo.command("fail", "fail").current_dir(&main), "");
+    assert!(!out.stdout.contains("claudeMdExcludes"), "{}", out.text());
+}
