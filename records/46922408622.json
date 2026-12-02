@@ -1,0 +1,268 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T16:18:07.621Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46922408622",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46922408622",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bfecae05ac93f3b74f990816090031202e245246",
+  "source": "pr",
+  "pr_number": 246,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "263-264, 336",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The move's `read-tree -m -u old tip` goes through the same `run` closure as the compare stage, so it carries `--attr-source={old}`. Every file the tip changes is therefore written using the OLD commit's .gitattributes. A merge that changes .gitattributes together with the files they govern leaves those files converted the old way. Plain `git merge --ff-only` checks out the new .gitattributes first and then uses them.",
+      "body": "**The checkout uses the old commit's attributes.** The move reuses the compare stage's options, and those options pin attributes to the old commit:\n\n```rust\nlet mut options = lead.pinned.repo_options(COMPARE_KEYS);\noptions.push(format!(\"--attr-source={old}\"));\nlet run = |args: &[&str]| -> Option<String> {\n```\n```rust\nlet moved = run(&[\"read-tree\", \"-m\", \"-u\", &old, &tip]).is_some()\n```\n\nWhen `--attr-source` is set, git reads every attribute from that tree. That includes the checkout-direction conversions `read-tree -u` makes: `text`/`eol`, `working-tree-encoding`, `ident` and `filter=`. A plain `git merge --ff-only` reads attributes from the new index instead. So when the merged PR changes `.gitattributes` together with the files they govern, those files land converted by the old rules:\n- **A new `eol=crlf` rule:** files land with LF, and `git status` normalizes them and calls them clean, so the wrong endings are never reported.\n- **A new `filter=lfs` track:** the pointer text lands instead of the content, and `git status` still reports clean.\n- **A removed `text` rule or an added `working-tree-encoding`:** `git status` shows the files modified right after a run that printed `moved`.\n\nThe next `trunk-update` compares under the tip's attributes, so the bad state persists. The old commit's attributes are only needed for the compare. The comment at L258 and `trunk-update.md` both limit them to that. The checkout should use `--attr-source={tip}`.\n\n(Raised independently by two correctness reviewers; a security reviewer noted it too.)\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bfecae05ac93f3b74f990816090031202e245246/tools/hooks-rs/src/lead_store.rs#L263-L264\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bfecae05ac93f3b74f990816090031202e245246/tools/hooks-rs/src/lead_store.rs#L336",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "265-281, 336",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The move's checkout runs with GIT_DIR set to the lead's bare store, and COMPARE_KEYS copies the repository's `filter.*` settings into that command. A smudge or process filter that reads its own repository therefore sees the store. git-lfs is the common case: it looks for objects under `<store>/lfs/objects` and has no remote to download from, and `filter.lfs.required=true` turns that into a failed `read-tree -u`. Every merge that touches an LFS file then exits 1 with the files part-moved.",
+      "body": "**Smudge filters run against the store.** The compare and the move share one command builder:\n\n```rust\nlet out = lead\n    .pinned\n    .command()          // GIT_DIR = <work>/store.git\n    .args(&options)     // includes -c filter.<name>.* from the repo config\n    .arg(\"-C\")\n    .arg(main)\n```\n\nIn the compare, a `clean` filter only hashes, so it works. The move's `read-tree -m -u` runs the `smudge`/`process` filter with the store as its repository. Take git-lfs, configured the way `git lfs install` writes it (`filter.lfs.process`, `filter.lfs.required=true`):\n1. The helper looks for the object under `<store>/lfs/objects`. Only the compare's clean pass has written there, and only for the old files.\n2. The store is created by `git init --bare --template=` (`pinned.rs` 497-502) and has no `remote.origin.url` or `lfs.url`. `origin_options` reaches only `ls-remote`/`fetch`, so there is nowhere to download from.\n3. The smudge fails, and `read-tree -u` dies partway. Earlier entries are already written; the ref and the repository's index are not moved. The run exits 1 at L346-349.\n\nA plain `git merge --ff-only` succeeds in the same repository. git-crypt fails the same way, because it reads its key from `<git-dir>/git-crypt`. The trigger is any merge in an LFS-using repository that adds or changes an LFS-tracked file.\n\nThere are two ways out. Refuse up front, before anything moves, when a `filter.*.smudge`/`process` is configured, and tell the user to run the move themselves. Or document in `trunk-update.md` that filters run against the store and may fail there.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bfecae05ac93f3b74f990816090031202e245246/tools/hooks-rs/src/lead_store.rs#L265-L281",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "243-246",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`trunk_update` copies `old` from the shared repository before it fetches origin's tip. In a shallow or blobless main checkout this makes it refuse with \"cannot read main whole\", which `base` avoids by fetching the trunk first.",
+      "body": "**This step runs in the opposite order from `Lead::base`:**\n\n```rust\nlet old = read(&[\"rev-parse\", \"--verify\", \"-q\", &branch])\n    .filter(|old| lead.pinned.fetch_local(old))\n    .unwrap_or_else(|| refuse(\"trunk-update\", &format!(\"cannot read {trunk} whole\")));\nlet tip = lead.tip(\"trunk-update\");\n```\n\n`base` explains why it goes the other way: \"The trunk first: the head's copy then asks the shared store for the branch's own objects alone.\"\n\n`Pinned::holds` checks for the ref `refs/lead/<old>`, not for the objects. So on a first run, or whenever the store has no ref for exactly the local trunk commit, `fetch_local(old)` runs an upload-pack on the shared repository. That upload-pack runs with `GIT_SHALLOW_FILE=` (`pinned.rs` 216-221) and does no lazy fetch:\n- In a shallow clone, it walks past the shallow boundary to parents that are missing.\n- In a `--filter=blob:none` clone, it needs historical blobs the clone lacks.\n\nIn both cases the fetch fails and the run refuses with exit 2. If origin's tip is fetched first, `old` (an ancestor of the tip) is already complete in the store, and the local fetch needs nothing.\n\n`store.md` promises the first run copies the trunk's history \"from origin, even in a partial or shallow clone\". Blobless clones are a layout the suite exercises (`tests/board.rs` `reclone_blobless`). The step this replaces, `git merge --ff-only`, worked in both layouts. Fetching the tip first also means a store that lacks `old` fills from origin rather than from the worker-writable store.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bfecae05ac93f3b74f990816090031202e245246/tools/hooks-rs/src/lead_store.rs#L243-L246",
+      "suggestion": "    let tip = lead.tip(\"trunk-update\");\n    // Only a ref's own value: whether it is a commit is the store's to say once it holds it.\n    let old = read(&[\"rev-parse\", \"--verify\", \"-q\", &branch])\n        .filter(|old| lead.pinned.fetch_local(old))\n        .unwrap_or_else(|| refuse(\"trunk-update\", &format!(\"cannot read {trunk} whole\")));"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "197-212, 361-369",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "When the tip turns a folder into a file of the same name, `in_the_way` skips that path without looking inside the folder. Ignored files still in the folder are then deleted without a warning by `read-tree -m -u`.",
+      "body": "**`in_the_way` decides that a path is replaced from its name alone:**\n\n```rust\nlet replaced = gone.iter().any(|old| {\n    low == *old\n        || low.starts_with(&format!(\"{old}/\"))\n        || old.starts_with(&format!(\"{low}/\"))\n});\n```\n\nIf the tip adds `x` and deletes any `x/...`, the check skips `x` and looks at nothing on disk under `x/`. The private-index compare covers the tracked files there. Nothing covers the untracked or ignored ones:\n1. **Ignored files are lost.** Since git 2.34, `read-tree -u` treats ignored files as expendable. `verify_clean_subdirectory` counts only untracked files that are not ignored, and `checkout_entry` then runs `remove_subtree` on `x/`. An ignored `x/local.env` or `x/__pycache__/` disappears and the command exits 0. That contradicts `trunk-update.md`: \"Untracked and ignored files it leaves alone\" and \"a file the tip adds that the checkout already holds, an ignored one included\".\n2. **The case-fold leg has the same hole.** `low == *old` skips an added `README` whenever `Readme` is deleted. On a case-sensitive filesystem, an ignored `README` sitting beside the tracked `Readme` is overwritten.\n3. **The exit code is wrong.** An untracked, non-ignored file in `x/` makes `read-tree` refuse before it writes anything. By then the guard has passed, so the run exits 1 with \"failed after the checks\" even though nothing moved. The doc reserves exit 1 for a step that fails after the files began to move.\n\nThe unit test at L361-369 pins the exemption, but only for a folder that holds nothing besides the deleted file. The exemption should apply only when the folder on disk holds nothing but paths the tip deletes, and for the case leg, only when the entry on disk is the tracked path itself.\n\n(Raised by a correctness reviewer; another correctness reviewer and a security reviewer raised it as a nit.)\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bfecae05ac93f3b74f990816090031202e245246/tools/hooks-rs/src/lead_store.rs#L197-L212",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "264",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: deleting `options.push(format!(\"--attr-source={old}\"))` fails no test; the only compare test, `reads_a_file_through_the_repositorys_line_ending_setting`, uses `core.autocrlf` with no `.gitattributes`, and no test sets a `filter.*` that COMPARE_KEYS passes through, so a regression that lets an untracked or changed `.gitattributes` decide whether an edited file compares clean would pass the suite.",
+      "body": "**The compare's attribute pin and filter pass-through have no test.** The fixture's `old` commit holds only `.gitignore`, `a.txt` and `d.txt`. No test in `tests/trunk_update.rs` writes a `.gitattributes` or sets a `filter.*` key. So removing the pin passes the suite:\n\n```rust\noptions.push(format!(\"--attr-source={old}\"));\n```\n\nSo does dropping `filter\\..*` from `COMPARE_KEYS` (L192). The pin is what stops an untracked `.gitattributes` in the checkout from marking an edited file `-text`, or routing it through a clean filter, so that it compares clean and `read-tree -m -u` overwrites it.\n\nThis needs two tests, siblings of `refuses_a_local_edit`:\n- **The pin:** an untracked `.gitattributes` with a hiding filter on an edited tracked file. Expect exit 2 with `local changes`.\n- **The filter pass-through:** `.gitattributes` committed in `old` with `a.txt filter=up`, and `filter.up.clean` set in the repository config.\n\nThe fix for the `--attr-source` checkout finding should also get a test where the tip changes `.gitattributes`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bfecae05ac93f3b74f990816090031202e245246/tools/hooks-rs/src/lead_store.rs#L264",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "336-349",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the partial-failure path (`failed after the checks`, exit 1) has no test; changing `exit(1)` to an exit-2 refusal, or dropping `update-ref` / the final `read-tree` from the `moved` chain's check, passes the suite.",
+      "body": "**The exit-1 path has no test.** Every test either refuses before the `moved` chain or runs all three steps to success. No test asserts exit code 1 or the `failed after the checks` text:\n\n```rust\nif !moved {\n    eprintln!(\"trunk-update: failed after the checks: read `git status` before anything else\");\n    exit(1)\n}\n```\n\nTwo mutants pass the suite:\n- Turning this into an exit-2 refusal, which tells the lead \"nothing moved\" after files moved.\n- Ignoring the success status of `update-ref` or the final `read-tree`.\n\n(Removing either call outright is caught by `moves_the_files_the_ref_and_the_index_to_the_tip`.) A stale ref lock is a cheap way to make `update-ref` fail after the files have moved:\n\n```rust\n#[test]\nfn a_ref_that_cannot_move_after_the_files_exits_one() {\n    let fixture = Fixture::new(\"tu-partial\");\n    write(&fixture.main.join(\".git/refs/heads/main.lock\"), \"\");\n    let out = fixture.update();\n    assert_eq!(out.code, 1, \"{}\", out.text());\n    assert!(out.stderr.contains(\"failed after the checks\"), \"{}\", out.stderr);\n    assert_eq!(fixture.head(), fixture.old);\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bfecae05ac93f3b74f990816090031202e245246/tools/hooks-rs/src/lead_store.rs#L336-L349",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "108",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Lead skill §8 step 1 lists \"a local change or untracked file\" as a trunk-update refusal, but the code refuses an untracked file only when the tip adds that path (`in_the_way`) and leaves other untracked files alone, as trunk-update.md and the test `leaves_an_unrelated_untracked_file_alone` say; reword to \"a modified or deleted tracked file, a file the tip adds that the checkout already holds\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "122",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "docs/workflow.md says trunk-update refuses \"on a local change or an untracked file\" and \"when the trunk is not behind the tip\"; the code leaves an untracked file alone unless the tip adds that path, and a trunk already at the tip exits 0 with \"is at\". trunk-update.md's wording (\"a file the tip adds that the checkout already holds\", \"not an ancestor of origin's tip\") is the accurate one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/trunk-update.md",
+      "line": "7-8",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "trunk-update.md says a forged object or rewritten index in the shared repository changes none of the files and that git rebuilds the repository's index from the tip, but never says that rebuild (`read-tree <tip>` in the shared repo) reads the tip's trees from the shared object store, where a tree already planted under one of the tip's ids is not replaced by the fetch; the PR body declares this residual, and the doc a lead reads should say it too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "206-209, 303-311",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`names()` reads the `diff-tree -z` listing through `Pinned::read`, which uses `String::from_utf8_lossy`, so an added path whose name is not UTF-8 arrives with U+FFFD and `symlink_metadata()` reports it absent; an ignored file under the real name then passes `in_the_way` and is overwritten. The sibling `pinned::blank` guards exactly this by treating a path containing `char::REPLACEMENT_CHARACTER` as present; `in_the_way` should do the same.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "260-262",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The temp index `trunk-index.<pid>` sits at the top of the state directory, while the equivalent index in `Pinned::changes` sits inside `store.git`, which worker_launch's `LEAD_ONLY` deny list covers. When AGENT_WORK sits under a path the worker sandbox may write (e.g. `/tmp`), a worker could pre-plant `trunk-index.<pid>.lock` or swap the index between compare and move; the impact is limited to refusals and an exit 1, and putting the index in `lead.pinned.store()` like its sibling removes even that.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "361-369",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `in_the_way` unit test pins only the file-where-a-folder-was exemption; deleting the `low == *old` (case-only rename) or `low.starts_with(old/)` (folder where a file was) leg passes, and no integration test runs a file-to-folder or case-only rename through `read-tree -m -u`. Add `assert!(!in_the_way(&dir, &names(&[\"x/f\"]), &names(&[\"x\"])))` and `assert!(!in_the_way(&dir, &names(&[\"X\"]), &names(&[\"x\"])))`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/trunk_update.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A deleted tracked file is untested though the doc lists \"a modified or deleted tracked file\" as a refusal; only an edit is covered. Add a `refuses_a_deleted_tracked_file` test that removes `a.txt` and expects exit 2 with `local changes` and the head unmoved.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/trunk_update.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test asserts the temp `trunk-index.*` file is removed after a refusal, the at-tip run or a success, so dropping any `remove_file(&index)` passes; `does_nothing_when_the_trunk_is_at_the_tip` also checks only the exit code and head, not the `is at` message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/trunk_update.rs",
+      "line": "184-189",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The usage refusal on extra arguments, the `could not copy the tip into the repository` fetch failure and `cannot read <trunk> whole` have no test, and `a_trunk_ref_moved_to_the_tip_without_the_files_is_refused` asserts only the `trunk-update: ` prefix, so it cannot tell which refusal fired; tighten it to `local changes`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/trunk_update.rs",
+      "line": "184-189",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_trunk_ref_moved_to_the_tip_without_the_files_is_refused` hand-rolls the exit-code, `trunk-update: ` prefix, `a.txt` and `b` assertions that `Fixture::assert_refused(&out, \"\")` already makes; replace the four with `fixture.assert_refused(&out, \"\");` (-4 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "336-344",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `update-ref` and final `read-tree` calls in the `moved` chain each repeat `shared().args([..]).status().is_ok_and(|status| status.success())`; the local `read` closure already runs `shared()` and reports success, so `read(&[\"update-ref\", ...]).is_some()` and `read(&[\"read-tree\", &tip]).is_some()` do the same (about -6 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/trunk_update.rs",
+      "line": "132-152",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The control block in `a_forged_blob_in_the_shared_store_is_not_checked_out` copies the checkout with `cp -R` and runs `git merge --ff-only` to show the plant fires; if its purpose is only to prove `forge_object` planted something, one assertion on the forged object does that in far fewer lines (-18 if dropped).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "56",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The skill's §3 still tells the lead to `git fetch origin refs/heads/<trunk>` into the main checkout and run git commands on `<base>` there (prefixed only with `GIT_NO_REPLACE_OBJECTS=1`), which reads the shared object store a worker can write; this contradicts ticket Done item 1 and the sentence this PR adds to §3 that every read, check and merge naming a commit takes its commits and files from the lead's own store, never from the shared one.",
+      "refutation": "In §3 at HEAD the only git commands run in the main checkout are `ls-remote`, which reads no objects, and the conditional `git fetch origin refs/heads/<trunk>`, which writes and is never read back. Every content read by commit in §3, §4 and §5 goes through `--git-dir <store>`, `worker-merge` or `verify <head>`, and §8 now uses `trunk-update`. The `GIT_NO_REPLACE_OBJECTS` sentence is leftover wording, not a directive to read the shared store, so it does not contradict Done item 1."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.6781738000000015,
+  "duration_ms": 613105,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 29429,
+    "cache_read": 369041,
+    "cache_creation": 81117,
+    "total": 479601
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 154,
+      "output": 165703,
+      "cache_read": 2585456,
+      "cache_creation": 423039,
+      "cost_usd": 6.1903132
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 16457,
+      "cache_read": 255586,
+      "cache_creation": 119056,
+      "cost_usd": 0.48786060000000003
+    }
+  ],
+  "permission_denials": []
+}
