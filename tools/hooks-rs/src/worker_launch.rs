@@ -214,7 +214,10 @@ fn read_regular(path: &str, limit: u64) -> std::io::Result<Vec<u8>> {
 /// anywhere. The checks hold while nothing changes the path meanwhile.
 fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
     let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
-    // No link is on the path (`refuse_links`); a hard link or a directory in the way is refused.
+    // Again, right before the write: the settings read and the binary comparison since the first
+    // check took time a worker of another handle could use to put a link there.
+    refuse_links(tree)?;
+    // A hard link or a directory in the way is refused.
     let at = tree.join(".claude/bin/claude-hooks");
     match at.symlink_metadata() {
         Ok(found) if !(found.is_file() && found.nlink() == 1) => {
