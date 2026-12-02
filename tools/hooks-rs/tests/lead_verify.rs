@@ -286,6 +286,72 @@ fn restores_a_tracked_file_the_last_run_changed() {
     );
 }
 
+/// A fixture with no lint, verified once, whose kept checkout has `a.rs` marked old.
+fn kept_after_a_run(test: &str) -> (Fixture, PathBuf) {
+    let fixture = Fixture::new(test);
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    set_mtime(&kept.join("tools/hooks-rs/src/a.rs"), 1000);
+    (fixture, kept)
+}
+
+fn entry_of(kept: &Path) -> PathBuf {
+    let text = fs::read_to_string(kept.join(".git")).expect("the git file");
+    PathBuf::from(
+        text.trim_end()
+            .strip_prefix("gitdir: ")
+            .expect("a git file"),
+    )
+}
+
+#[test]
+fn restores_a_file_the_last_run_marked_skip_worktree_or_assume_unchanged() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let (fixture, kept) = kept_after_a_run("lead-flagged-file");
+        git(&kept, &["update-index", flag, "a.ts"]);
+        write(&kept.join("a.ts"), "tampered\n");
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "{flag}: {}", out.text());
+        assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+    }
+}
+
+#[test]
+fn makes_a_checkout_again_when_the_entry_holds_sparse_or_worktree_settings() {
+    for name in ["config.worktree", "info/sparse-checkout"] {
+        let (fixture, kept) = kept_after_a_run("lead-entry-state");
+        write(&entry_of(&kept).join(name), "\n");
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+        let source = kept.join("tools/hooks-rs/src/a.rs");
+        assert!(mtime(&source) > mtime_of(1000), "{name}: the tree was kept");
+    }
+}
+
+#[test]
+fn makes_a_checkout_again_for_a_head_that_brings_a_submodule() {
+    let (fixture, kept) = kept_after_a_run("lead-new-submodule");
+    // The second head makes `sub`, where the last run left a file, a submodule.
+    let cache = format!("160000,{},sub", fixture.head);
+    git(
+        &fixture.tree,
+        &["update-index", "--add", "--cacheinfo", &cache],
+    );
+    git(&fixture.tree, &["commit", "-qm", "sub"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    write(&kept.join("sub/leftover.txt"), "from the last run\n");
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = kept.join("tools/hooks-rs/src/a.rs");
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+    assert!(!kept.join("sub/leftover.txt").exists());
+}
+
 #[test]
 fn makes_a_checkout_again_when_its_git_file_is_not_an_entry_of_the_store() {
     let fixture = Fixture::new("lead-foreign-git");

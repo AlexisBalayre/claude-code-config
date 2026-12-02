@@ -400,27 +400,63 @@ impl Pinned {
             && std::fs::read_to_string(entry.join("commondir"))
                 .is_ok_and(|text| text.trim_end() == "../..")
             && named_back() == Some(true)
-            // A submodule's files are not the checkout's to reset: a fresh one starts them empty.
-            && !dir.join(".gitmodules").exists()
-            && !entry.join("modules").exists();
+            // What the last run's code could write into the entry: its sparse and per-worktree
+            // settings, and a submodule's git directory.
+            && ["config.worktree", "info/sparse-checkout", "modules"]
+                .iter()
+                .all(|name| entry.join(name).symlink_metadata().is_err());
         if !ours {
             return false;
         }
+        // A submodule's files are not the checkout's to reset: a fresh one starts them empty. The
+        // head's own tree says whether it holds one, not the old head's files on disk.
+        let Some(tree) = self.read(&["ls-tree", "-r", "-z", id]) else {
+            return false;
+        };
+        if tree
+            .split_terminator('\0')
+            .any(|record| record.starts_with("160000 "))
+        {
+            return false;
+        }
         let dir = dir.as_path();
-        let run = |args: &[&str]| {
-            self.command()
+        let git = || {
+            let mut command = self.command();
+            command
                 .env("GIT_DIR", entry)
                 .env("GIT_WORK_TREE", dir)
-                .current_dir(dir)
+                .current_dir(dir);
+            command
+        };
+        let run = |args: &[&str]| {
+            git()
                 .args(args)
                 .stderr(Stdio::inherit())
                 .status()
                 .is_ok_and(|status| status.success())
         };
+        // Every entry plain: a skip-worktree or assume-unchanged flag the last run's code set
+        // would keep an edited file out of the refresh and the checkout.
+        let Ok(flags) = git().args(["ls-files", "-v", "-z"]).output() else {
+            return false;
+        };
+        if !flags.status.success()
+            || String::from_utf8_lossy(&flags.stdout)
+                .split_terminator('\0')
+                .any(|record| !record.starts_with("H "))
+        {
+            return false;
+        }
+        // The untracked files go first, so that an attributes file it left cannot change what
+        // the refresh and the checkout read or write.
         // A file whose stat changed but not its content is not rewritten once the index knows it.
         // Exit 1 means a file differs, which the checkout then restores.
-        run(&["update-index", "-q", "--refresh"]);
-        run(&["checkout", "--quiet", "--force", "--detach", id]) && run(&["clean", "-ffdxq"])
+        run(&["clean", "-ffdxq"])
+            && {
+                run(&["update-index", "-q", "--refresh"]);
+                run(&["checkout", "--quiet", "--force", "--detach", id])
+            }
+            && run(&["clean", "-ffdxq"])
     }
 
     pub fn remove_checkout(&self, dir: &Path) {
