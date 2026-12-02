@@ -126,7 +126,7 @@ fn export(args: &[String]) -> Result<(), String> {
 /// `bytes` as printable ASCII that no other bytes print as, since a terminal can hide or reorder
 /// a line that holds anything else: a backslash doubled, each other character outside printable
 /// ASCII as `\uXXXX`, and each byte that is not UTF-8 as `\xNN`.
-fn shown(bytes: &[u8]) -> String {
+pub fn shown(bytes: &[u8]) -> String {
     let mut shown = String::new();
     for chunk in bytes.utf8_chunks() {
         shown.push_str(&ascii(&chunk.valid().replace('\\', r"\\")));
