@@ -241,6 +241,57 @@ fn in_the_way(main: &Path, added: &[String], deleted: &[String]) -> bool {
     })
 }
 
+/// The filter drivers that the attributes of `source` name for `paths`, read through the store's
+/// git on the checkout. `None` when git fails.
+fn filter_drivers(
+    pinned: &Pinned,
+    options: &[String],
+    source: &str,
+    main: &Path,
+    index: &Path,
+    paths: &[String],
+) -> Option<Vec<String>> {
+    use std::io::Write;
+    let mut child = pinned
+        .command()
+        .args(options)
+        .arg(format!("--attr-source={source}"))
+        .arg("-C")
+        .arg(main)
+        .args(["check-attr", "-z", "--stdin", "filter"])
+        .env("GIT_WORK_TREE", main)
+        .env("GIT_INDEX_FILE", index)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    // Written beside the read, so that neither pipe can fill and stop the other.
+    let input: Vec<u8> = paths
+        .iter()
+        .flat_map(|path| path.bytes().chain(std::iter::once(0)))
+        .collect();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().ok()?;
+    let _ = writer.join();
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    // Each answer is three NUL-ended fields: the path, the attribute, its value.
+    let fields: Vec<&str> = text.split('\0').collect();
+    let mut drivers: Vec<String> = fields
+        .chunks(3)
+        .filter_map(|answer| answer.get(2))
+        .filter(|value| !value.is_empty() && !["unspecified", "unset", "set"].contains(value))
+        .map(|value| (*value).to_owned())
+        .collect();
+    drivers.sort();
+    drivers.dedup();
+    Some(drivers)
+}
+
 /// `trunk-update`: bring the main checkout, on the trunk, to origin's tip by a fast-forward whose
 /// files come from the lead's store. Nothing a worker wrote in the shared repository's objects,
 /// commit graph or index decides what lands on disk.
@@ -268,15 +319,6 @@ pub fn trunk_update(args: &[String]) {
     let branch = format!("refs/heads/{trunk}");
     if read(&["symbolic-ref", "-q", "HEAD"]).as_deref() != Some(&branch) {
         refuse("trunk-update", &format!("not on {trunk}"))
-    }
-    // A smudge or process filter would run against the store, which has neither the filter's
-    // data (LFS objects, git-crypt's key) nor a remote to fetch it from.
-    let pattern = r"^filter\..*\.(smudge|process)$";
-    if read(&["config", "--get-regexp", pattern]).is_some_and(|found| !found.is_empty()) {
-        refuse(
-            "trunk-update",
-            "a smudge or process filter is configured: move the checkout by hand",
-        )
     }
     // The tip first, as `Lead::base` does: the old commit is its ancestor, so the store then
     // holds it already, and a shallow or blobless clone is never asked for what it lacks.
@@ -352,6 +394,23 @@ pub fn trunk_update(args: &[String]) {
     };
     if in_the_way(main, &names("--diff-filter=A"), &names("--diff-filter=D")) {
         stop("would overwrite a file the tip adds: move it first")
+    }
+    // A smudge or process filter would run against the store, which has neither the filter's
+    // data (LFS objects, git-crypt's key) nor a remote to fetch it from. Only a file the tip
+    // adds or changes is written, so only a filter that an attribute names for one of them, in
+    // the tip's attributes or the old commit's, counts.
+    let touched = names("--diff-filter=AM");
+    for source in [&tip, &old] {
+        let drivers = filter_drivers(&lead.pinned, &options, source, main, &index, &touched);
+        let drivers = drivers.unwrap_or_else(|| stop("git could not read the attributes"));
+        let smudges = |driver: &String| {
+            ["smudge", "process"]
+                .iter()
+                .any(|key| read(&["config", "--get", &format!("filter.{driver}.{key}")]).is_some())
+        };
+        if drivers.iter().any(smudges) {
+            stop("a smudge or process filter applies to a file the tip changes: move the checkout by hand")
+        }
     }
     // Objects first: a ref never names one the repository lacks.
     let delivered = shared()

@@ -285,12 +285,47 @@ fn compares_through_the_repositorys_clean_filter() {
 }
 
 #[test]
-fn refuses_when_a_smudge_filter_is_configured() {
-    let fixture = Fixture::new("tu-smudge");
+fn refuses_when_a_smudge_filter_applies_to_a_file_the_tip_changes() {
+    let old_files = [(".gitattributes", "a.txt filter=lfs\n")];
+    let fixture = Fixture::with("tu-smudge", &old_files, &[]);
     git(&fixture.main, &["config", "filter.lfs.smudge", "cat"]);
     let out = fixture.update();
-    fixture.assert_refused(&out, "a smudge or process filter is configured");
+    fixture.assert_refused(&out, "a smudge or process filter applies");
     assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn refuses_when_a_process_filter_applies_to_a_file_the_tip_changes() {
+    let old_files = [(".gitattributes", "a.txt filter=lfs\n")];
+    let fixture = Fixture::with("tu-process", &old_files, &[]);
+    git(&fixture.main, &["config", "filter.lfs.process", "cat"]);
+    let out = fixture.update();
+    fixture.assert_refused(&out, "a smudge or process filter applies");
+    assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn refuses_when_the_tips_attributes_name_a_smudge_filter() {
+    let tip_files = [(".gitattributes", "b/c.txt filter=lfs\n")];
+    let fixture = Fixture::with("tu-smudge-tip", &[], &tip_files);
+    git(&fixture.main, &["config", "filter.lfs.smudge", "cat"]);
+    let out = fixture.update();
+    fixture.assert_refused(&out, "a smudge or process filter applies");
+    assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn a_smudge_filter_no_attribute_names_does_not_stop_the_move() {
+    let fixture = Fixture::new("tu-smudge-unused");
+    git(&fixture.main, &["config", "filter.lfs.smudge", "cat"]);
+    git(&fixture.main, &["config", "filter.lfs.process", "cat"]);
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), fixture.tip);
+    // Already at the tip: still no refusal.
+    let again = fixture.update();
+    assert_eq!(again.code, 0, "{}", again.text());
+    assert!(again.stdout.contains("is at"), "{}", again.text());
 }
 
 #[test]
