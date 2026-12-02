@@ -1146,3 +1146,23 @@ fn refuses_an_issue_with_no_worktree_or_two() {
     fs::create_dir(fixture.main.join(".worktrees/issue-1-again")).expect("a second worktree");
     fixture.assert_refused("several worktrees");
 }
+
+#[test]
+fn the_printed_command_runs_no_command_the_worktrees_config_names() {
+    let fixture = Fixture::new("merge-take-planted");
+    let merged = fixture.merged();
+    let marker = fixture.tree.with_extension("planted");
+    let planted = format!("touch '{}'", marker.display());
+    let hook = fixture.tree.with_extension("hooks");
+    fs::create_dir_all(&hook).unwrap();
+    let script = hook.join("reference-transaction");
+    fs::write(&script, format!("#!/bin/sh\n{planted}\n")).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    git(&fixture.main, &["config", "core.fsmonitor", &planted]);
+    let path = hook.display().to_string();
+    git(&fixture.main, &["config", "core.hooksPath", &path]);
+    let out = fixture.take(&merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), merged.id);
+    assert!(!marker.exists(), "a planted command ran");
+}
