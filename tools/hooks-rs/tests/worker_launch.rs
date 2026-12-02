@@ -1092,6 +1092,7 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
     for verb in [
         "worker-launch",
         "worker-merge",
+        "install-drafts",
         "worker-tmux",
         "grant",
         "lead",

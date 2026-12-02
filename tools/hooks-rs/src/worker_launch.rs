@@ -890,6 +890,7 @@ pub fn run(args: &[String]) {
     for verb in [
         "worker-launch",
         "worker-merge",
+        "install-drafts",
         "worker-tmux",
         "grant",
         "lead",

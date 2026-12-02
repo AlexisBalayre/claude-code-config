@@ -8,7 +8,8 @@ use crate::ready_check::sha7;
 use crate::worker_launch::belongs_to;
 use crate::worker_permission::issue_of;
 use std::collections::BTreeSet;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::Metadata;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
@@ -22,7 +23,7 @@ fn refuse(message: &str) -> ! {
     exit(2)
 }
 
-fn worktree_of(main: &Path, key: &str) -> PathBuf {
+pub(crate) fn worktree_of(main: &Path, key: &str) -> Result<PathBuf, String> {
     let holder = main.join(".worktrees");
     let found: Vec<PathBuf> = std::fs::read_dir(&holder)
         .into_iter()
@@ -38,9 +39,9 @@ fn worktree_of(main: &Path, key: &str) -> PathBuf {
         .map(|entry| entry.path())
         .collect();
     match found.as_slice() {
-        [tree] => tree.clone(),
-        [] => refuse(&format!("no worktree for {key} under {}", holder.display())),
-        _ => refuse(&format!(
+        [tree] => Ok(tree.clone()),
+        [] => Err(format!("no worktree for {key} under {}", holder.display())),
+        _ => Err(format!(
             "several worktrees for {key} under {}",
             holder.display()
         )),
@@ -67,6 +68,11 @@ fn output(command: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
         .to_owned())
+}
+
+/// A symbolic link, or a file with a second name: a write through either lands elsewhere too.
+pub(crate) fn is_link(found: &Metadata) -> bool {
+    found.is_symlink() || (found.is_file() && found.nlink() > 1)
 }
 
 /// The files under `dir`, relative to `top`. A link would bring in a file nobody reviewed.
@@ -197,6 +203,11 @@ fn of_the_harness(path: &str) -> bool {
     top.eq_ignore_ascii_case(".claude")
 }
 
+/// Every git call of the take command, as `worker-merge` pins its own: `-c` outranks the config
+/// a worker can write for these two keys only. The user's global and system config stay in
+/// force, since a filter or `core.autocrlf` there decides what `restore` writes.
+const PINNED_GIT: &str = "git -c core.fsmonitor= -c core.hooksPath=/dev/null";
+
 /// What the worker runs in its worktree to move its branch from `head` to `id`. It stops, before
 /// the branch moves, on a link git would write through, on a branch that moved since, on a staged
 /// change, on an unstaged change to a file the commit changes and on an untracked file in the way
@@ -219,21 +230,21 @@ fn take(
     let quoted = |path: &Path| single(&path.display().to_string());
     let (store, worktree) = (quoted(store), quoted(tree));
     let written = written.map(quoted).join(" ");
-    let diff = format!("git diff-tree -r -z --name-only {head} {id}");
-    let adds = format!("git diff-tree -r -z --name-only --diff-filter=A {head} {id}");
+    let diff = format!("{PINNED_GIT} diff-tree -r -z --name-only {head} {id}");
+    let adds = format!("{PINNED_GIT} diff-tree -r -z --name-only --diff-filter=A {head} {id}");
     // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
     // git does not track where the commit adds one, and grep prints it and stops the command.
     let mut command = format!(
         "! {{ find {written} \\( -type l -o -type f -links +1 \\) \
          || echo 'find failed'; }} | grep . \
-         && git update-ref HEAD {head} {head} \
-         && git diff --quiet --cached {head} \
-         && git fetch --quiet --no-recurse-submodules --no-write-fetch-head \
+         && {PINNED_GIT} update-ref HEAD {head} {head} \
+         && {PINNED_GIT} diff --quiet --cached {head} \
+         && {PINNED_GIT} fetch --quiet --no-recurse-submodules --no-write-fetch-head \
          --no-auto-maintenance {store} refs/lead/{id} \
-         && {diff} | xargs -0r git -C {worktree} --literal-pathspecs \
+         && {diff} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
          diff --quiet --ignore-submodules=dirty -- \
-         && git read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
-         && ! {adds} | xargs -0r git -C {worktree} --literal-pathspecs ls-files --others -- \
+         && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
+         && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs ls-files --others -- \
          | grep ."
     );
     // `restore` deletes a file or a link where it needs a directory, an ignored one too, and
@@ -254,7 +265,7 @@ fn take(
              && {{ test -d {path} || test ! -e {path}; }}"
         ));
     }
-    command.push_str(&format!(" && git reset --quiet --soft {id}"));
+    command.push_str(&format!(" && {PINNED_GIT} reset --quiet --soft {id}"));
     // The paths start at the worktree's root, wherever the worker runs the command. `restore`
     // takes no empty list, and the index goes first: the worktree's step can fail on a file.
     let harness = changed.iter().filter(|path| of_the_harness(path));
@@ -269,7 +280,7 @@ fn take(
     ] {
         if needed {
             command.push_str(&format!(
-                " && {diff} -- ':({magic}).claude' | git -C {worktree} --literal-pathspecs \
+                " && {diff} -- ':({magic}).claude' | {PINNED_GIT} -C {worktree} --literal-pathspecs \
                  restore --no-recurse-submodules \
                  --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
             ));
@@ -307,7 +318,7 @@ pub fn run(args: &[String]) {
     let trunk = or_default("GIT_TRUNK", "main");
     let prefix = or_default("WORKTREE_BRANCH_PREFIX", "feature");
     let key = format!("issue-{issue}");
-    let tree = worktree_of(&main, &key);
+    let tree = worktree_of(&main, &key).unwrap_or_else(|reason| refuse(&reason));
     let env = worktree_pin(&main, &tree).unwrap_or_else(|reason| refuse(&reason));
 
     // Any other branch, the trunk above all, is not this worker's to merge into.
