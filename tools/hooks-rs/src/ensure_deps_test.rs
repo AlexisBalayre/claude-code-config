@@ -22,6 +22,8 @@ struct Trees {
     root: PathBuf,
     main: PathBuf,
     wt: PathBuf,
+    /// The lead's state directory, where main's stamp lives.
+    state: PathBuf,
 }
 
 impl Drop for Trees {
@@ -59,12 +61,21 @@ impl Trees {
             .join(".worktrees/x")
             .canonicalize()
             .expect("the worktree");
-        Trees { root, main, wt }
+        let state = root.join("work");
+        Trees {
+            root,
+            main,
+            wt,
+            state,
+        }
     }
 
     fn sync(&self, cloner: Cloner) {
         let config = Config::load(&self.wt);
-        assert_eq!(sync(&self.wt, &config, Mode::Gate, cloner), Ok(()));
+        assert_eq!(
+            sync(&self.wt, &config, Mode::Gate, cloner, &self.state),
+            Ok(())
+        );
     }
 
     fn read(&self, file: &str) -> String {
@@ -108,9 +119,126 @@ fn a_virtualenv_in_main_is_installed() {
 #[test]
 fn a_main_stamp_for_other_lockfiles_installs() {
     let trees = Trees::new("behind", &["node_modules"]);
-    std::fs::write(trees.main.join(".git/deps-stamp"), "other\n").expect("stamp");
+    std::fs::create_dir_all(&trees.state).expect("state");
+    // Through write_stamp, so a umask of 002 does not make it refused instead of behind.
+    write_stamp(&trees.state.join("deps-stamp"), "other\n").expect("stamp");
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_stamp_left_in_mains_git_directory_is_never_read_but_stops_a_clone() {
+    let trees = Trees::new("old-place", &["node_modules"]);
+    // An old stamp for these very lockfiles must not pass for a current one.
+    let good = format!("{}\n", state(&trees.main, &Config::load(&trees.main)));
+    std::fs::write(trees.main.join(".git/deps-stamp"), good).expect("stamp");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+fn fifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path");
+    #[allow(unsafe_code)]
+    let made = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "mkfifo");
+}
+
+#[test]
+fn a_fifo_at_mains_stamp_is_skipped_and_installs() {
+    let trees = Trees::new("fifo-main", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    fifo(&trees.state.join("deps-stamp"));
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_fifo_at_the_trees_own_stamp_is_skipped_without_blocking() {
+    let trees = Trees::new("fifo-own", &["node_modules"]);
+    fifo(&trees.main.join(".git/worktrees/x/deps-stamp"));
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/pkg"), "main\n");
+}
+
+fn mains_good_stamp(trees: &Trees) -> String {
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let wanted = state(&trees.main, &Config::load(&trees.main));
+    format!("{}\n", keyed(&wanted, &trees.main))
+}
+
+#[test]
+fn a_link_at_mains_stamp_installs() {
+    let trees = Trees::new("link-main", &["node_modules"]);
+    let good = mains_good_stamp(&trees);
+    std::fs::write(trees.root.join("real"), &good).expect("real");
+    std::os::unix::fs::symlink(trees.root.join("real"), trees.state.join("deps-stamp"))
+        .expect("link");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_group_writable_mains_stamp_installs() {
+    use std::os::unix::fs::PermissionsExt;
+    let trees = Trees::new("mode-main", &["node_modules"]);
+    let stamp = trees.state.join("deps-stamp");
+    let good = mains_good_stamp(&trees);
+    std::fs::write(&stamp, good).expect("stamp");
+    std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(0o666)).expect("mode");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_stamp_of_another_user_is_refused() {
+    let trees = Trees::new("uid", &["node_modules"]);
+    let good = mains_good_stamp(&trees);
+    let stamp = trees.state.join("deps-stamp");
+    write_stamp(&stamp, &good).expect("stamp");
+    use std::os::unix::fs::MetadataExt;
+    let own = std::fs::metadata(&stamp).expect("stat").uid();
+    assert!(matches!(read_stamp_as(&stamp, true, own), Stamp::Text(_)));
+    assert!(read_stamp_as(&stamp, true, own.wrapping_add(1)) == Stamp::Refused);
+    assert!(matches!(
+        read_stamp_as(&stamp, false, own.wrapping_add(1)),
+        Stamp::Text(_)
+    ));
+}
+
+#[test]
+fn a_stamp_made_for_another_checkout_with_the_same_name_installs() {
+    let trees = Trees::new("other-clone", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let wanted = state(&trees.main, &Config::load(&trees.main));
+    let theirs = format!("{}\n", keyed(&wanted, &trees.root.join("elsewhere/main")));
+    write_stamp(&trees.state.join("deps-stamp"), &theirs).expect("stamp");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn without_a_state_directory_main_is_not_trusted_and_gates_in_main_fail() {
+    let trees = Trees::new("no-state", &["node_modules"]);
+    let config = Config::load(&trees.wt);
+    assert_eq!(
+        sync(&trees.wt, &config, Mode::Gate, copy, Path::new("")),
+        Ok(())
+    );
+    assert_eq!(trees.read("node_modules/log"), "installed\n");
+    let main = Config::load(&trees.main);
+    assert!(sync(&trees.main, &main, Mode::Gate, copy, Path::new("")).is_err());
+}
+
+#[test]
+fn a_regular_private_stamp_for_these_lockfiles_clones() {
+    let trees = Trees::new("good-main", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let good = mains_good_stamp(&trees);
+    write_stamp(&trees.state.join("deps-stamp"), &good).expect("stamp");
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/pkg"), "main\n");
+    assert_eq!(trees.read("node_modules/log"), "");
 }
 
 #[test]
@@ -200,4 +328,86 @@ fn a_clone_is_staged_beside_its_destination() {
         trees.read("node_modules/staged-at"),
         beside.display().to_string()
     );
+}
+
+fn stamp_in(trees: &Trees, text: &str) -> PathBuf {
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let path = trees.state.join("deps-stamp");
+    // Written 0600 whatever the umask: a stamp another user can write is refused.
+    write_stamp(&path, text).expect("stamp");
+    path
+}
+
+fn own_uid(path: &Path) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).expect("stat").uid()
+}
+
+#[test]
+fn a_device_reads_as_a_missing_stamp_and_a_fifo_stays_refused() {
+    assert!(read_stamp(Path::new("/dev/null"), true) == Stamp::Absent);
+    let trees = Trees::new("device", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let pipe = trees.state.join("pipe");
+    fifo(&pipe);
+    assert!(read_stamp(&pipe, true) == Stamp::Refused);
+}
+
+#[test]
+fn a_main_with_no_stamp_clones() {
+    // What a worker's sandbox shows for main's missing stamp is a device, which reads as this.
+    let trees = Trees::new("absent-clones", &["node_modules"]);
+    trees.sync(copy);
+    assert_eq!(trees.read("node_modules/pkg"), "main\n");
+    assert_eq!(trees.read("node_modules/log"), "");
+}
+
+#[test]
+fn a_stamp_of_the_cap_reads_and_one_byte_more_is_refused() {
+    let trees = Trees::new("cap", &["node_modules"]);
+    let path = stamp_in(&trees, &"a".repeat(STAMP_CAP as usize));
+    let uid = own_uid(&path);
+    let read = read_stamp_as(&path, true, uid);
+    assert!(matches!(read, Stamp::Text(text) if text.len() as u64 == STAMP_CAP));
+    std::fs::write(&path, "a".repeat(STAMP_CAP as usize + 1)).expect("stamp");
+    assert!(read_stamp_as(&path, true, uid) == Stamp::Refused);
+}
+
+#[allow(unsafe_code)]
+fn set_umask(mask: libc::mode_t) -> libc::mode_t {
+    unsafe { libc::umask(mask) }
+}
+
+#[test]
+fn a_stamp_is_written_private_whatever_the_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let trees = Trees::new("mode-write", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let path = trees.state.join("deps-stamp");
+    // A umask of 0 leaves 0666 on a file created without an explicit mode.
+    let before = set_umask(0);
+    let done = write_stamp(&path, "x\n");
+    set_umask(before);
+    done.expect("stamp");
+    let mode = std::fs::metadata(&path).expect("stat").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_group_or_other_write_bit_refuses_a_private_stamp_each_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let trees = Trees::new("bits", &["node_modules"]);
+    let path = stamp_in(&trees, "x\n");
+    let uid = own_uid(&path);
+    for (mode, refused) in [
+        (0o600, false),
+        (0o644, false),
+        (0o620, true),
+        (0o602, true),
+        (0o666, true),
+    ] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("mode");
+        let read = read_stamp_as(&path, true, uid);
+        assert_eq!(read == Stamp::Refused, refused, "mode {mode:o}");
+    }
 }
