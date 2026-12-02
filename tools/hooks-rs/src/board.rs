@@ -470,7 +470,7 @@ fn changed<'a>(
     rows: impl Iterator<Item = (u64, &'a str, &'a str)>,
 ) -> Result<(), String> {
     let path = work.join("board-seen.txt");
-    let seen = std::fs::read_to_string(&path).unwrap_or_default();
+    let seen = crate::common::read_nofollow(&path).unwrap_or_default();
     let mut current = String::new();
     let mut shown = String::new();
     for (number, row, word) in rows {
@@ -485,7 +485,8 @@ fn changed<'a>(
             current += &line;
         }
     }
-    std::fs::write(&path, &current).map_err(|error| format!("{}: {error}", path.display()))?;
+    crate::common::write_nofollow(&path, current.as_bytes())
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     print!("{shown}");
     Ok(())
 }

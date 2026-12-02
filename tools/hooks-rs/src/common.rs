@@ -6,6 +6,33 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::sync::OnceLock;
 
+/// Write `text` to the file `path`, which fails on a link instead of following it.
+pub fn write_nofollow(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?
+        .write_all(text)
+}
+
+/// The text of `path`, or None when it is missing or a link.
+pub fn read_nofollow(path: &Path) -> Option<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut text = String::new();
+    std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
 pub fn block(message: &str) -> ! {
     eprintln!("BLOCKED: {message}");
     exit(2)

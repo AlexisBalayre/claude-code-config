@@ -237,6 +237,8 @@ impl Fixture {
             "store.git",
             "verify",
             "stamps",
+            "logs",
+            "board-seen.txt",
             "merge-command.w5-1",
         ]
         .map(|entry| format!("{work}/{entry}"));

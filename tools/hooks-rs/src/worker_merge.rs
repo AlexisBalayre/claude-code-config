@@ -447,7 +447,7 @@ pub fn run(args: &[String]) {
             // reads it from there when it sends that command.
             let log = work.join("logs").join(format!("worker-merge-{worker}.log"));
             std::fs::create_dir_all(work.join("logs"))
-                .and_then(|()| std::fs::write(&log, &report))
+                .and_then(|()| crate::common::write_nofollow(&log, report.as_bytes()))
                 .unwrap_or_else(|error| refuse(&format!("{}: {error}", log.display())));
             // A conflict is what the lead acts on, so its list stays on the screen.
             let shown = match code {

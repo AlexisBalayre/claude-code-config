@@ -162,6 +162,26 @@ fn audits_a_head_in_one_verdict_line() {
 }
 
 #[test]
+fn follows_no_link_planted_at_the_log() {
+    let fixture = Fixture::new("lead-log-link");
+    let victim = fixture.root().join("victim");
+    write(&victim, "keep\n");
+    let log = fixture
+        .work
+        .join(format!("logs/verify-{}.log", &fixture.head[..7]));
+    fs::create_dir_all(log.parent().expect("a directory")).expect("make logs");
+    std::os::unix::fs::symlink(&victim, &log).expect("plant the link");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("cannot write the log"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_to_string(&victim).expect("victim"), "keep\n");
+}
+
+#[test]
 fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
     let fixture = Fixture::new("lead-green");
     let out = fixture.verify(&fixture.head, &[]);
