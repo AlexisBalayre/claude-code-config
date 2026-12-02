@@ -251,6 +251,8 @@ impl Fixture {
             "store.git",
             "verify",
             "stamps",
+            "deps-stamp",
+            "deps-stamp.new",
             "merge-command.w5-1",
         ]
         .map(|entry| format!("{work}/{entry}"));
