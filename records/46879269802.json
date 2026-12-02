@@ -1,0 +1,188 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T12:22:51.197Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46879269802",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46879269802",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ea940688cafac6f4858603b9c4db1ee61ca76146",
+  "source": "pr",
+  "pr_number": 224,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "222-233",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test pins that a FRESH lock with an empty pid file keeps the call waiting. Quote: `if lock.dir.mtime().is_none_or(|since| now() - since <= 60) { return Ok(false); }` followed by `if lock.pid.is_some() { return Err(lock.dir.stray(\"pid\", \"empty, which a stopped holder may still write\")); }`. Mutant: move the `lock.pid.is_some()` Err above the 60 s age check. `stops_on_an_empty_pid_instead_of_clearing_it` backdates the dir 3600 s, so it still passes. `clears_an_empty_lock_older_than_a_minute` and `clears_an_old_lock_holding_only_a_label` only exercise the old path. `prints_no_notice_for_a_lock_with_no_pid_yet` has no pid file, so it never reaches the `pid.is_some()` branch. The mutant matters because `take()` creates `pid` exclusively and then writes it. In that window a fresh lock has an empty pid file, so a head-of-queue waiter would exit 1 against a healthy acquirer.",
+      "body": "**Test adequacy (fix):** the new empty-pid refusal depends on the 60 s age guard above it, and no test pins that guard for a lock that has an empty `pid` file.\n\n```rust\nif lock.dir.mtime().is_none_or(|since| now() - since <= 60) {\n    return Ok(false);\n}\n// ...\nif lock.pid.is_some() {\n    return Err(lock.dir.stray(\"pid\", \"empty, which a stopped holder may still write\"));\n}\n```\n\n**Why it matters:** `Dir::create` (`nofollow.rs:178`) opens `pid` with `O_WRONLY | O_CREAT | O_EXCL` and only then calls `write_all`. For a moment, a healthy acquirer's slot has an empty `pid` and a fresh mtime. A waiter at the head of the queue can reach `clear_stale` in that window, for example one that arrived in the same second with a lower pid. The guard is the only thing that keeps that waiter from exiting 1. The base code had the same guard, but it had no refusal behind it. This PR makes the guard decide between waiting and exit 1.\n\n**The surviving mutant:** move the `lock.pid.is_some()` refusal above the age check, and every test still passes.\n- `stops_on_an_empty_pid_instead_of_clearing_it` backdates the lock by 3600 s.\n- `clears_an_empty_lock_older_than_a_minute` and `clears_an_old_lock_holding_only_a_label` have no pid file and are backdated.\n- `prints_no_notice_for_a_lock_with_no_pid_yet` is fresh but has no pid file, so `lock.pid` is `None`.\n- `fake_lock` always writes a non-empty pid, and `holder()` waits until the pid has content.\n\n(Deleting the age check outright is caught by `prints_no_notice_for_a_lock_with_no_pid_yet`. Moving the refusal above it is not.)\n\n**Missing test:** put it next to `stops_on_an_empty_pid_instead_of_clearing_it`. Create the lock dir, write an empty `pid` without backdating, start a waiter, let it poll a few times, and assert that it is still alive and that `pid` still exists.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea940688cafac6f4858603b9c4db1ee61ca76146/tools/hooks-rs/src/gate_lock.rs#L222-L233",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/nofollow.rs",
+      "line": "184-205",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Dir::touch` writes through a hard link a worker plants at the lead's own queue entry: it opens the existing inode `O_WRONLY|O_CREAT`, `is_file()` passes, and `set_modified` bumps that file's mtime (contents untouched). `create` guards against this write-through and `touch` does not; refusing `meta.nlink() != 1` next to the `is_file()` check would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/nofollow.rs",
+      "line": "150-158",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Dir::read` maps only ELOOP to the `not_a_file` refusal, while `touch` also maps ENXIO. A Unix socket a worker binds at a queue entry, `pid` or `label` therefore stops the call with a raw \"No such device or address (os error 6)\" rather than the remove-the-whole-directory message; adding ENXIO to that arm would make the two consistent.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/nofollow.rs",
+      "line": "92-95",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Dir::names` converts entry names with `to_string_lossy`, so a non-UTF-8 byte in a worker-picked name becomes U+FFFD before `shown` sees it: the stray refusal in `clear_stale` names a path that does not exist, and `count_ahead` silently skips such an entry. Keeping names as bytes (`OsString`/`CStr::to_bytes`) would make the printed path exact.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "232, 244-254",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When a stray file keeps a stale slot from being removed, the head first prints \"clearing an empty lock left by a killed holder\" (or \"taking over the stale lock of pid N\") and only then refuses with \"<dir>/<name> is not a file of gate-lock's\", so the first line claims a clear that never happens; printing the notice only after `root.rmdir` succeeds would fix both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "202-211",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "If `take`'s `pid` write fails after its O_EXCL create (ENOSPC, EIO), it returns `Ok(false)` and leaves an empty `pid` in the slot it made; a minute later every caller refuses with \"pid is empty, which a stopped holder may still write\" until someone removes it by hand, where before this PR the empty lock cleared itself. Removing `pid`/`label` and the slot dir when a create fails after `made` succeeded would avoid wedging the lock.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/gate-lock.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc's list of what stops `gate-lock` with exit 1 (a link, a wrong-type path, a foreign file in a stale slot) omits two stops the code adds: an empty `pid` older than a minute, and a stale slot that cannot be emptied. Its \"A slot whose holder died is cleared by the head of the queue\" is no longer true in those cases. The new row in `docs/explanation/security-model.md` has the same gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "35-38",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Slot::inspect`'s comment \"The label first: a holder writes it before its pid\" does not support reading the label first. `take`'s doc (\"The label goes in first, so a waiter that reads the pid finds the label too\") holds only for a reader that reads the pid first. Reading the label first can yield a pid with no label, which then prints `pid N`. Either swap the reads or reword the comment to say what this order does protect.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "17",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new gate-lock row records only the no-follow guard. It leaves out the second guard this PR adds on the same boundary: every name a worker picks and every `label`/`pid` it writes prints escaped through `plugin_export::shown`. Without that, the model would not record a later bare `eprintln!` of a label as a regression, while the plugin-export row in the same table does state its escaping.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "465-472",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`writes_the_label_before_the_pid` pins the acquire's write order by finding `dir.create(\"label\"` and `dir.create(\"pid\"` in the source text with `include_str!`, not by behaviour: renaming `dir` or reformatting breaks it with no behaviour change, and a reorder through another helper passes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "90-97",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`open_queue` has one caller (`wait`, `let queue = open_queue(root)?;`); inlining its mkdir and no-follow open there drops the wrapper and a doc comment that repeats its name, for about -9 +4 lines with no behaviour change.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.493213,
+  "duration_ms": 401504,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 21819,
+    "cache_read": 349455,
+    "cache_creation": 66293,
+    "total": 437581
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 158,
+      "output": 116210,
+      "cache_read": 2409313,
+      "cache_creation": 409311,
+      "cost_usd": 5.0521286
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 14001,
+      "cache_read": 259564,
+      "cache_creation": 110020,
+      "cost_usd": 0.4410844
+    }
+  ],
+  "permission_denials": []
+}
