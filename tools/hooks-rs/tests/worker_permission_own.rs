@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Lead, WORKER};
+use common::{run, verdict, Lead, WORKER};
 use serde_json::json;
 
 const NO_ROUTE: &str = "no grant route";
@@ -427,10 +427,28 @@ fn a_call_that_only_names_a_secret_takes_the_grant_route() {
             "sh -ec 'cat docs/secrets-notes.md'",
             "bash -lc 'grep -rn JWT_SECRET .env.example'",
             "gcloud compute instances list --filter name=secrets-box",
+        ],
+    );
+    assert_allowed(
+        &lead,
+        &[
+            "grep -n ssm scripts/a.sh",
             "ls vault",
             "cat docs/explanation/security-model.md",
         ],
     );
+}
+
+/// Assert each Bash call is a known read that only names the word, so it needs no one's go.
+fn assert_allowed(lead: &Lead, commands: &[&str]) {
+    for command in commands {
+        let tmp = lead.tmp.path();
+        let payload = json!({"cwd": tmp, "tool_name": "Bash", "tool_input": {"command": command}});
+        let mut hook = lead.hook(WORKER);
+        hook.env("CLAUDE_PROJECT_DIR", tmp);
+        let verdict = verdict(&run(&mut hook, &payload.to_string()));
+        assert_eq!(verdict.behavior, "allow", "command: {command:?}");
+    }
 }
 
 #[test]
@@ -449,9 +467,14 @@ fn a_gh_read_that_only_names_merge_takes_the_grant_route() {
             "gh api graphql -f query='query($n:Int!){repository{pullRequest(number:$n){title}}}' -F n=5",
             "gh pr create --title \"auth token rotation\"",
             "echo through ${x}",
+            "git merge origin/main",
+        ],
+    );
+    assert_allowed(
+        &lead,
+        &[
             "echo through the api --input flag",
             "echo a high auth token count",
-            "git merge origin/main",
         ],
     );
 }
@@ -463,6 +486,8 @@ fn a_shell_use_of_the_settings_that_is_no_known_read_has_no_grant_route() {
         lead.tmp.path(),
         &[
             "cp a .claude/settings.local.json",
+            "cat '.claude/settings''.json'",
+            "cat .claude/'settings.json''x'",
             "echo x > .claude/settings.json",
             "echo x >.claude/settings.json",
             "echo x >&0/../.claude/settings.json",
@@ -637,7 +662,6 @@ fn a_git_use_of_the_settings_that_can_write_has_no_grant_route() {
             "git restore .claude/settings.json",
             "git apply .claude/settings.json",
             "git rm .claude/settings.json",
-            "git status -s .claude/settings.json",
             "git -C /w show HEAD:.claude/settings.json",
             "git -c core.pager=sh log -1 .claude/settings.json",
             "git show HEAD:.claude/settings.json --output=x",
@@ -669,6 +693,10 @@ fn a_known_read_of_the_settings_takes_the_grant_route() {
             "git -c core.pager=cat log -1 -- .claude/settings.json",
             "git --no-pager show HEAD:.claude/settings.json",
             "git -P show HEAD:.claude/settings.json",
+            "git status -s .claude/settings.json",
+            "cat .claude/sett'ings.json'",
+            "cat .claude/\"settings.json\"",
+            "cat .cl'aude'/settings.json",
         ],
     );
 }

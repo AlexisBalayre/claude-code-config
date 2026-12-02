@@ -155,7 +155,7 @@ fn a_no_checkout_refusal_names_the_call() {
 fn a_grant_route_refusal_says_no_standing_allow_matched() {
     let verdict = bash("wpr-grant", "cargo publish");
     assert!(!verdict.id().is_empty(), "{}", verdict.message);
-    let opening = "worker-permission: rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch): this call needs the user's go";
+    let opening = "worker-permission: rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go";
     assert!(verdict.message.starts_with(opening), "{}", verdict.message);
 }
 
