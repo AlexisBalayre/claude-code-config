@@ -1,0 +1,134 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T11:30:15.236Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46871164420",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46871164420",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8de8d7632ef0fb3d92b320585ba9513d472353e5",
+  "source": "pr",
+  "pr_number": 229,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "1156-1161",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The test treats every `git ` substring as a git call, but take() also emits `test ! -e '<dir>'/.git && ...` for each leading directory of an added path, and that text contains `git `. This fixture adds only the top-level file `h`, so the check passes today. On a merge that adds a file in a new directory it would fail. Count the call heads instead (e.g. `git -c`/` git -C`), or match the pin against ` git ` preceded by a separator.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "1154-1155",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment says the pin is checked on 'the restore steps too', but the fixture's worker commit touches only `g`, so the `.claude` (`--staged`) restore branch never appears in the printed command. Only the `--staged --worktree` restore is covered.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "1154-1155",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The two-line comment above `let pin` mostly restates the count assertion under it. Drop it, or fold it into the assertion message (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "200-202",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In the PINNED_GIT doc comment, the first clause (\"as `worker-merge` pins its own\") states what the code does, and the WHY is the sentence about keeping global and system config. The clause can go (-1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "121",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"That covers those two keys only: a hook defined in the config…, a URL rewrite and a filter still run\" reads as a complete list. Other keys these git calls read can still run a command too, such as `core.alternateRefsCommand` or `pager.<cmd>`/`core.pager`. worker-merge.md marks its list as examples ('say'); adding 'among others' here would match it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Commit 84ef9ab's message says the command exports GIT_CONFIG_NOSYSTEM and GIT_CONFIG_GLOBAL. Commit 19bc391 removed that and the final tree has no such export, so leave that claim out of a squash-merge message.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8788820999999998,
+  "duration_ms": 191585,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 11558,
+    "cache_read": 221865,
+    "cache_creation": 53216,
+    "total": 286649
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 94,
+      "output": 50102,
+      "cache_read": 1587281,
+      "cache_creation": 209830,
+      "cost_usd": 2.5286701999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 11351,
+      "cache_read": 298154,
+      "cache_creation": 82713,
+      "cost_usd": 0.3502119
+    }
+  ],
+  "permission_denials": []
+}
