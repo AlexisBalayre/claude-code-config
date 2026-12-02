@@ -1,0 +1,154 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T12:41:28.538Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46882418027",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46882418027",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27",
+  "source": "pr",
+  "pr_number": 233,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "71-72",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Main's stamp is now a single file in the state directory, guarded by a per-file sandbox bind that is set up when the worker launches. If the file is missing at launch, the worker sees /dev/null and a sandboxed gate treats main as behind, so it installs instead of cloning. If the lead later replaces the file by rename, the bind lapses in a running worker.",
+      "body": "**Main's stamp is now a file-level sandbox deny entry, and that same path is what a worktree reads to decide whether to clone.**\n\n```rust\n\"deps-stamp\",\n\"deps-stamp.new\",\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27/tools/hooks-rs/src/worker_launch.rs#L71-L72\n\nEvery `LEAD_ONLY` entry becomes `{work}/{entry}` in the worker's `sandbox.filesystem.denyWrite`, with no condition (`worker_launch.rs` ~L773 and L810-814). The repo already records how the Linux sandbox handles a denied path that does not exist. `worker_launch.rs` L762-764 leaves `.git/commondir` out on Linux because \"Linux binds /dev/null over a missing denied path\". `tests/worker_launch.rs` ~L600 says the same, and `lead.rs:46` and `pinned.rs:480` clean up the empty file this can leave on the host.\n\n**1. Default config: a worker's sandboxed gate installs instead of cloning.** `verify` and `pre-commit` run inside the sandbox (`worker_launch.rs:796`). Main's stamp is missing whenever main was installed by hand. That is the documented trusted case in `docs/workflow.md:70`, and it is also the state right after this PR lands. In that state, `read_stamp(&main_stamp, true)` opens the `/dev/null` bind and `fstat` reports a character device:\n\n```rust\nmatch read_stamp(&main_stamp, true) {\n    Stamp::Absent => old,\n    Stamp::Refused => true,\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27/tools/hooks-rs/src/ensure_deps.rs#L480-L489\n\nThe result is `Refused`, so `behind = true` and the gate falls through to `INSTALL_CMD`. `pre_commit.rs:62` already notes that \"A worker's sandbox may not let the install run\", so `verify` can fail outright. The worker's unsandboxed `Stop` hook sees a real `Absent` and clones, so the same tree clones in one gate and installs in another. Before this PR the worktree read `main/.git/deps-stamp`, which is inside the worker's `allowWrite`, so that path was never bound.\n\n**2. An empty file left on the host (plausible).** If the bind leaves an empty regular file at `{work}/deps-stamp`, the lead reads `Text(\"\")`. That does not match the keyed header, so every worktree gate counts main as behind. A worktree's `Stop` hook then returns the \"not installed\" error (L507-513), which contradicts `docs/workflow.md:70`.\n\n**3. The lead's rename removes the deny from a running worker (medium).** `write_stamp` runs `remove_file(deps-stamp.new)` and then `rename(new, deps-stamp)`:\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27/tools/hooks-rs/src/ensure_deps.rs#L144-L156\n\nBoth paths are bind-mount points inside a worker's namespace, and replacing them from the host detaches those mounts (Linux ≥ 3.18). The project's own `worker-launch.md` avoids this for the queue: it renames `queue.txt` inside `launch/`, \"which a worker is denied whole, so that rename removes no deny from a running worker\". Some setups let a worker write `{work}`: `WORKER_ALLOWED_WRITES` reaching it, or an `AGENT_WORK` under `/tmp`. Those are the setups these entries were added for, and in them a worker could then write a forged keyed stamp. The lead's unsandboxed gate in main would accept it, because the worker runs as the lead's uid.\n\n**Possible fix:** keep main's stamp in a lead-only directory that is denied as a whole, the way `launch/` is. For example, use `{work}/deps/stamp`, put `deps` in `LEAD_ONLY` in place of the two file entries, and have `worker-launch` create `deps/` before it builds the profile. An existing directory is bound as itself, renames inside it do not detach the bind, and the worker reads the live file.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "214",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the 64 KiB cap in `read_stamp_as` has no test",
+      "body": "**Test adequacy: no test covers the 64 KiB read cap.**\n\n```rust\n.take(64 * 1024)\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27/tools/hooks-rs/src/ensure_deps.rs#L206-L221\n\nEvery stamp in `ensure_deps_test.rs` and `tests/ensure_deps.rs` is a few bytes long. Deleting `.take(64 * 1024)` therefore fails no test, and the cap's only job, bounding the read of a planted huge file, goes unchecked. This PR is a fix, so the behaviour it adds needs a test that would catch it regressing.\n\nCurrently `take` truncates and returns `Text`. Either assert that truncation, or read one byte past the cap and refuse anything longer, then test it:\n\n```rust\n#[test]\nfn an_oversized_stamp_is_refused() {\n    let trees = Trees::new(\"big\", &[\"node_modules\"]);\n    let stamp = trees.root.join(\"big\");\n    std::fs::write(&stamp, \"x\".repeat(70 * 1024)).expect(\"stamp\");\n    assert!(read_stamp_as(&stamp, false, 0) == Stamp::Refused);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "152, 209",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the 0600 write mode and the full `0o022` mask have no test",
+      "body": "**Test adequacy: neither the 0600 write mode nor the full group/other mask is covered.**\n\n- `write_stamp` sets `.mode(0o600)` at L152. Drop it and the file is created 0644 under the usual umask 022. The `& 0o022` check at L209 accepts 0644, so every existing test still passes.\n- The only mode tests set 0o666 (`ensure_deps_test.rs:187`, `tests/ensure_deps.rs:526`). Narrowing the mask at L209 to `0o020` or `0o002` still refuses 0o666, so no test tells the masks apart.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27/tools/hooks-rs/src/ensure_deps.rs#L144-L156\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f075c5725fb1f92b0c34cc9c4febaf1a1cb4c27/tools/hooks-rs/src/ensure_deps.rs#L206-L211\n\nSuggested tests:\n\n```rust\n#[test]\nfn a_stamp_writable_by_group_or_other_alone_is_refused() {\n    use std::os::unix::fs::PermissionsExt;\n    let trees = Trees::new(\"bits\", &[\"node_modules\"]);\n    std::fs::create_dir_all(&trees.state).expect(\"state\");\n    let stamp = trees.state.join(\"deps-stamp\");\n    write_stamp(&stamp, \"x\\n\").expect(\"stamp\");\n    let own = unsafe { libc::geteuid() };\n    for mode in [0o620, 0o602] {\n        std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(mode)).expect(\"mode\");\n        assert!(read_stamp_as(&stamp, true, own) == Stamp::Refused, \"{mode:o}\");\n    }\n}\n```\n\nFor the write mode, assert that `write_stamp` produces exactly `0o600` with the umask cleared (`libc::umask(0)`, run serialized or in a subprocess because it changes process-wide state). Alternatively, call `write_stamp` on a file and check `mode() & 0o777 == 0o600`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "158-163",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When two clones share a state-dir name, the keyed header stops them reading each other's stamp, but each main gate still overwrites the shared `deps-stamp` (and races on the shared `deps-stamp.new`, since they hold different locks). Their main gates then reinstall in turn, and their worktrees count main as behind.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "513-546",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_group_writable_stamp_in_mains_own_gate_installs_again` and `a_fifo_at_mains_stamp_does_not_hang_the_gate` re-test paths already covered by the unit tests `a_group_writable_mains_stamp_installs` and `a_fifo_at_mains_stamp_is_skipped_and_installs`, and `mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking` already proves the AGENT_WORK wiring; deleting them saves ~33 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "430",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `made_for` closure now has a single caller (line 440); inline it as `read_stamp(&stamp, is_main).text()` per core.md §Altitude (no single-caller helper).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "480",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`let old = main.join(\".git/deps-stamp\").symlink_metadata().is_ok();` is used only in the `Stamp::Absent => old` arm; inline the expression there.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "529",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `ensure()` never runs the worktree flow through the binary",
+      "refutation": "Several integration tests in tests/ensure_deps.rs already run `ensure-deps` in `fixture.wt` with the same `AGENT_WORK=root/work` as the main-gate tests, e.g. `a_matching_lockfile_clones_the_main_checkouts_folders`, `a_second_run_with_nothing_changed_does_nothing`, `the_stop_hook_clones_before_it_lints`. The stated mutant line is already the current code. `agent_work` returns AGENT_WORK whatever directory it is given, so any mutation of that line also breaks main's gate, and `mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking` catches it. The clone assertions only bite on a reflink filesystem, which is a platform caveat rather than the claimed gap."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.0030624999999995,
+  "duration_ms": 384877,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 23220,
+    "cache_read": 436228,
+    "cache_creation": 61955,
+    "total": 521421
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 128,
+      "output": 82275,
+      "cache_read": 2115277,
+      "cache_creation": 255069,
+      "cost_usd": 3.5302773999999992
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 14357,
+      "cache_read": 331331,
+      "cache_creation": 118396,
+      "cost_usd": 0.4727851
+    }
+  ],
+  "permission_denials": []
+}
