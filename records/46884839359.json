@@ -1,0 +1,91 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T12:54:23.439Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46884839359",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46884839359",
+  "actor": "AlexisBalayre",
+  "commit_sha": "67a24f9a60f4bdf7c67979571ad63cb80e8054b0",
+  "source": "pr",
+  "pr_number": 235,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality",
+    "security",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality",
+    "security",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "\"Stale dependencies\" says the install runs whatever the commit holds, but ensure-deps --install runs INSTALL_CMD outside the sandbox over the worker's DEPS_DIRS folders and git-ignored files, which neither the diff nor as_committed checks.",
+      "body": "The new **Stale dependencies** bullet treats the commit as everything the install reads. It tells the lead to read `git --git-dir <store> diff <base>...<head>` because \"the install runs whatever the commit holds (`.npmrc`, install scripts)\", and then to run `ensure-deps --install <head>` outside the sandbox in the worker's worktree. The other safety steps (commit everything, no untracked file, stop the workers) rest on the same assumption.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/67a24f9a60f4bdf7c67979571ad63cb80e8054b0/.claude/skills/lead/SKILL.md#L62-L62\n\nThe install also reads files that are in no commit, and nothing checks them:\n\n- **`DEPS_DIRS` contents are not compared.** `as_committed` hashes only the lockfiles and `project.env`. It then passes `DEPS_DIRS` to `Pinned::changes` as the skip list, so the contents of those folders are never compared. https://github.com/AlexisBalayre/claude-code-config/blob/67a24f9a60f4bdf7c67979571ad63cb80e8054b0/tools/hooks-rs/src/ensure_deps.rs#L277-L295\n- **`DEPS_DIRS` contents are not cleared.** In `Mode::Install`, nothing clears or replaces those folders. `clone_all` runs only on the other branch, and `install()` runs `bash -c INSTALL_CMD` in place over the folders the worker left. https://github.com/AlexisBalayre/claude-code-config/blob/67a24f9a60f4bdf7c67979571ad63cb80e8054b0/tools/hooks-rs/src/ensure_deps.rs#L366-L414\n- **Ignored files pass unchecked.** `changes` lists untracked files with `--exclude-standard`, so a file the worktree's `.gitignore` ignores passes (an ignored `.npmrc` or `.pnpmfile.cjs`).\n\n**Static exploit path:**\n\n1. Inside its sandbox, a worker edits `node_modules/<pkg>/bin.mjs` and keeps the package metadata at the locked version.\n2. It commits a harmless lockfile bump.\n3. The lead reads a clean diff, stops the workers and runs the install.\n4. With an install that keeps existing folders (`npm install`, `pnpm install`; `npm ci` wipes them), the edited package survives. A root `prepare` script then runs the worker's code outside the sandbox.\n\nA `.venv` and an install that runs `.venv/bin/python` (`uv sync`, `poetry install`) work the same way.\n\n**Provenance:** the code hole comes from #175. `docs/workflow.md` already warns about ignored files, but it says nothing about the reused `DEPS_DIRS` contents. This bullet is the lead's own procedure for a possibly hostile worker, and it is new: it presents a reviewed diff as enough when it is not.\n\n**Fix within this PR's scope:** say in the bullet that ignored files and the worktree's `DEPS_DIRS` folders pass unchecked. Have the lead delete each `DEPS_DIRS` folder in the worktree once the workers are stopped and before the install, and take any other ignored file (or a folder that is a link) to the user. A code fix belongs to a follow-up: `--install` would clear `DEPS_DIRS`, and `as_committed` would refuse ignored files outside them.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "227",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `assert_ne!(empty, profile(), ...)` guard can go: the sibling tests that do the same `profile().replace(INSTALL, ...)` (lines 708, 829) carry no such check, and `INSTALL` is the profile's own constant.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0524705,
+  "duration_ms": 286931,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 11131,
+    "cache_read": 392500,
+    "cache_creation": 53996,
+    "total": 457643
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 56,
+      "output": 31042,
+      "cache_read": 977226,
+      "cache_creation": 150130,
+      "cost_usd": 1.7291472000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 8685,
+      "cache_read": 260808,
+      "cache_creation": 84125,
+      "cost_usd": 0.3233233
+    }
+  ],
+  "permission_denials": []
+}
