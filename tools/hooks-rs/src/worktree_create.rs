@@ -23,6 +23,37 @@ fn status(command: &mut Command) -> Result<(), i32> {
     }
 }
 
+/// Refuse a link at `.claude` of the worktree `tree`, or at a path under it that a launch writes,
+/// reads or denies its worker. The trunk or a worker can have put one there, and the launch runs
+/// outside any sandbox, so it would write through the link or read what it leads to.
+pub(crate) fn refuse_links(tree: &Path) -> Result<(), String> {
+    // Whole paths, never a trailing slash: that would follow a link.
+    for entry in [
+        ".claude",
+        ".claude/bin",
+        ".claude/bin/claude-hooks",
+        ".claude/hooks",
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".claude/project.env",
+    ] {
+        let at = tree.join(entry);
+        match at.symlink_metadata() {
+            Ok(found) if found.is_symlink() => {
+                return Err(format!(
+                    "{} is a link, which the launch does not follow",
+                    at.display()
+                ))
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {error}", at.display()))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Create `.worktrees/<name>` under the current directory on `<prefix>/<name>`, from origin's
 /// trunk, with this checkout's hooks binary and no dependencies installed. Returns the branch;
 /// Err holds the failed command's code.
@@ -56,6 +87,11 @@ pub(crate) fn create(config: &Config, name: &str) -> Result<String, i32> {
         &branch,
         &format!("refs/remotes/origin/{trunk}"),
     ]))?;
+    // Before the write below: the trunk's tree can hold a link there.
+    if let Err(error) = refuse_links(Path::new(&dir)) {
+        eprintln!("Error: {error}; the new worktree {dir} is left as it is");
+        return Err(1);
+    }
     let copy = Path::new(&dir).join(bin);
     if let Err(error) = std::fs::create_dir_all(Path::new(&dir).join(".claude/bin"))
         .and_then(|()| std::fs::copy(bin, &copy))

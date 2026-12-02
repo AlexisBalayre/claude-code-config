@@ -2,4 +2,6 @@
 
 Event: `PreToolUse`
 
-Denies a file tool's write anywhere but the worktree `AGENT_WORKTREE` names and `handoffs/` in the state directory `AGENT_WORK` names, judged by the path once every link on the way is resolved, the file itself included; a call inside gets no decision, so the permission rules still apply. The file tools ignore the sandbox, and the project's bare `Edit` and `Write` allows reach the whole disk, which no deny rule can carve one directory out of. It also denies a path that starts with `~` or holds a `..` segment, a dangling link, a call with no `file_path` or `notebook_path`, and every call when neither variable names a directory that exists.
+Denies a file tool's write anywhere but the worktree `AGENT_WORKTREE` names and `handoffs/` in the state directory `AGENT_WORK` names, judged by the path once every link on the way is resolved, the file itself included; a call inside gets no decision, so the permission rules still apply.
+The file tools ignore the sandbox, and the project's bare `Edit` and `Write` allows reach the whole disk, which no deny rule can carve one directory out of.
+It also denies a path that starts with `~` or holds a `..` segment, a dangling link, a call with no `file_path` or `notebook_path`, and every call when neither variable names a directory that exists.
