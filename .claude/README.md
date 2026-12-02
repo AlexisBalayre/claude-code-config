@@ -85,7 +85,7 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 │   ├── post-compact-state         # SessionStart(compact): re-inject live git/PR state
 │   └── source-check               # SessionStart: warn on a binary built from other sources
 │
-└── hooks/README.md        # Catalog of those subcommands
+└── hooks/                 # README.md indexes commands/<name>.md, the doc of each subcommand
 ```
 
 ---
