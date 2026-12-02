@@ -1,0 +1,136 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-02T18:15:30.944Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "46935922998",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/46935922998",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fcd917c020ad9079f275a5847d8c0721b4478912",
+  "source": "pr",
+  "pr_number": 230,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "feab4d59b2bc95c37418bc8918b1ce8aa9a7b871",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "9-17",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "76",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "143-149",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "572-581",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "178-182",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "12-15",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new `npm_`, `ASIA` and `[sr]k_live_` token prefixes are followed by `[A-Za-z0-9_-]{10,}` and have no left boundary, so common snake_case identifiers count as tokens. This repo's own `npm_config_userconfig` (worker_launch.rs:132, worker-launch.md:19) now prints `AUDIT hit token` and exits 1.",
+      "body": "**The widened token rule flags ordinary snake_case identifiers as tokens, including names in this repo.**\n\nEvery new prefix is followed by the old `ghp_` tail, `[A-Za-z0-9_-]{10,}`. That tail accepts `_`, and nothing stops a match from starting inside a word:\n\n```rust\nr\"(gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|AKIA|ASIA|glpat-|AIza|npm_|[sr]k_live_)[A-Za-z0-9_-]{10,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY\"\n```\n\nSo any snake_case identifier that contains a new prefix followed by 10 more word characters is read as a token. `audit` then prints `AUDIT hit token <file>:<line>` and exits 1, and the push waits until the user rules the hit fine.\n\nPlaces in this repo where it already fires:\n- `tools/hooks-rs/src/worker_launch.rs:132`: `(\"npm_config_userconfig\", &[\"\"]),`. `npm_` matches, and `config_userconfig` fills the tail.\n- `tools/hooks-rs/tests/worker_launch.rs:890`: the same string.\n- `.claude/hooks/commands/worker-launch.md:19`: a long paragraph line that holds `npm_config_userconfig`. Under `-U0`, any edit to that paragraph re-adds the whole line.\n\nIt also fires on common identifiers elsewhere:\n- npm's lifecycle variables: `npm_package_version`, `npm_config_registry`, `npm_lifecycle_event`.\n- `ASIA_PACIFIC_REGION`.\n- `[sr]k_live_` inside `network_live_statistics` or `task_live_updates_enabled`.\n\nThe old pattern matched none of these. The new test checks only bare prefixes followed by a space (`\"ASIA and npm_ and AIza and glpat- alone\"`), so it never tries an identifier that continues past the prefix.\n\n**Fix direction:** match each service's real format instead of the generic tail, and put a left boundary on the Stripe prefixes. For example:\n\n```rust\nr\"(gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|(^|[^A-Za-z0-9_])[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY\"\n```\n\nThe fixtures in `reads_the_token_shapes_of_the_common_services` would then need bodies of each format's length. Also add negative cases for `npm_config_userconfig` and `ASIA_PACIFIC_REGION`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/fcd917c020ad9079f275a5847d8c0721b4478912/tools/hooks-rs/src/audit.rs#L12-L15",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "618-621",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The worker's sandbox denies reading `audit-terms.txt` only as a single file, and the lead creates and edits that file while workers run. A worker process that is still running, such as a background Bash, can read the private names once the lead creates the file or replaces it by rename. That breaks the skill's \"no worker sees the names\".",
+      "body": "**A single-file read deny does not protect the terms file from a worker process that is already running.**\n\n```rust\n    let mut denied_reads = denied_reads;\n    denied_reads.push(format!(\"{work}/audit-terms.txt\"));\n```\n\nOn Linux, a `denyRead` on one file is a bind mount over that path, set up in each sandboxed command's own namespace when the command starts. The launcher already documents what that costs:\n- Lines 26-27: *\"on Linux, a rename over a file denied by itself removes that deny from a running worker\"*. This is why `launch/` and `logs/` are denied as whole directories.\n- Lines 810-811: Linux binds `/dev/null` over a missing denied path, so a file that does not exist yet is masked only by a placeholder.\n\nThe terms file runs into both cases:\n1. **First creation.** SKILL.md §5 has the lead create `audit-terms.txt` when it audits, which is normally while workers are running. A long-lived sandboxed process, such as a background Bash or a polling loop, started before the file existed. Its mask sits on a placeholder that the create or rename replaces, so it can read the file once it appears. It can also hard-link the file into its own worktree.\n2. **Later edits.** An editor that saves through a temp file and a rename drops the mount that other namespaces held on the old file. A running process then reads the new list.\n\nEither way, the worker can post the names on its own issue. That is exactly the leak the new comment says this deny prevents. Meanwhile SKILL.md §5 (line 76) and `audit.md` (line 8) tell the lead that the file is safe. The Read-tool rule is matched by path and is unaffected, so the gap is through Bash only.\n\n**Fix direction:** keep the list in a directory that the launcher creates before any worker starts and denies as a whole, the pattern that already protects `launch/`. For example, add `private` to the `for dir in [\"handoffs\", \"launch\"]` loop near line 606, push `{work}/private` instead of the file, and add `private` to `LEAD_ONLY`. Then point SKILL.md §5 and `audit.md` at `<state directory>/private/audit-terms.txt`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/fcd917c020ad9079f275a5847d8c0721b4478912/tools/hooks-rs/src/worker_launch.rs#L618-L621",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "180-205",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The token test lists only xoxb- and xoxe- for the xox[abeprs]- class, so deleting a, p, r or s from it still passes; add xoxa-, xoxp-, xoxr- and xoxs- to the key list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "worker-launch.md's sandbox read-deny list (\"a sandbox read deny on `~/.ssh`, `~/.config/gh`, ... and on where the launch's environment moves one of those\") omits the new `audit-terms.txt` deny in the state directory, which the launcher now writes to both `denyRead` and the Read-tool rules; add it to the list.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8635355000000007,
+  "duration_ms": 322747,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 14109,
+    "cache_read": 447888,
+    "cache_creation": 68914,
+    "total": 530927
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 98,
+      "output": 48197,
+      "cache_read": 1667036,
+      "cache_creation": 215413,
+      "cost_usd": 2.5815462000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 8473,
+      "cache_read": 276668,
+      "cache_creation": 67813,
+      "cost_usd": 0.2819893
+    }
+  ],
+  "permission_denials": []
+}
