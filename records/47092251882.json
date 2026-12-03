@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T11:08:53.026Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47092251882",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47092251882",
+  "actor": "AlexisBalayre",
+  "commit_sha": "32429414d8593f8ad09496ac35242af1c89f6890",
+  "source": "pr",
+  "pr_number": 230,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "8444846e80a84d33afe2a15f898676114646476b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "194",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The rewrite narrowed the left edge of the `sk-` rule to `(^|[^A-Za-z0-9])` and dropped the `\\\\[nrt]|%[0-9A-Fa-f]{2}` edges the previous head had. An `sk-` key after a `\\n`, `\\r` or `\\t` escape, or after any percent-encoding such as `%20` or `%3D`, now passes the audit. The previous head caught all of these.",
+      "body": "**`sk-` keys after an escape or a percent-encoding now pass the audit**\n\nAt 8444846 the shared edge `(^|[^A-Za-z0-9_]|\\\\[nrt]|%[0-9A-Fa-f]{2})` came before the whole token group, `sk-` included. This commit drops the edge from every other prefix, which only widens what they match. For `sk-` it keeps a narrower edge instead:\n\n```\n(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}\n```\n\nEach escape and each percent-encoding ends in a letter or a digit, so these now get `AUDIT ok`:\n\n- `\"line1\\nsk-proj-…\"`, a JSON or Rust string with a literal `\\n`, `\\r` or `\\t` before the key\n- `Authorization:%20Bearer%20sk-ant-…`, a URL-encoded header\n- `key%3Dsk-…`, an encoded query string\n\nNo other alternative in the regex matches these, and `lead_store.rs` passes the diff lines, commit messages and `--text` files in raw, with nothing decoded first. `sk-` is the prefix of OpenAI and Anthropic keys (`sk-proj-`, `sk-ant-`), which are probably the keys most likely to leak in this repo.\n\nThe old test asserted a hit for `sk-` after `a\\\\n`, `a%3D` and `a%20`. The new `let edges = if prefix == \"sk-\" { 3 } else { 6 };` skips those edges for `sk-` only, so the suite no longer covers the case it lost. It also contradicts the commit message's claim that \"no escape or encoding before a key hides it\".\n\nThis is a separate issue from the tracked `\\x3d`/`=` gap: these edges were covered before this commit. The suggestion restores them and adds `\\x`/`\\u`, which also closes the tracked case. None of these edges can end a word like `risk-` or `task-`, so the reason for keeping an edge on `sk-` still holds. The `take(edges)` special case can then go, so every prefix is tested on all six edges.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/32429414d8593f8ad09496ac35242af1c89f6890/tools/hooks-rs/src/audit.rs#L14-L14>\nTest: <https://github.com/AlexisBalayre/claude-code-config/blob/32429414d8593f8ad09496ac35242af1c89f6890/tools/hooks-rs/src/audit.rs#L188-L192>",
+      "suggestion": "        r\"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,}|[sr]k_live_[A-Za-z0-9]{24,}|(^|[^A-Za-z0-9]|\\\\[nrt]|\\\\x[0-9A-Fa-f]{2}|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY\","
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the short tails are tested as no hit for only four shapes, not for the other seven the commit message covers.",
+      "body": "**Test adequacy: most of the new fixed tails have no short-tail negative case.**\n\nThe commit message says the tests cover \"the identifiers and short tails as no hit\". In `reads_no_token_in_an_identifier_or_a_bare_prefix`, the one-character-short block covers only `AKIA`, `ASIA`, `AIza` and `npm_`. The positive test builds each key at its exact length, and the regex has no right boundary, so a looser lower bound still matches every positive. Validation traced every negative fixture in the file. These mutants of line 14 still pass the whole suite:\n\n- `gh[pousr]_[A-Za-z0-9]{36}` changed to `{30}`. The only ghp fixture, `my_ghp_abcdefghijklmnop`, has a 16-character tail.\n- `github_pat_…{82}` changed to `{40}`. No negative fixture contains `github_pat_`.\n- `glpat-…{20}` changed to `{10}`. The only negative is `glpat-` with an empty tail.\n- `(xox[abeprs]|xapp)-…{20,}` changed to `{10,}`. No negative fixture contains `xox` or `xapp`.\n- `sk-…{10,}` changed to `{3,}`. Both `sk-` negatives are stopped by the left edge before the length check runs.\n\n(`[sr]k_live_` changed to `{10,}` is killed, but only by accident, through `network_live_statistics`.)\n\nThese fixed tails are what keep identifiers from becoming hits now that the left edge is gone, so a regression in one would put back the false positives this commit removed. A sibling test in the same style kills each mutant:\n\n```rust\n#[test]\nfn reads_no_token_one_character_short_of_its_tail() {\n    let pool = \"ABCDEF0123\".repeat(9);\n    let shapes = \"ghp_/35 github_pat_/81 xoxb-/19 xapp-/19 glpat-/19 sk_live_/23 rk_live_/23 sk-/9\";\n    for shape in shapes.split(' ') {\n        let (prefix, tail) = shape.split_once('/').expect(\"a shape\");\n        let text = format!(\"key {prefix}{}\", &pool[..tail.parse().expect(\"a length\")]);\n        let mut audit = Audit::new(&[]);\n        audit.text(\"m\", &text);\n        assert_eq!(audit.verdict(\"h\"), [\"AUDIT ok h\"], \"{text}\");\n    }\n}\n```\n\nThe file sits near the 800-line cap, so check the headroom first. The shapes could instead go into the existing negative test's short block.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/32429414d8593f8ad09496ac35242af1c89f6890/tools/hooks-rs/src/audit.rs#L14-L14>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "With the left boundary gone, any lowercase kebab-case name with a word ending in 'xapp' or 'xoxb' etc. and 20 or more letters, digits or hyphens after the dash is now reported as a token hit. For example, 'flexapp-component-library-v2' or 'inboxapp-backend-service-prod' match through '(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,}', while the old regex rejected them because a letter came before 'xapp'. The commit's claim covers snake_case names only. A kebab-case tail that is not fixed-length and allows '-' is not covered by it. The result is a spurious audit hit that someone has to check by hand, not a missed leak. Requiring a non-letter before 'xox'/'xapp', for example '(^|[^a-z])(xox[abeprs]|xapp)-', keeps Slack tokens that follow an escape or an encoding, since those end in a letter only for \\n, \\r and \\t.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: the key pool is uppercase letters and digits only, so no test exercises the `_` and `-` members of the charsets or the lowercase range. Dropping `_` from `github_pat_[A-Za-z0-9_]`, `_`/`-` from `AIza`, `glpat-` or `sk-`, `-` from the `xox` tail, or `a-z` from any class passes the suite, and so does shrinking `xox[abeprs]` to `xox[be]`, because only `xoxb-` and `xoxe-` are positives. Add shapes with `_`, `-` and lowercase in the tail, plus `xoxa-`, `xoxp-`, `xoxr-` and `xoxs-`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the `sk-` edge changed from `[^A-Za-z0-9_]` to `[^A-Za-z0-9]`, so an `_` before `sk-` (e.g. `my_sk-abcdefghijkl`) now hits where it did not before, and no test pins either behavior. If the change is intended, add it as a positive case. If not, add it as a no-hit case and restore the `_` exclusion.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR body says \"Each token has a left word edge and its service's own tail where it has one\", which this commit made false: only `sk-` keeps a left edge (`(^|[^A-Za-z0-9])sk-`), and every other token matches on its fixed tail after any character. Suggested wording: \"Each token is matched by its service's own fixed tail, with no left edge except `sk-`, whose tail is open-ended.\"",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7698272000000004,
+  "duration_ms": 211974,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 13453,
+    "cache_read": 352366,
+    "cache_creation": 56947,
+    "total": 422780
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 38,
+      "output": 33449,
+      "cache_read": 476078,
+      "cache_creation": 125918,
+      "cost_usd": 1.5647786000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 6366,
+      "cache_read": 79446,
+      "cache_creation": 53360,
+      "cost_usd": 0.2050486
+    }
+  ],
+  "permission_denials": []
+}
