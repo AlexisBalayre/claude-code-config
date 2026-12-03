@@ -442,6 +442,29 @@ fn a_worktree_install_refuses_an_ignored_file_outside_the_dependency_folders() {
 }
 
 #[test]
+fn a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_binary() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("deps-unreadable");
+    write(
+        &fixture.wt.join(".gitignore"),
+        "node_modules/\n.worktrees/\n.npmrc\n.claude/bin/\n",
+    );
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    let hidden = fixture.wt.join("hidden");
+    write(&hidden.join(".npmrc"), "x\n");
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o311)).expect("chmod");
+    let out = install();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(fixture.log(), "");
+    fs::remove_dir_all(&hidden).expect("remove the folder");
+    write(&fixture.wt.join(".claude/bin/claude-hooks"), "x\n");
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
 fn a_worktree_install_removes_what_the_worker_left_in_the_dependency_folders() {
     let fixture = Fixture::new("deps-cleared");
     let read = commit_lock(&fixture.wt, "v2\n");

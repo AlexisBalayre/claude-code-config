@@ -262,9 +262,9 @@ impl Pinned {
     }
 
     /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
-    /// untracked ones included, one per line, as is each ignored `.gitignore` outside the
-    /// folders `skip` that has a package manifest in its folder or below, and each submodule
-    /// path outside them that holds anything. The index and excludes are the store's or the
+    /// untracked ones included, one per line, as is each ignored file outside the folders
+    /// `skip` but `.claude/bin`, which the launcher fills and a worker cannot write, and each
+    /// submodule path outside them that holds anything. The index and excludes are the store's or the
     /// user's, so none a worker writes hides a file. The tree's attributes are off, since one
     /// can make a changed file compare equal: a file they or `core.autocrlf` convert differs.
     /// None when git fails, as one without `--attr-source` does.
@@ -283,10 +283,13 @@ impl Pinned {
                 .args(args)
                 .env("GIT_WORK_TREE", tree)
                 .env("GIT_INDEX_FILE", &index)
+                .stderr(Stdio::piped())
                 .output()
                 .ok()?;
-            out.status
-                .success()
+            // A listing skips a folder it cannot open, warns and still succeeds: that is no
+            // empty folder.
+            let unread = String::from_utf8_lossy(&out.stderr).contains("could not open directory");
+            (out.status.success() && !unread)
                 .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
         };
         let compare = || -> Option<String> {
@@ -318,6 +321,7 @@ impl Pinned {
                 "--",
             ];
             args.extend(outside.iter().map(String::as_str));
+            args.push(":(exclude,literal).claude/bin");
             let ignored: Vec<String> = run(&args)?
                 .split_terminator('\0')
                 .map(|file| format!("{file}\n"))
