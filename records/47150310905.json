@@ -1,0 +1,292 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T16:36:54.723Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47150310905",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47150310905",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f03b0f81f5ce2ac8fa41f731cf2569dbd683e682",
+  "source": "pr",
+  "pr_number": 230,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "114",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A hit on an added line is printed at `<file>:<line>` using the raw name from the `+++` header, so a file name holding a token, email, home path or term reaches stdout whenever that file's content also has a hit.",
+      "body": "The earlier fix moved only hits on the name itself to `filename:<n>` (`names`). `diff` still builds each added line's place from the `+++` header, which the worker controls. With `core.quotePath=false` (`lead_store.rs` L143) the name is not even quoted:\n\n```rust\n} else if header && line.starts_with(\"+++ \") {\n    file = line[4..].to_owned();\n...\n} else if line.starts_with('+') && !header {\n    self.line(&format!(\"{file}:{at}\"), &line[1..]);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/audit.rs#L102-L116\n\nExample: a worker commits `notes/ghp_<36 chars>.md` (or `docs/home/alice/x.md`, or a name holding a `--terms` word) whose content has a dash or an address. The audit prints `AUDIT hit token filename:1` and then `AUDIT hit dash notes/ghp_<36 chars>.md:3`, so the secret ends up in the lead's context after all. That breaks the module doc (\"never the text it matched, which may be a secret\") and `audit.md` (\"A name sits at `filename:<n>` ... so it is never printed\"). `tests/lead_verify.rs` L163 (`AUDIT hit term LET a.ts:1`) pins the raw-name format.\n\nTwo correctness instances raised the same root cause.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "609",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "worker-launch never creates logs/, so a worker launched before the lead's first verify or worker-merge gets its write deny on logs as a mount over an empty file; ensure_dir then deletes that file, which drops the running worker's deny on logs/.",
+      "body": "This PR adds `logs` to `LEAD_ONLY` (L76), so it becomes a sandbox `denyWrite`. But the launcher creates only three directories before it writes the profile:\n\n```rust\nfor dir in [\"handoffs\", \"launch\", \"private\"] {\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/worker_launch.rs#L609-L613\n\nWhen `logs` is missing, Linux binds `/dev/null` over a new empty file at that path (the comment at L815-816 says so). The lead's first `verify` (`lead_store.rs` L226) or `worker-merge` (`worker_merge.rs` L476) then calls the new `ensure_dir`, which deletes that file and creates the directory:\n\n```rust\nOk(meta) if meta.is_file() && meta.len() == 0 => {\n    std::fs::remove_file(dir)?;\n    std::fs::create_dir(dir)\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/common.rs#L15-L26\n\nUnlinking a mount point in another namespace detaches that mount there, so the running worker loses its deny on `logs/`. The comment beside `private/` (L621-624) relies on the same behaviour, and it is why `launch/` and `private/` are created up front.\n\n**Precondition:** this grants a write only when the state directory is inside the worker's write scope: `AGENT_WORK` under a writable location, or a `WORKER_ALLOWED_WRITES` entry covering it. That is the setup `LEAD_ONLY` exists to protect. In it, the worker can rewrite `logs/worker-merge-<worker>.log`, from which the lead reads the command it sends. It can also forge the verdict line `run_logged` reads back, or swap `logs` for a link between `ensure_dir`'s check and `open_nofollow`, since `O_NOFOLLOW` covers only the last part of the path.\n\nTwo correctness instances found the same gap.",
+      "suggestion": "for dir in [\"handoffs\", \"launch\", \"private\", \"logs\"] {"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "474-494, 578-581",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "board --changes saves each new action to board-seen.txt before printing it, so a kill or failed stdout write in between loses that action for good instead of printing it twice.",
+      "body": "`changed` writes `board-seen.txt` with the current actions and only then returns the new lines. `run` prints them afterwards with `print!`:\n\n```rust\n    crate::common::write_nofollow(&path, current.as_bytes())\n        .map_err(|error| format!(\"{}: {error}\", path.display()))?;\n    Ok(shown)\n```\n```rust\n        return print!(\n            \"{}\",\n            changed(&work, &found).unwrap_or_else(|error| fail(error))\n        );\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/board.rs#L474-L494\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/board.rs#L578-L581\n\nRust ignores SIGPIPE and nothing in the crate restores it outside `gate_lock.rs`. So when the Monitor loop in SKILL.md §7 outlives its reader, `print!` panics on EPIPE after the action has already been recorded as seen. A kill between the two steps does the same. No later poll prints `#<n> ready`, `red`, `threads` or `conflict` again while that action lasts, so the lead never wakes on it.\n\n`inbox` in the same file does it the other way round on purpose (L432): \"Printed before the offset moves: showing a request twice beats losing it.\"\n\nFix: print and flush `shown` first, returning an error on a stdout failure as `inbox` does, and only then call `write_nofollow`. For example, have `changed` return `(shown, current)` so that `run` prints, flushes and then saves.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "97-101",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`Audit::diff` numbers a binary hit by its count of `diff --git` headers, but `names` numbers files from `--name-only -z`, and the two lists do not match one-to-one, so `binary filename:<n>` can point the lead at the wrong file or past the end of the list.",
+      "body": "`diff` counts patch sections:\n\n```rust\nif line.starts_with(\"diff --git \") {\n    header = true;\n    count += 1;\n} else if header && line.starts_with(\"Binary files \") {\n    self.hits.insert(format!(\"binary filename:{count}\"));\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/audit.rs#L97-L110\n\n`names` numbers the NUL-separated `--name-only -z` list instead. The two lists come from separate `git diff` calls ([lead_store.rs#L144-L152](https://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/lead_store.rs#L144-L152)), and they drift apart in two cases:\n- **Type change** (file to symlink, or symlink to file): the patch splits it into a deletion and a creation, so there are two `diff --git` sections, but `--name-only` lists the path once. Every later binary hit is numbered one too high.\n- **`diff.submodule=log` in the lead's global config:** `Pinned::command` does not override it, so a gitlink change prints `Submodule ...` with no `diff --git` header, while `--name-only` still lists it. Later binary hits are numbered one too low.\n\n`audit.md` and SKILL §5 tell the lead to read each hit in place. With a shifted index the lead opens the wrong file and may rule it fine, while the real binary, never read, gets pushed.\n\nFix: number both kinds of hit from one listing. For example, a single `git diff --numstat -z` gives one record per file and marks a binary as `-\\t-`. Also pass `--submodule=short` to every diff call.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "103",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The lead skill says `board --changes` prints `#<n> red <head> <checks>` and `#<n> conflict <paths>`, but the binary prints counts (`red <head> failed: <count>`, `conflict paths: <count>`), so a lead following the skill expects check names and paths the wake-up line never carries.",
+      "body": "The skill line this PR adds:\n> `board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> red <head> <checks>`, `#<n> threads ...`, `#<n> conflict <paths>`)\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/.claude/skills/lead/SKILL.md#L103\n\nWhat `actions` builds:\n```rust\nfound.push((\"red\", format!(\"{head} failed: {}\", red.len())));\n...\nfound.push((\"conflict\", format!(\"paths: {}\", paths.split(' ').count())));\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/board.rs#L441-L470\n\nThe PR's own `board.md` says the lines \"hold counts and a head, never a check name or a path\". Counts are the point: check names and paths are worker-written text. The skill, which the lead acts on, promises the opposite.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the token tests only feed uppercase-plus-digit tails and only the xoxb-/xoxe- prefixes, so narrowing the tail classes or the xox[abeprs] prefix class still passes the suite and lets a real key through the gate.",
+      "body": "`reads_the_token_shapes_of_the_common_services` builds every key from `pool = \"ABCDEF0123\".repeat(9)`, so each positive uses only `[A-Z0-9]`. Its shape list has `xoxb-` and `xoxe-` but no `xoxa-`, `xoxp-`, `xoxr-` or `xoxs-`. Outside it, the only lowercase tail in the suite is one `ghp_` case, and `tests/lead_verify.rs` has no token fixtures.\n\nMutants the suite passes, each of which makes the audit print `AUDIT ok` on a real token:\n- `github_pat_[A-Za-z0-9_]{82}` changed to `[A-Za-z0-9]{82}`\n- `glpat-[A-Za-z0-9_-]{20}` or `AIza[A-Za-z0-9_-]{35}` with `_` and `-` dropped\n- `(xox[abeprs]|xapp)` changed to `(xox[be]|xapp)`\n- any tail narrowed from `[A-Za-z0-9]` to `[A-Z0-9]`, for example `npm_`\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f03b0f81f5ce2ac8fa41f731cf2569dbd683e682/tools/hooks-rs/src/audit.rs#L14\n\nFix: add `xoxa-`, `xoxp-`, `xoxr-` and `xoxs-` to `shapes`, plus a test whose tails use the whole class (lowercase, `_`, `-`). For example, `github_pat_` followed by `\"aB_-9\".repeat(17)` cut to 82 characters, `glpat-` followed by `\"a_-bC\".repeat(4)`, and `xoxp-` followed by `\"a-bC9\".repeat(4)`, each asserting `AUDIT hit token`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "10",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Still present at head: the `path` rule `/(Users|home)/[A-Za-z0-9._-]+` has no left edge. Repo-relative paths and URL paths are therefore home-path hits: the changed name `src/pages/home/index.tsx` (`path filename:<n>`), `import Home from \"./pages/home/Home\"`, and `https://example.com/home/x`. A PR touching a `home/` route folder exits 1 on a false alarm. A left edge `(^|[^A-Za-z0-9._-]|\\\\[nrt])` drops these and keeps `\"/home/u`, `file:///Users/u` and `C:/Users/u`. The cost is missing prefixed forms like `/mnt/c/Users/u` and `/var/home/u`, so the trade-off is the author's call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14, 35",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two false-hit shapes. (a) Still present at head: `(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,}` has no left edge, so kebab names like `flexapp-component-library-v2` are token hits. (b) New: the `<name>@<version>` exemption needs a domain of only digits and dots, so retina asset names `logo@2x.png` and `AppIcon@3x.png` are email hits. This applies both as changed names (names() runs every rule) and as references in added lines (CSS `url(icon@2x.png)`, Xcode `Contents.json`). Prerelease versions like `typescript@5.6.0-dev.20240101` hit the same way. Both cost a lookup and a user ruling, never a missed leak.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "142-160",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Still present at head: the diff uses `{base}...{head}` and the log uses `{base}..{head}`. `Lead::base` returns the empty tree on purpose when the head shares no commit with the trunk, and git rejects a tree in either range. So `audit` exits 2 with 'git could not read the range' and can never audit such a head. It fails closed, and lead skill §4 step 1 already sends an empty-tree base to the user before §5, so this is a nit. `base` is already the merge base, so `diff <base> <head>` as two arguments gives the same patch and also works with a tree. For the log, use `<head>` alone when `cat-file -t <base>` is not `commit`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "151",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The audit reads only the net `base...head` diff, so a secret added in one commit and removed in a later one passes with `AUDIT ok`, yet still goes public in the pushed history and in the PR's commits. The lead skill's §5 'Not checked' list does not name this gap, while its done-criterion trusts `AUDIT ok`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "24",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`ensure_dir` is not idempotent under concurrency: when two lead commands make `logs/` at once (two `verify <head>` in parallel slots, or `verify` beside `worker-merge`), the loser's `create_dir` fails with `AlreadyExists`, or its `remove_file` of the empty sandbox file fails. `verify` then exits 2 with `cannot write the log` before any gate runs. This happens only on the run that first creates `logs/`, and fails closed (`worker-merge` falls back to printing the whole report); treating `AlreadyExists` followed by a `symlink_metadata` that shows a real directory as success would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-merge.md",
+      "line": "10",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc says worker-merge prints only the report's first line and `log: <path>`, but on exit 0 `worker_merge.rs` (L485-493) prints everything before \"The worker takes it\", including the `.claude/` paths to install; the lead skill §3 states this correctly, so add the `.claude/` paths to the doc sentence.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `sk-` left edge is only tested after a space, `=`, an escape or an encoding. Letting `_` count as a boundary (so `a_sk-<10+>` is a hit) or excluding it is pinned by no test either way; add one case for the intended behavior.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "404",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No integration test drives `board --changes` for the threads or red action through the real board, so the `actions(...)` argument wiring (`report.red`, `report.threads` as (unresolved, all)) is unpinned end to end. Only ready and conflict run through `fixture.board`. A swapped tuple field or a wrong red source in `pr_row` would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "107",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `audit` refusals (no branch, a missing or unreadable `--terms` file, a stray flag, and the nonzero exit on a hit) are only partly pinned. No test covers the usage, a missing branch, or an unreadable file, which would otherwise exit 0 or panic. The `128+signal` exit in `run_logged` is also untested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "113",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `Report.red: Vec<String>` (and its doc line) is only read as `red.len()` in board.rs `actions`, and `Report.failed` already holds that count. Pass `report.failed` and make the `actions` parameter `failed: usize`. Output stays the same because `failed: failed.len()` and `red: failed` come from the same Vec. The board unit tests' `vec![\"a=FAILURE\"; count]` and `let red = [...]` setups become plain counts. -5 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "420",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`changes_prints_a_ready_head_and_then_nothing` repeats coverage. `changes_prints_each_new_action_once`, just above it, already checks the `#1 ready <head7>` line on the first run and empty stdout on the second, on the same `ready_pr` and `clean_state` fixture. The only extra in the second test is a conflict line. Delete the second test. -11 +0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "165",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `get` closure in `audit` reimplements `Pinned::read` (pinned.rs:170): it builds `pinned.command()`, runs `.output()`, decodes lossily and trims. Use `lead.pinned.read(&[settings..., \"config\", \"--get\", key]).unwrap_or_default()`. A missing key turns into \"\" either way, so the `!name.is_empty() && !email.is_empty()` match below still decides. -8 +4.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "52",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Both fallbacks in `Audit::new` are unreachable: `.ok()?` on the constant `LEAKS` regexes and `if let Ok(regex)` on a `regex_lite::escape`d term inside a fixed pattern. You cannot write an input that fails to compile there, and the unit tests already compile every `LEAKS` entry. A real failure would also silently drop a rule and print `AUDIT ok`. Use `.map(...Regex::new(pattern).expect(...))` and push the term regex unconditionally. -3 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "625",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`let mut denied_reads = denied_reads;` only re-binds as mutable. Declare `let mut denied_reads` where it is built (line 567) and keep only the `push`. -1 +0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "143",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test const `DIFF` has one user (`a_hit_names_its_kind_and_line_but_not_the_text`). Inline it into that `audit.diff(...)` call, as the test beside it already does. -2 +1.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "A bare `git diff` failed on a sandbox error about `.git/config.worktree.lock`; the reviewer read `gh pr diff 230` instead, so coverage was unaffected."
+    }
+  ],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.9566753,
+  "duration_ms": 657743,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 25755,
+    "cache_read": 424718,
+    "cache_creation": 67834,
+    "total": 518325
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 262,
+      "output": 160033,
+      "cache_read": 5953445,
+      "cache_creation": 588061,
+      "cost_usd": 7.536203999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 10735,
+      "cache_read": 418638,
+      "cache_creation": 108471,
+      "cost_usd": 0.42047130000000005
+    }
+  ],
+  "permission_denials": []
+}
