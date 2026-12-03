@@ -1,0 +1,101 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T17:36:35.765Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47163725663",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47163725663",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a2eeddf5e700f43dc146191e9c0536fab0a979f9",
+  "source": "pr",
+  "pr_number": 252,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "612c42826b9e3327fd4d265e90e0503f0580f29c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "286-293",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "367-373",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "294-301",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`unreadable` collects warnings from every `run` call. Two of them walk the work tree: the untracked listing (`ls-files --others --exclude-standard`, L323) and the ignored listing (`ls-files -z --others --ignored ...`, L336). An unreadable folder that is not ignored, like the test's `hidden/`, is opened and warned about by both, so the refusal lists `hidden/ (git cannot open it)` twice. It still refuses, but the message is noisy. A fix is to skip a line already in `unreadable` before pushing it, or to collect the names in a `BTreeSet` and join them at L340.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "294-298, 336-339",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A name the worker controls reaches the lead's refusal message raw, so the listing can mislead even though it still refuses. The new parse cuts the name at the first `'` and at the first newline (`line.split(\"could not open directory '\").nth(1)` then `name.split('\\'').next()`, line by line via `.lines()`). A folder named `x'y/` is listed as `x (git cannot open it)`, and one named `a\\nb/` as `a (git cannot open it)`. Control bytes such as ESC pass through to the lead's output unchanged. The root cause is that worker-controlled paths go into the `Err` text unquoted. The same thing happens in the `-z` ignored listing at L336-339 (`.split_terminator('\\0').map(|file| format!(\"{file}\\n\"))`, added earlier in this PR): a newline in an ignored file's name forges extra lines in the listing. The `untracked` and `changed` listings do not have this problem, because without `-z` git C-quotes them (under the default `core.quotePath`). Exit code 1 holds in every case, so this is a readability and integrity problem in what the lead sees, not a bypass. A possible fix is to escape both sinks the same way, e.g. `name.escape_debug()` / `file.escape_debug()`, or to use `{:?}`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1720430000000002,
+  "duration_ms": 112501,
+  "num_turns": 10,
+  "tokens": {
+    "input": 8,
+    "output": 6985,
+    "cache_read": 156099,
+    "cache_creation": 39758,
+    "total": 202850
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 34,
+      "output": 20456,
+      "cache_read": 303688,
+      "cache_creation": 87691,
+      "cost_usd": 1.0277226000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3865,
+      "cache_read": 83919,
+      "cache_creation": 38897,
+      "cost_usd": 0.1443204
+    }
+  ],
+  "permission_denials": []
+}
