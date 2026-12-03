@@ -15,8 +15,10 @@ Gates a commit a worker named, from the main checkout, in a checkout of the lead
 It takes the full 40-character id, the base as `store` does, and the commands of the main checkout's `project.env`, so a branch's change to them is not applied.
 It runs under a gate lock of the store's own, with the main checkout's `GATE_SLOTS`: once that many runs hold it, the next waits.
 Each slot has its own checkout and cargo build directory: `verify/tree` and `verify/target` for the first, `verify/slot-<n>/tree` and `verify/slot-<n>/target` for slot `<n>`.
-The build directory is kept from run to run.
+Both are kept from run to run: the next run moves the checkout to its head with `git checkout --force`, as `store` runs git (no hook, no fsmonitor, the store's objects only), and deletes every file the tree does not track, ignored ones too, so only the files that differ get a new mtime and cargo rebuilds only those.
+A checkout whose `.git` is not an entry this store made is made again from scratch.
 There it runs `INSTALL_CMD`, then the gates of `verify`; a green tree is stamped in `stamps` in the state directory, which `pre-push` accepts as it does a worktree's `verify-stamp`.
-The checkout is removed after the run.
+To clear the folders, delete `verify` in the state directory with no verify running; the next run builds from scratch.
+A worker's sandbox cannot write them.
 The branch's code (install scripts, build script, tests) runs with the lead's rights, outside any sandbox.
 It refuses as `store` does.
