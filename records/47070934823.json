@@ -1,0 +1,132 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T08:59:59.126Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47070934823",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47070934823",
+  "actor": "AlexisBalayre",
+  "commit_sha": "24e49912b4ff96e8758106a84026c92358c8b280",
+  "source": "pr",
+  "pr_number": 249,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/next_version.rs",
+      "line": "8-11",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The shipped tests would not notice if `:(top)` were dropped from either pathspec: every test runs `next_version()` with `current_dir(repo)` at the repo root, where a plain pathspec and a `:(top)` pathspec select the same commits, so a mutant `const BINARY_PATHS: [&str; 2] = [\"tools/hooks-rs\", \".github/workflows/release.yml\"];` passes the suite while making the command silently release nothing when run from a subdirectory.",
+      "body": "**Test adequacy: the tests don't pin the `:(top)` magic.**\n\n```rust\nconst BINARY_PATHS: [&str; 2] = [\n    \":(top)tools/hooks-rs\",\n    \":(top).github/workflows/release.yml\",\n];\n```\n\nEvery test in `tools/hooks-rs/tests/next_version.rs` runs the binary through `expect`/`next_version`, which pass `repo.path()` to `current_dir`. At the repo root, a plain pathspec and a `:(top)` one pick the same commits. So this mutant passes the whole suite:\n\n```rust\nconst BINARY_PATHS: [&str; 2] = [\"tools/hooks-rs\", \".github/workflows/release.yml\"];\n```\n\nThe `:(top)` prefix does real work here. `next_version` never calls `rev-parse --show-toplevel` or `set_current_dir`, and `git_command()` (`common.rs`) adds no `-C`, so the `git log` inherits the caller's working directory. Run from a subdirectory without `:(top)`, the pathspec resolves to e.g. `plugins/core/tools/hooks-rs`, matches nothing, and the command prints nothing. That is the green run that publishes nothing, which this file's own comments warn about.\n\nA test that fails under the mutant and passes on this head, in the style of its siblings:\n\n```rust\n#[test]\nfn the_binary_scope_does_not_depend_on_the_working_directory() {\n    let repo = repo(\"next-subdir\", \"v1.1.0\", &[\"fix: a\"]);\n    commit_in(repo.path(), \"plugins/core/note\", \"docs: b\");\n    expect(&repo.path().join(\"plugins/core\"), \"v1.1.1\", \"run from a subdirectory\");\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/24e49912b4ff96e8758106a84026c92358c8b280/tools/hooks-rs/src/next_version.rs#L8-L11",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "3-6",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The release.yml header comment still says only \"a range of docs, chore, test or refactor commits releases nothing\". next-version now also ignores feat/fix commits that touch neither tools/hooks-rs/ nor release.yml, so a reader of this file alone would expect a skills-only `feat:` to release. Say the count covers only commits touching tools/hooks-rs/ or this file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/next_version.rs",
+      "line": "8-11",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `:(top)tools/hooks-rs` pathspec is wider than what the binary is built from (build.rs/stamp.rs hash only src/, Cargo.toml, Cargo.lock, rust-toolchain.toml and build.rs). So a `fix:` that touches only tools/hooks-rs/tests/ or a crate README still cuts a release whose binary has the same stamp as the last one. Narrowing the pathspec to the stamp's inputs (plus release.yml) would make the release rule match setup.sh's stamp check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/next_version.rs",
+      "line": "7-11, 40-46",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "BINARY_PATHS has a single caller, and keeping it as a separate array forces the `&[&[..][..], &BINARY_PATHS].concat()` construct. Inlining the two pathspecs into the one `git_loud(&[\"log\", ..., &range, \"--\", \":(top)tools/hooks-rs\", \":(top).github/workflows/release.yml\"])` call, with a one-line WHY comment, gives the same argv in fewer lines (about -9 +6).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/next_version.rs",
+      "line": "14",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The tail added to run()'s doc comment, \"only commits that touch the binary's sources count\", repeats the BINARY_PATHS doc comment just above it. Drop that line (-1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/next_version.rs",
+      "line": "69-87",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In only_commits_that_touch_the_binary_count, the Cargo.lock step re-proves the tools/hooks-rs prefix match that the default commit() helper already covers in every other test. The tag-then-`feat!` block mostly re-proves the first \"outside commits release nothing\" expect. Dropping both leaves the outside-vs-release.yml pair that carries the behavior (about -10).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7935119999999993,
+  "duration_ms": 223946,
+  "num_turns": 12,
+  "tokens": {
+    "input": 14,
+    "output": 11196,
+    "cache_read": 294998,
+    "cache_creation": 44143,
+    "total": 350351
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 74,
+      "output": 30059,
+      "cache_read": 1069400,
+      "cache_creation": 111782,
+      "cost_usd": 1.506695
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 9254,
+      "cache_read": 206225,
+      "cache_creation": 69433,
+      "cost_usd": 0.286817
+    }
+  ],
+  "permission_denials": []
+}
