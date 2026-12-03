@@ -57,8 +57,13 @@ pub fn common_dir(dir: &str) -> Result<String, String> {
 }
 
 /// Settings of every call on the store: nothing prunes it or runs from it, and each object that
-/// arrives is checked.
-const STORE: [&str; 6] = [
+/// arrives is checked. No setting of the lead's own converts a file: a kept checkout is not
+/// rewritten where a conversion changed, so it must not read one.
+const STORE: [&str; 10] = [
+    "core.autocrlf=false",
+    "core.eol=lf",
+    "core.safecrlf=false",
+    "core.attributesFile=/dev/null",
     "gc.auto=0",
     "maintenance.auto=false",
     "fetch.fsckObjects=true",
@@ -444,6 +449,23 @@ impl Pinned {
             || String::from_utf8_lossy(&flags.stdout)
                 .split_terminator('\0')
                 .any(|record| !record.starts_with("H "))
+        {
+            return false;
+        }
+        // An attributes file decides how a blob becomes a file, and the checkout leaves a file
+        // whose blob did not change as it is. So a head that changes one, or a run that edited
+        // one, gets a fresh checkout.
+        let spec = ":(icase,glob)**/.gitattributes";
+        let Some(old) = std::fs::read_to_string(entry.join("HEAD"))
+            .ok()
+            .map(|head| head.trim_end().to_owned())
+            .filter(|head| head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            return false;
+        };
+        let moved = self.read(&["diff-tree", "-r", "-z", "--name-only", &old, id, "--", spec]);
+        if moved.is_none_or(|names| !names.is_empty())
+            || !run(&["diff", "--quiet", &old, "--", spec])
         {
             return false;
         }

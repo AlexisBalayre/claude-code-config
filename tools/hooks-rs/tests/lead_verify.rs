@@ -353,6 +353,53 @@ fn makes_a_checkout_again_for_a_head_that_brings_a_submodule() {
 }
 
 #[test]
+fn makes_a_checkout_again_for_a_head_that_changes_an_attributes_file() {
+    let (fixture, kept) = kept_after_a_run("lead-new-attributes");
+    write(&fixture.tree.join(".gitattributes"), "* text eol=crlf\n");
+    git(&fixture.tree, &["add", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "attributes"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = kept.join("tools/hooks-rs/src/a.rs");
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
+fn makes_a_checkout_again_when_the_last_run_edited_an_attributes_file() {
+    let fixture = Fixture::new("lead-edited-attributes");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    write(&fixture.tree.join(".gitattributes"), "*.md text\n");
+    git(&fixture.tree, &["add", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "attributes"]);
+    let head = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    let source = kept.join("tools/hooks-rs/src/a.rs");
+    set_mtime(&source, 1000);
+    write(&kept.join(".gitattributes"), "* text eol=crlf\n");
+    let out = fixture.verify(&head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
+fn ignores_a_line_ending_setting_of_the_lead_s_own_git_config() {
+    let (fixture, kept) = kept_after_a_run("lead-autocrlf");
+    let global = fixture.root().join("gitconfig");
+    write(&global, "[core]\n\tautocrlf = true\n\teol = crlf\n");
+    let global = global.display().to_string();
+    write(&kept.join("a.ts"), "let a\r\n");
+    let out = fixture.verify(&fixture.head, &[("GIT_CONFIG_GLOBAL", &global)]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+}
+
+#[test]
 fn makes_a_checkout_again_when_its_git_file_is_not_an_entry_of_the_store() {
     let fixture = Fixture::new("lead-foreign-git");
     write(
