@@ -61,6 +61,14 @@ fn a_secrets_tool_in_a_call_the_parser_refuses_is_denied() {
         "(sec\"\"urity help)",
         "X=$(o\\p read x)",
         "aws s''sm get-parameter --name x > o",
+        "# Read the token, don't echo it\nSECURITY find-generic-password -s x -w\n# that's all",
+        "# see C:\\\nSECURITY help",
+        "X=\"$(SECURITY find-generic-password -w)\"",
+        "echo \"$(npx op read x)\"",
+        "SEC\\\nURITY help > o",
+        "o\\\np read x > o",
+        "npm run secrets_dev > o",
+        "npm run secrets-dev > o",
     ] {
         assert_eq!(decision(command), "deny", "{command}");
     }
@@ -89,6 +97,9 @@ fn a_call_the_parser_refuses_that_names_no_secrets_tool_is_left_alone() {
         "aws ssm-x > o",
         "my_security-x > o",
         "npm test > o",
+        "echo hi # a note",
+        "npm run secretsfoo > o",
+        "pnpm secretsmanager > o",
     ] {
         assert_eq!(decision(command), "none", "{command}");
     }

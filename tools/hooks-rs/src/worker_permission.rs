@@ -575,7 +575,11 @@ pub fn run_secrets() {
         }
         escaped = c == '\\' && !escaped;
     }
-    let parsed = shell_words(&flat).and_then(split_commands);
+    // `shell_words` knows no comment and no `$(` inside double quotes, so a call with either
+    // goes to the word scan too.
+    let parsed = shell_words(&flat)
+        .filter(|_| !command.contains('#') && !flat.contains("$("))
+        .and_then(split_commands);
     let shown = match &parsed {
         Some(commands) => commands
             .iter()
@@ -586,11 +590,19 @@ pub fn run_secrets() {
         // judged by its words alone, so it fails closed: a false refusal costs one command.
         None => {
             // The shell drops quotes and backslashes and joins the pieces (`sec''urity`).
-            let lower: String = command
-                .to_ascii_lowercase()
-                .chars()
-                .filter(|c| !matches!(c, '\'' | '"' | '\\'))
-                .collect();
+            // A backslash-newline goes whole, as in `flat`.
+            let mut lower = String::new();
+            let mut escaped = false;
+            for c in command.to_ascii_lowercase().chars() {
+                if escaped && c == '\n' {
+                    escaped = false;
+                    continue;
+                }
+                escaped = c == '\\' && !escaped;
+                if !matches!(c, '\'' | '"' | '\\') {
+                    lower.push(c);
+                }
+            }
             let words: Vec<&str> = lower
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
                 .collect();
