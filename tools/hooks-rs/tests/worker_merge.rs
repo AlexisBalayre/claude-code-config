@@ -654,22 +654,57 @@ fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name() 
     assert_eq!(fixture.head(), head);
 }
 
-// A Linux sandbox binds /dev/null over a denied path that is missing, and a test cannot make a
-// character device without root: this reads the command, and the test above shows a regular
-// file in the way still stops it.
+// The script the printed command runs on each untracked path, as `$1` under the worktree `$0`.
+fn stub_script(command: &str) -> String {
+    let rest = command.split("sh -c '").nth(1).expect("the stub script");
+    rest.split('\'').next().expect("its end").to_string()
+}
+
+fn stub_prints(script: &str, dir: &str, name: &str) -> String {
+    let out = Command::new("sh")
+        .args(["-c", script, dir, name])
+        .output()
+        .expect("run the script");
+    String::from_utf8(out.stdout).expect("utf-8")
+}
+
 #[test]
-fn the_printed_command_passes_over_a_character_device_in_the_way_of_an_added_path() {
-    let fixture = Fixture::new("merge-stub-device");
+fn the_stub_script_passes_over_a_device_and_prints_a_link_or_a_file() {
+    let fixture = Fixture::new("merge-stub-script");
     fixture.move_trunk(".env.test", "k\n");
-    let merged = fixture.merged();
-    assert!(
-        merged
-            .command
-            .contains(r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf"#),
-        "{}",
-        merged.command
-    );
-    assert!(merged.command.contains("ls-files -z --others"));
+    let script = stub_script(&fixture.merged().command);
+    // /dev/null, a character device and no link, is what a Linux sandbox binds over a path.
+    assert_eq!(stub_prints(&script, "/dev", "null"), "");
+    let dir = fixture.tree.display().to_string();
+    symlink("/dev/null", fixture.tree.join("link")).expect("link");
+    write(&fixture.tree.join("plain"), "x\n");
+    assert_eq!(stub_prints(&script, &dir, "link"), "link\n");
+    assert_eq!(stub_prints(&script, &dir, "plain"), "plain\n");
+}
+
+#[test]
+fn refuses_an_untracked_file_in_the_way_of_an_added_hidden_path() {
+    let fixture = Fixture::new("merge-hidden-in-the-way");
+    fixture.move_trunk(".env.test", "k\n");
+    write(&fixture.tree.join(".env.test"), "mine\n");
+    fixture.assert_refused("in the way of .env.test");
+}
+
+#[test]
+fn refuses_an_untracked_file_in_a_folder_an_added_hidden_path_needs() {
+    let fixture = Fixture::new("merge-hidden-folder-in-the-way");
+    fixture.move_trunk("config/credentials/x", "k\n");
+    write(&fixture.tree.join("config/credentials/y"), "mine\n");
+    fixture.assert_refused("config/credentials is in the worktree and not in the branch");
+}
+
+#[test]
+fn takes_an_added_hidden_path_into_a_tracked_folder() {
+    let fixture = Fixture::new("merge-hidden-into-tracked-folder");
+    fixture.commit_in_tree("credentials/a", "a\n");
+    fixture.move_trunk("credentials/b", "b\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]

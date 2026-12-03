@@ -242,6 +242,14 @@ fn left_to_the_lead(path: &str) -> bool {
     .is_match(path)
 }
 
+/// What the take command runs on each untracked path under an added one, as `$1` under the
+/// worktree `$0`: it prints the path unless it is a character device and no link. A Linux
+/// sandbox binds `/dev/null` over each denied path, so ls-files lists a stub there, whether the
+/// path is missing or a real file hides behind it. The script cannot tell the two apart: `run()`
+/// refuses an added path left to the lead that already exists in the worktree, as it sees the
+/// real one.
+const STUB: &str = r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf "%s\n" "$1""#;
+
 /// Every git call of the take command, as `worker-merge` pins its own: `-c` outranks the config
 /// a worker can write for these two keys only. The user's global and system config stay in
 /// force, since a filter or `core.autocrlf` there decides what `restore` writes.
@@ -274,10 +282,7 @@ fn take(
     let pattern = hidden_pattern();
     let hidden = single(&pattern);
     let lead = single(&format!(r"^\.claude(/|$)|{pattern}"));
-    // A Linux sandbox binds `/dev/null` over each denied path that is missing, so ls-files lists
-    // those stubs. A character device that is no link is never a file the worker wrote: the
-    // script passes it over and prints any other path, as `$1` under the worktree `$0`.
-    let stub = single(r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf '%s\n' "$1""#);
+    let stub = single(STUB);
     // The worker cannot read a hidden path, and a stat of one that exists in its tree fails: the
     // checks below leave it out. `read-tree -i` ignores the worktree, which would also let
     // through a changed file the worker cannot read that is not hidden: `ls-files --modified`
@@ -481,6 +486,27 @@ pub fn run(args: &[String]) {
                 return Err(format!(
                     "the commit turns {above} into a folder that holds {path}, a path the \
                      worker's sandbox leaves to you: install the merge by hand"
+                ));
+            }
+        }
+        // The command skips a stub, so it cannot see an untracked file that the sandbox hides: it
+        // is here, outside the sandbox, that one in the way of a path left to the lead stops.
+        for path in added.iter().filter(|path| left_to_the_lead(path)) {
+            let in_the_way = Path::new(path)
+                .ancestors()
+                .filter_map(Path::to_str)
+                .filter(|above| !above.is_empty() && left_to_the_lead(above))
+                .find(|above| {
+                    tree.join(above).symlink_metadata().is_ok()
+                        && pinned
+                            .read(&["ls-tree", "--name-only", head, "--", above])
+                            .is_none_or(|listing| listing.trim().is_empty())
+                });
+            if let Some(above) = in_the_way {
+                return Err(format!(
+                    "{above} is in the worktree and not in the branch, in the way of {path}, a \
+                     path the worker's sandbox leaves to you: move it away or install the merge \
+                     by hand"
                 ));
             }
         }
