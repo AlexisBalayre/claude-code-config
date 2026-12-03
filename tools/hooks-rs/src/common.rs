@@ -9,6 +9,64 @@ use std::process::{exit, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+/// Make the directory `dir` if it is missing, and fail when it is a link or not a directory:
+/// a link a worker planted there would send the lead's files where it chose. An empty file is
+/// what the sandbox of a worker leaves at a denied path that was missing, so it makes way.
+pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
+    let bad = |what: &str| std::io::Error::other(format!("{}: {what}", dir.display()));
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(meta) if meta.is_file() && meta.len() == 0 => {
+            std::fs::remove_file(dir)?;
+            std::fs::create_dir(dir)
+        }
+        Ok(_) => Err(bad("a link or not a directory")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir),
+        Err(error) => Err(error),
+    }
+}
+
+/// Open the file `path` empty for writing. It fails on a link, which it does not follow, and on
+/// a file with another hard link, which no flag tells from the file it stands in for.
+pub fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    // Without O_TRUNC: the file is checked before anything of it is lost.
+    let file = std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    if file.metadata()?.nlink() > 1 {
+        return Err(std::io::Error::other(format!(
+            "{}: has another hard link",
+            path.display()
+        )));
+    }
+    file.set_len(0)?;
+    Ok(file)
+}
+
+/// Write `text` to the file `path`, as `open_nofollow` opens it.
+pub fn write_nofollow(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    open_nofollow(path)?.write_all(text)
+}
+
+/// The text of `path`, or None when it is missing or a link.
+pub fn read_nofollow(path: &Path) -> Option<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut text = String::new();
+    std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
 pub fn block(message: &str) -> ! {
     eprintln!("BLOCKED: {message}");
     exit(2)
@@ -424,6 +482,21 @@ pub fn agent_work(dir: impl AsRef<Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ensure_dir_replaces_only_an_empty_file() {
+        let root = std::env::temp_dir().join(format!("ensure-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (empty, full, linked) = (root.join("e"), root.join("f"), root.join("l"));
+        std::fs::write(&empty, "").unwrap();
+        std::fs::write(&full, "x").unwrap();
+        std::os::unix::fs::symlink(&root, &linked).unwrap();
+        assert!(ensure_dir(&empty).is_ok() && empty.is_dir());
+        assert!(ensure_dir(&full).is_err() && full.is_file());
+        assert!(ensure_dir(&linked).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     // A descriptor flock rejects: a socket's on macOS, a path-only one on Linux.
     #[cfg(target_os = "macos")]

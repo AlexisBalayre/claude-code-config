@@ -109,7 +109,11 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
 pub(crate) struct Report {
     pub rows: Vec<(&'static str, &'static str, String)>,
     pub failed: usize,
+    /// The red runs, as `name=CONCLUSION`.
+    pub red: Vec<String>,
     pub pending: usize,
+    /// The review threads: `(unresolved, all)`.
+    pub threads: (usize, u64),
     /// The checks with a run on the head: none yet on a head CI has not reached.
     pub checks: usize,
     /// Every check was read and none is red or pending.
@@ -381,7 +385,9 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     Report {
         rows,
         failed: failed.len(),
+        red: failed,
         pending: pending.len(),
+        threads: (open, total),
         checks: runs.len(),
         green,
         rounds: rounds.len(),

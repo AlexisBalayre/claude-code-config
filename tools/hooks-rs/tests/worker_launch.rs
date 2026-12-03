@@ -246,6 +246,9 @@ impl Fixture {
             "stamps",
             "deps-stamp",
             "deps-stamp.new",
+            "logs",
+            "board-seen.txt",
+            "private",
             "merge-command.w5-1",
             "merge-conflict.w5-1",
         ]
@@ -281,6 +284,13 @@ fn strings(list: &Value) -> Vec<String> {
 
 fn sorted(mut list: Vec<String>) -> Vec<String> {
     list.sort();
+    list
+}
+
+/// What every worker is denied reading: the credential stores and the lead's private directory.
+fn credentials(fixture: &Fixture) -> Vec<String> {
+    let mut list = CREDENTIALS.map(str::to_owned).to_vec();
+    list.push(format!("{}/private", fixture.work.display()));
     list
 }
 
@@ -942,7 +952,7 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
     let filesystem = &settings["sandbox"]["filesystem"];
     assert_eq!(
         strings(&filesystem["denyRead"]),
-        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+        sorted(credentials(&fixture))
     );
     assert_eq!(filesystem["allowRead"], json!([]));
     let deny = strings(&settings["permissions"]["deny"]);
@@ -951,6 +961,18 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
     }
+    // The launcher creates the directories it denies the worker writing, so that none is a
+    // mount point the lead later unlinks.
+    for dir in ["handoffs", "launch", "private", "logs"] {
+        assert!(fixture.work.join(dir).is_dir(), "no {dir}");
+    }
+    // The lead's private directory is denied whole.
+    for rule in [
+        format!("Read(/{}/private)", fixture.work.display()),
+        format!("Read(/{}/private/**)", fixture.work.display()),
+    ] {
+        assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+    }
 }
 
 #[test]
@@ -958,7 +980,7 @@ fn a_store_an_environment_variable_moves_is_read_denied_where_it_names_it() {
     let fixture = Fixture::new("deny-moved");
     fixture.worktree("issue-1");
     let mut command = fixture.command(&["w5-1"]);
-    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    let mut want = credentials(&fixture);
     let mut rules = Vec::new();
     for (variable, stores) in MOVED {
         // A trailing slash would leave `//**` in a rule.
@@ -997,7 +1019,7 @@ fn an_empty_store_variable_adds_no_read_deny() {
     let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
     assert_eq!(
         strings(&settings["sandbox"]["filesystem"]["denyRead"]),
-        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+        sorted(credentials(&fixture))
     );
 }
 
@@ -1031,7 +1053,7 @@ fn each_kubeconfig_entry_is_read_denied_and_an_empty_one_adds_nothing() {
     assert_eq!(out.code, 0, "{}", out.text());
     let file = fixture.work.join("launch/w5-1.settings.json");
     let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
-    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    let mut want = credentials(&fixture);
     want.extend(["/kube/a", "/kube/b"].map(str::to_owned));
     assert_eq!(
         strings(&settings["sandbox"]["filesystem"]["denyRead"]),
@@ -1049,7 +1071,7 @@ fn a_colon_splits_no_store_variable_but_kubeconfig() {
     assert_eq!(out.code, 0, "{}", out.text());
     let file = fixture.work.join("launch/w5-1.settings.json");
     let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
-    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    let mut want = credentials(&fixture);
     want.push("/moved/a:/moved/b".to_owned());
     assert_eq!(
         strings(&settings["sandbox"]["filesystem"]["denyRead"]),
@@ -1082,7 +1104,7 @@ fn a_store_variable_that_names_dev_null_adds_no_read_deny() {
     assert_eq!(out.code, 0, "{}", out.text());
     let file = fixture.work.join("launch/w5-1.settings.json");
     let settings: Value = serde_json::from_str(&fixture.record(&file)).expect("settings JSON");
-    let mut want = CREDENTIALS.map(str::to_owned).to_vec();
+    let mut want = credentials(&fixture);
     want.push("/kube/a".to_owned());
     assert_eq!(
         strings(&settings["sandbox"]["filesystem"]["denyRead"]),
@@ -1106,7 +1128,7 @@ fn allow_read_is_the_projects_own_paths_and_lifts_no_deny_rule() {
     );
     assert_eq!(
         strings(&filesystem["denyRead"]),
-        sorted(CREDENTIALS.map(str::to_owned).to_vec())
+        sorted(credentials(&fixture))
     );
     let deny = strings(&settings["permissions"]["deny"]);
     for rule in ["Read(~/.ssh/**)", "Read(~/.config/gh/**)"] {
