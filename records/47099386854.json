@@ -1,0 +1,259 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T11:58:49.823Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47099386854",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47099386854",
+  "actor": "AlexisBalayre",
+  "commit_sha": "878bf7feeced5fcd724cb7406be9afa3729992af",
+  "source": "pr",
+  "pr_number": 248,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "294-295",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "on Linux the `ls-files --others` check for added paths also runs on hidden adds. The sandbox puts stub files at missing denied paths (`.env`, `.env.local`, `.env.test`, ...), so a trunk that adds one of those names stops the command every time. The worker cannot remove a stub, and the merge is never taken.",
+      "body": "**A Linux worker can't take a trunk that adds `.env`, `.env.local`, `.env.test` and similar names, and this PR removes the way that used to recover.**\n\nThe \"untracked file in the way\" step runs over every added path, hidden ones included:\n\n```rust\n         && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs ls-files --others -- \\\n         | grep .\"\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/878bf7feeced5fcd724cb7406be9afa3729992af/tools/hooks-rs/src/worker_merge.rs#L294-L295\n\n**Why it fires**\n\n- On Linux, the sandbox binds `/dev/null` over a denied path that is missing. `worker-launch.md` says so itself: \"Linux binds `/dev/null` over a missing denied path\".\n- This CI run's Linux sandbox denies reads of `.env*`. Inside it, `git status --porcelain --ignored` lists eight entries that don't exist in the checkout: `!! .env`, `!! .env.local`, `!! .env.development`, `!! .env.development.local`, `!! .env.test`, `!! .env.test.local`, `!! .env.production` and `!! .env.production.local`.\n- `ls-files --others` runs without `--exclude-standard`, so it lists those ignored stubs.\n- `denied_reads()` now gives the worker the same `.env*` deny, so the same stubs appear at the worker's worktree root.\n\n**What happens**\n\n- Suppose the trunk adds `.env.test`. `ls-files --others -- .env.test` prints the stub, `grep .` matches, and the command stops before the branch moves.\n- It stops on every run. The worker can't remove a mount point.\n\n**Why it belongs to this PR**\n\nThis step existed before the PR. Two things are new:\n\n- The PR claims hidden adds now pass, which is Done-when 1 of #186: \"takes, with the one printed command and exit 0, a merge that adds ... a path it cannot read\".\n- The PR removes the user's run outside the sandbox from `docs/workflow.md`, `worker-merge.md` and the lead skill. The skill now says \"The command runs in the worker's sandbox and exits 0; no one runs it elsewhere\". A Linux worker that hits this stop has no documented route left.\n\nThe tests don't run inside a sandbox, so they can't catch it.\n\n**Fix**\n\nFiltering hidden adds out of this step would break Done-when 3 (\"an untracked file in the way, ignored ones included\") and `the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name`. The check has to tell the sandbox's stub apart from a real file. One untested option: inside the sandbox the stub stats as a character device, so `test -c` could skip it. Another option is to keep a documented fallback for Linux.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "470-481",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The folder-ancestor check also refuses a commit that turns a folder holding a lead-left path into a visible file (correctly), but its message then says \"turns {above} into a folder that holds {path}\", the opposite of what happened.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58, 60",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"Files left to install\" now lists hidden paths outside `.claude/` and says to delete a path the command no longer lists, but **Files** says \"Refuse a path that does not begin `.claude/`\" for deletions made by hand, so a lead following both refuses to delete a hidden path the trunk removed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "13",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker prompt still says the take command \"updates only the index under `.claude/`\" and names only `.claude/` files to leave unstaged; after this PR a hidden path the trunk adds shows as deleted in the worker's tree, and a `git add -u` would silently revert it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "596-643",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test asserts that a nested `secrets.*` path (e.g. `sub/secrets.prod.env`) is not left to the lead; the root-only anchoring of `secrets.env*` and `secrets.*.env` is only pinned indirectly through the `.env*` cases.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "474",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `!left_to_the_lead(above)` clause of the folder-ancestor error is untested: no test turns a hidden file into a hidden folder (e.g. `credentials` to `credentials/x`) and asserts the take still exits 0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "568-572",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Still present from the prior round: the `chmod 000` in `takes_a_hidden_name` never runs because the hidden directory is only staged, so the add, change and delete cases run with the file missing, not unreadable.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "533-547",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Still present from the prior round: the `ls-files --modified` stop test asserts only a non-zero exit, so a failure from another clause also passes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "124-128",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `HIDDEN_NAMES` doc says `.claude/settings.json` \"names the same four\", but at HEAD it has five `Read` denies; the fifth, `**/.aws/credentials`, is covered by `**/credentials*`, and no test ties the two lists together.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "152-154",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewrapped `denied_reads()` doc comment leaves its second line at about 140 characters, where the sibling comment lines wrap near 100.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "60",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"Files left to install\" describes the hidden paths as \"`.env*` at the root, any `credentials*`\", leaving out `secrets.env*`, `secrets.*.env` and the case-folding; `docs/workflow.md:108` has the same shortened pair.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "94",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The install instruction \"Under `.claude/` that command updates the index alone ...\" still reads as `.claude/`-only, though the command now does the same for hidden paths, which only line 108 says.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "250-256",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `take()` doc lists a stop on \"an unstaged change to a file the commit changes\", but the command now skips hidden paths in that check; only the inline comment further down says so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "240, 276",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `^\\.claude(/|$)|` alternation is written twice, in `left_to_the_lead`'s Rust regex and in `take`'s shell `lead` string; build it once (e.g. a one-line `lead_pattern()`) so the shell filter and the Rust check cannot drift.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "318",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`take` recounts `changed.iter().filter(left_to_the_lead).count()`, the same list `run` builds as `harness`; passing it in saves the second pass (marginal, since it adds a parameter).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "318-321",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Whether a restore step runs is decided by the Rust `regex_lite` count, but which paths it gets is decided by `grep -i`; on a non-ASCII name the two fold differently (e.g. `ſecrets.env`), so a restore could get an empty list after `reset --soft` has already moved the branch.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "15-23",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "In a Linux sandbox a tracked, unchanged hidden file (this repo's `.env.example`) shows ` M`, and sandbox stubs (`.bashrc`, `.vscode`, `.mcp.json`, ...) show `??`, so a worker's sandboxed `verify` never finds a clean tree, even after the lead installs the hidden paths.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "220",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the root-only anchoring of `secrets.env*` and `secrets.*.env` has no test.",
+      "refutation": "`hidden_pattern()` builds every name in one uniform loop. The mutant the finding names gives every name `(^|/)`, which also matches `frontend/.env.example` and `a/.envs/x`. Both are in the `shown` list of `names_a_hidden_name_for_the_lead_to_install`, so that test fails on the mutant. Changing a `HIDDEN_NAMES` entry fails the `CREDENTIALS` list in `tests/worker_launch.rs`. Only a hand-written special case for `secrets.*` would survive. The missing nested `secrets.*` case is kept as a nit."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "`gh pr diff 248` was too large to print inline, so the reviewer read only the Rust source at head and made no duplicate-test findings on tools/hooks-rs/tests/worker_merge.rs."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.001454999999999,
+  "duration_ms": 606707,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 21216,
+    "cache_read": 513332,
+    "cache_creation": 73999,
+    "total": 608565
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 116,
+      "output": 110982,
+      "cache_read": 2304711,
+      "cache_creation": 312140,
+      "cost_usd": 4.4637432
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 15929,
+      "cache_read": 425323,
+      "cache_creation": 134311,
+      "cost_usd": 0.5377118000000001
+    }
+  ],
+  "permission_denials": []
+}
