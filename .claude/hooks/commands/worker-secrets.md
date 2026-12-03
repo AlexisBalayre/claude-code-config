@@ -8,5 +8,6 @@ Denies a Bash call that runs a secrets tool: the same check `worker-permission` 
 A call that only names a tool in an argument, a string or a heredoc gets no decision.
 Any other tool gets no decision.
 A sandboxed call that `autoAllowBashIfSandboxed` runs never reaches `worker-permission`, and the Bash deny rules from the same table match the call's raw text, which misses another letter case and a package runner; this hook sees every Bash call, so it closes both.
-A call the hook cannot split into plain commands (a redirect to a file, `<`, a subshell, `$(`, a heredoc, an open quote) is judged by its words alone: it is denied when its words, lowercased, hold a tool of the list (for `aws` and `gcloud`, with the subcommand word too), wherever they stand, so it can refuse a call that only names one.
-It stays a text match: a tool behind a backtick or inside `sh -c` or `eval`, a script file named for secrets, and a package script behind an option are not seen.
+A call the hook cannot split into plain commands (a redirect to a file, `<`, a subshell, `$(`, a heredoc, an open quote) is judged by its words alone: quotes and backslashes are dropped as the shell drops them, and it is denied when its words, lowercased, hold a tool of the list (for `aws` and `gcloud`, with the subcommand word too) or a `npm`, `pnpm` or `yarn` with a `secrets*` script word, wherever they stand, so it can refuse a call that only names one.
+A backslash-newline is a continuation, not a command separator.
+It stays a text match, so some forms are not seen, such as a tool behind a `$x` expansion, a `function f {...}` body, `find -exec`, a backtick, `sh -c` or `eval`, a script file named for secrets, and a package script behind an option; the list is examples, not all of them.
