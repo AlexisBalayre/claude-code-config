@@ -1,0 +1,94 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T16:14:38.623Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47147242900",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47147242900",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ef65537ffacf18eb7eaff25033fad11ad8abf66b",
+  "source": "pr",
+  "pr_number": 251,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "116, 133-137, 152",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "On Linux, Podman stores its registry credentials in `$XDG_RUNTIME_DIR/containers/auth.json` by default, so `podman login` never writes the denied `~/.config/containers/auth.json` and a Linux worker can still read and post those credentials.",
+      "body": "**Podman's default auth file on Linux is still readable.**\n\nThis PR denies `~/.config/containers/auth.json`, `$XDG_CONFIG_HOME/containers/auth.json` and `$REGISTRY_AUTH_FILE`:\n\n```rust\n    \"~/.config/containers/auth.json\",\n...\n        &[\"gh\", \"git/credentials\", \"containers/auth.json\"],\n...\n    (\"REGISTRY_AUTH_FILE\", &[\"\"]),\n```\n\nOn Linux, containers/image (used by podman, buildah and skopeo) works differently:\n\n- **Where `podman login` writes.** Per containers-auth.json(5), it writes to `${XDG_RUNTIME_DIR}/containers/auth.json`, usually `/run/user/<uid>/containers/auth.json`. With `XDG_RUNTIME_DIR` unset, it writes to `/run/containers/<uid>/auth.json`.\n- **What `$HOME/.config/containers/auth.json` is.** It is the default only on macOS and Windows. On Linux it is a read fallback.\n\nThe worker sandbox denies reads only on the paths it lists:\n\n- `worker-settings.json` has no read allow-list.\n- `denyRead` and the `Read(...)` denies come only from `DENIED_READS` and `MOVED_READS`.\n- Neither table names `XDG_RUNTIME_DIR` or `/run/...`.\n\nA systemd login sets `XDG_RUNTIME_DIR`, so this is the default case. On a Linux host, a worker can read the token from a sandboxed command or the `Read` tool and post it. That is the exposure #237 item 3 (\"Podman's registry credentials\") sets out to close.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ef65537ffacf18eb7eaff25033fad11ad8abf66b/tools/hooks-rs/src/worker_launch.rs#L131-L157\n\n**Possible fix:**\n\n1. Add a `(\"XDG_RUNTIME_DIR\", &[\"containers/auth.json\"])` row to `MOVED_READS`.\n2. Add the matching `/containers/auth.json` row to `MOVED` in `tools/hooks-rs/tests/worker_launch.rs`.\n3. List it in `.claude/hooks/commands/worker-launch.md`.\n4. Either deny the `/run/containers/<uid>/auth.json` fallback too, or document it as a known limitation.\n\n(Podman's behavior is recalled from pinned knowledge, since its source is not in-tree, so confidence is medium.)",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "115, 133-137, 151",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Since v0.6, Colima uses `~/.colima` only if that folder already exists; otherwise it uses `$XDG_CONFIG_HOME/colima` or `~/.config/colima`. On a fresh install the Colima VM SSH key (`<colima dir>/_lima/_config/user`) is therefore outside the new `~/.colima` deny.",
+      "body": "**Colima's XDG location is not denied.**\n\nThis PR denies `~/.colima` and `$COLIMA_HOME`:\n\n```rust\n    \"~/.colima\",\n...\n    (\"COLIMA_HOME\", &[\"\"]),\n```\n\nColima v0.6+ picks its folder in this order (recalled from its `config` dir code, not in-tree):\n\n1. `$COLIMA_HOME`;\n2. otherwise `~/.colima`, if it exists;\n3. otherwise `$XDG_CONFIG_HOME/colima`, if `XDG_CONFIG_HOME` is set;\n4. otherwise `~/.config/colima`, if it exists;\n5. otherwise `~/.colima`.\n\nColima runs Lima with `LIMA_HOME=<colima dir>/_lima`. So the VM SSH private key, `_lima/_config/user`, sits in whichever folder Colima picked.\n\nWhen does this happen?\n\n- **The trigger:** there is no `~/.colima`, and either `XDG_CONFIG_HOME` is set or the user has a `~/.config/colima`. In both cases a worker can read the key that #237 item 2 targets.\n- **A correction to the one-line description:** a plain fresh install, with no `XDG_CONFIG_HOME` and no `~/.config/colima`, still lands in `~/.colima`, which the PR denies.\n\nNo existing deny covers it either:\n\n- **`~/.config` entries:** those in `DENIED_READS` are only `gh`, `git/credentials`, `containers/auth.json` and `gcloud`.\n- **The `XDG_CONFIG_HOME` row** maps only `gh`, `git/credentials` and `containers/auth.json`.\n- **The `LIMA_HOME` row:** Colima sets its own `LIMA_HOME` only for its child processes, so this row doesn't catch it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ef65537ffacf18eb7eaff25033fad11ad8abf66b/tools/hooks-rs/src/worker_launch.rs#L113-L151\n\n**Possible fix:**\n\n1. Add `\"~/.config/colima\"` to `DENIED_READS`.\n2. Add `\"colima\"` to the `XDG_CONFIG_HOME` stores.\n3. Mirror both in `CREDENTIALS` and `MOVED` in `tools/hooks-rs/tests/worker_launch.rs`, and in the doc.\n\nA deny on a missing path is harmless here, as with `~/.pypirc`. (Colima's behavior is recalled from pinned knowledge, so confidence is medium.)",
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5404062999999995,
+  "duration_ms": 253447,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 16102,
+    "cache_read": 273187,
+    "cache_creation": 54624,
+    "total": 343925
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 82,
+      "output": 53539,
+      "cache_read": 950509,
+      "cache_creation": 172550,
+      "cost_usd": 2.2878317999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 3835,
+      "cache_read": 78470,
+      "cache_creation": 82535,
+      "cost_usd": 0.2525745
+    }
+  ],
+  "permission_denials": []
+}
