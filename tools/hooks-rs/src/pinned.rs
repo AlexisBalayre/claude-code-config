@@ -57,8 +57,13 @@ pub fn common_dir(dir: &str) -> Result<String, String> {
 }
 
 /// Settings of every call on the store: nothing prunes it or runs from it, and each object that
-/// arrives is checked.
-const STORE: [&str; 6] = [
+/// arrives is checked. No setting of the lead's own converts a file: a kept checkout is not
+/// rewritten where a conversion changed, so it must not read one.
+const STORE: [&str; 10] = [
+    "core.autocrlf=false",
+    "core.eol=lf",
+    "core.safecrlf=false",
+    "core.attributesFile=/dev/null",
     "gc.auto=0",
     "maintenance.auto=false",
     "fetch.fsckObjects=true",
@@ -344,8 +349,13 @@ impl Pinned {
         found
     }
 
-    /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there.
+    /// Check the commit `id`, which the store holds, out at `dir`, replacing what is there. A
+    /// checkout the store made at `dir` earlier moves to `id` in place, so that only the files
+    /// that differ get a new mtime, which is all cargo judges a build's freshness by.
     pub fn checkout(&self, dir: &Path, id: &str) -> bool {
+        if self.advance(dir, id) {
+            return true;
+        }
         self.remove_checkout(dir);
         self.command()
             .args(["worktree", "add", "--quiet", "--detach"])
@@ -354,6 +364,144 @@ impl Pinned {
             .stderr(Stdio::inherit())
             .status()
             .is_ok_and(|status| status.success())
+    }
+
+    /// Move the checkout at `dir` to `id` and delete what it holds beyond that, and say whether
+    /// it did. False when `dir` is not an entry this store made: its `.git` is a plain file
+    /// naming an entry of the store, which names `dir` back. Git then runs as in `command`, on
+    /// that entry, so a hook or a config the branch left in the tree is not read.
+    fn advance(&self, dir: &Path, id: &str) -> bool {
+        let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_file());
+        let link = dir.join(".git");
+        // The type first: a read of a pipe would block.
+        if dir.is_symlink() || !is_file(&link) {
+            return false;
+        }
+        let Ok(text) = std::fs::read_to_string(&link) else {
+            return false;
+        };
+        // Git writes the paths it resolved, or ones relative to the file that holds them, where
+        // `dir` and the store keep a link or a `..` of the state directory's path.
+        let entry = dir.join(
+            text.trim_end_matches('\n')
+                .strip_prefix("gitdir: ")
+                .unwrap_or(""),
+        );
+        let named_back = || {
+            let back = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+            let back = entry.join(back.trim_end_matches('\n'));
+            Some(back.canonicalize().ok()? == link.canonicalize().ok()?)
+        };
+        let (Ok(dir), Ok(store), Ok(entry)) = (
+            dir.canonicalize(),
+            self.store.canonicalize(),
+            entry.canonicalize(),
+        ) else {
+            return false;
+        };
+        let entry = entry.as_path();
+        let ours = entry.parent() == Some(store.join("worktrees").as_path())
+            && is_file(&entry.join("commondir"))
+            && std::fs::read_to_string(entry.join("commondir"))
+                .is_ok_and(|text| text.trim_end() == "../..")
+            && named_back() == Some(true)
+            // What the last run's code could write into the entry: its sparse and per-worktree
+            // settings, and a submodule's git directory.
+            && ["config.worktree", "info/sparse-checkout", "modules"]
+                .iter()
+                .all(|name| entry.join(name).symlink_metadata().is_err());
+        if !ours {
+            return false;
+        }
+        // A submodule's files are not the checkout's to reset: a fresh one starts them empty. The
+        // head's own tree says whether it holds one, not the old head's files on disk.
+        let Some(tree) = self.read(&["ls-tree", "-r", "-z", id]) else {
+            return false;
+        };
+        if tree
+            .split_terminator('\0')
+            .any(|record| record.starts_with("160000 "))
+        {
+            return false;
+        }
+        let dir = dir.as_path();
+        let git = || {
+            let mut command = self.command();
+            command
+                .env("GIT_DIR", entry)
+                .env("GIT_WORK_TREE", dir)
+                .current_dir(dir);
+            command
+        };
+        let run = |args: &[&str]| {
+            git()
+                .args(args)
+                .stderr(Stdio::inherit())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        // Every entry plain: a skip-worktree or assume-unchanged flag the last run's code set
+        // would keep an edited file out of the refresh and the checkout.
+        let Ok(flags) = git().args(["ls-files", "-v", "-z"]).output() else {
+            return false;
+        };
+        if !flags.status.success()
+            || String::from_utf8_lossy(&flags.stdout)
+                .split_terminator('\0')
+                .any(|record| !record.starts_with("H "))
+        {
+            return false;
+        }
+        // A file is only reused as its raw blob when nothing converts it on checkout: neither head
+        // holds an attributes file and no filter is configured. Otherwise the file on disk could
+        // differ from what a fresh checkout writes, or a correct one would be rewritten each run.
+        let Some(old) = std::fs::read_to_string(entry.join("HEAD"))
+            .ok()
+            .map(|head| head.trim_end().to_owned())
+            .filter(|head| head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            return false;
+        };
+        let Some(before) = self.read(&["ls-tree", "-r", "-z", &old]) else {
+            return false;
+        };
+        let attributes = |records: &str| {
+            records.split_terminator('\0').any(|record| {
+                record
+                    .rsplit(['/', '\t'])
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(".gitattributes"))
+            })
+        };
+        // Exit 1 is no match; any other is a filter, or a config git cannot read.
+        let no_filter = git()
+            .args(["config", "--name-only", "--get-regexp", "^filter\\."])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.code() == Some(1));
+        if attributes(&before) || attributes(&tree) || !no_filter {
+            return false;
+        }
+        // The untracked and ignored files go first, an attributes file among them. The index's
+        // cached stat is not trusted: it is dropped, and every file is hashed as its raw bytes,
+        // so a file whose bytes differ from its blob stays dirty and the checkout rewrites it. A
+        // file that matches keeps its mtime. Exit 1 means a file differs.
+        let Some(empty) = self.read(&["hash-object", "-t", "tree", "/dev/null"]) else {
+            return false;
+        };
+        run(&["clean", "-ffdxq"])
+            && run(&["read-tree", &old])
+            && {
+                let _ = git()
+                    .args(["-c", "core.autocrlf=false"])
+                    .arg(format!("--attr-source={empty}"))
+                    .args(["update-index", "-q", "--refresh"])
+                    .stderr(Stdio::inherit())
+                    .status();
+                run(&["checkout", "--quiet", "--force", "--detach", id])
+            }
+            && run(&["clean", "-ffdxq"])
     }
 
     pub fn remove_checkout(&self, dir: &Path) {

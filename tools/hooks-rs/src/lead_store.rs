@@ -269,7 +269,7 @@ fn run_logged(work: &Path, head: &str) -> ! {
 }
 
 /// `verify <head>`. It runs itself again under the store's gate lock, with `--locked`, since each
-/// slot of that lock has one checkout and one build directory.
+/// slot of that lock has one checkout and one build directory, both kept for its next run.
 pub fn verify(args: &[String]) {
     let (head, locked, logged) = match args {
         [head] => (head, false, false),
@@ -339,7 +339,6 @@ pub fn verify(args: &[String]) {
         eprintln!("verify: red: {install}");
         Err(1)
     };
-    lead.pinned.remove_checkout(&checkout);
     if let Err(code) = checked {
         exit(code)
     }
