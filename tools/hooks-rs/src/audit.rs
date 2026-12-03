@@ -178,36 +178,21 @@ mod tests {
 
     #[test]
     fn reads_the_token_shapes_of_the_common_services() {
-        let upper = "ABCDEFGHIJKLMNOP";
         let mixed = "abcDEF0123".repeat(4);
-        for key in [
-            format!("ghp_{mixed}"),
-            format!("gho_{mixed}"),
-            format!("ghs_{mixed}"),
-            format!("ghu_{mixed}"),
-            format!("ghr_{mixed}"),
-            format!("github_pat_{mixed}"),
-            format!("xoxb-{mixed}"),
-            format!("xoxe-{mixed}"),
-            format!("xapp-{mixed}"),
-            format!("AKIA{upper}"),
-            format!("ASIA{upper}"),
-            format!("glpat-{mixed}"),
-            format!("AIza{}", &mixed[..35]),
-            format!("npm_{}", &mixed[..36]),
-            format!("sk-{mixed}"),
-            format!("sk_live_{mixed}"),
-            format!("rk_live_{mixed}"),
-        ] {
-            for text in [
-                format!("key {key}"),
-                format!("KEY={key}"),
-                key.clone(),
-                // After an escape that ends in a letter, or a percent-encoding.
-                format!("a\\n{key}"),
-                format!("a%3D{key}"),
-                format!("a%20{key}"),
-            ] {
+        let mut keys = ["AKIAABCDEFGHIJKLMNOP", "ASIAABCDEFGHIJKLMNOP"]
+            .map(String::from)
+            .to_vec();
+        keys.push(format!("AIza{}", &mixed[..35]));
+        keys.push(format!("npm_{}", &mixed[..36]));
+        let prefixes =
+            "ghp_ gho_ ghs_ ghu_ ghr_ github_pat_ xoxb- xoxe- xapp- glpat- sk- sk_live_ rk_live_";
+        keys.extend(prefixes.split(' ').map(|prefix| format!("{prefix}{mixed}")));
+        for key in keys {
+            // Also after an escape that ends in a letter, and after a percent-encoding.
+            for text in [format!("key {key}"), format!("KEY={key}"), key.clone()]
+                .into_iter()
+                .chain(["a\\n", "a%3D", "a%20"].map(|edge| format!("{edge}{key}")))
+            {
                 let mut audit = Audit::new(&[]);
                 audit.text("m", &text);
                 assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{text}");
