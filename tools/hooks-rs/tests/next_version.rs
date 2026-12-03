@@ -131,3 +131,16 @@ fn a_git_failure_is_an_error() {
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(out.stdout, "");
 }
+
+#[test]
+fn the_binary_scope_does_not_depend_on_the_working_directory() {
+    let repo = repo("next-cwd", "v1.1.0", &["fix: a"]);
+    let path = repo.path();
+    commit_in(path, "plugins/core/note", "docs: a plugin note");
+    let out = run(
+        hook("next-version").current_dir(path.join("plugins/core")),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(out.stdout.trim_end(), "v1.1.1", "{}", out.text());
+}
