@@ -53,10 +53,29 @@ fn a_secrets_tool_in_a_call_the_parser_refuses_is_denied() {
         "pnpm exec security help < /dev/null",
         "SECURITY help \"",
         "cat <<EOF\nx\nEOF\nSECURITY help",
-        "aws SSM_x > o; AWS secretsmanager list-secrets > o",
+        "AWS secretsmanager list-secrets > o",
+        "npm run secrets > /tmp/s.txt",
+        "PNPM secrets > o",
+        "yarn run secrets.dev > o",
+        "SEC''URITY find-generic-password -s item -w > out.txt",
+        "(sec\"\"urity help)",
+        "X=$(o\\p read x)",
+        "aws s''sm get-parameter --name x > o",
     ] {
         assert_eq!(decision(command), "deny", "{command}");
     }
+}
+
+#[test]
+fn a_backslash_newline_does_not_split_a_secrets_call() {
+    for command in [
+        "aws --region us-east-1 \\\n  ssm get-parameter --name x",
+        "SECURITY \\\n help",
+    ] {
+        assert_eq!(decision(command), "deny", "{command}");
+    }
+    // An escaped backslash ends the line: the next one is a command of its own.
+    assert_eq!(decision("echo \\\\\nSECURITY help"), "deny");
 }
 
 #[test]
@@ -66,6 +85,10 @@ fn a_call_the_parser_refuses_that_names_no_secrets_tool_is_left_alone() {
         "git status 2> err",
         "ls $(pwd)",
         "aws s3 ls > o",
+        "aws SSM_x > o",
+        "aws ssm-x > o",
+        "my_security-x > o",
+        "npm test > o",
     ] {
         assert_eq!(decision(command), "none", "{command}");
     }

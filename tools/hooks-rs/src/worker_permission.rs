@@ -564,7 +564,18 @@ pub fn run_secrets() {
     let command = payload["tool_input"]["command"]
         .as_str()
         .unwrap_or_default();
-    let parsed = shell_words(&command.replace('\n', ";")).and_then(split_commands);
+    // A newline ends a command, but a backslash-newline is a continuation, which `shell_words`
+    // drops only if it still sees it: a backslash that an earlier backslash escapes is none.
+    let mut flat = String::new();
+    let mut escaped = false;
+    for c in command.chars() {
+        match c {
+            '\n' if !escaped => flat.push(';'),
+            _ => flat.push(c),
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    let parsed = shell_words(&flat).and_then(split_commands);
     let shown = match &parsed {
         Some(commands) => commands
             .iter()
@@ -574,17 +585,25 @@ pub fn run_secrets() {
         // A call that no plain split reads (a redirect, subshell, heredoc or open quote) is
         // judged by its words alone, so it fails closed: a false refusal costs one command.
         None => {
-            let lower = command.to_ascii_lowercase();
+            // The shell drops quotes and backslashes and joins the pieces (`sec''urity`).
+            let lower: String = command
+                .to_ascii_lowercase()
+                .chars()
+                .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+                .collect();
             let words: Vec<&str> = lower
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
                 .collect();
-            SECRET_TOOLS
-                .iter()
-                .any(|(tool, needs)| {
-                    words.contains(tool)
-                        && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
-                })
-                .then(|| command.to_owned())
+            let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
+                words.contains(tool)
+                    && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
+            });
+            let script = SCRIPT_RUNNERS.iter().any(|runner| words.contains(runner))
+                && words.iter().any(|word| {
+                    word.strip_prefix("secrets")
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '-']))
+                });
+            (tool || script).then(|| command.to_owned())
         }
     };
     let Some(shown) = shown else { return };
