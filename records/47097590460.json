@@ -1,0 +1,150 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T11:41:44.732Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47097590460",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47097590460",
+  "actor": "AlexisBalayre",
+  "commit_sha": "63dc036d76a0258cb0303344b76cea6232f6985d",
+  "source": "pr",
+  "pr_number": 247,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d6794961930324ae4405097557199e3cacb136e8",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "481-490",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "403",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "483",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test fails if the kept-head side of the guard is removed.",
+      "body": "**No test fails if `attributes(&before)` is removed from the guard.**\n\n```rust\nif attributes(&before) || attributes(&tree) || !no_filter {\n    return false;\n}\n```\n\n`before` is the kept head's tree (`ls-tree -r <old>`, L465). `tree` is the new head's tree (`ls-tree -r id`, L418). Change the guard to `if attributes(&tree) || !no_filter`, dropping `before` and its `ls-tree` read, and the suite still passes:\n\n- `makes_a_checkout_again_when_the_kept_head_has_an_attributes_file` (lead_verify.rs L369-387) verifies the same `head` twice. The new head's tree also holds `.gitattributes`, so `attributes(&tree)` alone refuses reuse. Since the rename and the removal of the untracked write, this test no longer says anything about the kept-head side.\n- `makes_a_checkout_again_for_a_head_that_changes_an_attributes_file` (L356-366) moves from a head without `.gitattributes` to one with it, so only the new-head side decides there.\n- No other test that reaches `advance` has a kept head holding `.gitattributes`. The validator grepped `tools/hooks-rs/tests/` to confirm this.\n\nThe missing case is a kept head with `.gitattributes` and a new head that removes it. Only there does `before` decide the result. A sketch in the style of the L356 test:\n\n```rust\n#[test]\nfn makes_a_checkout_again_for_a_head_that_drops_an_attributes_file() {\n    let fixture = Fixture::new(\"lead-dropped-attributes\");\n    write(\n        &fixture.main.join(\".claude/project.env\"),\n        &format!(\"{ENV}LINT_CMD=\\\"\\\"\\n\"),\n    );\n    write(&fixture.tree.join(\".gitattributes\"), \"*.md text\\n\");\n    git(&fixture.tree, &[\"add\", \".gitattributes\"]);\n    git(&fixture.tree, &[\"commit\", \"-qm\", \"attributes\"]);\n    let first = git_stdout(&fixture.tree, &[\"rev-parse\", \"HEAD\"]);\n    assert_eq!(fixture.verify(&first, &[]).code, 0);\n    let source = fixture.checkout().join(\"tools/hooks-rs/src/a.rs\");\n    set_mtime(&source, 1000);\n    git(&fixture.tree, &[\"rm\", \"-q\", \".gitattributes\"]);\n    git(&fixture.tree, &[\"commit\", \"-qm\", \"drop\"]);\n    let second = git_stdout(&fixture.tree, &[\"rev-parse\", \"HEAD\"]);\n    let out = fixture.verify(&second, &[]);\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert!(mtime(&source) > mtime_of(1000), \"the tree was kept\");\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/63dc036d76a0258cb0303344b76cea6232f6985d/tools/hooks-rs/src/pinned.rs#L465-L485",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "476-485",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `filter.*` config check refuses reuse whenever any filter key exists in a config git reads. `git lfs install` writes `filter.lfs.*` to the global or system config, and Git for Windows and GitHub runner images ship that by default. So on those machines every verify silently falls back to a fresh checkout and a full cargo rebuild. Yet a filter does nothing unless an attribute names it, and the only attribute sources left after the `.gitattributes` and clean guards are the system attributes file and the store's `info/attributes`. Consider dropping the config check and closing those two sources instead: set `GIT_ATTR_NOSYSTEM=1` in `command()` and refuse reuse when `<store>/info/attributes` exists. Kept as a nit because the PR body declares the filter rule on purpose.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "455-457, 486-501",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comments say \"nothing converts it on checkout\" and \"every file is hashed as its raw bytes\", but neither the system gitattributes file nor the store's `info/attributes` (resolved through the common dir) is checked, and `--attr-source=<empty>` does not disable them. Neither `command()` nor `STORE` sets `GIT_ATTR_NOSYSTEM`; STORE pins only `core.attributesFile=/dev/null`. If one of them sets `eol=crlf`, `ident` or `working-tree-encoding`, a file the run rewrote with the blob's raw bytes is kept as is, while a fresh checkout would write the converted form. No standard distribution ships such a system file, so no trigger is known to be reachable today.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "486-501",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Altitude (`core.md` §Altitude, \"if you cannot write the input that reaches the branch, delete it\"): the guard at L483 now rules out a tracked `.gitattributes` in either head, and `clean -ffdxq` (L493) removes untracked ones before the refresh. So `--attr-source=<empty tree>` has nothing left to mask: it never covered `info/attributes` or the system file anyway. Along with it, the `hash-object -t tree /dev/null` call and its `return false` (L490-492) and the `-c core.autocrlf=false` (L497, already in `STORE` L63) change nothing. A plain `update-index -q --refresh` would do. Removing them also settles the open \"no test pins `--attr-source`\" thread.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "468-475",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: every attributes test puts a lowercase `.gitattributes` at the repository root, which `rsplit` matches through the `\\t` separator. Neither the `'/'` separator nor `eq_ignore_ascii_case` is exercised. Replacing the case-insensitive compare with `==`, or dropping `'/'` from the separators, still passes the suite. Parametrize the L356 test over `sub/.gitattributes` and `.GitAttributes`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "477-482",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the only filter test (`makes_a_checkout_again_when_a_filter_is_configured`) makes `git config` exit 0. The \"any exit other than 1 refuses reuse\" branch for an unreadable config is untested, so a mutant using `code() != Some(0)` passes the suite. Add a case with a `GIT_CONFIG_GLOBAL` file that has a syntax error, and assert the tree is made again.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`verify.md` names only one case where the kept checkout is made again from scratch (a `.git` that is not an entry of this store). Since this commit, it is also made again when either head tracks a `.gitattributes` or any `filter.*` key is configured, for example by git-lfs. Add one clause, so a lead with a filter configured learns that the reuse speed-up does not apply to them.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4563031999999998,
+  "duration_ms": 237203,
+  "num_turns": 12,
+  "tokens": {
+    "input": 18,
+    "output": 11265,
+    "cache_read": 394102,
+    "cache_creation": 53277,
+    "total": 458662
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 38,
+      "output": 25150,
+      "cache_read": 584097,
+      "cache_creation": 91663,
+      "cost_usd": 1.2381174
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 7221,
+      "cache_read": 101613,
+      "cache_creation": 54305,
+      "cost_usd": 0.21818579999999999
+    }
+  ],
+  "permission_denials": []
+}
