@@ -119,6 +119,7 @@ A command `worker-merge` printed stops, before the branch moves, on a change or 
 A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.
 
 Each `git` in the printed command is itself pinned with `-c core.fsmonitor= -c core.hooksPath=/dev/null`, so a planted monitor or hooks-path script runs nothing even without the wrapper. That covers those two keys only: a hook defined in the config (`hook.<name>.command`, git 2.54 or later), a URL rewrite and a filter still run. Run the command in the worker's sandbox; outside it, only as above.
+After a merge lands, run `.claude/bin/claude-hooks trunk-update` from the main checkout, on the trunk: it fast-forwards the checkout, the trunk's ref and the index to origin's tip with the files taken from the lead's store, so an object a worker planted in the shared repository is not checked out. It refuses, moving nothing, off the trunk, on a local change or an untracked file, on a file the tip would overwrite and when the trunk is not behind the tip; take a refusal to the user.
 
 ## The quality check
 
