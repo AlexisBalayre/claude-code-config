@@ -1,0 +1,126 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T20:51:03.849Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47199582630",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47199582630",
+  "actor": "AlexisBalayre",
+  "commit_sha": "26df1210835243ced7e5b7d0cc814e63ce6e54e4",
+  "source": "pr",
+  "pr_number": 230,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "f03b0f81f5ce2ac8fa41f731cf2569dbd683e682",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "114",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "609",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "474-494, 578-581",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "97-101",
+      "status": "unresolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "103",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "157",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every line-hit test uses a one-file diff (`DIFF` and the `a.ts` fixture), so the file number `n` in `filename:<n>:<line>` is only ever 1. A mutant that hardcodes `filename:1:{at}`, or a `count` that stops advancing, still passes the suite. The two-file test `reads_the_names_and_binaries_of_a_diff` pins `count` only for binary and name hits, not for line hits. Add a two-file case where the second file's added line hits, so line places are pinned beyond file 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "79",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The §5 Hits bullet says to read `filename:<n>:<line>` with `git --git-dir <store> show <head>:<file>`, \"where `<file>` is the nth file of the diff\", but never says how the lead gets that ordered list. Name the command the audit numbers from (for example `git --git-dir <store> diff --name-only -z <base>...<head>`). The bullet also no longer says that a `--text` hit still sits at `<file>:<line>`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8687266999999999,
+  "duration_ms": 184941,
+  "num_turns": 15,
+  "tokens": {
+    "input": 16,
+    "output": 9527,
+    "cache_read": 406029,
+    "cache_creation": 55839,
+    "total": 471411
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 78,
+      "output": 25882,
+      "cache_read": 1292567,
+      "cache_creation": 141190,
+      "cost_usd": 1.6499323999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 4487,
+      "cache_read": 176483,
+      "cache_creation": 62496,
+      "cost_usd": 0.2187943
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cd /home/runner/.claude/projects/-home-runner-work-claude-code-config-claude-code-config/1e70852a-6bca-4fe7-8b07-0fe05f5354ee/tool-results && python3 -I -c \"\nimport json,sys\nt=open('b55tvs1cd.txt').re"
+    }
+  ]
+}
