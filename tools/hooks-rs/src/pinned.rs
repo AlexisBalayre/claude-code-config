@@ -471,11 +471,22 @@ impl Pinned {
         }
         // The untracked files go first, so that an attributes file it left cannot change what
         // the refresh and the checkout read or write.
-        // A file whose stat changed but not its content is not rewritten once the index knows it.
-        // Exit 1 means a file differs, which the checkout then restores.
+        // The index's cached stat is not trusted: it is dropped, and every file is hashed as its
+        // raw bytes, with no conversion, so a file whose bytes differ from its blob stays dirty
+        // and the checkout rewrites it. A file that matches keeps its mtime. Exit 1 means a file
+        // differs, which the checkout then restores.
+        let Some(empty) = self.read(&["hash-object", "-t", "tree", "/dev/null"]) else {
+            return false;
+        };
         run(&["clean", "-ffdxq"])
+            && run(&["read-tree", &old])
             && {
-                run(&["update-index", "-q", "--refresh"]);
+                let _ = git()
+                    .args(["-c", "core.autocrlf=false"])
+                    .arg(format!("--attr-source={empty}"))
+                    .args(["update-index", "-q", "--refresh"])
+                    .stderr(Stdio::inherit())
+                    .status();
                 run(&["checkout", "--quiet", "--force", "--detach", id])
             }
             && run(&["clean", "-ffdxq"])

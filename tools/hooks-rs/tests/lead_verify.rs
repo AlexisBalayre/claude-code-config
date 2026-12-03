@@ -400,6 +400,35 @@ fn ignores_a_line_ending_setting_of_the_lead_s_own_git_config() {
 }
 
 #[test]
+fn restores_a_file_the_last_run_changed_only_in_its_line_endings() {
+    let (fixture, kept) = kept_after_a_run("lead-line-endings");
+    // The run rewrote the file with CRLF only and staged it under the lead's `core.autocrlf`:
+    // the index took its new stat, and the file hashes as its blob.
+    let global = fixture.root().join("gitconfig");
+    write(&global, "[core]\n\tautocrlf = input\n");
+    write(&kept.join("a.ts"), "let a\r\n");
+    // An old mtime keeps the entry from being racily clean, which git would hash again.
+    set_mtime(&kept.join("a.ts"), 1000);
+    let add = run(
+        git_command(&kept)
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .args(["add", "a.ts"]),
+        "",
+    );
+    assert_eq!(add.code, 0, "{}", add.text());
+    let status = run(
+        git_command(&kept)
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .args(["status", "--porcelain"]),
+        "",
+    );
+    assert_eq!(status.stdout, "", "{}", status.text());
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+}
+
+#[test]
 fn makes_a_checkout_again_when_its_git_file_is_not_an_entry_of_the_store() {
     let fixture = Fixture::new("lead-foreign-git");
     write(
