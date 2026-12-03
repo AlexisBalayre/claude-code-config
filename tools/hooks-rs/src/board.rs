@@ -642,7 +642,6 @@ pub fn run(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::{actions, changed};
-    use std::io::{ErrorKind, Write};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -743,22 +742,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
     }
 
-    /// A reader that went away: its pipe is closed.
-    struct Closed;
-
-    impl Write for Closed {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(ErrorKind::BrokenPipe.into())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn records_an_action_only_once_its_line_is_out() {
         let work = state("closed");
-        assert!(changed(&work, &red(1), &mut Closed).is_err());
+        // A file open for reading takes no write: the reader of the pipe has gone.
+        let mut closed = std::fs::File::open("/dev/null").unwrap();
+        assert!(changed(&work, &red(1), &mut closed).is_err());
         assert!(!work.join("board-seen.txt").exists());
         assert_eq!(lines(&work, &red(1)).unwrap(), "#7 red abcdef0 failed: 1\n");
         let _ = std::fs::remove_dir_all(&work);
