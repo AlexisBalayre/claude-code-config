@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T09:00:51.468Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47070908576",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47070908576",
+  "actor": "AlexisBalayre",
+  "commit_sha": "229ef79918381d246ad2149776d36b5086ab5006",
+  "source": "pr",
+  "pr_number": 246,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "0d39b9bfe88bbdb02aedebaa8f3291654b8be496",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "272-280",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "274",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "402",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`let touched = names(\"--diff-filter=AM\");` leaves out `T` (type changes). A path whose type the tip changes is written by `read-tree -m -u` through its filter, yet the new check never looks at it.",
+      "body": "**The smudge guard skips paths whose type the tip changes.**\n\n```rust\nlet touched = names(\"--diff-filter=AM\");\n```\n\nWith `diff-tree -r --no-renames` and no `-B`, a path that turns from a symlink or gitlink into a regular file is reported as `T`, not `M`, so it never reaches `filter_drivers`. `read-tree -m -u <old> <tip>` (L436) still writes that new regular file through `convert_to_working_tree`. If an attribute names `filter=lfs` or `filter=git-crypt` for it, the smudge or process command runs against the store, which has neither the filter's data nor a remote to fetch it from.\n\n- The guard passes, the move starts, and it fails partway: exit 1, \"failed after the checks\", with the checkout half moved. Preventing that outcome is the whole point of this refusal.\n- `in_the_way` gets only the `A` and `D` lists, and the config-wide guard that used to catch this case is removed in this delta, so nothing else covers it.\n- `trunk-update.md` promises the refusal for \"a file the tip adds or changes\", and a type change is a change.\n\nThe trigger needs no hostile intent: a tip that replaces a symlinked asset with a real file that LFS tracks. (The security reviewer found the same gap.)\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/229ef79918381d246ad2149776d36b5086ab5006/tools/hooks-rs/src/lead_store.rs#L398-L414",
+      "suggestion": "    let touched = names(\"--diff-filter=AMT\");"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "370-384",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The early config guard is gone, so repos that use filters now reach the compare step through the store's git. The fresh temp index there holds no stat data, so `update-index --refresh` runs every filtered file through its clean or process filter, in the store's context. git-crypt's clean filter needs the shared repo's key, so git-crypt repos now always exit 2 with \"git could not compare the checkout\". That happens even when the checkout is already at the tip, which contradicts the new doc line.",
+      "body": "**Removing the early guard lets filter repos into the compare, and git-crypt fails there.**\n\n```rust\nlet changed = run(&[\"read-tree\", &old])\n    .and_then(|_| run(&[\"update-index\", \"-q\", \"--refresh\"]))\n    .and_then(|_| run(&[\"diff-index\", \"--name-only\", \"--ignore-submodules=all\", &old]))\n    .unwrap_or_else(|| stop(\"git could not compare the checkout\"));\n```\n\n- **The compare runs in the store.** `run`/`run_with` build on `Pinned::command()`, which sets `GIT_DIR` to the store (`pinned.rs:147-160`). `options = repo_options(COMPARE_KEYS)` carries every `filter\\..*` key, including `filter.git-crypt.clean` and `filter.git-crypt.required`.\n- **Every filtered file goes through clean.** `read-tree <old>` into a fresh `trunk-index.<pid>` leaves no stat data, so `update-index --refresh` re-hashes each tracked file through `convert_to_git`, which runs the clean filter that `--attr-source=old` names.\n- **git-crypt's clean has no key there.** It loads its key from `$(git rev-parse --git-dir)/git-crypt/keys`, and with `GIT_DIR` set to the store that path is empty. With `required=true` the update-index fails, so the run exits 2 with \"git could not compare the checkout\". Without `required`, the plaintext's hash differs from the encrypted blob and the run exits 2 with \"local changes\".\n\nBefore this delta, the same repo got the clear \"a smudge or process filter is configured: move the checkout by hand\". Now an unlocked git-crypt checkout is refused on every run with a misleading reason, before the `old == tip` return, even when the tip touches no encrypted file. That contradicts the new line in `trunk-update.md`: \"A smudge or process filter that no attribute names for those files ... does not stop it, and neither does a checkout already at the tip.\" Nothing moves, so the harm is the false refusal and the false doc statement.\n\nTwo possible fixes: run an attribute check over the old commit's filtered tracked paths before the compare, or tell a compare that failed inside a filter apart from other failures. At the least, narrow the doc line.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/229ef79918381d246ad2149776d36b5086ab5006/tools/hooks-rs/src/lead_store.rs#L370-L384\nhttps://github.com/AlexisBalayre/claude-code-config/blob/229ef79918381d246ad2149776d36b5086ab5006/.claude/hooks/commands/trunk-update.md#L17-L19",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/trunk_update.rs",
+      "line": "287-329",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test pins that a filter named only for a file the tip does not write is ignored. The mutant that survives is `names(\"--diff-filter=AM\")` widened to `AMD` or to all tracked paths, or `touched` dropped in favour of a whole-tree list. The suite still passes, because every refusal test names a.txt or b/c.txt, which the tip really touches, and the 'no attribute names it' test has no attribute at all. That mutant returns the old over-eager refusal, which this delta's fix (72a0889) exists to remove.",
+      "body": "**Test adequacy: nothing pins the narrowing that 72a0889 exists for.**\n\nEach refusal test names `a.txt` or `b/c.txt`, and the tip really touches both. `a_smudge_filter_no_attribute_names_does_not_stop_the_move` has no attribute at all. So widening `names(\"--diff-filter=AM\")` to `AMD`, or to every tracked path, passes the whole suite, and that brings back the over-eager refusal this fix removes.\n\n`Fixture::with` puts `d.txt` in the old commit and the tip deletes it, while `keep.txt` below stays untouched. Under the current code this test exits 0, and under either mutant it refuses:\n\n```rust\n#[test]\nfn a_smudge_filter_named_only_for_a_file_the_tip_does_not_write_does_not_stop_the_move() {\n    let old_files = [(\".gitattributes\", \"d.txt filter=lfs\\nkeep.txt filter=lfs\\n\"), (\"keep.txt\", \"x\\n\")];\n    let fixture = Fixture::with(\"tu-smudge-untouched\", &old_files, &[]);\n    git(&fixture.main, &[\"config\", \"filter.lfs.smudge\", \"cat\"]);\n    let out = fixture.update();\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert_eq!(fixture.head(), fixture.tip);\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/229ef79918381d246ad2149776d36b5086ab5006/tools/hooks-rs/tests/trunk_update.rs#L287-L329",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "403",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`for source in [&tip, &old]` also refuses on drivers that the old commit's attributes name. The move itself runs with the tip's attributes only (`run_with(&tip, &[\"read-tree\", \"-m\", \"-u\", &old, &tip])`), so the old commit's drivers never run a smudge. A tip that moves the repo off LFS removes `filter=lfs` from `.gitattributes` and rewrites the pointer files as plain files. With `git lfs install`'s global `filter.lfs.process` set, that tip is refused even though the move would succeed. The refusal fails safe (exit 2, nothing moved) and is documented, so this is only over-refusal. Checking `tip` alone would match what the move uses.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "271-274",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`touched` goes through `Pinned::read`, which decodes git's output with `String::from_utf8_lossy`. A non-UTF-8 byte in a tip path reaches `check-attr --stdin` as U+FFFD, so attributes are looked up for a path that does not exist. Example: a tip folder `\\xff/` holding `.gitattributes` with `* filter=lfs` and a file `a`. `check-attr` looks for `\\u{FFFD}/.gitattributes` in the tip, finds nothing and answers `unspecified`, while the move writes `\\xff/a` through the filter. The cause is the same as the earlier `in_the_way` minor, but this is a new place it reaches. Fix: stop when any touched path contains `char::REPLACEMENT_CHARACTER`, as `pinned::blank` already does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "246-293",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`filter_drivers` has a single call site (the `for source in [&tip, &old]` loop) and six parameters, and its command setup repeats `run_with`'s (`options`, `--attr-source=`, `-C main`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`); only the piped stdin differs. core.md §Altitude bars a single-caller helper; the stdin pipe is a real WHY, so if it is kept, sharing the command setup with `run_with` would drop the duplicated lines and four parameters.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6160115999999993,
+  "duration_ms": 298162,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 15936,
+    "cache_read": 342351,
+    "cache_creation": 80017,
+    "total": 438318
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 58,
+      "output": 48425,
+      "cache_read": 720913,
+      "cache_creation": 188366,
+      "cost_usd": 2.2947956
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 8807,
+      "cache_read": 163215,
+      "cache_creation": 86709,
+      "cost_usd": 0.321216
+    }
+  ],
+  "permission_denials": []
+}
