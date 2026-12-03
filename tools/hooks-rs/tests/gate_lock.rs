@@ -909,8 +909,11 @@ fn refuses_its_own_entry_swapped_for_a_directory() {
     let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
     repo.polled(&waiter);
     let entry = repo.queue().join(&repo.entries()[0]);
-    fs::remove_file(&entry).expect("remove the entry");
-    fs::create_dir(&entry).expect("plant the dir");
+    // A rename cannot put a directory over a file, and a poll between the two calls makes the
+    // file again, so go on until the directory is made.
+    while fs::create_dir(&entry).is_err() {
+        let _ = fs::remove_file(&entry);
+    }
     assert_eq!(waiter.finish(), 1, "{}", repo.read("err"));
     assert!(repo.read("err").contains("not a plain file"));
 }
