@@ -491,17 +491,27 @@ pub fn run(args: &[String]) {
         }
         // The command skips a stub, so it cannot see an untracked file that the sandbox hides: it
         // is here, outside the sandbox, that one in the way of a path left to the lead stops.
+        // macOS folds case: a path that differs from a tracked one in case only is that file,
+        // so the tracked names are compared folded.
+        let tracked = pinned
+            .read(&["ls-tree", "-r", "-z", "--name-only", head])
+            .unwrap_or_default()
+            .to_lowercase();
+        let is_tracked = |above: &str| {
+            let above = above.to_lowercase();
+            paths(&tracked).any(|name| {
+                name == above
+                    || name
+                        .strip_prefix(&above)
+                        .is_some_and(|l| l.starts_with('/'))
+            })
+        };
         for path in added.iter().filter(|path| left_to_the_lead(path)) {
             let in_the_way = Path::new(path)
                 .ancestors()
                 .filter_map(Path::to_str)
                 .filter(|above| !above.is_empty() && left_to_the_lead(above))
-                .find(|above| {
-                    tree.join(above).symlink_metadata().is_ok()
-                        && pinned
-                            .read(&["ls-tree", "--name-only", head, "--", above])
-                            .is_none_or(|listing| listing.trim().is_empty())
-                });
+                .find(|above| tree.join(above).symlink_metadata().is_ok() && !is_tracked(above));
             if let Some(above) = in_the_way {
                 return Err(format!(
                     "{above} is in the worktree and not in the branch, in the way of {path}, a \
