@@ -606,7 +606,7 @@ pub fn run(args: &[String]) {
         ),
     };
     let work = agent_work(".").unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    for dir in ["handoffs", "launch", "private"] {
+    for dir in ["handoffs", "launch", "private", "logs"] {
         if let Err(error) = std::fs::create_dir_all(work.join(dir)) {
             refuse(&format!("{}: {error}", work.join(dir).display()))
         }

@@ -937,14 +937,18 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
     }
-    // The lead's private directory is denied whole, and the launcher creates it.
+    // The launcher creates the directories it denies the worker writing, so that none is a
+    // mount point the lead later unlinks.
+    for dir in ["handoffs", "launch", "private", "logs"] {
+        assert!(fixture.work.join(dir).is_dir(), "no {dir}");
+    }
+    // The lead's private directory is denied whole.
     for rule in [
         format!("Read(/{}/private)", fixture.work.display()),
         format!("Read(/{}/private/**)", fixture.work.display()),
     ] {
         assert!(deny.contains(&rule), "no {rule} in {deny:?}");
     }
-    assert!(fixture.work.join("private").is_dir());
 }
 
 #[test]

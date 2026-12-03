@@ -160,7 +160,7 @@ fn audits_a_head_in_one_verdict_line() {
     let mut command = fixture.command(&fixture.main, "audit", BRANCH);
     let out = run(command.arg("--terms").arg(&terms), "");
     assert_eq!(out.code, 1, "{}", out.text());
-    assert_eq!(out.stdout, "AUDIT hit term LET a.ts:1\n");
+    assert_eq!(out.stdout, "AUDIT hit term LET filename:1:1\n");
 
     // PR text is read as a commit message is: a real address hits, the attribution trailer
     // does not, and a link is refused rather than followed.

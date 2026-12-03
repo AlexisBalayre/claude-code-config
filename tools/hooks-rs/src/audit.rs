@@ -89,10 +89,11 @@ impl Audit {
         }
     }
 
-    /// Each added line of a `git diff -U0 --no-prefix` listing, by `<file>:<line>`. A binary
-    /// file has no line to read: it is a hit of its own, at `filename:<n>` as `names` numbers it.
+    /// Each added line of a `git diff -U0 --no-prefix` listing, by `filename:<n>:<line>`, never
+    /// by the name a worker chose. A binary file has no line to read: it is a hit of its own, at
+    /// `filename:<n>` as `names` numbers it.
     pub fn diff(&mut self, diff: &str) {
-        let (mut file, mut at, mut header, mut count) = (String::new(), 0u64, false, 0);
+        let (mut at, mut header, mut count) = (0u64, false, 0);
         for line in diff.split('\n') {
             if line.starts_with("diff --git ") {
                 header = true;
@@ -100,7 +101,6 @@ impl Audit {
             } else if header && line.starts_with("Binary files ") {
                 self.hits.insert(format!("binary filename:{count}"));
             } else if header && line.starts_with("+++ ") {
-                file = line[4..].to_owned();
                 header = false;
             } else if let Some(hunk) = line.strip_prefix("@@ ") {
                 // `-a,b +c,d @@`: the added side starts at c.
@@ -111,7 +111,7 @@ impl Audit {
                     .and_then(|start| start.parse().ok())
                     .unwrap_or(0);
             } else if line.starts_with('+') && !header {
-                self.line(&format!("{file}:{at}"), &line[1..]);
+                self.line(&format!("filename:{count}:{at}"), &line[1..]);
                 at += 1;
             }
         }
@@ -154,7 +154,7 @@ mod tests {
     fn a_hit_names_its_kind_and_line_but_not_the_text() {
         let mut audit = Audit::new(&[]);
         audit.diff(DIFF);
-        assert_eq!(audit.verdict("abc"), ["AUDIT hit path f:6"]);
+        assert_eq!(audit.verdict("abc"), ["AUDIT hit path filename:1:6"]);
     }
 
     #[test]

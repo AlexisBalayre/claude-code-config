@@ -470,8 +470,9 @@ fn actions(
 }
 
 /// One line for each action that is new since the last run, and keep what is current in
-/// `board-seen.txt`: an action that clears and returns shows again.
-fn changed(work: &Path, prs: &[(u64, Vec<Action>)]) -> Result<String, String> {
+/// `board-seen.txt`: an action that clears and returns shows again. The lines are written and
+/// flushed before the record moves, as `inbox` does: showing an action twice beats losing it.
+fn changed(work: &Path, prs: &[(u64, Vec<Action>)], out: &mut impl Write) -> Result<(), String> {
     let path = work.join("board-seen.txt");
     let seen = crate::common::read_nofollow(&path).unwrap_or_default();
     let mut current = String::new();
@@ -488,9 +489,11 @@ fn changed(work: &Path, prs: &[(u64, Vec<Action>)]) -> Result<String, String> {
             current += &line;
         }
     }
+    out.write_all(shown.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("stdout: {error}"))?;
     crate::common::write_nofollow(&path, current.as_bytes())
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(shown)
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 pub fn run(args: &[String]) {
@@ -575,10 +578,7 @@ pub fn run(args: &[String]) {
             .zip(pr_rows)
             .map(|(pr, (_, _, _, found))| (pr["number"].as_u64().unwrap_or_default(), found))
             .collect();
-        return print!(
-            "{}",
-            changed(&work, &found).unwrap_or_else(|error| fail(error))
-        );
+        return changed(&work, &found, &mut std::io::stdout()).unwrap_or_else(|error| fail(error));
     }
     let prefix = Some(Config::load(main).get("WORKTREE_BRANCH_PREFIX"))
         .filter(|prefix| !prefix.is_empty())
@@ -642,7 +642,8 @@ pub fn run(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::{actions, changed};
-    use std::path::PathBuf;
+    use std::io::{ErrorKind, Write};
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn a_quiet_pr_has_no_action() {
@@ -671,6 +672,12 @@ mod tests {
         dir
     }
 
+    fn lines(work: &Path, prs: &[(u64, Vec<(&'static str, String)>)]) -> Result<String, String> {
+        let mut out = Vec::new();
+        changed(work, prs, &mut out)?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
     fn red(count: usize) -> Vec<(u64, Vec<(&'static str, String)>)> {
         let checks = vec!["a=FAILURE".to_owned(); count];
         vec![(
@@ -683,7 +690,7 @@ mod tests {
     fn prints_an_action_once_and_again_after_it_clears() {
         let work = state("once");
         let seen = work.join("board-seen.txt");
-        let shown = |prs: Vec<_>| changed(&work, &prs).unwrap();
+        let shown = |prs: Vec<_>| lines(&work, &prs).unwrap();
         let one = "#7 red abcdef0 failed: 1\n";
         assert_eq!(shown(red(1)), one);
         assert_eq!(std::fs::read_to_string(&seen).unwrap(), one);
@@ -715,11 +722,11 @@ mod tests {
             )]
         };
         assert_eq!(
-            changed(&work, &on("abcdef0123")).unwrap(),
+            lines(&work, &on("abcdef0123")).unwrap(),
             "#7 red abcdef0 failed: 1\n"
         );
         assert_eq!(
-            changed(&work, &on("1234567abc")).unwrap(),
+            lines(&work, &on("1234567abc")).unwrap(),
             "#7 red 1234567 failed: 1\n"
         );
         let _ = std::fs::remove_dir_all(&work);
@@ -731,8 +738,29 @@ mod tests {
         let target = work.join("elsewhere");
         std::fs::write(&target, "keep\n").unwrap();
         std::os::unix::fs::symlink(&target, work.join("board-seen.txt")).unwrap();
-        assert!(changed(&work, &red(1)).is_err());
+        assert!(lines(&work, &red(1)).is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    /// A reader that went away: its pipe is closed.
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn records_an_action_only_once_its_line_is_out() {
+        let work = state("closed");
+        assert!(changed(&work, &red(1), &mut Closed).is_err());
+        assert!(!work.join("board-seen.txt").exists());
+        assert_eq!(lines(&work, &red(1)).unwrap(), "#7 red abcdef0 failed: 1\n");
         let _ = std::fs::remove_dir_all(&work);
     }
 }
