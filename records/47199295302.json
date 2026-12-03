@@ -1,0 +1,268 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T20:53:43.436Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47199295302",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47199295302",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bd365f4abebdc7db034ac488016ca400a8ec6897",
+  "source": "pr",
+  "pr_number": 253,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "567-578",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`shell_words` does not treat `#` as the start of a comment. An apostrophe in a comment opens a quote that runs past the newline, and a comment ending in `\\` joins the next line. Either way the secrets line ends up inside the `#` command and is missed.",
+      "body": "`shell_words` (L217-L265) has no idea what a comment is. Bash ignores quotes and backslashes inside a comment and always ends it at the newline. `run_secrets` therefore takes the parsed path for a call the shell reads quite differently, and the secrets line never reaches `runs_secret` as a command of its own.\n\n**An apostrophe in a comment.** Take the call `# Read the token, don't echo it` + newline + `SECURITY find-generic-password -s x -w` + newline + `# that's all`.\n- The flattening turns both newlines into `;`.\n- The `'` in `don't` opens a single-quoted word that runs to the `'` in `that's`. That word swallows `;SECURITY find-generic-password -s x -w;`.\n- The quotes balance, so `split_commands` returns one command whose program is `#`.\n- `invokes_secret(\"#\")` is false, so the hook gives no decision. Bash runs line 2.\n\n**A comment ending in a backslash.** Take `# see C:\\` + newline + `SECURITY help`.\n- The loop at L569-L577 keeps the escaped newline as a continuation.\n- `shell_words` drops the backslash-newline, which joins `C:SECURITY` into the comment command.\n- Bash ends the comment at the newline and runs `SECURITY help`.\n- `.claude/hooks/commands/worker-secrets.md` says \"A backslash-newline is a continuation\", which is false inside a comment.\n\n**Why it matters.** The call is sandboxed and auto-allowed, so it never reaches `worker-permission`. The raw-text deny rules miss `SECURITY`. That makes this hook the only guard. A multi-line call with commented lines is ordinary agent output, so no deliberate evasion is needed. Comments are not among the forms the doc lists as unseen.\n\nThe same parse in `worker-permission`'s `run` (L721-L722, check at L800) also misses this call. There the call falls to the grant route, so the lead still sees it.\n\n**Fix.** Send any call that may hold a comment to the fail-closed word scan, which the author already accepts as costing a false refusal at worst. For example:\n```rust\nlet parsed = shell_words(&flat)\n    .filter(|words| !words.iter().any(|word| word.starts_with('#')))\n    .and_then(split_commands);\n```\nThis catches the backslash form, where `#` begins a word. A word that starts with `#` does not catch the apostrophe form, because the `#` there is followed by a blank and the swallowing quote. A plain `command.contains('#')` test covers both.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/bd365f4abebdc7db034ac488016ca400a8ec6897/tools/hooks-rs/src/worker_permission.rs#L567-L578>\n<https://github.com/AlexisBalayre/claude-code-config/blob/bd365f4abebdc7db034ac488016ca400a8ec6897/tools/hooks-rs/src/worker_permission.rs#L217-L265>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "578",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A `$(...)` inside double quotes is parsed as plain text, so it never reaches the fallback the PR promises for `$(`. `X=\"$(SECURITY find-generic-password -w)\"` and `echo \"$(npx op read x)\"` get no decision.",
+      "body": "`worker-secrets.md` says a call with `$(` \"is judged by its words alone\". That holds only for an unquoted `$(`, where `shell_words` makes `(` a punctuation word and `split_commands` returns `None`.\n\nInside double quotes, the loop at L238-L251 stops only at `\"` or `\\`. It pushes `$`, `(`, the spaces and `)` into the word as plain text, so `split_commands` returns `Some` and the fallback never runs.\n\n**Example: `X=\"$(SECURITY find-generic-password -w)\"`.**\n- The call parses to the single word `X=$(SECURITY find-generic-password -w)`.\n- `runs_secret` sees an assignment, skips it and runs out of words.\n- The result is no decision.\n\n**Example: `echo \"$(npx op read x)\"`.**\n- The call parses to `[\"echo\", \"$(npx op read x)\"]`.\n- `invokes_secret(\"echo\")` is false, so again there is no decision.\n\nQuoting a command substitution is the usual style (`TOKEN=\"$(op read ...)\"`). The test `X=$(SECURITY help)` covers only the unquoted form. On a sandboxed, auto-allowed call with an upper-case tool or a package runner, the raw-text deny rules miss too, so the secrets tool runs unchecked. Command substitution is not among the forms the doc lists as unseen.\n\nSending any `$(` to the fail-closed fallback closes this. A `$(` in single quotes would then be refused only when its words also name a tool, which is the false refusal the author already accepts.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/bd365f4abebdc7db034ac488016ca400a8ec6897/tools/hooks-rs/src/worker_permission.rs#L578-L578>\n<https://github.com/AlexisBalayre/claude-code-config/blob/bd365f4abebdc7db034ac488016ca400a8ec6897/tools/hooks-rs/src/worker_permission.rs#L238-L251>",
+      "suggestion": "    let parsed = shell_words(&flat)\n        .filter(|_| !flat.contains(\"$(\"))\n        .and_then(split_commands);"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "589-596",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The fallback removes the backslash of a backslash-newline but keeps the newline, and the newline then splits the word in two. The shell instead joins the halves. Input: `SEC\\` + newline + `URITY find-generic-password -w > out.txt`. The `>` sends the call to the fallback, which sees the words `sec` and `urity`, finds no tool, and gives no decision. The shell runs `security`. That is a secrets call allowed, and it breaks the doc's claims that backslashes \"are dropped as the shell drops them\" and that \"a backslash-newline is a continuation\".",
+      "body": "The fallback scans the raw `command`, not `flat`. Its `filter` drops the `\\` of a backslash-newline and keeps the `\\n`. The split at L595 then treats that newline as a word separator.\n\n**Trace for `SEC\\` + newline + `URITY find-generic-password -w > out.txt`.**\n- On the parsed path, `shell_words` joins the halves into `SECURITY`.\n- `split_commands` returns `None` on `>`, so the call goes to the fallback.\n- The fallback sees `sec` and `urity` and gives no decision.\n- Bash runs `security`.\n\nThe same miss reaches every call the fallback handles: a redirect, `<`, a subshell, `$(`, a heredoc or an open quote. Examples are `o\\` + newline + `p read x > o` and `X=$(vau\\` + newline + `lt kv get x)`. The test `a_backslash_newline_does_not_split_a_secrets_call` covers only the parsed path.\n\nThis contradicts two lines of `.claude/hooks/commands/worker-secrets.md`: quotes and backslashes \"are dropped as the shell drops them\", and \"A backslash-newline is a continuation, not a command separator.\"\n\n**Fix.** Track escapes the way `flat` already does, and drop an escaped newline together with its backslash:\n```rust\nlet mut lower = String::new();\nlet mut escaped = false;\nfor c in command.to_ascii_lowercase().chars() {\n    if escaped && c == '\\n' {\n        escaped = false;\n        continue;\n    }\n    escaped = c == '\\\\' && !escaped;\n    if !matches!(c, '\\'' | '\"' | '\\\\') {\n        lower.push(c);\n    }\n}\n```\nAlso add a fallback-path row such as `\"SEC\\\\\\nURITY help > o\"` to the test.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/bd365f4abebdc7db034ac488016ca400a8ec6897/tools/hooks-rs/src/worker_permission.rs#L589-L596>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "47-67, 81-95",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `secrets` prefix rest-check in the fail-closed fallback is unpinned. The surviving mutant is `rest.is_empty() || rest.starts_with(['_', '-'])` replaced by `true`.",
+      "body": "The fallback's script branch (`worker_permission.rs` L599-L603) accepts a word that starts with `secrets` only when the rest is empty or starts with `_` or `-`. No test pins that rest-check, so replacing it with `true` passes the whole suite.\n\n- Every fallback test that reaches the script branch uses `secrets` itself, or `secrets.dev`, which the split at `.` turns into the word `secrets`. Both pass under the mutant.\n- The only \"left alone\" fallback row with a runner is `npm test > o`, which has no `secrets*` word.\n- `worker_permission_own.rs:424` (`pnpm run secretsfoo`) has no redirect, so it never reaches this fallback.\n\nThis PR is a fix, so the gap is blocking. Add these rows to `a_call_the_parser_refuses_that_names_no_secrets_tool_is_left_alone`:\n```rust\n\"npm run secretsfoo > o\",\n\"pnpm secretsmanager > o\",\n```\nThey would be denied under the mutant. Add these to `a_secrets_tool_in_a_call_the_parser_refuses_is_denied` for the `_` and `-` branches:\n```rust\n\"npm run secrets_dev > o\",\n\"npm run secrets-dev > o\",\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/bd365f4abebdc7db034ac488016ca400a8ec6897/tools/hooks-rs/src/worker_permission.rs#L599-L603>\n<https://github.com/AlexisBalayre/claude-code-config/blob/bd365f4abebdc7db034ac488016ca400a8ec6897/tools/hooks-rs/tests/worker_secrets.rs#L81-L95>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "560",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`run_secrets` fails open on an unreadable payload: `let Some(payload) = payload() else { return };` exits 0 with no decision. `onFailure: block` does not cover a clean exit, while `worker-fence` (`worker_fence.rs:47`) and `worker-permission` deny the same input. Today the shared `git-safety` Bash hook blocks it first, but that cover is incidental, so deny with `worker-secrets: unreadable request` like the siblings do.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "529-554",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The parsed path takes the program word literally, so shell rewrites of it get no decision: `$'security' ...`, `{security,help}`, `/usr/bin/securit? help`, zsh's `=security`, `env -S 'security help'`, `timeout .5 security help`. Only deliberate evasion reaches these. Send a command word holding `$ { } * ? [ =` to the fallback, or name globs and brace expansion in the doc's unseen list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "601-605",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The fallback's `secrets` rest-check accepts only `_` and `-`, while `invokes_secret` also accepts `:` and `.`. It is still correct, because the word split already cuts at `:` and `.`. A short note that those are separators here would keep someone from \"fixing\" it later.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "247",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the case fold also tightens `worker-permission`'s own path, but no `worker-permission` test sends an upper-case tool. Only `worker_secrets.rs` pins it, through the shared `runs_secret`. Add a `SECURITY find-generic-password -s x -w` row next to L247.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The wrapper parenthetical (`env`, `sudo`, `exec`, `npx`, `bunx`, `pnpm|npm|yarn exec|dlx`) reads as complete. `RUN_NEXT` also unwraps `nice`, `timeout`, `xargs`, `stdbuf`, `nohup`, `time`, `command`, `setsid`, `coproc` and the shell keywords. Add \"and others\", or drop the list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "8",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"A call that only names a tool in an argument, a string or a heredoc gets no decision\" contradicts line 11, under which a heredoc call that names a tool falls to the word scan and is denied. Drop \"or a heredoc\", or qualify the sentence to calls the hook can split.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-permission.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The rewritten secrets sentence says the script runner, script file and package script forms \"stay open\". On a call the hook can split, `runs_secret` and `invokes_secret` do catch another runner path, a script file named for secrets and a package script behind an option. They stay open only in the word-scan fallback, so qualify the claim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "20",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"(`worker-secrets` below checks every Bash call too)\" points to nothing below in this file. Link `[worker-secrets](worker-secrets.md)` instead, as `worker-permission.md` does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "22",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The \"Tested on macOS\" line still says \"the forms the rules miss, listed in the `worker-permission` doc, still read it\". The hook now closes the case and package-runner forms, so it should say the forms the rules and `worker-secrets` miss.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "938",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"A sandboxed call that auto-allow runs never reaches worker-permission.\" restates `run_secrets`'s doc comment. `core.md` §Comments counts a call-site comment that restates the callee's doc as a duplicate, so delete it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "557",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `run_secrets` doc comment says a sandboxed call \"never reaches `run`\", which can be read as `run_secrets` itself. Say \"never reaches `worker-permission`\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "48-67",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Several rows of `a_secrets_tool_in_a_call_the_parser_refuses_is_denied` drive the same fallback branch: `npm run secrets > /tmp/s.txt` and `PNPM secrets > o` (script branch), `(sec\"\"urity help)` and `aws s''sm ...` (quote stripping), and `pnpm exec security help < /dev/null` (redirect). Dropping them saves 4 lines with no loss of branch coverage.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "578-579",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`parsed` is bound once and used once. `let shown = match shell_words(&flat).and_then(split_commands) {` drops the binding (-1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "589-593",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The fallback lowercases into one `String` and then filters it into a second one. `command.chars().filter(...).map(|c| c.to_ascii_lowercase()).collect()` builds one (-1 line).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Skipped `perf`: the changed code is a short-lived hook process run once per Bash call, and the perf manifest lists no hot path for it."
+    }
+  ],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.943979099999999,
+  "duration_ms": 435992,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 25673,
+    "cache_read": 498581,
+    "cache_creation": 100568,
+    "total": 624840
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 142,
+      "output": 96902,
+      "cache_read": 2028353,
+      "cache_creation": 360756,
+      "cost_usd": 4.4497626
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 60,
+      "output": 16833,
+      "cache_read": 407815,
+      "cache_creation": 113994,
+      "cost_usd": 0.4942165
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"serde_json-*/src/read.rs\",\"path\":\"/home/runner/.cargo/registry/src\"}"
+    }
+  ]
+}
