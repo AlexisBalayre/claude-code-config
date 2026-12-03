@@ -1,0 +1,126 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T15:56:27.381Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47143507849",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47143507849",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2ab05cedbe1abb45fa1acfefd156022647668b71",
+  "source": "pr",
+  "pr_number": 248,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "878bf7feeced5fcd724cb7406be9afa3729992af",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "294-295",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "277-280, 298-299",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Inside the Linux sandbox, a real untracked file at a hidden path (`.env*` at the root, `**/credentials*`) also looks like a `/dev/null` character device. The new filter cannot tell it from a stub, so it passes over it and the merge goes ahead. The lead then installs the trunk's copy over the user's real file.",
+      "body": "**The stub filter also passes over a real file in the way of a hidden name, so on Linux this step can no longer stop for a hidden path.**\n\n```rust\nlet stub = single(r#\"[ -c \"$0/$1\" ] && [ ! -L \"$0/$1\" ] || printf '%s\\n' \"$1\"\"#);\n...\nls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} | grep .\"\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2ab05cedbe1abb45fa1acfefd156022647668b71/tools/hooks-rs/src/worker_merge.rs#L277-L299\n\n**Why it fires**\n\n- The Linux sandbox hides an *existing* denied file the same way it hides a missing one: it binds `/dev/null` over it. The merge base's own docs show this. `worker-merge.md:19` at 27c19b6 says a changed hidden file stops git on Linux with `unsupported file type` / `cannot hash`, which is git hitting a character device where the real file sits.\n- Inside the sandbox, a stub and a real `.env.test` therefore look the same: `[ -c ]` is true and `[ ! -L ]` is true. The filter drops both.\n- The printed command only runs inside the worker's sandbox. The lead SKILL says \"The command runs in the worker's sandbox and exits 0; no one runs it elsewhere\", and `docs/workflow.md` says \"Run the command in the worker's sandbox only\".\n\nSo the comment's premise, \"A character device that is no link is never a file the worker wrote\", is true but beside the point: the device can be hiding the user's own real file.\n\n**What happens**\n\n1. Suppose the trunk adds `.env.test`, and the worktree already holds a real, ignored, untracked `.env.test`.\n2. The in-the-way check passes and `reset --soft` moves the branch.\n3. `restore --staged` updates the hidden path in the index only, and `run()` (lines 488-498) lists it for the lead to install.\n4. The lead's **Files left to install** step runs `install-drafts`, which overwrites an existing file (`install-drafts.md`: \"An existing file keeps its mode\").\n\nThe user's local file is replaced by the trunk's copy. This breaks the PR's Done item 3 and the promise in `docs/workflow.md` and `worker-merge.md`: \"stops ... on an untracked file in the way, ignored ones included\".\n\nBefore this delta the step stopped on such a file (it also stopped on every stub). The filter is what now lets it through. `the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name` runs outside any sandbox with a regular file, so it can't see this.\n\n**Fix direction**\n\nNo check inside the worker's sandbox can tell a hidden real file from a stub. The in-the-way check for added paths that `left_to_the_lead` matches has to happen where the worktree is visible. Two options:\n\n- In `worker-merge`'s `run()` itself, which reads the worktree with no worker sandbox. For example, refuse when `tree.join(path).symlink_metadata().is_ok()` for an added hidden path, before printing the command.\n- A lead step that refuses to install an added hidden path whose target already exists.\n\nThe same gap exists in directory form: a real untracked `config/credentials/` folder is hidden by an empty mount, so a trunk-added `config/credentials/x.json` also gets through the leading-path check at lines 312-317.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "657-673",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test runs the new stub filter's character-device pass-over branch. The new test only asserts that the command string contains the fragment (`.contains(r#\"[ -c \"$0/$1\" ] && [ ! -L \"$0/$1\" ] || printf\"#)`), so it passes on any mutant that keeps that text. Mutants the suite still passes:",
+      "body": "**Test adequacy: the pass-over branch, the whole point of this fix, has no behavioural test.**\n\n`the_printed_command_passes_over_a_character_device_in_the_way_of_an_added_path` never runs the command. It only checks that the command contains the script text:\n\n```rust\nassert!(merged.command.contains(r#\"[ -c \"$0/$1\" ] && [ ! -L \"$0/$1\" ] || printf\"#), ...);\nassert!(merged.command.contains(\"ls-files -z --others\"));\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2ab05cedbe1abb45fa1acfefd156022647668b71/tools/hooks-rs/tests/worker_merge.rs#L657-L673\n\nThe only behavioural coverage is the regular-file case in `the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name`. That test does catch a filter that swallows every path. These mutants still pass the whole suite:\n\n- Delete `&& [ ! -L \"$0/$1\" ]` and append the deleted text in a trailing comment, so the fragment survives. A symlink to `/dev/null` in the way is then passed over.\n- Use `-b`, or any other test a regular file fails, instead of `-c`. A real stub is no longer passed over, so the original bug comes back.\n- Break the `$0/$1` join, for example by testing `\"$1\"` relative to the cwd.\n\n**Neither case needs root**\n\nThe comment says a test can't make a character device without root. A test doesn't have to make one, because `/dev/null` already is one:\n\n- **Symlink branch, through the real command:** after `fixture.move_trunk(\".env.test\", ...)`, plant `symlink(\"/dev/null\", tree.join(\".env.test\"))`, run `fixture.take(&merged)`, and assert a non-zero exit and an unchanged HEAD. `symlink` is already imported in this file.\n- **Pass-over branch:** run the same script bytes with `sh -c <stub> /dev null` and assert it prints nothing. Also assert that a symlink to `/dev/null` and a regular file each print their name. One way to share the bytes is to make the script a `pub` constant in `worker_merge.rs` that `take()` wraps with `single()`, then run that constant from the test.\n\nOnce those exist, the string-contains test can go.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "661-673",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test creates a fixture and runs `move_trunk` and `merged()`, but never takes the command. The second assert, `contains(\"ls-files -z --others\")`, only pins text that other tests already exercise behaviourally. Once Finding 1's behavioural test exists, delete this test. If it stays, it is the duplicate that `docs/conventions/testing.md` (\"Test behaviour through public interfaces, not implementation details\") discourages.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-merge.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The stop list still says the command stops \"on an untracked file in the way of one it adds, ignored ones included\" (also `docs/workflow.md:108`), but the delta now passes over a non-link character device, which the prose doesn't mention.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "278-279",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment's tail \"the script passes it over and prints any other path, as `$1` under the worktree `$0`\" narrates what the one-line script already says; `core.md` §Comments keeps only the WHY (the sandbox's `/dev/null` stubs).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1224357,
+  "duration_ms": 272636,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 13425,
+    "cache_read": 285057,
+    "cache_creation": 54073,
+    "total": 352567
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 64,
+      "output": 36196,
+      "cache_read": 827842,
+      "cache_creation": 172768,
+      "cost_usd": 1.9158034
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 7762,
+      "cache_read": 94443,
+      "cache_creation": 47808,
+      "cost_usd": 0.20663229999999996
+    }
+  ],
+  "permission_denials": []
+}
