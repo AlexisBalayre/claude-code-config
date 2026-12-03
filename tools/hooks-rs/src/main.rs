@@ -37,6 +37,7 @@ mod statusline;
 mod tool_result_size;
 mod validate_file_naming;
 mod verify;
+mod message_form;
 mod worker_fence;
 mod worker_launch;
 mod worker_merge;
@@ -106,6 +107,7 @@ fn main() {
         "push-gate" => push_gate::run(),
         "tool-result-size" => tool_result_size::run(),
         "validate-file-naming" => validate_file_naming::run(),
+        "message-form" => message_form::run(),
         "worker-fence" => worker_fence::run(),
         "worker-permission" => worker_permission::run(),
         "worker-launch" => worker_launch::run(rest),
