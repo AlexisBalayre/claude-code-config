@@ -349,6 +349,22 @@ fn a_clean_filter_that_fails_in_the_store_is_named_in_the_refusal() {
 }
 
 #[test]
+fn a_process_filter_that_fails_in_the_store_is_named_in_the_refusal() {
+    let old_files = [(".gitattributes", "a.txt filter=crypt\n")];
+    let fixture = Fixture::with("tu-crypt-process", &old_files, &[]);
+    git(&fixture.main, &["config", "filter.crypt.process", "false"]);
+    git(&fixture.main, &["config", "filter.crypt.required", "true"]);
+    let out = fixture.update();
+    fixture.assert_refused(&out, "git could not compare the checkout");
+    assert!(
+        out.stderr.contains("a clean filter applies"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
 fn a_smudge_filter_named_only_for_a_file_the_tip_does_not_write_does_not_stop_the_move() {
     let old_files = [
         (".gitattributes", "d.txt filter=lfs\nkeep.txt filter=lfs\n"),

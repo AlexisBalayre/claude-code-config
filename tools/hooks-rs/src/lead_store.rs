@@ -372,13 +372,13 @@ pub fn trunk_update(args: &[String]) {
     // says so when the old commit's attributes name a driver with a clean command.
     let clean_note = |paths: &[String]| -> &'static str {
         let drivers = filter_drivers(&lead.pinned, &options, &old, main, &index, paths);
-        let cleans =
-            |driver: &String| read(&["config", "--get", &format!("filter.{driver}.clean")]);
-        if drivers
-            .unwrap_or_default()
-            .iter()
-            .any(|d| cleans(d).is_some())
-        {
+        // A process filter runs for the clean direction as well.
+        let cleans = |driver: &String| {
+            ["clean", "process"]
+                .iter()
+                .any(|key| read(&["config", "--get", &format!("filter.{driver}.{key}")]).is_some())
+        };
+        if drivers.unwrap_or_default().iter().any(cleans) {
             " (a clean filter applies, and one that needs a key or data the store lacks, such as git-crypt's, cannot vouch for the files here: compare by hand and move the checkout by hand)"
         } else {
             ""
