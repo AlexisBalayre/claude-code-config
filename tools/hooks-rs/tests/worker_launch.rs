@@ -912,7 +912,7 @@ const MOVED: [(&str, &[&str]); 19] = [
     ),
     ("DOCKER_CERT_PATH", &[""]),
     ("MACHINE_STORAGE_PATH", &[""]),
-    ("MINIKUBE_HOME", &[""]),
+    ("MINIKUBE_HOME", &["/.minikube"]),
     ("LIMA_HOME", &[""]),
     ("COLIMA_HOME", &[""]),
     ("REGISTRY_AUTH_FILE", &[""]),
