@@ -11,7 +11,7 @@ const LEAKS: [(&str, &str); 4] = [
     ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+"),
     (
         "token",
-        r"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,}|[sr]k_live_[A-Za-z0-9]{24,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+        r"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,}|[sr]k_live_[A-Za-z0-9]{24,}|(^|[^A-Za-z0-9]|\\[nrt]|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
     ),
     ("dash", "[\u{2014}\u{2013}]"),
 ];
@@ -179,21 +179,23 @@ mod tests {
     #[test]
     fn reads_the_token_shapes_of_the_common_services() {
         let pool = "ABCDEF0123".repeat(9);
-        let shapes = "ghp_/36 gho_/36 ghs_/36 ghu_/36 ghr_/36 github_pat_/82 xoxb-/30 xoxe-/30 \
-                      xapp-/30 AKIA/16 ASIA/16 glpat-/20 AIza/35 npm_/36 sk-/30 sk_live_/30 rk_live_/30";
+        // Each prefix with the shortest tail it reads.
+        let shapes = "ghp_/36 gho_/36 ghs_/36 ghu_/36 ghr_/36 github_pat_/82 xoxb-/20 xoxe-/20 \
+                      xapp-/20 AKIA/16 ASIA/16 glpat-/20 AIza/35 npm_/36 sk-/10 sk_live_/24 rk_live_/24";
         for shape in shapes.split(' ') {
             let (prefix, tail) = shape.split_once('/').expect("a shape");
-            let key = format!("{prefix}{}", &pool[..tail.parse().expect("a length")]);
-            // After a space, an escape of either kind or an encoded `=`; `sk-` keeps its edge.
-            let edges = if prefix == "sk-" { 3 } else { 6 };
-            for edge in ["", "key ", "a=", "a\\n", "a\\x3d", "a%3d"]
-                .iter()
-                .take(edges)
-            {
+            let tail: usize = tail.parse().expect("a length");
+            let key = format!("{prefix}{}", &pool[..tail]);
+            // After a space, an escape of either kind or an encoded `=`.
+            for edge in ["", "key ", "a=", "a\\n", "a\\x3d", "a%3d"] {
                 let mut audit = Audit::new(&[]);
                 audit.text("m", &format!("{edge}{key}"));
                 assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{edge}{key}");
             }
+            // One character short of the tail is no key.
+            let mut audit = Audit::new(&[]);
+            audit.text("m", &format!("key {prefix}{}", &pool[..tail - 1]));
+            assert_eq!(audit.verdict("h"), ["AUDIT ok h"], "{prefix}");
         }
     }
 
@@ -207,11 +209,6 @@ mod tests {
             "network_live_statistics task_live_updates_enabled",
             "my_ghp_abcdefghijklmnop",
             "AKIA_ABCDEFGHIJKLMNOP",
-            // One character short of each fixed tail.
-            "AKIAABCDEFGHIJKLMNO",
-            "ASIAABCDEFGHIJKLMNO",
-            "AIzaabcDEF0123abcDEF0123abcDEF0123abcD",
-            "npm_abcDEF0123abcDEF0123abcDEF0123abcDE",
         ] {
             let mut audit = Audit::new(&[]);
             audit.text("m", text);
