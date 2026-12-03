@@ -76,7 +76,7 @@ A worker's sandbox cannot run cargo, so a branch that touches `tools/hooks-rs`, 
 
 Audit everything the push and the PR publish, once `<base>` passes the check of §4 step 1. Assume the repository is public and any config the work was ported from is private. Write the PR title and body, or the reply, to a file of the state directory outside `handoffs/`, a copy of the worker's that you have read, and run `.claude/bin/claude-hooks audit <branch> --text <that file> [--terms <state directory>/private/audit-terms.txt]`. It reads the diff's added lines and file names, each message from the base to the head and each `--text` file, and prints `AUDIT ok <head>` or a line for each hit, never the text it matched. Keep your list of private names (organisation, product and person names) one a line in `audit-terms.txt` in the `private/` directory of the state directory and pass it with `--terms`: the launcher creates `private/` and denies every worker reading or writing it, so no worker sees the names.
 
-- **Hits:** `AUDIT hit <kind> <place>`: a `path`, `email`, `token`, `dash`, `binary` or `term <name>`. Read each in place (`git --git-dir <store> show <head>:<file>` for `<file>:<line>`, the commit for `commit <id>:<line>`; `commit <id> author` or `committer` is that commit's identity, which only your own `user.name` and `user.email` pass) and fix it or have the user rule it fine.
+- **Hits:** `AUDIT hit <kind> <place>`: a `path`, `email`, `token`, `dash`, `binary` or `term <name>`. Read each in place (`git --git-dir <store> show <head>:<file>` for `filename:<n>:<line>`, where `<file>` is the nth file of the diff, the commit for `commit <id>:<line>`; `commit <id> author` or `committer` is that commit's identity, which only your own `user.name` and `user.email` pass) and fix it or have the user rule it fine.
 - **Not checked:** ticket keys, tokens and keys of other shapes, private paths outside home, and content from handoffs, grants or requests. Read the diff for those; `store <branch>` prints `<store>`, `<base>` and `<head>`.
 - **Local review:** a first push's audit request lists the findings of the worker's local review that it did not fix, refuted ones included, and any agent that did not run or ran degraded. Read that list with the diff. It is advisory and the worker's report: it neither clears nor blocks the push.
 
@@ -100,7 +100,7 @@ Otherwise the loop reads the inbox too:
 
 `while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --inbox; .claude/bin/claude-hooks board --changes; sleep 300; done 2>&1`
 
-`board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> red <head> <checks>`, `#<n> threads ...`, `#<n> conflict <paths>`) and nothing else, so the loop wakes you only on its output: an error, a new inbox line it reads, a merged PR, or such an action. While it runs, it alone calls its commands.
+`board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> red <head> failed: <count>`, `#<n> threads ...`, `#<n> conflict paths: <count>`: counts, never a name or a path) and nothing else, so the loop wakes you only on its output: an error, a new inbox line it reads, a merged PR, or such an action. While it runs, it alone calls its commands.
 
 ## 8. After the merge
 
