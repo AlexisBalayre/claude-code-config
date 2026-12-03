@@ -160,7 +160,12 @@ fn audits_a_head_in_one_verdict_line() {
     let mut command = fixture.command(&fixture.main, "audit", BRANCH);
     let out = run(command.arg("--terms").arg(&terms), "");
     assert_eq!(out.code, 1, "{}", out.text());
-    assert_eq!(out.stdout, "AUDIT hit term LET filename:1:1\n");
+    // The net diff and the one commit that makes it both hit.
+    let id = &fixture.head[..7];
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit term LET commit {id} filename:1:1\nAUDIT hit term LET filename:1:1\n")
+    );
 
     // PR text is read as a commit message is: a real address hits, the attribution trailer
     // does not, and a link is refused rather than followed.
@@ -237,6 +242,129 @@ fn audits_the_committer_of_a_commit() {
     );
 }
 
+const TOKEN: &str = "ghp_ABCDEFGHIJabcdefghij0123456789ABCDEF";
+
+/// Stage everything in the worktree and commit it as the lead, returning the short id.
+fn commit_all(fixture: &Fixture, message: &str) -> String {
+    git(&fixture.tree, &["add", "-A"]);
+    git(&fixture.tree, &["commit", "-qm", message]);
+    git_stdout(&fixture.tree, &["rev-parse", "--short", "HEAD"])
+}
+
+fn own_identity(fixture: &Fixture) {
+    git(&fixture.main, &["config", "user.name", "t"]);
+    git(&fixture.main, &["config", "user.email", "t@t"]);
+}
+
+fn audit_head(fixture: &Fixture) -> Output {
+    run(&mut fixture.command(&fixture.main, "audit", BRANCH), "")
+}
+
+#[test]
+fn audits_each_commit_not_only_the_net_diff() {
+    let fixture = Fixture::new("lead-audit-each");
+    own_identity(&fixture);
+    // A token added by one commit and removed by the next is no part of the net diff.
+    write(&fixture.tree.join("k.txt"), &format!("{TOKEN}\n"));
+    let id = commit_all(&fixture, "add");
+    git(&fixture.tree, &["rm", "-q", "k.txt"]);
+    commit_all(&fixture, "remove");
+    let out = audit_head(&fixture);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit token commit {id} filename:1:1\n")
+    );
+}
+
+#[test]
+fn audits_an_evil_merge_a_later_commit_undoes() {
+    let fixture = Fixture::new("lead-audit-merge");
+    own_identity(&fixture);
+    git(
+        &fixture.tree,
+        &["checkout", "-q", "-b", "side", &fixture.base],
+    );
+    write(&fixture.tree.join("g.txt"), "side\n");
+    commit_all(&fixture, "side");
+    git(&fixture.tree, &["checkout", "-q", BRANCH]);
+    git(
+        &fixture.tree,
+        &["merge", "-q", "--no-ff", "--no-commit", "side"],
+    );
+    write(&fixture.tree.join("evil.txt"), "me@example.org\n");
+    let id = commit_all(&fixture, "merge");
+    git(&fixture.tree, &["rm", "-q", "evil.txt"]);
+    commit_all(&fixture, "undo");
+    let out = audit_head(&fixture);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.stdout
+            .contains(&format!("AUDIT hit email commit {id} filename:")),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn audits_an_extra_header_of_a_raw_commit() {
+    let fixture = Fixture::new("lead-audit-raw");
+    own_identity(&fixture);
+    let (tree, parent) = (
+        git_stdout(&fixture.tree, &["rev-parse", "HEAD^{tree}"]),
+        fixture.head.clone(),
+    );
+    // An extra header after `committer`, which `git log` prints under no placeholder. A NUL in
+    // the message never gets this far (the store's fsck refuses it), so a unit test reads it.
+    let raw = format!(
+        "tree {tree}\nparent {parent}\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\
+         x-note me@example.org\n\nsubject\nme@example.org\n"
+    );
+    let mut command = git_command(&fixture.tree);
+    command.args([
+        "hash-object",
+        "-t",
+        "commit",
+        "-w",
+        "--literally",
+        "--stdin",
+    ]);
+    let made = run(&mut command, &raw);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let id = made.stdout.trim();
+    git(&fixture.tree, &["reset", "-q", "--hard", id]);
+    let out = audit_head(&fixture);
+    let short = &id[..7];
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit email commit {short} header:5\nAUDIT hit email commit {short}:2\n")
+    );
+}
+
+#[test]
+fn refuses_a_malformed_audit_call_rather_than_read_a_flag_as_text() {
+    let fixture = Fixture::new("lead-audit-usage");
+    let terms = fixture.root().join("terms");
+    write(&terms, "LET\n");
+    for args in [
+        vec!["--bogus", terms.to_str().expect("a path")],
+        vec!["--terms"],
+        vec![terms.to_str().expect("a path")],
+    ] {
+        let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+        let out = run(command.args(&args), "");
+        assert_eq!(out.code, 2, "{args:?}: {}", out.text());
+        assert!(!out.stdout.contains("AUDIT"), "{}", out.text());
+    }
+    let mut command = hook("audit");
+    command
+        .current_dir(&fixture.main)
+        .env("AGENT_WORK", &fixture.work);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 2, "{}", out.text());
+}
+
 #[test]
 fn audits_a_signed_head_whatever_the_users_signature_setting() {
     let fixture = Fixture::new("lead-audit-signed");
@@ -289,12 +417,17 @@ fn audits_the_name_of_an_added_empty_file() {
     write(&fixture.tree.join("acme/.keep"), "");
     git(&fixture.tree, &["add", "acme/.keep"]);
     git(&fixture.tree, &["commit", "-qm", "keep"]);
+    let id = git_stdout(&fixture.tree, &["rev-parse", "--short", "HEAD"]);
     let terms = fixture.root().join("terms");
     write(&terms, "Acme\n");
     let mut command = fixture.command(&fixture.main, "audit", BRANCH);
     let out = run(command.arg("--terms").arg(&terms), "");
     assert_eq!(out.code, 1, "{}", out.text());
-    assert_eq!(out.stdout, "AUDIT hit term Acme filename:2\n");
+    // Its commit's own listing reads it too: the file is the first of that commit.
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit term Acme commit {id} filename:1\nAUDIT hit term Acme filename:2\n")
+    );
 }
 
 #[test]

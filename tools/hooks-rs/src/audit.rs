@@ -3,7 +3,7 @@
 //! sits, never the text it matched, which may be a secret.
 
 use regex_lite::Regex;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// Regexes of what no public repository should hold, by the kind a hit prints.
 const LEAKS: [(&str, &str); 4] = [
@@ -79,28 +79,31 @@ impl Audit {
         }
     }
 
-    /// The names of the files a diff changes, from `git diff --name-only -z` in the order of the
-    /// patch. A name is a place `filename:<n>` for the nth file, never the name, which may be
-    /// what the rule matched. Git's own list holds the names the patch headers leave out (an
-    /// added empty file, a binary one).
-    pub fn names(&mut self, list: &str) {
-        for (at, name) in list.split('\0').filter(|name| !name.is_empty()).enumerate() {
-            self.line(&format!("filename:{}", at + 1), name);
+    /// A diff, from its `--numstat -z --no-renames --submodule=short` listing and its `-U0
+    /// --no-prefix` patch. The listing numbers the files: a place is `<prefix>filename:<n>` for
+    /// the nth, or `<prefix>filename:<n>:<line>` for an added line, never the name, which may be
+    /// what a rule matched. A binary file (`-` for its added count) has no line to read: it is a
+    /// hit of its own. A patch section takes its number from its `+++` name, so a type change,
+    /// which a patch splits in two, keeps one. A name git quotes has no number: its lines sit at
+    /// `filename:0`.
+    pub fn diff(&mut self, prefix: &str, numstat: &str, patch: &str) {
+        let mut numbers = HashMap::new();
+        for (at, entry) in numstat.split('\0').filter(|e| !e.is_empty()).enumerate() {
+            let mut fields = entry.splitn(3, '\t');
+            let (added, name) = (fields.next().unwrap_or(""), fields.nth(1).unwrap_or(""));
+            let place = format!("{prefix}filename:{}", at + 1);
+            if added == "-" {
+                self.hits.insert(format!("binary {place}"));
+            }
+            self.line(&place, name);
+            numbers.entry(name).or_insert(at + 1);
         }
-    }
-
-    /// Each added line of a `git diff -U0 --no-prefix` listing, by `filename:<n>:<line>`, never
-    /// by the name a worker chose. A binary file has no line to read: it is a hit of its own, at
-    /// `filename:<n>` as `names` numbers it.
-    pub fn diff(&mut self, diff: &str) {
-        let (mut at, mut header, mut count) = (0u64, false, 0);
-        for line in diff.split('\n') {
+        let (mut at, mut header, mut file) = (0u64, false, 0);
+        for line in patch.split('\n') {
             if line.starts_with("diff --git ") {
                 header = true;
-                count += 1;
-            } else if header && line.starts_with("Binary files ") {
-                self.hits.insert(format!("binary filename:{count}"));
-            } else if header && line.starts_with("+++ ") {
+            } else if let (true, Some(name)) = (header, line.strip_prefix("+++ ")) {
+                file = numbers.get(name).copied().unwrap_or(0);
                 header = false;
             } else if let Some(hunk) = line.strip_prefix("@@ ") {
                 // `-a,b +c,d @@`: the added side starts at c.
@@ -111,10 +114,36 @@ impl Audit {
                     .and_then(|start| start.parse().ok())
                     .unwrap_or(0);
             } else if line.starts_with('+') && !header {
-                self.line(&format!("filename:{count}:{at}"), &line[1..]);
+                self.line(&format!("{prefix}filename:{file}:{at}"), &line[1..]);
                 at += 1;
             }
         }
+    }
+
+    /// A raw commit object (`git cat-file commit`): the author and committer without their
+    /// dates, unless it is `own`; any other header line, a signature's included, at
+    /// `commit <id> header:<n>`; and the whole message, in which a NUL breaks a line.
+    pub fn commit(&mut self, id: &str, raw: &str, own: &str) {
+        let (head, body) = raw.split_once("\n\n").unwrap_or((raw, ""));
+        for (at, line) in head.lines().enumerate() {
+            let who = line
+                .strip_prefix("author ")
+                .map(|who| ("author", who))
+                .or_else(|| {
+                    line.strip_prefix("committer ")
+                        .map(|who| ("committer", who))
+                });
+            if let Some((role, who)) = who {
+                // `name <email> <seconds> <zone>`
+                let who = who.rsplitn(3, ' ').nth(2).unwrap_or(who);
+                if who != own {
+                    self.text(&format!("commit {id} {role}"), who);
+                }
+            } else {
+                self.line(&format!("commit {id} header:{}", at + 1), line);
+            }
+        }
+        self.text(&format!("commit {id}"), &body.replace('\0', "\n"));
     }
 
     /// A commit message, or the PR text, named by `place`.
@@ -146,14 +175,18 @@ mod tests {
     #[test]
     fn a_clean_diff_is_ok() {
         let mut audit = Audit::new(&[]);
-        audit.diff("diff --git a/f b/f\n--- f\n+++ f\n@@ -1 +1 @@\n+fine\n");
+        audit.diff(
+            "",
+            "1\t0\tf\0",
+            "diff --git a/f b/f\n--- f\n+++ f\n@@ -1 +1 @@\n+fine\n",
+        );
         assert_eq!(audit.verdict("abc"), ["AUDIT ok abc"]);
     }
 
     #[test]
     fn a_hit_names_its_kind_and_line_but_not_the_text() {
         let mut audit = Audit::new(&[]);
-        audit.diff(DIFF);
+        audit.diff("", "2\t0\tf\0", DIFF);
         assert_eq!(audit.verdict("abc"), ["AUDIT hit path filename:1:6"]);
     }
 
@@ -242,13 +275,15 @@ mod tests {
 
     #[test]
     fn reads_the_names_and_binaries_of_a_diff() {
+        // `x` is binary, `acme/z` is the second file, and a deleted file has no added line.
         let mut audit = Audit::new(&["Acme".to_owned()]);
         audit.diff(
+            "",
+            "-\t-\tx\x000\t0\tacme/z\x000\t1\td\x00",
             "diff --git x x\nBinary files /dev/null and x differ\n\
-             diff --git y z\nsimilarity index 90%\nrename from y\nrename to acme/z\n\
+             diff --git acme/z acme/z\n--- /dev/null\n+++ acme/z\n@@ -0,0 +1 @@\n+ok\n\
              diff --git d d\ndeleted file mode 100644\n--- d\n+++ /dev/null\n",
         );
-        audit.names("x\0acme/z\0d\0");
         assert_eq!(
             audit.verdict("h"),
             [
@@ -257,13 +292,88 @@ mod tests {
             ]
         );
 
-        // An added empty file has no `+++` header: its name comes from the list alone.
+        // An added empty file has no `+++` header: its name comes from the listing alone.
         let mut audit = Audit::new(&["Acme".to_owned()]);
         audit.diff(
+            "commit abc ",
+            "0\t0\tacme/.keep\0",
             "diff --git acme/.keep acme/.keep\nnew file mode 100644\nindex 0000000..e69de29\n",
         );
-        audit.names("acme/.keep\0");
-        assert_eq!(audit.verdict("h"), ["AUDIT hit term Acme filename:1"]);
+        assert_eq!(
+            audit.verdict("h"),
+            ["AUDIT hit term Acme commit abc filename:1"]
+        );
+    }
+
+    #[test]
+    fn a_type_change_keeps_one_number_for_the_binary_after_it() {
+        // The patch splits a type change in two sections, the listing holds one entry.
+        let mut audit = Audit::new(&[]);
+        audit.diff(
+            "",
+            "1\t1\tl\0-\t-\tb\0",
+            "diff --git l l\ndeleted file mode 120000\n--- l\n+++ /dev/null\n@@ -1 +0,0 @@\n-t\n\
+             diff --git l l\nnew file mode 100644\n--- /dev/null\n+++ l\n@@ -0,0 +1 @@\n+me@example.org\n\
+             diff --git b b\nBinary files /dev/null and b differ\n",
+        );
+        assert_eq!(
+            audit.verdict("h"),
+            [
+                "AUDIT hit binary filename:2",
+                "AUDIT hit email filename:1:1"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_the_raw_headers_and_the_whole_body_of_a_commit() {
+        let own = "Lead <lead@own.example>";
+        let raw = "tree abc\nauthor Lead <lead@own.example> 1 +0000\n\
+                   committer Eve <eve@foreign.example> 2 +0000\n\
+                   mergetag see me@example.org\n gpgsig  x\n\nsubject\nbody\0me@example.org\n";
+        let mut audit = Audit::new(&[]);
+        audit.commit("abc", raw, own);
+        assert_eq!(
+            audit.verdict("h"),
+            [
+                "AUDIT hit email commit abc committer:1",
+                "AUDIT hit email commit abc header:4",
+                "AUDIT hit email commit abc:3",
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_each_character_of_every_token_class() {
+        // Each prefix, the class its tail draws from, and the tail's shortest length.
+        let alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        let shapes = [
+            ("ghp_ gho_ ghs_ ghu_ ghr_ npm_", alnum.to_owned(), 36),
+            ("github_pat_", format!("{alnum}_"), 82),
+            (
+                "AKIA ASIA",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".to_owned(),
+                16,
+            ),
+            ("AIza", format!("{alnum}_-"), 35),
+            ("glpat-", format!("{alnum}_-"), 20),
+            (
+                "xoxa- xoxb- xoxe- xoxp- xoxr- xoxs- xapp-",
+                format!("{alnum}-"),
+                20,
+            ),
+            ("sk_live_ rk_live_", alnum.to_owned(), 24),
+            ("sk-", format!("{alnum}_-"), 10),
+        ];
+        for (prefixes, class, len) in shapes {
+            for prefix in prefixes.split(' ') {
+                for c in class.chars() {
+                    let mut audit = Audit::new(&[]);
+                    audit.text("m", &format!("key {prefix}{}", c.to_string().repeat(len)));
+                    assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{prefix}{c}");
+                }
+            }
+        }
     }
 
     #[test]
