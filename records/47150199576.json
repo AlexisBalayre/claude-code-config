@@ -1,0 +1,164 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T16:32:18.533Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47150199576",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47150199576",
+  "actor": "AlexisBalayre",
+  "commit_sha": "612c42826b9e3327fd4d265e90e0503f0580f29c",
+  "source": "pr",
+  "pr_number": 252,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "286-293",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new 'could not open directory' check reads git's translated stderr, so under a non-English locale a folder git cannot list passes unchecked, and the install can still open files inside it by name.",
+      "body": "**Concern.** `Pinned::changes` notices a folder git could not list by matching English text in git's stderr:\n\n```rust\nlet unread = String::from_utf8_lossy(&out.stderr).contains(\"could not open directory\");\n(out.status.success() && !unread)\n```\n\ngit marks that warning for translation in `dir.c` (`warning_errno(_(\"could not open directory '%s'\"), ...)`), and the exit status stays 0. Nothing on this path sets a locale:\n- `Pinned::command()` (pinned.rs 147-161), `pinned::git()` (pinned.rs 11-22), `common::git_command()` (common.rs 46-50) and the `run` closure set only `GIT_*` variables and config.\n- The only `LC_ALL` under `tools/hooks-rs/src` is on the tmux calls in `worker_tmux.rs:202`.\n\nWith `LANG=fr_FR.UTF-8` or `de_DE.UTF-8` and a git that ships translations (distribution packages, Homebrew), git prints a translated warning, `unread` stays false, and the skipped folder counts as empty.\n\n**Reachability.** A worker runs as the lead's user, so it can `chmod 0311` a folder it made outside `DEPS_DIRS`. git cannot list that folder, but `INSTALL_CMD` can still open a file inside it by name, for example `.npmrc`, `.bundle/config` or `.cargo/config.toml`. This PR also changes the lead skill so the lead now runs `--install` on a worker's worktree, so the gap is newly reachable.\n\nThe same check guards both `ls-files --others` listings: the untracked one (pinned.rs L312) and the new ignored one (L315-329). `docs/workflow.md:61` says without condition: \"It also refuses a folder git cannot open.\" The test `a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_binary` runs only in the test process's own locale, so it cannot catch this.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/612c42826b9e3327fd4d265e90e0503f0580f29c/tools/hooks-rs/src/pinned.rs#L277-L294\n\n**Fix:** add `.env(\"LC_ALL\", \"C\")` to the command in `run`, next to `.env(\"GIT_INDEX_FILE\", &index)`. gettext ignores `LANGUAGE` under the C locale, so git's warnings stay untranslated.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "367-373",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A folder git cannot open now makes `changes` return None, which `as_committed` reports as \"it needs `--attr-source`\": the user is told to upgrade git and never told which folder blocks.",
+      "body": "**Concern.** The PR gives a `None` from `Pinned::changes` a second meaning: a listing could not open a folder (pinned.rs 289-293). The doc and the one caller still give it only the old meaning:\n- `pinned.rs:270`: `None when git fails, as one without --attr-source does.`\n- `ensure_deps.rs:370-372`:\n\n```rust\nNone => Err(format!(\n    \"git could not compare the tree with commit {head}: it needs `--attr-source`\"\n)),\n```\n\n**How it is reached.** Any folder outside `DEPS_DIRS` that the lead cannot open triggers it. Examples are a root-owned `0700` data folder from a Docker bind mount, or a worker's `chmod`. `sync` wraps the error in `unread(...)` (ensure_deps.rs:490), which also tells the lead to re-run `--install`. The re-run fails the same way.\n\n**What is lost.** `run` pipes the stderr that names the folder only to test the substring, then drops it. The refusal never names the blocking folder, though the ticket asks for refusals by name. A lead on git 2.40+ is sent to look for an upgrade it does not need.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/612c42826b9e3327fd4d265e90e0503f0580f29c/tools/hooks-rs/src/ensure_deps.rs#L367-L373\nhttps://github.com/AlexisBalayre/claude-code-config/blob/612c42826b9e3327fd4d265e90e0503f0580f29c/tools/hooks-rs/src/pinned.rs#L264-L294\n\n**Fix.** Name both causes in the error and in the `changes` doc line. Better, return the folder from git's stderr, so the refusal names it.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "483-490",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new clear runs before the `installing` stamp is written (line 534) and clears each folder before checking the next. If `remove_dir_all` fails partway on a re-run of `--install` for a state already stamped current, the old stamp still says current while a folder is half removed; checking every folder first and writing the `installing` stamp before the clear avoids both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "445-465",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unreadable-folder test relies on chmod 0o311 denying the listing, which a root user bypasses. Run as root, the install exits 0 and the test fails for the wrong reason.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "483-490",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The clear loop is tested with one DEPS_DIR only. No test covers a second folder that fails check_folder after the first was already removed, or two folders cleared in one run.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "264-272",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The reworded `Pinned::changes` doc comment leaves one line (`submodule path outside them that holds anything. The index and excludes are the store's or the`) clearly longer than its neighbours. The edit re-wrapped only part of the paragraph; reflow it. The comment's wording is accurate against the code, including the `.claude/bin` exemption.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "61",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The bullet adds 'It also refuses a folder git cannot open.' straight before the existing 'It also refuses each submodule path...', so two sentences in a row start with 'It also'. It also says 'Close the worker session', while the lead skill now says to run `worker-tmux stop` and leave no process, a background one included. The user-facing doc omits that background-process requirement, though it is not false.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "397-421",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "a_worktree_install_refuses_a_package_that_ignores_itself now duplicates the new ignored-file test: every ignored file outside DEPS_DIRS is refused, so the manifest pairing, letter-case and committed-package loop (-25 +0) covers nothing the new test misses",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "315-329",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `ignored` listing builds a Vec<String> and then `.concat()`s it, and builds the args vec across 8 lines. A `collect::<String>()` drops the intermediate (-2 +1), and the args fit on one `vec![...]` line after rustfmt, matching the `filled` pattern just above.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.1563926,
+  "duration_ms": 363707,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 16096,
+    "cache_read": 408107,
+    "cache_creation": 58045,
+    "total": 482266
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 130,
+      "output": 85616,
+      "cache_read": 2268458,
+      "cache_creation": 270533,
+      "cost_usd": 3.6933316
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 11537,
+      "cache_read": 389620,
+      "cache_creation": 123458,
+      "cost_usd": 0.463061
+    }
+  ],
+  "permission_denials": []
+}
