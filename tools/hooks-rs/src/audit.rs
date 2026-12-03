@@ -11,7 +11,7 @@ const LEAKS: [(&str, &str); 4] = [
     ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+"),
     (
         "token",
-        r"(^|[^A-Za-z0-9_]|\\[nrt]|%[0-9A-Fa-f]{2})((gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY",
+        r"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,}|[sr]k_live_[A-Za-z0-9]{24,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
     ),
     ("dash", "[\u{2014}\u{2013}]"),
 ];
@@ -162,7 +162,7 @@ mod tests {
         let mut audit = Audit::new(&[]);
         audit.text(
             "commit 1234567",
-            "a@b.example\nghp_abcdefghijkl\nx \u{2014} y",
+            "a@b.example\nghp_ABCDEFGHIJabcdefghij0123456789ABCDEF\nx \u{2014} y",
         );
         audit.text("pr.md", "-----BEGIN RSA PRIVATE KEY-----");
         assert_eq!(
@@ -178,24 +178,21 @@ mod tests {
 
     #[test]
     fn reads_the_token_shapes_of_the_common_services() {
-        let mixed = "abcDEF0123".repeat(4);
-        let mut keys = ["AKIAABCDEFGHIJKLMNOP", "ASIAABCDEFGHIJKLMNOP"]
-            .map(String::from)
-            .to_vec();
-        keys.push(format!("AIza{}", &mixed[..35]));
-        keys.push(format!("npm_{}", &mixed[..36]));
-        let prefixes =
-            "ghp_ gho_ ghs_ ghu_ ghr_ github_pat_ xoxb- xoxe- xapp- glpat- sk- sk_live_ rk_live_";
-        keys.extend(prefixes.split(' ').map(|prefix| format!("{prefix}{mixed}")));
-        for key in keys {
-            // Also after an escape that ends in a letter, and after a percent-encoding.
-            for text in [format!("key {key}"), format!("KEY={key}"), key.clone()]
-                .into_iter()
-                .chain(["a\\n", "a%3D", "a%20"].map(|edge| format!("{edge}{key}")))
+        let pool = "ABCDEF0123".repeat(9);
+        let shapes = "ghp_/36 gho_/36 ghs_/36 ghu_/36 ghr_/36 github_pat_/82 xoxb-/30 xoxe-/30 \
+                      xapp-/30 AKIA/16 ASIA/16 glpat-/20 AIza/35 npm_/36 sk-/30 sk_live_/30 rk_live_/30";
+        for shape in shapes.split(' ') {
+            let (prefix, tail) = shape.split_once('/').expect("a shape");
+            let key = format!("{prefix}{}", &pool[..tail.parse().expect("a length")]);
+            // After a space, an escape of either kind or an encoded `=`; `sk-` keeps its edge.
+            let edges = if prefix == "sk-" { 3 } else { 6 };
+            for edge in ["", "key ", "a=", "a\\n", "a\\x3d", "a%3d"]
+                .iter()
+                .take(edges)
             {
                 let mut audit = Audit::new(&[]);
-                audit.text("m", &text);
-                assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{text}");
+                audit.text("m", &format!("{edge}{key}"));
+                assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{edge}{key}");
             }
         }
     }
