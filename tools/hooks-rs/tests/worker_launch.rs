@@ -866,7 +866,7 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 19] = [
+const CREDENTIALS: [&str; 24] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -877,6 +877,11 @@ const CREDENTIALS: [&str; 19] = [
     "~/.docker/cert.pem",
     "~/.docker/contexts/tls",
     "~/.docker/machine",
+    "~/.minikube",
+    "~/.lima",
+    "~/.colima",
+    "~/.config/containers/auth.json",
+    "~/.local/share/containers/podman/machine",
     "~/.kube",
     "~/.git-credentials",
     "~/.config/git/credentials",
@@ -889,9 +894,13 @@ const CREDENTIALS: [&str; 19] = [
 ];
 
 // Each variable that moves a credential store, and what it moves under the path it names.
-const MOVED: [(&str, &[&str]); 14] = [
+const MOVED: [(&str, &[&str]); 19] = [
     ("GH_CONFIG_DIR", &[""]),
-    ("XDG_CONFIG_HOME", &["/gh", "/git/credentials"]),
+    (
+        "XDG_CONFIG_HOME",
+        &["/gh", "/git/credentials", "/containers/auth.json"],
+    ),
+    ("XDG_DATA_HOME", &["/containers/podman/machine"]),
     ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
     ("NPM_CONFIG_USERCONFIG", &[""]),
     ("npm_config_userconfig", &[""]),
@@ -903,6 +912,10 @@ const MOVED: [(&str, &[&str]); 14] = [
     ),
     ("DOCKER_CERT_PATH", &[""]),
     ("MACHINE_STORAGE_PATH", &[""]),
+    ("MINIKUBE_HOME", &[""]),
+    ("LIMA_HOME", &[""]),
+    ("COLIMA_HOME", &[""]),
+    ("REGISTRY_AUTH_FILE", &[""]),
     ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
     ("AWS_CONFIG_FILE", &[""]),
     ("GNUPGHOME", &[""]),
