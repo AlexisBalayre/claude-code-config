@@ -1,0 +1,101 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T09:56:48.101Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47080207285",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47080207285",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8444846e80a84d33afe2a15f898676114646476b",
+  "source": "pr",
+  "pr_number": 230,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "0c61ee2cb6440c09a9d67f58875ea61eb85c8af0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "14",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The fix for 'missed after an escape ending in a letter' only covers `\\n`, `\\r` and `\\t`. A token after a `\\uXXXX` or `\\xXX` escape is still missed, because those escapes end in a hex digit or a letter, which the edge refuses. Code: `r\"(^|[^A-Za-z0-9_]|\\\\[nrt]|%[0-9A-Fa-f]{2})(...)\"`",
+      "body": "**A token after a `\\uXXXX` or `\\xXX` escape still passes the audit.**\n\nThis round's fix lets three escapes through the left edge, `\\\\[nrt]`, plus `%XX`. Two common escapes also end in a word character, so a key right after one still reads `AUDIT ok`:\n\n- **`\\uXXXX`.** Gson's default HTML-safe output writes `=` `'` `<` `>` `&` as `=` `'` `<` `>` `&`. Go's `encoding/json` does the same for `<` `>` `&`. So `\"url\":\"https://x/?token=ghp_<36>\"` has a `d` right before `ghp_`.\n- **`\\xXX`.** In JS and Python strings, `\"key\\x3dAKIAABCDEFGHIJKLMNOP\"` has a `d` right before `AKIA`.\n\nThe input reaches the regex raw. `lead_store.rs` passes the raw `git diff`, log and PR text into `Audit::diff`/`Audit::text`, and `line()` calls `is_match` without unescaping anything. A committed fixture or a minified bundle therefore reaches the audit with its escapes in place, and the gate passes when it should fail.\n\nThe new branch needs a leading `\\`, so it brings back none of the identifier false positives: no negative in `reads_no_token_in_an_identifier_or_a_bare_prefix` contains a backslash. `regex_lite` supports `(?:...)` and `{n}`. Also add an `a\\\\u003d` edge to the test loop at line 194.\n\nThe private-term rule at line 56, `(?i)(^|[^A-Za-z0-9_]){}($|[^A-Za-z0-9_])`, still has the old narrow left edge. So a term after a literal `\\n`, `%20` or `'` is missed the same way. Apply the same edge there too.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/8444846e80a84d33afe2a15f898676114646476b/tools/hooks-rs/src/audit.rs#L14-L14>",
+      "suggestion": "        r\"(^|[^A-Za-z0-9_]|\\\\(?:[nrt]|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|%[0-9A-Fa-f]{2})((gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY\","
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "194",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the new left-edge alternation has branches no test fails on. Only `\\n` is tested for `\\\\[nrt]`, and the `%` branch is only tested with `%3D` (uppercase hex) and `%20` (digits). Mutants the suite still passes: (a) `\\\\[nrt]` changed to `\\\\n` (a token after an escaped `\\r` or `\\t` is missed), and (b) `%[0-9A-Fa-f]{2}` changed to `%[0-9A-F]{2}` (a lowercase encoding such as `%3d` is missed). The `\\r` and `\\t` escapes and lowercase percent-encoding are common in JSON and URL-encoded text, so a missed token here is a leak the audit lets through.",
+      "body": "**Test adequacy: the suite doesn't pin the `\\r`/`\\t` escapes or lowercase hex in the new edge.**\n\nThe edge loop in `reads_the_token_shapes_of_the_common_services` tests only `a\\\\n`, `a%3D` and `a%20`. No other test in `audit.rs` puts `\\r`, `\\t` or a lowercase `%xx` before a key. So both of these mutants of line 14 pass the whole suite:\n\n- **(a)** `\\\\[nrt]` changed to `\\\\n`\n- **(b)** `%[0-9A-Fa-f]{2}` changed to `%[0-9A-F]{2}`\n\nValidation traced that `a\\r<key>` has no other path to a match: no prefix starts with `r` after a `\\` edge, and `rrk_live_` is not `[sr]k_live_`. So adding these edges kills each mutant:\n\n```rust\n.chain(\n    [\"a\\\\n\", \"a\\\\r\", \"a\\\\t\", \"a%3D\", \"a%3d\", \"a%20\"]\n        .map(|edge| format!(\"{edge}{key}\")),\n)\n```\n\nThat is the rustfmt-wrapped form, since the one-liner runs past 100 columns. It adds about 3 lines, and 8444846 trimmed this file to get under the 800-line cap, so check the headroom first. If you take the `\\uXXXX` fix on line 14, add `a\\\\u003d` here too.\n\nRegex: <https://github.com/AlexisBalayre/claude-code-config/blob/8444846e80a84d33afe2a15f898676114646476b/tools/hooks-rs/src/audit.rs#L14-L14>\nTest loop: <https://github.com/AlexisBalayre/claude-code-config/blob/8444846e80a84d33afe2a15f898676114646476b/tools/hooks-rs/src/audit.rs#L190-L199>",
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8391155000000001,
+  "duration_ms": 235274,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 13982,
+    "cache_read": 348584,
+    "cache_creation": 61866,
+    "total": 424446
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 34509,
+      "cache_read": 501397,
+      "cache_creation": 130543,
+      "cost_usd": 1.6289324
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 7839,
+      "cache_read": 77031,
+      "cache_creation": 49620,
+      "cost_usd": 0.2101831
+    }
+  ],
+  "permission_denials": []
+}
