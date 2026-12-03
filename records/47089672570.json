@@ -1,0 +1,85 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T10:50:22.838Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47089672570",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47089672570",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6328d740b5a03564f93f56f8d67cc04814dd0ee6",
+  "source": "pr",
+  "pr_number": 246,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "1ed52acc05bdd99c464d317d3647c47a161c4069",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "375-380",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "370-372",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment above `clean_note` still says the note fires \"when the old commit's attributes name a driver with a clean command\". It now also fires for a driver that has only a `process` command. Saying \"a driver with a clean or process command\" there would make the new inner comment (\"A process filter runs for the clean direction as well.\") unnecessary.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8521308,
+  "duration_ms": 77904,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 5496,
+    "cache_read": 269019,
+    "cache_creation": 43247,
+    "total": 317774
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 24,
+      "output": 9581,
+      "cache_read": 358218,
+      "cache_creation": 71483,
+      "cost_usd": 0.7505156000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 2643,
+      "cache_read": 68007,
+      "cache_creation": 27341,
+      "cost_usd": 0.1016152
+    }
+  ],
+  "permission_denials": []
+}
