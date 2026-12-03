@@ -1,0 +1,125 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T23:12:26.430Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47224559923",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47224559923",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3625acd5f76e6f16a40e76b9edbf41cc1e471969",
+  "source": "pr",
+  "pr_number": 254,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "243-247",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the `if lock.pid.is_some()` guard around `remove(\"pid\")` has no test that fails if it is dropped. The mutant is `lock.dir.remove(\"pid\")?;` unconditionally. `Dir::remove` treats NotFound as success (`nofollow.rs:212-216`), so with no pid file the mutant is a no-op. `clears_an_empty_lock_older_than_a_minute`, `clears_an_old_lock_holding_only_a_label` and both new notice tests all start with no pid file and still pass. Only a pid written after `inspect` and before the clear tells the two apart, and no test creates that state.",
+      "body": "**Test adequacy: no test fails if the new pid guard is dropped.**\n\nBefore this PR, the empty-holder branch was protected by structure: `remove(\"pid\")` sat only in the `else` branch. This PR replaces that with a runtime guard:\n\n```rust\n// Not for the empty case: a pid written after `inspect` stays, keeps the directory, and the\n// `rmdir` below then frees no slot someone holds.\nif lock.pid.is_some() {\n    lock.dir.remove(\"pid\")?;\n}\n```\n\nThe guard only matters in the empty case, because a `Some` pid there already returns `Err(stray(\"pid\", ...))` earlier. Its whole job is to leave alone a pid that appears after `inspect`. If someone drops it and calls `lock.dir.remove(\"pid\")?` unconditionally, the empty path unlinks another run's fresh pid. `rmdir` then succeeds on a lock that run holds, and two runs hold the same slot.\n\nNo test catches that mutant. `Dir::remove` treats NotFound as success, so in every empty-lock test the unconditional call does nothing:\n- `clears_an_empty_lock_older_than_a_minute`\n- `clears_an_old_lock_holding_only_a_label`\n- `prints_no_clearing_notice_for_an_empty_lock_a_foreign_file_stops`\n\nAll three start with no pid file. In the non-empty tests the guard is always true, so the mutant behaves the same there. This is a fix PR, so a changed line that no test can tell from its revert counts as a gap.\n\nTo close it, add a test that creates a pid between `inspect` and the clear. That probably needs a unit-level seam, for example splitting the tail (remove pid, remove label, `rmdir`) into a function that takes the already-inspected `Lock`. The test writes `pid` after inspecting and asserts that `pid` survives and the result is `Ok(false)`. If that seam belongs in PR D, say so here and record the gap.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/3625acd5f76e6f16a40e76b9edbf41cc1e471969/tools/hooks-rs/src/gate_lock.rs#L243-L247",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "908-916",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The retry loop `while fs::create_dir(&entry).is_err() { let _ = fs::remove_file(&entry); }` has no bound and no sleep. It ends only when `create_dir` succeeds. If the waiter exits early and removes its queue directory, `create_dir` fails with ENOENT and `remove_file` fails too, so the loop spins forever. In CI that is a hung job rather than a failed test. The loop cannot pass vacuously: once the directory exists, the waiter must exit 1 with \"not a plain file\". The race it handles is real, because a poll between the two calls recreates the file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "808",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR calls the deleted `refuses_a_file_at_the_queue_path` a duplicate, but no test left plants a regular file at the queue path. `refuses_a_linked_queue_and_deletes_nothing_where_it_points` plants a symlink (the ELOOP arm). The slot-path file tests still reach the same `Dir::dir` ENOTDIR arm, but nothing now asserts that a file at the queue path is refused with the queue path named in the error.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "920-933",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`prints_no_clearing_notice_when_a_foreign_file_stops_it` repeats the setup of the existing `stops_on_a_foreign_file_in_a_stale_slot` (line 978). Both call `repo.fake_lock(&dead_pid())`, plant `lock()/other`, run the waiter with a `touch` command and assert exit 1 and the same `is not a file of gate-lock's` message. The new test adds only `!err.contains(\"taking over\")`. Fold that one assertion into the existing test and delete the new one. Quote: `assert!(!err.contains(\"taking over\"), \"{err}\");`. Delta: -13 +1. The new test also splits that one behaviour (a foreign file refuses the clear) across two tests. The delta counts only this test; the existing one gains one line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "935-946",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`prints_no_clearing_notice_for_an_empty_lock_a_foreign_file_stops` is a second near-copy, for the empty-holder branch. It could share one table-driven or helper-based test with the non-empty case, with the setup as the only difference. Both would then assert exit 1, the foreign-file message and no notice. Keep the two branches covered, since they are separate code paths, but drop the duplicated scaffolding (`scratch`, `waiter`, `finish`, `read(\"err\")` and two asserts). Merging both into the existing foreign-file test would be about -10 lines; I did not check how the empty case is set up there.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4077035999999996,
+  "duration_ms": 144007,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 9554,
+    "cache_read": 228356,
+    "cache_creation": 57407,
+    "total": 295329
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 34,
+      "output": 15073,
+      "cache_read": 436046,
+      "cache_creation": 92603,
+      "cost_usd": 1.0240412
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 12538,
+      "cache_read": 373639,
+      "cache_creation": 88321,
+      "cost_usd": 0.38366240000000007
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Grep",
+      "input": "{\"pattern\":\"clears_an_empty_lock|clears_an_old_lock_holding_only_a_label|empty lock|killed holder\",\"path\":\"/home/runner/work/claude-code-config\",\"glob\":\"*.rs\",\"output_mode\":\"content\"}"
+    }
+  ]
+}
