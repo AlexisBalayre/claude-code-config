@@ -1,0 +1,145 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T10:50:20.041Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47088998392",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47088998392",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d6794961930324ae4405097557199e3cacb136e8",
+  "source": "pr",
+  "pr_number": 247,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "9c24e4fb3875ec0f5249fa650791dc8ab5746ce9",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "472-481",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "481-490",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The refresh now treats a file as clean when its raw bytes equal the blob's. A fresh checkout writes the blob after checkout conversion, and committed attributes still apply that conversion (eol=crlf, working-tree-encoding, ident, or a filter whose smudge the lead's global config defines, such as git-lfs). For any path with such an attribute, the kept checkout can then differ from a fresh one, or every such file gets rewritten on every run.",
+      "body": "**The refresh compares a file with its blob's raw bytes, but a fresh checkout writes the blob after checkout conversion.**\n\n```rust\nlet _ = git()\n    .args([\"-c\", \"core.autocrlf=false\"])\n    .arg(format!(\"--attr-source={empty}\"))\n    .args([\"update-index\", \"-q\", \"--refresh\"])\n    ...\nrun(&[\"checkout\", \"--quiet\", \"--force\", \"--detach\", id])\n```\n\n`advance` needs each file to equal what a fresh `worktree add` writes. That is the blob after checkout conversion. Raw bytes and that output are the same only when nothing converts on checkout.\n\nThe STORE pins (L62-73) cover the lead's `core.autocrlf`, `core.eol` and `core.attributesFile`. They do not cover the committed `.gitattributes`, or a `filter.<name>.smudge` in the lead's global config. The attributes guards (L455-471) refuse reuse only when the head changed an attributes file or the run edited one. So a stable committed `*.bat text eol=crlf`, `ident`, `working-tree-encoding` or `filter=lfs` still reaches this code. The final `checkout --force` has no `--attr-source`, so it still applies those attributes.\n\n1. **This delta adds a regression: correct files are rewritten on every run.** A correctly converted file never equals its raw blob. Examples are a CRLF file under `eol=crlf`, an expanded `$Id$`, or a smudged LFS file. After `read-tree <old>` drops its stat, the refresh leaves it dirty. `checkout --force` (`oneway_merge` with reset, `ie_match_stat`) then rewrites it and gives it a new mtime. Under `* text eol=crlf` that is the whole tree, which defeats the mtime-keeping the kept checkout exists for (L352-354). It also contradicts the new comment at L476, \"A file that matches keeps its mtime\". Before the delta, the refresh used the same attributes as the checkout, so these files kept their stat.\n2. **The kept file can differ from a fresh checkout (this predates the delta).** Take an LF blob under `text eol=crlf` that the last run rewrote to LF. Its raw bytes equal the blob, so the refresh marks it clean and the checkout leaves it as LF. A fresh checkout would write CRLF. This contradicts the PR body's \"resets every tracked one before use\".\n\nThe validator traced both paths. The claims about git internals come from knowledge of git's source, not from a run, so confidence is medium.\n\n**Possible direction:** before reuse, fall back to a fresh checkout when any tracked path in `id` carries a checkout-converting attribute. For example, run `check-attr --stdin -z eol working-tree-encoding ident filter` over `ls-files -z` and refuse on any value other than unspecified, or on an `eol` other than `lf`. Raw-byte equality is then the same as equality with a fresh checkout.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d6794961930324ae4405097557199e3cacb136e8/tools/hooks-rs/src/pinned.rs#L474-L491",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "403",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `--attr-source=<empty tree>` on the refresh in `Pinned::advance` (pinned.rs L485-486) is not pinned by any test. Mutant: drop the `.arg(format!(\"--attr-source={empty}\"))` line, and the whole suite still passes.",
+      "body": "**No test fails if the `--attr-source=<empty tree>` line is removed from the refresh.**\n\nNo test that reaches `advance`'s refresh has a tracked `.gitattributes` or a `text` attribute:\n\n- `Fixture::new` writes none.\n- `restores_a_file_the_last_run_changed_only_in_its_line_endings` (L403) sets no attributes.\n- `ignores_a_line_ending_setting_of_the_lead_s_own_git_config` (L391) only sets the lead's global config, which the STORE pins already override.\n- `makes_a_checkout_again_for_a_head_that_changes_an_attributes_file` (L356) and `makes_a_checkout_again_when_the_last_run_edited_an_attributes_file` (L369) both return early to a fresh checkout before the refresh.\n\nSo removing `--attr-source` changes no outcome. The validator confirmed this across `tests/` and `src/`.\n\nThe case that needs a test: a tracked `.gitattributes` (`* text eol=crlf` or `text=auto`) that the new head does not change. The last run rewrites a file with different line endings that still hash equal under the attribute, and the test asserts what the reuse leaves on disk.\n\nThe correctness finding on `pinned.rs` L481-490 questions whether raw-byte comparison is the right design when committed attributes convert files. Whatever fix lands there should come with this test.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d6794961930324ae4405097557199e3cacb136e8/tools/hooks-rs/tests/lead_verify.rs#L402-L429",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "486",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`git --attr-source=<tree>` arrived in git 2.41, as I recall; the project supports git 2.38+ (worker-merge.md). On an older git the refresh fails with 'unknown option' and the full usage text. Its status is ignored but its stderr is inherited, so that text is printed on every verify. The output stays correct: `read-tree <old>` zeroed every entry's stat, so `checkout --force` (oneway_merge, ie_match_stat mismatch) rewrites every file. But the kept checkout silently becomes a full rewrite on every run, and nothing reports that. Checking `--attr-source` support once (or reading the refresh's exit code: 129 means the option is unknown, 1 means a file differs) and falling back to a fresh checkout or a quiet path would make this visible.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "427",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new test never asserts that the kept checkout was reused. `a.rs`'s mtime of 1000, set by `kept_after_a_run`, is not checked afterwards, so a fresh-checkout fallback also restores `a.ts` and passes. Add `assert_eq!(mtime(&kept.join(\"tools/hooks-rs/src/a.rs\")), mtime_of(1000), \"the tree was not kept\");` after the verify call. Without it, a regression that makes `advance` always return false (for example a guard that the staged entry trips) goes unnoticed here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "408",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`-c core.autocrlf=false` is not discriminated by the new test, because `fixture.verify` is called without `GIT_CONFIG_GLOBAL`. The lead's autocrlf is set only for `git add` and `git status`, so the refresh sees no conversion with or without the flag. `ignores_a_line_ending_setting_of_the_lead_s_own_git_config` passes the config to verify, so it should fail if the flag is removed. That is a pre-existing test, though, and I did not confirm that git() or run() in advance inherits the global config. If you want the new test to stand alone, pass `(\"GIT_CONFIG_GLOBAL\", &global)` to its verify call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "472-477",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `Pinned::advance`, the new comment paragraph sits under the `clean` comment and above the `hash-object` let-else, so \"it is dropped\" never names the `read-tree` it describes and the empty-tree `hash-object` has no stated reason. Move the paragraph above `run(&[\"read-tree\", &old])` and note that `empty` is the empty tree passed to `--attr-source` so that no attributes file applies.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "478-480",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`hash-object -t tree /dev/null` spawns one extra git process on every `advance` just to get the empty tree's id. It is minor and its `return false` is a legitimate seam guard, so no change is required.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7902683,
+  "duration_ms": 296613,
+  "num_turns": 12,
+  "tokens": {
+    "input": 16,
+    "output": 11862,
+    "cache_read": 317925,
+    "cache_creation": 50877,
+    "total": 380680
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 46,
+      "output": 34024,
+      "cache_read": 542963,
+      "cache_creation": 110308,
+      "cost_usd": 1.4934275999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 9996,
+      "cache_read": 255047,
+      "cache_creation": 68520,
+      "cost_usd": 0.29684070000000007
+    }
+  ],
+  "permission_denials": []
+}
