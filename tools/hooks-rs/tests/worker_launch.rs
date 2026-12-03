@@ -866,7 +866,7 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 18] = [
+const CREDENTIALS: [&str; 19] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -876,6 +876,7 @@ const CREDENTIALS: [&str; 18] = [
     "~/.docker/key.pem",
     "~/.docker/cert.pem",
     "~/.docker/contexts/tls",
+    "~/.docker/machine",
     "~/.kube",
     "~/.git-credentials",
     "~/.config/git/credentials",
@@ -888,7 +889,7 @@ const CREDENTIALS: [&str; 18] = [
 ];
 
 // Each variable that moves a credential store, and what it moves under the path it names.
-const MOVED: [(&str, &[&str]); 13] = [
+const MOVED: [(&str, &[&str]); 14] = [
     ("GH_CONFIG_DIR", &[""]),
     ("XDG_CONFIG_HOME", &["/gh", "/git/credentials"]),
     ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
@@ -901,6 +902,7 @@ const MOVED: [(&str, &[&str]); 13] = [
         &["/config.json", "/key.pem", "/cert.pem", "/contexts/tls"],
     ),
     ("DOCKER_CERT_PATH", &[""]),
+    ("MACHINE_STORAGE_PATH", &[""]),
     ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
     ("AWS_CONFIG_FILE", &[""]),
     ("GNUPGHOME", &[""]),
