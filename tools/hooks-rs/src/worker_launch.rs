@@ -814,9 +814,9 @@ pub fn run(args: &[String]) {
         // and git dies on an empty commondir.
         .chain(cfg!(target_os = "macos").then(|| format!("{git_dir}/commondir")));
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
-    // denied the file alone could swap in an info directory of its own. The worker's own
-    // worktree's hooks and status line run outside the sandbox: its settings name them, bin and
-    // hooks hold them, and project.env holds the settings they read.
+    // denied the file alone could swap in an info directory of its own. All of the worktree's
+    // .claude: its hooks and status line run outside the sandbox from there, sessions load their
+    // instructions from there, and a list of its files would leave a new one writable.
     let guarded: Vec<String> = ["hooks", "config", "info"]
         .iter()
         .map(|entry| format!("{git_dir}/{entry}"))
@@ -826,17 +826,7 @@ pub fn run(args: &[String]) {
         .chain([format!("{work}/merge-command.{name}")])
         // The two sides worker-merge --resolved reads back.
         .chain([format!("{work}/merge-conflict.{name}")])
-        .chain(
-            [
-                "settings.json",
-                "settings.local.json",
-                "bin",
-                "hooks",
-                "project.env",
-            ]
-            .map(|file| format!("{start}/.claude/{file}")),
-        )
-        .chain([exe_path.clone()])
+        .chain([format!("{start}/.claude"), exe_path.clone()])
         .collect();
 
     // The handoffs directory is outside the worktree, where acceptEdits stops: the worker's
