@@ -274,6 +274,10 @@ fn take(
     let pattern = hidden_pattern();
     let hidden = single(&pattern);
     let lead = single(&format!(r"^\.claude(/|$)|{pattern}"));
+    // A Linux sandbox binds `/dev/null` over each denied path that is missing, so ls-files lists
+    // those stubs. A character device that is no link is never a file the worker wrote: the
+    // script passes it over and prints any other path, as `$1` under the worktree `$0`.
+    let stub = single(r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf '%s\n' "$1""#);
     // The worker cannot read a hidden path, and a stat of one that exists in its tree fails: the
     // checks below leave it out. `read-tree -i` ignores the worktree, which would also let
     // through a changed file the worker cannot read that is not hidden: `ls-files --modified`
@@ -291,8 +295,8 @@ fn take(
          && ! {diff} | grep -zivE {hidden} | xargs -0r {PINNED_GIT} -C {worktree} \
          --literal-pathspecs ls-files -z --modified -- | grep -zq . \
          && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -i -m {head} {id} \
-         && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs ls-files --others -- \
-         | grep ."
+         && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
+         ls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} | grep ."
     );
     // `restore` deletes a file or a link where it needs a directory, an ignored one too, and
     // writes into a nested repository, whose files ls-files does not list. A leading path the

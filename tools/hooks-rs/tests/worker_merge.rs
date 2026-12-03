@@ -654,6 +654,24 @@ fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name() 
     assert_eq!(fixture.head(), head);
 }
 
+// A Linux sandbox binds /dev/null over a denied path that is missing, and a test cannot make a
+// character device without root: this reads the command, and the test above shows a regular
+// file in the way still stops it.
+#[test]
+fn the_printed_command_passes_over_a_character_device_in_the_way_of_an_added_path() {
+    let fixture = Fixture::new("merge-stub-device");
+    fixture.move_trunk(".env.test", "k\n");
+    let merged = fixture.merged();
+    assert!(
+        merged
+            .command
+            .contains(r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf"#),
+        "{}",
+        merged.command
+    );
+    assert!(merged.command.contains("ls-files -z --others"));
+}
+
 #[test]
 fn the_printed_command_stops_on_a_moved_head() {
     let fixture = Fixture::new("merge-take-moved");
