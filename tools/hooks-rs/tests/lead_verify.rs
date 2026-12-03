@@ -298,9 +298,40 @@ fn audits_an_evil_merge_a_later_commit_undoes() {
     commit_all(&fixture, "undo");
     let out = audit_head(&fixture);
     assert_eq!(out.code, 1, "{}", out.text());
+    // The exact place pins `remerge`: a default combined diff reads it at another one.
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit email commit {id} filename:1:1\n")
+    );
+}
+
+#[test]
+fn reads_a_submodule_as_its_short_form_whatever_diff_submodule_says() {
+    let fixture = Fixture::new("lead-audit-submodule");
+    own_identity(&fixture);
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    git(
+        &fixture.tree,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sha},sub"),
+        ],
+    );
+    git(&fixture.tree, &["commit", "-qm", "gitlink"]);
+    let id = git_stdout(&fixture.tree, &["rev-parse", "--short", "HEAD"]);
+    let config = fixture.root().join("gitconfig");
+    write(&config, "[diff]\n\tsubmodule = log\n");
+    let terms = fixture.root().join("terms");
+    write(&terms, &format!("{sha}\n"));
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    command.env("GIT_CONFIG_GLOBAL", &config);
+    let out = run(command.arg("--terms").arg(&terms), "");
+    assert_eq!(out.code, 1, "{}", out.text());
     assert!(
         out.stdout
-            .contains(&format!("AUDIT hit email commit {id} filename:")),
+            .contains(&format!("AUDIT hit term {sha} commit {id} filename:1:1")),
         "{}",
         out.text()
     );

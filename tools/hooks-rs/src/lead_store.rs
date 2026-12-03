@@ -186,7 +186,14 @@ pub fn audit(args: &[String]) {
     // Each commit a push publishes, not only their net: a merge against its own re-merge.
     for id in ids.lines() {
         let place = &id[..7.min(id.len())];
-        let show = ["show", "--diff-merges=remerge", "--format="];
+        // No signature check, whatever the lead's `log.showSignature`, and a root's own files.
+        let show = [
+            "show",
+            "--diff-merges=remerge",
+            "--no-show-signature",
+            "--root",
+            "--format=",
+        ];
         diff(&format!("commit {place} "), &mut audit, &show, &[id]);
         audit.commit(place, &read(&["cat-file", "commit", id]), &own);
     }

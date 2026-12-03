@@ -103,7 +103,11 @@ impl Audit {
             if line.starts_with("diff --git ") {
                 header = true;
             } else if let (true, Some(name)) = (header, line.strip_prefix("+++ ")) {
-                file = numbers.get(name).copied().unwrap_or(0);
+                // Git ends the header of a name with a space in it with a tab.
+                file = numbers
+                    .get(name.trim_end_matches('\t'))
+                    .copied()
+                    .unwrap_or(0);
                 header = false;
             } else if let Some(hunk) = line.strip_prefix("@@ ") {
                 // `-a,b +c,d @@`: the added side starts at c.
@@ -125,6 +129,15 @@ impl Audit {
     /// `commit <id> header:<n>`; and the whole message, in which a NUL breaks a line.
     pub fn commit(&mut self, id: &str, raw: &str, own: &str) {
         let (head, body) = raw.split_once("\n\n").unwrap_or((raw, ""));
+        // `remerge` shows no diff for an octopus merge: its content is unread, so it is a hit.
+        if head
+            .lines()
+            .filter(|line| line.starts_with("parent "))
+            .count()
+            > 2
+        {
+            self.hits.insert(format!("octopus commit {id}"));
+        }
         for (at, line) in head.lines().enumerate() {
             let who = line
                 .strip_prefix("author ")
@@ -341,6 +354,22 @@ mod tests {
                 "AUDIT hit email commit abc:3",
             ]
         );
+    }
+
+    #[test]
+    fn an_octopus_merge_is_a_hit_and_a_spaced_name_keeps_its_number() {
+        let mut audit = Audit::new(&[]);
+        audit.commit("abc", "tree t\nparent 1\nparent 2\nparent 3\n\nm\n", "");
+        assert_eq!(audit.verdict("h"), ["AUDIT hit octopus commit abc"]);
+
+        // Git ends the `+++` header of a name with a space in it with a tab.
+        let mut audit = Audit::new(&[]);
+        audit.diff(
+            "",
+            "1\t0\ta b\0",
+            "diff --git a b a b\n--- /dev/null\n+++ a b\t\n@@ -0,0 +1 @@\n+me@example.org\n",
+        );
+        assert_eq!(audit.verdict("h"), ["AUDIT hit email filename:1:1"]);
     }
 
     #[test]
