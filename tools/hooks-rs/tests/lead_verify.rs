@@ -366,8 +366,8 @@ fn makes_a_checkout_again_for_a_head_that_changes_an_attributes_file() {
 }
 
 #[test]
-fn makes_a_checkout_again_when_the_last_run_edited_an_attributes_file() {
-    let fixture = Fixture::new("lead-edited-attributes");
+fn makes_a_checkout_again_when_the_kept_head_has_an_attributes_file() {
+    let fixture = Fixture::new("lead-kept-attributes");
     write(
         &fixture.main.join(".claude/project.env"),
         &format!("{ENV}LINT_CMD=\"\"\n"),
@@ -381,9 +381,20 @@ fn makes_a_checkout_again_when_the_last_run_edited_an_attributes_file() {
     let kept = fixture.checkout();
     let source = kept.join("tools/hooks-rs/src/a.rs");
     set_mtime(&source, 1000);
-    write(&kept.join(".gitattributes"), "* text eol=crlf\n");
     let out = fixture.verify(&head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
+fn makes_a_checkout_again_when_a_filter_is_configured() {
+    let (fixture, kept) = kept_after_a_run("lead-filter");
+    let global = fixture.root().join("gitconfig");
+    write(&global, "[filter \"x\"]\n\tsmudge = cat\n");
+    let global = global.display().to_string();
+    let out = fixture.verify(&fixture.head, &[("GIT_CONFIG_GLOBAL", &global)]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = kept.join("tools/hooks-rs/src/a.rs");
     assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
 }
 

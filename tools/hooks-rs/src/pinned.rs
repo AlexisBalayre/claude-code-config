@@ -452,10 +452,9 @@ impl Pinned {
         {
             return false;
         }
-        // An attributes file decides how a blob becomes a file, and the checkout leaves a file
-        // whose blob did not change as it is. So a head that changes one, or a run that edited
-        // one, gets a fresh checkout.
-        let spec = ":(icase,glob)**/.gitattributes";
+        // A file is only reused as its raw blob when nothing converts it on checkout: neither head
+        // holds an attributes file and no filter is configured. Otherwise the file on disk could
+        // differ from what a fresh checkout writes, or a correct one would be rewritten each run.
         let Some(old) = std::fs::read_to_string(entry.join("HEAD"))
             .ok()
             .map(|head| head.trim_end().to_owned())
@@ -463,18 +462,31 @@ impl Pinned {
         else {
             return false;
         };
-        let moved = self.read(&["diff-tree", "-r", "-z", "--name-only", &old, id, "--", spec]);
-        if moved.is_none_or(|names| !names.is_empty())
-            || !run(&["diff", "--quiet", &old, "--", spec])
-        {
+        let Some(before) = self.read(&["ls-tree", "-r", "-z", &old]) else {
+            return false;
+        };
+        let attributes = |records: &str| {
+            records.split_terminator('\0').any(|record| {
+                record
+                    .rsplit(['/', '\t'])
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(".gitattributes"))
+            })
+        };
+        // Exit 1 is no match; any other is a filter, or a config git cannot read.
+        let no_filter = git()
+            .args(["config", "--name-only", "--get-regexp", "^filter\\."])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.code() == Some(1));
+        if attributes(&before) || attributes(&tree) || !no_filter {
             return false;
         }
-        // The untracked files go first, so that an attributes file it left cannot change what
-        // the refresh and the checkout read or write.
-        // The index's cached stat is not trusted: it is dropped, and every file is hashed as its
-        // raw bytes, with no conversion, so a file whose bytes differ from its blob stays dirty
-        // and the checkout rewrites it. A file that matches keeps its mtime. Exit 1 means a file
-        // differs, which the checkout then restores.
+        // The untracked and ignored files go first, an attributes file among them. The index's
+        // cached stat is not trusted: it is dropped, and every file is hashed as its raw bytes,
+        // so a file whose bytes differ from its blob stays dirty and the checkout rewrites it. A
+        // file that matches keeps its mtime. Exit 1 means a file differs.
         let Some(empty) = self.read(&["hash-object", "-t", "tree", "/dev/null"]) else {
             return false;
         };
