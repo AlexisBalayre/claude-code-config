@@ -366,6 +366,29 @@ fn makes_a_checkout_again_for_a_head_that_changes_an_attributes_file() {
 }
 
 #[test]
+fn makes_a_checkout_again_for_a_head_that_drops_an_attributes_file() {
+    let fixture = Fixture::new("lead-dropped-attributes");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    write(&fixture.tree.join(".gitattributes"), "*.md text\n");
+    git(&fixture.tree, &["add", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "attributes"]);
+    let first = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&first, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = fixture.checkout().join("tools/hooks-rs/src/a.rs");
+    set_mtime(&source, 1000);
+    git(&fixture.tree, &["rm", "-q", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "drop"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
 fn makes_a_checkout_again_when_the_kept_head_has_an_attributes_file() {
     let fixture = Fixture::new("lead-kept-attributes");
     write(
