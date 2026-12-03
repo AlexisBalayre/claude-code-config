@@ -806,6 +806,16 @@ fn the_printed_command_turns_a_tracked_file_into_a_directory() {
 }
 
 #[test]
+fn refuses_a_file_that_becomes_a_folder_holding_a_hidden_path() {
+    let fixture = Fixture::new("merge-file-to-hidden-dir");
+    git(&fixture.other, &["rm", "-q", "f"]);
+    fixture.move_trunk("f/credentials.json", "k\n");
+    let head = fixture.head();
+    fixture.assert_refused("turns f into a folder that holds f/credentials.json");
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
 fn the_printed_command_writes_nothing_under_claude_but_the_index() {
     let fixture = Fixture::new("merge-take-harness");
     fixture.move_trunk(".claude/doomed", "x\n");

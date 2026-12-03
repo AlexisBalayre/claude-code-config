@@ -464,6 +464,22 @@ pub fn run(args: &[String]) {
                 "the commit changes a path the command cannot carry: {path:?}"
             ));
         }
+        // The restore of a visible path takes a literal pathspec, which covers a folder whole. A
+        // file the commit turns into a folder with a path left to the lead below it would write
+        // that path into the worktree.
+        for path in changed.iter().filter(|path| left_to_the_lead(path)) {
+            if let Some(above) = Path::new(path)
+                .ancestors()
+                .skip(1)
+                .filter_map(Path::to_str)
+                .find(|above| changed.contains(above) && !left_to_the_lead(above))
+            {
+                return Err(format!(
+                    "the commit turns {above} into a folder that holds {path}, a path the \
+                     worker's sandbox leaves to you: install the merge by hand"
+                ));
+            }
+        }
         let mut report = format!("merged {at} into {branch}: {id}\n");
         let harness: Vec<&str> = changed
             .iter()
