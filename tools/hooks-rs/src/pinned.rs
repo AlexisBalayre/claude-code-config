@@ -264,7 +264,7 @@ impl Pinned {
     /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
     /// untracked ones included, one per line, as is each ignored file outside the folders
     /// `skip` but `.claude/bin`, which the launcher fills and a worker cannot write, and each
-    /// submodule path outside them that holds anything. The index and excludes are the store's or the
+    /// submodule path outside them that holds anything, and each folder git cannot open. The index and excludes are the store's or the
     /// user's, so none a worker writes hides a file. The tree's attributes are off, since one
     /// can make a changed file compare equal: a file they or `core.autocrlf` convert differs.
     /// None when git fails, as one without `--attr-source` does.
@@ -274,6 +274,7 @@ impl Pinned {
             .join(format!("tree-index.{}", std::process::id()));
         let empty = self.read(&["hash-object", "-t", "tree", "/dev/null"])?;
         let attributes = format!("--attr-source={empty}");
+        let unreadable = std::cell::RefCell::new(String::new());
         let run = |args: &[&str]| -> Option<String> {
             let out = self
                 .command()
@@ -283,13 +284,23 @@ impl Pinned {
                 .args(args)
                 .env("GIT_WORK_TREE", tree)
                 .env("GIT_INDEX_FILE", &index)
+                // The warning below is matched in English.
+                .env("LC_ALL", "C")
                 .stderr(Stdio::piped())
                 .output()
                 .ok()?;
             // A listing skips a folder it cannot open, warns and still succeeds: that is no
-            // empty folder.
-            let unread = String::from_utf8_lossy(&out.stderr).contains("could not open directory");
-            (out.status.success() && !unread)
+            // empty folder, so it is listed as a change.
+            for line in String::from_utf8_lossy(&out.stderr).lines() {
+                if let Some(name) = line.split("could not open directory '").nth(1) {
+                    let name = name.split('\'').next().unwrap_or_default();
+                    unreadable
+                        .borrow_mut()
+                        .push_str(&format!("{name} (git cannot open it)\n"));
+                }
+            }
+            out.status
+                .success()
                 .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
         };
         let compare = || -> Option<String> {
@@ -326,7 +337,7 @@ impl Pinned {
                 .split_terminator('\0')
                 .map(|file| format!("{file}\n"))
                 .collect();
-            Some(changed + &untracked + &ignored.concat() + &filled.concat())
+            Some(changed + &untracked + &ignored.concat() + &filled.concat() + &unreadable.borrow())
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);

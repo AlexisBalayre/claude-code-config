@@ -456,7 +456,7 @@ fn a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_b
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o311)).expect("chmod");
     let out = install();
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).expect("chmod back");
-    assert_eq!(out.code, 1, "{}", out.text());
+    refused(&out, "hidden/");
     assert_eq!(fixture.log(), "");
     fs::remove_dir_all(&hidden).expect("remove the folder");
     write(&fixture.wt.join(".claude/bin/claude-hooks"), "x\n");
