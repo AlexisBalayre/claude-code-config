@@ -1,0 +1,186 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T10:22:58.208Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47083586684",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47083586684",
+  "actor": "AlexisBalayre",
+  "commit_sha": "573c9cb7572c79cf1bf316d30ecaa87a9075cdae",
+  "source": "pr",
+  "pr_number": 248,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "319-330",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The two `restore` steps assume a hidden path and a visible path never meet in the worktree. When a visible changed path and a hidden changed path are a file and a directory at the same name, the full `restore --staged --worktree` step reaches the hidden path. It then removes or writes a file the PR leaves to the lead, and it runs after `reset --soft` has moved the branch.",
+      "body": "**Concern.** The restore loop sends each changed path to one of two steps by `left_to_the_lead`:\n- a hidden path gets `--staged` only;\n- every other path gets `--staged --worktree`.\n\n```rust\nlet left = changed.iter().filter(|path| left_to_the_lead(path)).count();\nfor (needed, filter, to) in [\n    (left > 0, \"-ziE\", \"--staged\"),\n    (left < changed.len(), \"-zivE\", \"--staged --worktree\"),\n] {\n```\n\nThat split only holds if a worktree write for a visible path never touches a hidden one. A file that becomes a directory breaks it:\n\n1. In head, `deploy` is a file. Trunk deletes it and adds `deploy/credentials.json`, and the worker's branch leaves `deploy` alone.\n2. Only `deploy/credentials.json` matches `HIDDEN_NAMES`, so step 2 gets the literal pathspec `deploy`.\n3. Once `reset --soft {id}` (L315) has run, HEAD's tree holds `deploy/credentials.json`. The literal pathspec `deploy` matches it as a directory prefix, so `restore --source=HEAD --staged --worktree` deletes the file `deploy` and writes the hidden file into the worktree.\n4. No earlier check stops this:\n   - the leading-path loop (L300-307) skips `deploy` because `changed` contains it;\n   - `ls-files --others -- deploy/credentials.json` finds nothing untracked;\n   - the `diff --quiet` and `ls-files --modified` checks see only the visible file `deploy`.\n\nThis leads to one of two outcomes:\n- The sandbox refuses the stat (the `unable to stat just-written file` error from #186). The command then fails after the branch has moved, which is the failure this PR set out to remove.\n- The write succeeds. The worktree then holds the hidden file, while the report (L474-477) tells the lead the command leaves such paths \"in the worktree as they are\".\n\n(The reverse case, a directory holding a hidden file replaced by a file, is still stopped before anything moves: `ls-files --modified -- deploy` lists the tracked child.)\n\n**Possible fix.** In `run()`, before building the command, stop with a message to the lead when a changed path left to the lead has a leading directory in `changed` that is not left to the lead.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/573c9cb7572c79cf1bf316d30ecaa87a9075cdae/tools/hooks-rs/src/worker_merge.rs#L319-L330",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "568-572",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `takes_a_hidden_name`, the `chmod 000` that is meant to make the hidden directory unreadable never runs. The earlier take updates `credentials/` in the index only, so the directory doesn't exist in the worktree. The add, change and delete cases therefore run with the file missing, not unreadable, and never exercise a path the sandbox hides.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "533-547",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `ls-files --modified` stop test asserts only a non-zero exit. A failure from another clause would also pass it. Pin the clause by checking that git was not moved and that the output names the path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "855-860",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `HIDDEN_NAMES` doc comment says `.claude/settings.json` names the same four patterns and a deny added there must be added here, but no test enforces it. The launch tests compare only against a hand-copied list in the test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "124-126",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `HIDDEN_NAMES` comment says `.claude/settings.json` \"names the same four\". At HEAD it has five `Read` denies; the fifth, `**/.aws/credentials`, is covered by `**/credentials*`, so \"the same four\" overstates the match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "152-154",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewrapped `denied_reads()` doc comment leaves its second line at about 140 characters, while the sibling comment lines wrap near 100.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "219-243, 274-276",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `.claude` alternation `^\\.claude(/|$)|{hidden_pattern()}` is built twice, once in `left_to_the_lead` and again for `lead` in `take`. One `lead_pattern()` used by both would stop the two copies drifting apart.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "59",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A hidden `**/credentials*` path is now left for the lead to install with `install-drafts`. A sandboxed lead's own sandbox denies reads of that same pattern under the main checkout, `.worktrees/` included, so the install exits 2 on a changed file and the ticket's 'reported to the lead who installs it' step fails.",
+      "refutation": "The repo ships no sandbox for the lead. `.claude/settings.json` at HEAD has no `sandbox` block, and the docs say the lead's commands run outside any sandbox (SKILL §4, `verify.md:21`, `worker_launch.rs:231` \"the lead writes outside any sandbox\"). The only mention of a sandboxed lead routes its calls through `excludedCommands`. The merge flow also writes to `~/.agent-work`, outside the checkout, so a default-sandboxed lead could not run it in any case."
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "635-643",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `names_a_hidden_name_for_the_lead_to_install` runs the take but asserts only that `credentials/x` is absent from the worktree. The shell `grep -zivE` filter in the `--staged --worktree` restore could lose its case-fold or a pattern shape, and the suite would still pass.",
+      "refutation": "Another test catches the case-fold mutant. `the_printed_command_writes_nothing_under_claude_but_the_index` merges `.CLAUDE/upper` and asserts `D .CLAUDE/upper` (line 843), and `-zivE` sits on the same shared `lead` string. A change to a pattern's shape can't be shell-only, because the shell and Rust patterns both come from `hidden_pattern()`, and the exact list comparison in the report test pins it."
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "596-643",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no test mixes `.claude/` and a hidden name in one merge. A `lead` pattern (the shell/Rust regex built from both) that drops one of the two alternatives still passes, because each existing test uses only one kind alongside plain files.",
+      "refutation": "The existing tests already catch each alternative's loss on its own. Dropping `.claude` fails lines 839 and 843 and `names_the_files_under_claude_for_the_lead_to_install`. Dropping the hidden alternative fails `names_a_hidden_name_for_the_lead_to_install`, through its list comparison and the `!credentials/x exists` check. The two are plain top-level `|` terms with no precedence interaction."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "review-quality did not open the two changed test files (its read of the whole diff was too large and it didn't retry), so `testing.md` conventions were not audited on them."
+    },
+    {
+      "component": "simplicity",
+      "description": "review-simplicity read only `worker_merge.rs` and did not review the `worker_launch.rs` change or the test files."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.062221499999999,
+  "duration_ms": 594429,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 19631,
+    "cache_read": 331032,
+    "cache_creation": 64222,
+    "total": 414899
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 126,
+      "output": 111321,
+      "cache_read": 2485677,
+      "cache_creation": 310300,
+      "cost_usd": 4.468225399999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 68,
+      "output": 22093,
+      "cache_read": 499226,
+      "cache_creation": 129203,
+      "cost_usd": 0.5939960999999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 248 -- tools/hooks-rs/src"
+    }
+  ]
+}
