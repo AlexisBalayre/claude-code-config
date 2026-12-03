@@ -6,6 +6,7 @@ use crate::common::{agent_work, anchor_here, main_pin, Config};
 use crate::pinned::{self, Pinned};
 use crate::ready_check::sha7;
 use crate::{gate_lock, verify};
+use std::collections::HashSet;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -52,19 +53,27 @@ impl Lead {
         }
     }
 
+    fn trunk(&self) -> String {
+        Some(self.config.get("GIT_TRUNK"))
+            .filter(|trunk| !trunk.is_empty())
+            .unwrap_or_else(|| "main".into())
+    }
+
+    /// Origin's tip of the trunk, copied into the store.
+    fn tip(&self, command: &str) -> String {
+        let trunk = self.trunk();
+        self.pinned
+            .origin_tip(&trunk)
+            .unwrap_or_else(|reason| refuse(command, &reason))
+            .unwrap_or_else(|| refuse(command, &format!("origin has no branch {trunk}")))
+    }
+
     /// The base to diff `head` from: where it left origin's trunk, or the empty tree when they
     /// share no commit, so that every file counts as changed. Copies both into the store.
     fn base(&self, command: &str, head: &str) -> String {
-        let trunk = Some(self.config.get("GIT_TRUNK"))
-            .filter(|trunk| !trunk.is_empty())
-            .unwrap_or_else(|| "main".into());
         // The trunk first: the head's copy then asks the shared store for the branch's own
         // objects alone.
-        let tip = self
-            .pinned
-            .origin_tip(&trunk)
-            .unwrap_or_else(|reason| refuse(command, &reason))
-            .unwrap_or_else(|| refuse(command, &format!("origin has no branch {trunk}")));
+        let tip = self.tip(command);
         if !self.pinned.fetch_local(head) {
             refuse(
                 command,
@@ -331,5 +340,364 @@ pub fn verify(args: &[String]) {
     lead.pinned.remove_checkout(&checkout);
     if let Err(code) = checked {
         exit(code)
+    }
+}
+
+/// The repository's settings that decide whether a file counts as changed: its filters and how
+/// it reads line endings, modes and links. A worker cannot write the config they come from.
+const COMPARE_KEYS: &str = r"^(filter\..*|core\.(autocrlf|eol|safecrlf|ignorecase|filemode|symlinks|trustctime|checkstat))$";
+
+/// Whether every file under `dir` is a path the tip deletes: nothing else, ignored or not, is
+/// lost when `read-tree` clears the folder.
+fn only_deleted(main: &Path, dir: &Path, gone: &HashSet<&str>) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => only_deleted(main, &path, gone),
+            Ok(_) => path
+                .strip_prefix(main)
+                .ok()
+                .and_then(Path::to_str)
+                .is_some_and(|rel| gone.contains(rel)),
+            Err(_) => false,
+        }
+    })
+}
+
+/// Whether the checkout holds a file the tip adds, ignored or not: `read-tree` writes over an
+/// ignored one without a word. A path the tip puts where it deletes others is not one when what
+/// is on disk there is only what the tip deletes: a folder holding nothing but deleted files, a
+/// deleted file where a folder is added, or the deleted file itself under another letter case.
+fn in_the_way(main: &Path, added: &[String], deleted: &[String]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let gone: HashSet<&str> = deleted.iter().map(String::as_str).collect();
+    added.iter().any(|path| {
+        match main.join(path).symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            // A file on disk where this path needs a folder: it is in the way unless it is a
+            // file the tip deletes.
+            Err(_) => !Path::new(path)
+                .ancestors()
+                .skip(1)
+                .filter_map(|up| up.to_str())
+                .any(|up| gone.contains(up)),
+            Ok(meta) if meta.is_dir() => !only_deleted(main, &main.join(path), &gone),
+            Ok(meta) => !deleted.iter().any(|old| {
+                old.to_lowercase() == path.to_lowercase()
+                    && main
+                        .join(old)
+                        .symlink_metadata()
+                        .is_ok_and(|there| (there.dev(), there.ino()) == (meta.dev(), meta.ino()))
+            }),
+        }
+    })
+}
+
+/// The filter drivers that the attributes of `source` name for `paths`, read through the store's
+/// git on the checkout. `None` when git fails.
+fn filter_drivers(
+    pinned: &Pinned,
+    options: &[String],
+    source: &str,
+    main: &Path,
+    index: &Path,
+    paths: &[String],
+) -> Option<Vec<String>> {
+    use std::io::Write;
+    let mut child = pinned
+        .command()
+        .args(options)
+        .arg(format!("--attr-source={source}"))
+        .arg("-C")
+        .arg(main)
+        .args(["check-attr", "-z", "--stdin", "filter"])
+        .env("GIT_WORK_TREE", main)
+        .env("GIT_INDEX_FILE", index)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    // Written beside the read, so that neither pipe can fill and stop the other.
+    let input: Vec<u8> = paths
+        .iter()
+        .flat_map(|path| path.bytes().chain(std::iter::once(0)))
+        .collect();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().ok()?;
+    let _ = writer.join();
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    // Each answer is three NUL-ended fields: the path, the attribute, its value.
+    let fields: Vec<&str> = text.split('\0').collect();
+    let mut drivers: Vec<String> = fields
+        .chunks(3)
+        .filter_map(|answer| answer.get(2))
+        .filter(|value| !value.is_empty() && !["unspecified", "unset", "set"].contains(value))
+        .map(|value| (*value).to_owned())
+        .collect();
+    drivers.sort();
+    drivers.dedup();
+    Some(drivers)
+}
+
+/// `trunk-update`: bring the main checkout, on the trunk, to origin's tip by a fast-forward whose
+/// files come from the lead's store. Nothing a worker wrote in the shared repository's objects,
+/// commit graph or index decides what lands on disk.
+pub fn trunk_update(args: &[String]) {
+    if !args.is_empty() {
+        refuse("trunk-update", "usage: claude-hooks trunk-update")
+    }
+    let lead = Lead::new("trunk-update");
+    let (trunk, main) = (lead.trunk(), lead.common.parent().unwrap_or(&lead.common));
+    let shared = || {
+        let mut command = pinned::git();
+        command
+            .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor="])
+            .env("GIT_DIR", &lead.common)
+            .env("GIT_COMMON_DIR", &lead.common)
+            .env_remove("GIT_INDEX_FILE");
+        command
+    };
+    let read = |args: &[&str]| {
+        let out = shared().args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+    };
+    let branch = format!("refs/heads/{trunk}");
+    if read(&["symbolic-ref", "-q", "HEAD"]).as_deref() != Some(&branch) {
+        refuse("trunk-update", &format!("not on {trunk}"))
+    }
+    // The tip first, as `Lead::base` does: the old commit is its ancestor, so the store then
+    // holds it already, and a shallow or blobless clone is never asked for what it lacks.
+    let tip = lead.tip("trunk-update");
+    let old = read(&["rev-parse", "--verify", "-q", &branch])
+        .filter(|old| lead.pinned.fetch_local(old))
+        .unwrap_or_else(|| refuse("trunk-update", &format!("cannot read {trunk} whole")));
+    if !lead.pinned.is_ancestor(&old, &tip) {
+        refuse(
+            "trunk-update",
+            &format!(
+                "not a fast-forward: {trunk} is not behind origin's {}",
+                sha7(&tip)
+            ),
+        )
+    }
+    // The store's git on the checkout's files, through an index of the lead's own: the one in
+    // the repository, which a worker can write, could claim a file unchanged. The old commit's
+    // attributes decide how a file is read in the compare, the tip's how it is written in the
+    // move, and the repository's own filter and line-ending settings come along.
+    let index = lead
+        .work
+        .join(format!("trunk-index.{}", std::process::id()));
+    let options = lead.pinned.repo_options(COMPARE_KEYS);
+    let run_with = |source: &str, args: &[&str]| -> Option<String> {
+        let out = lead
+            .pinned
+            .command()
+            .args(&options)
+            .arg(format!("--attr-source={source}"))
+            .arg("-C")
+            .arg(main)
+            .args(args)
+            .env("GIT_WORK_TREE", main)
+            .env("GIT_INDEX_FILE", &index)
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let run = |args: &[&str]| run_with(&old, args);
+    // The index file goes before the run ends, whatever the way out.
+    let stop = |reason: &str| -> ! {
+        let _ = std::fs::remove_file(&index);
+        refuse("trunk-update", reason)
+    };
+    // A clean filter runs in the store during the compare. One that needs a key or data the
+    // store lacks (git-crypt's) fails there or hashes other bytes, so a refusal in the compare
+    // says so when the old commit's attributes name a driver with a clean command.
+    let clean_note = |paths: &[String]| -> &'static str {
+        let drivers = filter_drivers(&lead.pinned, &options, &old, main, &index, paths);
+        // A process filter runs for the clean direction as well.
+        let cleans = |driver: &String| {
+            ["clean", "process"]
+                .iter()
+                .any(|key| read(&["config", "--get", &format!("filter.{driver}.{key}")]).is_some())
+        };
+        if drivers.unwrap_or_default().iter().any(cleans) {
+            " (a clean filter applies, and one that needs a key or data the store lacks, such as git-crypt's, cannot vouch for the files here: compare by hand and move the checkout by hand)"
+        } else {
+            ""
+        }
+    };
+    let split = |text: &str| -> Vec<String> {
+        let paths = text.split('\0').filter(|path| !path.is_empty());
+        paths.map(str::to_owned).collect()
+    };
+    let compared = run(&["read-tree", &old])
+        .and_then(|_| run(&["update-index", "-q", "--refresh"]))
+        .and_then(|_| {
+            let args = ["diff-index", "-z", "--name-only", "--ignore-submodules=all"];
+            run(&[&args[..], &[&old]].concat())
+        });
+    let Some(changed) = compared.map(|text| split(&text)) else {
+        let tracked = lead
+            .pinned
+            .read(&["ls-tree", "-r", "-z", "--name-only", &old])
+            .map(|text| split(&text))
+            .unwrap_or_default();
+        stop(&format!(
+            "git could not compare the checkout{}",
+            clean_note(&tracked)
+        ))
+    };
+    if !changed.is_empty() {
+        stop(&format!(
+            "local changes: {}{}",
+            changed.join(", "),
+            clean_note(&changed)
+        ))
+    }
+    if old == tip {
+        let _ = std::fs::remove_file(&index);
+        println!("trunk-update: {trunk} is at {}", sha7(&tip));
+        return;
+    }
+    // NUL-separated, so that no name is quoted or split.
+    let names = |filter: &str| -> Vec<String> {
+        let args = ["diff-tree", "-r", "-z", "--no-renames", "--name-only"];
+        let out = lead
+            .pinned
+            .read(&[&args[..], &[filter, &old, &tip]].concat());
+        let out = out.unwrap_or_else(|| stop("git could not list the files to change"));
+        let paths = out.split('\0').filter(|path| !path.is_empty());
+        paths.map(str::to_owned).collect()
+    };
+    if in_the_way(main, &names("--diff-filter=A"), &names("--diff-filter=D")) {
+        stop("would overwrite a file the tip adds: move it first")
+    }
+    // A smudge or process filter would run against the store, which has neither the filter's
+    // data (LFS objects, git-crypt's key) nor a remote to fetch it from. Only a file the tip
+    // adds or changes is written, so only a filter that an attribute names for one of them, in
+    // the tip's attributes or the old commit's, counts.
+    // A symlink or submodule that becomes a file is a type change, `T`, not a modification.
+    let touched = names("--diff-filter=AMT");
+    for source in [&tip, &old] {
+        let drivers = filter_drivers(&lead.pinned, &options, source, main, &index, &touched);
+        let drivers = drivers.unwrap_or_else(|| stop("git could not read the attributes"));
+        let smudges = |driver: &String| {
+            ["smudge", "process"]
+                .iter()
+                .any(|key| read(&["config", "--get", &format!("filter.{driver}.{key}")]).is_some())
+        };
+        if drivers.iter().any(smudges) {
+            stop("a smudge or process filter applies to a file the tip changes: move the checkout by hand")
+        }
+    }
+    // Objects first: a ref never names one the repository lacks.
+    let delivered = shared()
+        .args([
+            "-c",
+            "transfer.fsckObjects=true",
+            "fetch",
+            "--quiet",
+            "--no-write-fetch-head",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-auto-maintenance",
+        ])
+        .arg(lead.pinned.store())
+        .arg(format!("refs/lead/{tip}"))
+        .status()
+        .is_ok_and(|status| status.success());
+    if !delivered {
+        stop("could not copy the tip into the repository")
+    }
+    // The files, from the store's objects alone; then the ref, from the commit read; then the
+    // repository's index, which git writes under its own lock.
+    let moved = run_with(&tip, &["read-tree", "-m", "-u", &old, &tip]).is_some()
+        && shared()
+            .args(["update-ref", "-m", "trunk-update", &branch, &tip, &old])
+            .status()
+            .is_ok_and(|status| status.success())
+        && shared()
+            .args(["read-tree", &tip])
+            .status()
+            .is_ok_and(|status| status.success());
+    let _ = std::fs::remove_file(&index);
+    if !moved {
+        eprintln!("trunk-update: failed after the checks: read `git status` before anything else");
+        exit(1)
+    }
+    println!("trunk-update: {trunk} moved to {}", sha7(&tip));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_the_way;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_file_the_tip_puts_where_it_deletes_a_folder_is_not_in_the_way() {
+        let dir = std::env::temp_dir().join(format!("tu-way-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("x")).unwrap();
+        std::fs::write(dir.join("x/f"), "").unwrap();
+        assert!(!in_the_way(&dir, &names(&["x"]), &names(&["x/f"])));
+        assert!(in_the_way(&dir, &names(&["x/f"]), &names(&[])));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_holding_more_than_the_deleted_files_is_in_the_way() {
+        let dir = std::env::temp_dir().join(format!("tu-way-more-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("x/sub")).unwrap();
+        std::fs::write(dir.join("x/f"), "").unwrap();
+        std::fs::write(dir.join("x/sub/g"), "").unwrap();
+        let deleted = names(&["x/f", "x/sub/g"]);
+        assert!(!in_the_way(&dir, &names(&["x"]), &deleted));
+        // An ignored or untracked file beside them would be removed with the folder.
+        std::fs::write(dir.join("x/local.env"), "").unwrap();
+        assert!(in_the_way(&dir, &names(&["x"]), &deleted));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_deleted_file_where_a_folder_is_added_is_not_in_the_way() {
+        let dir = std::env::temp_dir().join(format!("tu-way-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("x"), "").unwrap();
+        assert!(!in_the_way(&dir, &names(&["x/f"]), &names(&["x"])));
+        assert!(in_the_way(&dir, &names(&["x/f"]), &names(&["y"])));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_same_name_in_another_letter_case_is_in_the_way_unless_it_is_the_deleted_file() {
+        let dir = std::env::temp_dir().join(format!("tu-way-case-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Readme"), "").unwrap();
+        // On a case-insensitive disk `README` is `Readme` itself; on another it is absent.
+        assert!(!in_the_way(&dir, &names(&["README"]), &names(&["Readme"])));
+        if !dir.join("README").exists() {
+            // A case-sensitive disk: an ignored `README` beside `Readme` is lost to the tip's.
+            std::fs::write(dir.join("README"), "").unwrap();
+            assert!(in_the_way(&dir, &names(&["README"]), &names(&["Readme"])));
+        }
+        // A different file the tip does not delete is in the way.
+        std::fs::write(dir.join("Other"), "").unwrap();
+        assert!(in_the_way(&dir, &names(&["Other"]), &names(&["Readme"])));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

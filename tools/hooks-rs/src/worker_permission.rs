@@ -48,8 +48,10 @@ fn named(rule: &str, segment: &str) -> String {
             })
             .collect();
         let head = ends.iter().rfind(|end| **end <= 98).map_or(0, |end| *end);
-        let tail = ends.iter().find(|end| **end >= shown.len() - 99);
-        let tail = tail.map_or(shown.len(), |end| *end);
+        let tail = ends
+            .iter()
+            .find(|end| **end >= shown.len() - 99)
+            .map_or(shown.len(), |end| *end);
         shown = format!("{}...{}", &shown[..head], &shown[tail..]);
     }
     format!("rule: {rule}; segment: {shown}")
@@ -433,10 +435,58 @@ fn runs_operand(args: &[&str], value_options: &[&str]) -> bool {
     false
 }
 
+/// The secrets tools: a program, and the words of which one must follow it for the call to be a
+/// secrets call (none: any call). The hook refuses these, and `deny_rules` turns the same table
+/// into the Bash deny rules of a worker's launch settings, which stop a sandboxed call that
+/// Claude Code runs without asking this hook.
+const SECRET_TOOLS: &[(&str, &[&str])] = &[
+    ("op", &[]),
+    ("vault", &[]),
+    ("security", &[]),
+    ("aws", &["ssm", "secretsmanager"]),
+    ("gcloud", &["secrets"]),
+];
+
+/// The package managers, which run a script and so a secrets script.
+const SCRIPT_RUNNERS: [&str; 3] = ["pnpm", "npm", "yarn"];
+
+/// The Bash deny rules for the secrets tools, in the forms Claude Code matches: the bare name
+/// and the system and Homebrew paths (a rule does not match the same program by another path),
+/// each with the words before the tool's own, and a secrets script of a package manager. A
+/// script rule ends in `secrets*`, never in `secrets:*`, which Claude Code reads as the
+/// wildcard suffix `secrets *`.
+pub(crate) fn deny_rules() -> Vec<String> {
+    let mut rules = Vec::new();
+    for (tool, words) in SECRET_TOOLS {
+        for dir in ["", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/"] {
+            let program = format!("{dir}{tool}");
+            if words.is_empty() {
+                rules.push(format!("Bash({program} *)"));
+            }
+            for word in *words {
+                rules.extend([
+                    format!("Bash({program} {word} *)"),
+                    format!("Bash({program} * {word} *)"),
+                    format!("Bash({program} * {word})"),
+                ]);
+            }
+        }
+    }
+    for runner in SCRIPT_RUNNERS {
+        for verb in ["", "run ", "run-script ", "rum ", "urn "] {
+            rules.push(format!("Bash({runner} {verb}secrets*)"));
+        }
+    }
+    rules
+}
+
 // A miss costs the user one grant and a false refusal one command. The options a runner or an
 // interpreter takes a value for are too many to list, so any runner argument before `exec` and
 // any interpreter argument before its inline code count.
 fn invokes_secret(program: &str, args: &[&str]) -> bool {
+    if let Some((_, words)) = SECRET_TOOLS.iter().find(|(tool, _)| *tool == program) {
+        return words.is_empty() || args.iter().any(|arg| words.contains(arg));
+    }
     let interpreter = matches!(
         program,
         "node" | "tsx" | "ts-node" | "bun" | "deno" | "bash" | "sh" | "zsh" | "source" | "."
@@ -444,11 +494,6 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
         .strip_prefix("python")
         .is_some_and(|version| version.bytes().all(|c| c.is_ascii_digit() || c == b'.'));
     match program {
-        "op" | "vault" | "security" => true,
-        "aws" => args
-            .iter()
-            .any(|arg| matches!(*arg, "ssm" | "secretsmanager")),
-        "gcloud" => args.contains(&"secrets"),
         "npx" | "bunx" => runs_operand(args, &["-p", "--package"]),
         "pnpm" | "npm" | "yarn" => {
             let exec = args
@@ -595,7 +640,7 @@ pub fn run() {
 
     // The one command `worker-merge` printed for this worker, which the state directory holds
     // and the worker's sandbox cannot write. Any other byte goes through the rules below.
-    if sandboxed && tool == "Bash" && !command.is_empty() {
+    if sandboxed && tool == "Bash" {
         let record =
             agent_work(project_dir()).map(|dir| dir.join(format!("merge-command.{worker}")));
         if record
@@ -913,5 +958,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("rule: request record. could not record the request");
     }
-    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read an issue or to give the own one a comment or inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read any issue there, or to comment on or edit the own with an inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }

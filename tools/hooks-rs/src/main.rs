@@ -81,6 +81,7 @@ fn main() {
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "store" => lead_store::store(rest),
+        "trunk-update" => lead_store::trunk_update(rest),
         "pre-commit" => pre_commit::run(rest),
         "pre-push" => pre_push::run(rest),
         "ready-check" => ready_check::run(rest),

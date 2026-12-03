@@ -102,7 +102,7 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 18] = [
+const DENIED_READS: [&str; 19] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -112,6 +112,7 @@ const DENIED_READS: [&str; 18] = [
     "~/.docker/key.pem",
     "~/.docker/cert.pem",
     "~/.docker/contexts/tls",
+    "~/.docker/machine",
     "~/.kube",
     "~/.git-credentials",
     "~/.config/git/credentials",
@@ -125,7 +126,7 @@ const DENIED_READS: [&str; 18] = [
 
 // The variables that move one of those stores, each with what it moves under the path it names.
 // npm reads its own in either case. KUBECONFIG holds a colon-separated list.
-const MOVED_READS: [(&str, &[&str]); 13] = [
+const MOVED_READS: [(&str, &[&str]); 14] = [
     ("GH_CONFIG_DIR", &[""]),
     ("XDG_CONFIG_HOME", &["gh", "git/credentials"]),
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
@@ -138,6 +139,7 @@ const MOVED_READS: [(&str, &[&str]); 13] = [
         &["config.json", "key.pem", "cert.pem", "contexts/tls"],
     ),
     ("DOCKER_CERT_PATH", &[""]),
+    ("MACHINE_STORAGE_PATH", &[""]),
     ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
     ("AWS_CONFIG_FILE", &[""]),
     ("GNUPGHOME", &[""]),
@@ -824,6 +826,8 @@ pub fn run(args: &[String]) {
         .chain(LEAD_ONLY.iter().map(|entry| format!("{work}/{entry}")))
         // The command worker-merge printed for this worker, which worker-permission allows.
         .chain([format!("{work}/merge-command.{name}")])
+        // The two sides worker-merge --resolved reads back.
+        .chain([format!("{work}/merge-conflict.{name}")])
         .chain(
             [
                 "settings.json",
@@ -920,6 +924,9 @@ pub fn run(args: &[String]) {
             format!("Bash(claude-hooks {verb} *)"),
         ]);
     }
+    // A sandboxed call that Claude Code runs without asking never reaches worker-permission, so
+    // the secrets tools it refuses are denied here as well.
+    deny.extend(crate::worker_permission::deny_rules());
     extend(&mut settings, &["permissions", "deny"], deny);
     // With no prompt to show, a call that would open one reaches this hook, and the lead
     // answers it. 30 s, not the 600 s default: a hung hook must not hold a worker's call.

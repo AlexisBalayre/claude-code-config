@@ -1,7 +1,7 @@
 mod common;
 
 use common::{
-    executable, git, git_stdout, hook, path_with, run, wait_for_line, write, Output, TempDir,
+    executable, git, git_stdout, hook, path_with, run, wait_for_line, write, Lead, Output, TempDir,
     TmuxServer,
 };
 use serde_json::{json, Value};
@@ -257,6 +257,7 @@ impl Fixture {
             "board-seen.txt",
             "private",
             "merge-command.w5-1",
+            "merge-conflict.w5-1",
         ]
         .map(|entry| format!("{work}/{entry}"));
         let main = cfg!(target_os = "macos").then(|| format!("{repo}/.git/commondir"));
@@ -861,7 +862,7 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 18] = [
+const CREDENTIALS: [&str; 19] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -871,6 +872,7 @@ const CREDENTIALS: [&str; 18] = [
     "~/.docker/key.pem",
     "~/.docker/cert.pem",
     "~/.docker/contexts/tls",
+    "~/.docker/machine",
     "~/.kube",
     "~/.git-credentials",
     "~/.config/git/credentials",
@@ -883,7 +885,7 @@ const CREDENTIALS: [&str; 18] = [
 ];
 
 // Each variable that moves a credential store, and what it moves under the path it names.
-const MOVED: [(&str, &[&str]); 13] = [
+const MOVED: [(&str, &[&str]); 14] = [
     ("GH_CONFIG_DIR", &[""]),
     ("XDG_CONFIG_HOME", &["/gh", "/git/credentials"]),
     ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
@@ -896,6 +898,7 @@ const MOVED: [(&str, &[&str]); 13] = [
         &["/config.json", "/key.pem", "/cert.pem", "/contexts/tls"],
     ),
     ("DOCKER_CERT_PATH", &[""]),
+    ("MACHINE_STORAGE_PATH", &[""]),
     ("AWS_SHARED_CREDENTIALS_FILE", &[""]),
     ("AWS_CONFIG_FILE", &[""]),
     ("GNUPGHOME", &[""]),
@@ -3068,4 +3071,96 @@ fn worktree_config_false_launches() {
     );
     let out = fixture.launch(&["w5-1"]);
     assert_eq!(out.code, 0, "{}", out.text());
+}
+
+// Claude Code's matching of a Bash rule: `*` matches any text, and a trailing ` *` that is the
+// rule's only wildcard also matches the bare command; `:*` at the end is that trailing wildcard.
+fn rule_matches(rule: &str, command: &str) -> bool {
+    let Some(pattern) = rule
+        .strip_prefix("Bash(")
+        .and_then(|rule| rule.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let pattern = pattern
+        .strip_suffix(":*")
+        .map_or(pattern.to_owned(), |head| format!("{head} *"));
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let matched = if parts.len() == 1 {
+        pattern == command
+    } else {
+        let (first, last) = (parts[0], parts[parts.len() - 1]);
+        let mut rest = command.strip_prefix(first);
+        for part in &parts[1..parts.len() - 1] {
+            rest = rest.and_then(|rest| rest.find(part).map(|at| &rest[at + part.len()..]));
+        }
+        rest.is_some_and(|rest| rest.ends_with(last))
+    };
+    matched
+        || parts.len() == 2
+            && pattern
+                .strip_suffix(" *")
+                .is_some_and(|bare| bare == command)
+}
+
+// What the hook refuses as a secrets tool, and a sandboxed call would otherwise run unasked:
+// each must be denied by a rule of the launch settings, and no ordinary call may be.
+#[test]
+fn each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule() {
+    let fixture = Fixture::new("secrets-deny");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["permissions"]["deny"]);
+    let refused = [
+        "op read op://v/i",
+        "op",
+        "vault kv get secret/app",
+        "security find-generic-password -s x -w",
+        "security",
+        "/usr/bin/security dump-keychain",
+        "/usr/local/bin/op run -- x",
+        "/opt/homebrew/bin/vault read x",
+        "aws ssm get-parameter --name x",
+        "aws --profile p ssm put-parameter --name x",
+        "aws --region eu-west-1 secretsmanager get-secret-value",
+        "aws --profile p ssm",
+        "aws secretsmanager list-secrets",
+        "/usr/local/bin/aws ssm get-parameter --name x",
+        "/opt/homebrew/bin/gcloud secrets list",
+        "gcloud --project p secrets",
+        "gcloud secrets list",
+        "gcloud --project p secrets versions access latest --secret x",
+        "pnpm secrets:dev:set",
+        "pnpm run secrets.dev",
+        "npm run secrets_push",
+        "npm run-script secrets-dev",
+        "npm rum secrets:get",
+        "npm urn secrets",
+        "yarn secrets",
+        "pnpm run secrets",
+    ];
+    for command in refused {
+        assert!(
+            deny.iter().any(|rule| rule_matches(rule, command)),
+            "no deny rule matches {command:?}"
+        );
+    }
+    Lead::new("secrets-deny-hook").assert_no_grant_route(
+        Path::new("."),
+        &refused,
+        "a secrets tool",
+    );
+    for command in [
+        "ls docs/security",
+        "opencode run x",
+        "vaulted ls",
+        "securityfoo x",
+        "aws s3 ls",
+        "gcloud compute list",
+        "pnpm run build",
+        "git push origin feature/issue-204",
+    ] {
+        let hit = deny.iter().find(|rule| rule_matches(rule, command));
+        assert!(hit.is_none(), "{hit:?} denies {command:?}");
+    }
 }

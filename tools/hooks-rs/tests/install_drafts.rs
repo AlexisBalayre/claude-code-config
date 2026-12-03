@@ -339,3 +339,54 @@ fn refuses_a_name_that_is_not_a_handle_and_an_issue() {
         fixture.assert_refused(out, "the worker name must be");
     }
 }
+
+#[test]
+fn refuses_a_copy_with_no_file_and_a_path_still_spelled_dot_claude() {
+    let empty = Fixture::new("drafts-empty-copy");
+    fs::remove_dir_all(&empty.copy).expect("empty the copy");
+    fs::create_dir_all(&empty.copy).expect("recreate the copy");
+    empty.assert_refused(empty.install(), "holds no file to install");
+
+    let spelled = Fixture::new("drafts-dot-claude");
+    write(&spelled.copy.join("dot-claude/hooks/new.md"), "draft\n");
+    spelled.assert_refused(spelled.install(), "dot-claude");
+}
+
+#[test]
+fn refuses_an_unreadable_draft_or_an_unwritable_target_before_writing_any() {
+    // Root ignores permission bits.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let unreadable = Fixture::new("drafts-unreadable");
+    let draft = unreadable.copy.join(SKILL);
+    chmod(&draft, 0o000);
+    let out = unreadable.install();
+    chmod(&draft, 0o644);
+    unreadable.assert_refused(out, "Permission denied");
+
+    let unwritable = Fixture::new("drafts-unwritable");
+    let target = unwritable.tree.join(SKILL);
+    write(&target, "old skill\n");
+    chmod(&target, 0o444);
+    let out = unwritable.install();
+    chmod(&target, 0o644);
+    unwritable.assert_refused(out, "Permission denied");
+}
+
+#[test]
+fn refuses_a_worker_with_no_worktree_or_several() {
+    let none = Fixture::new("drafts-no-worktree");
+    fs::remove_dir_all(&none.tree).expect("remove the worktree");
+    let out = none.install();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains("no worktree for issue-1"),
+        "{}",
+        out.stderr
+    );
+
+    let several = Fixture::new("drafts-two-worktrees");
+    fs::create_dir_all(several.main.join(".worktrees/issue-1-again")).expect("add a worktree");
+    several.assert_refused(several.install(), "several worktrees for issue-1");
+}
