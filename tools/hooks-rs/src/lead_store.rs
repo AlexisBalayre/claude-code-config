@@ -367,14 +367,49 @@ pub fn trunk_update(args: &[String]) {
         let _ = std::fs::remove_file(&index);
         refuse("trunk-update", reason)
     };
-    let changed = run(&["read-tree", &old])
+    // A clean filter runs in the store during the compare. One that needs a key or data the
+    // store lacks (git-crypt's) fails there or hashes other bytes, so a refusal in the compare
+    // says so when the old commit's attributes name a driver with a clean command.
+    let clean_note = |paths: &[String]| -> &'static str {
+        let drivers = filter_drivers(&lead.pinned, &options, &old, main, &index, paths);
+        let cleans =
+            |driver: &String| read(&["config", "--get", &format!("filter.{driver}.clean")]);
+        if drivers
+            .unwrap_or_default()
+            .iter()
+            .any(|d| cleans(d).is_some())
+        {
+            " (a clean filter applies, and one that needs a key or data the store lacks, such as git-crypt's, cannot vouch for the files here: compare by hand and move the checkout by hand)"
+        } else {
+            ""
+        }
+    };
+    let split = |text: &str| -> Vec<String> {
+        let paths = text.split('\0').filter(|path| !path.is_empty());
+        paths.map(str::to_owned).collect()
+    };
+    let compared = run(&["read-tree", &old])
         .and_then(|_| run(&["update-index", "-q", "--refresh"]))
-        .and_then(|_| run(&["diff-index", "--name-only", "--ignore-submodules=all", &old]))
-        .unwrap_or_else(|| stop("git could not compare the checkout"));
+        .and_then(|_| {
+            let args = ["diff-index", "-z", "--name-only", "--ignore-submodules=all"];
+            run(&[&args[..], &[&old]].concat())
+        });
+    let Some(changed) = compared.map(|text| split(&text)) else {
+        let tracked = lead
+            .pinned
+            .read(&["ls-tree", "-r", "-z", "--name-only", &old])
+            .map(|text| split(&text))
+            .unwrap_or_default();
+        stop(&format!(
+            "git could not compare the checkout{}",
+            clean_note(&tracked)
+        ))
+    };
     if !changed.is_empty() {
         stop(&format!(
-            "local changes: {}",
-            changed.lines().collect::<Vec<_>>().join(", ")
+            "local changes: {}{}",
+            changed.join(", "),
+            clean_note(&changed)
         ))
     }
     if old == tip {
@@ -399,7 +434,8 @@ pub fn trunk_update(args: &[String]) {
     // data (LFS objects, git-crypt's key) nor a remote to fetch it from. Only a file the tip
     // adds or changes is written, so only a filter that an attribute names for one of them, in
     // the tip's attributes or the old commit's, counts.
-    let touched = names("--diff-filter=AM");
+    // A symlink or submodule that becomes a file is a type change, `T`, not a modification.
+    let touched = names("--diff-filter=AMT");
     for source in [&tip, &old] {
         let drivers = filter_drivers(&lead.pinned, &options, source, main, &index, &touched);
         let drivers = drivers.unwrap_or_else(|| stop("git could not read the attributes"));

@@ -32,7 +32,10 @@ impl Fixture {
         write(&main.join("a.txt"), "old\n");
         write(&main.join("d.txt"), "gone\n");
         for (path, text) in in_old {
-            write(&main.join(path), text);
+            match text.strip_prefix("symlink:") {
+                Some(target) => std::os::unix::fs::symlink(target, main.join(path)).expect("link"),
+                None => write(&main.join(path), text),
+            }
         }
         git(&main, &["add", "-A"]);
         git(&main, &["commit", "-qm", "old"]);
@@ -43,6 +46,8 @@ impl Fixture {
         write(&other.join("b/c.txt"), "added\n");
         write(&other.join("b/e.ignored"), "added\n");
         for (path, text) in in_tip {
+            // A path that is a link in the clone becomes a file, not a write through the link.
+            let _ = fs::remove_file(other.join(path));
             write(&other.join(path), text);
         }
         git(&other, &["rm", "-q", "d.txt"]);
@@ -312,6 +317,48 @@ fn refuses_when_the_tips_attributes_name_a_smudge_filter() {
     let out = fixture.update();
     fixture.assert_refused(&out, "a smudge or process filter applies");
     assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn refuses_when_the_tip_turns_a_link_into_a_file_a_smudge_filter_names() {
+    let old_files = [
+        ("ln", "symlink:a.txt"),
+        (".gitattributes", "ln filter=lfs\n"),
+    ];
+    let fixture = Fixture::with("tu-smudge-type", &old_files, &[("ln", "real\n")]);
+    git(&fixture.main, &["config", "filter.lfs.smudge", "cat"]);
+    let out = fixture.update();
+    fixture.assert_refused(&out, "a smudge or process filter applies");
+    assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn a_clean_filter_that_fails_in_the_store_is_named_in_the_refusal() {
+    let old_files = [(".gitattributes", "a.txt filter=crypt\n")];
+    let fixture = Fixture::with("tu-crypt", &old_files, &[]);
+    git(&fixture.main, &["config", "filter.crypt.clean", "false"]);
+    git(&fixture.main, &["config", "filter.crypt.required", "true"]);
+    let out = fixture.update();
+    fixture.assert_refused(&out, "git could not compare the checkout");
+    assert!(
+        out.stderr.contains("a clean filter applies"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fixture.head(), fixture.old);
+}
+
+#[test]
+fn a_smudge_filter_named_only_for_a_file_the_tip_does_not_write_does_not_stop_the_move() {
+    let old_files = [
+        (".gitattributes", "d.txt filter=lfs\nkeep.txt filter=lfs\n"),
+        ("keep.txt", "x\n"),
+    ];
+    let fixture = Fixture::with("tu-smudge-untouched", &old_files, &[]);
+    git(&fixture.main, &["config", "filter.lfs.smudge", "cat"]);
+    let out = fixture.update();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), fixture.tip);
 }
 
 #[test]
