@@ -910,8 +910,14 @@ fn refuses_its_own_entry_swapped_for_a_directory() {
     repo.polled(&waiter);
     let entry = repo.queue().join(&repo.entries()[0]);
     // A rename cannot put a directory over a file, and a poll between the two calls makes the
-    // file again, so go on until the directory is made.
+    // file again, so go on until the directory is made, or fail if the waiter is gone.
+    let deadline = Instant::now() + Duration::from_secs(10);
     while fs::create_dir(&entry).is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "could not swap {} for a directory",
+            entry.display()
+        );
         let _ = fs::remove_file(&entry);
     }
     assert_eq!(waiter.finish(), 1, "{}", repo.read("err"));

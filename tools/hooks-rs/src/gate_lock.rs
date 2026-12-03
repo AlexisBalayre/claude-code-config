@@ -238,13 +238,11 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
         }
         let label = lock.label.as_ref().map_or("", |label| &label.text);
         let (holder, label) = (shown(holder.as_bytes()), shown(label.as_bytes()));
+        // Not in the empty case: a pid written after `inspect` stays, keeps the directory, and the
+        // `rmdir` below then frees no slot someone holds.
+        lock.dir.remove("pid")?;
         format!("taking over the stale lock of pid {holder} ({label})")
     };
-    // Not for the empty case: a pid written after `inspect` stays, keeps the directory, and the
-    // `rmdir` below then frees no slot someone holds.
-    if lock.pid.is_some() {
-        lock.dir.remove("pid")?;
-    }
     lock.dir.remove("label")?;
     match root.rmdir(&slot.name) {
         Ok(()) => {
