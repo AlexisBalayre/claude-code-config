@@ -766,11 +766,12 @@ fn names_the_files_under_claude_for_the_lead_to_install() {
     assert_eq!(out.code, 0, "{}", out.text());
     let report = fixture.report("w-1");
     assert!(report.contains("read them: .claude/new\n"), "{report}");
-    // The screen holds the verdict and the log's path, not the command.
+    // The screen holds the verdict, the files to install and the log's path, not the command.
     let lines: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(lines.len(), 2, "{}", out.stdout);
+    assert_eq!(lines.len(), 3, "{}", out.stdout);
     assert!(lines[0].starts_with("merged "), "{}", out.stdout);
-    assert!(lines[1].starts_with("log: "), "{}", out.stdout);
+    assert!(lines[1].ends_with(": .claude/new"), "{}", out.stdout);
+    assert!(lines[2].starts_with("log: "), "{}", out.stdout);
     assert!(
         !out.stdout.contains("The worker takes it"),
         "{}",

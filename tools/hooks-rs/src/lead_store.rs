@@ -147,12 +147,14 @@ pub fn audit(args: &[String]) {
         args.push(&range);
         read(&args)
     };
-    let patch = diff(&["--no-prefix"]);
+    // No textconv, so a binary file stays `Binary files ... differ` whatever the lead's attributes.
+    let patch = diff(&["--no-prefix", "--no-textconv"]);
     let names = diff(&["--name-only", "-z"]);
     // `-z` ends each message with a NUL, which a message cannot hold.
     let log = read(&[
         "log",
         "--no-show-signature",
+        "--encoding=none",
         "-z",
         "--format=%h%n%an <%ae>%n%cn <%ce>%n%B",
         &format!("{base}..{head}"),

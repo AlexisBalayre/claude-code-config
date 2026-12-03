@@ -410,7 +410,7 @@ fn changes_prints_each_new_action_once() {
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
     let first = fixture.board(&["--changes"]);
     assert_eq!(first.code, 0, "{}", first.text());
-    let want = format!("#1 ready {}\n#1 conflict g\n", &fixture.head[..7]);
+    let want = format!("#1 ready {}\n#1 conflict paths: 1\n", &fixture.head[..7]);
     assert_eq!(first.stdout, want);
     let second = fixture.board(&["--changes"]);
     assert_eq!(second.code, 0, "{}", second.text());

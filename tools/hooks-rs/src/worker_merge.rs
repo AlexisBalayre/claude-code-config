@@ -480,11 +480,16 @@ pub fn run(args: &[String]) {
                 println!("{}", report.trim_end());
                 exit(code)
             }
-            // A conflict is what the lead acts on, so its list stays on the screen.
+            // The lead acts on a conflict's list and on the `.claude/` files to install, so they
+            // stay on the screen; the command the worker takes does not.
             let shown = match code {
-                0 => report.lines().next().unwrap_or_default(),
-                _ => report.trim_end(),
-            };
+                0 => report
+                    .split("The worker takes it")
+                    .next()
+                    .unwrap_or_default(),
+                _ => &report,
+            }
+            .trim_end();
             println!("{shown}\nlog: {}", log.display());
             exit(code)
         }

@@ -441,8 +441,8 @@ fn inbox(work: &Path) -> Result<(), String> {
 /// One thing on a PR that needs the lead: a kind and a detail that changes with the thing.
 type Action = (&'static str, String);
 
-/// What on a PR needs the lead, from the values its row is built of and never from the row's
-/// text, which holds what a worker wrote. `threads` is `(unresolved, all)`: the line is keyed
+/// What on a PR needs the lead, as counts and a head: never a check name or a path, which a
+/// worker wrote and which would reach the lead's wake-up lines. `threads` is `(unresolved, all)`: the line is keyed
 /// on the total, so a thread that opens beside another still prints once.
 fn actions(
     head: &str,
@@ -458,13 +458,13 @@ fn actions(
         found.push(("ready", head.to_owned()));
     }
     if word == "CI failed" {
-        found.push(("red", format!("{head} {}", red.join(","))));
+        found.push(("red", format!("{head} failed: {}", red.len())));
     }
     if threads.0 > 0 {
         found.push(("threads", format!("open, {} in all", threads.1)));
     }
     if let Some(paths) = merge.strip_prefix("conflicts: ") {
-        found.push(("conflict", paths.to_owned()));
+        found.push(("conflict", format!("paths: {}", paths.split(' ').count())));
     }
     found
 }
@@ -655,9 +655,9 @@ mod tests {
         assert_eq!(
             actions("abcdef0123", "CI failed", &red, (1, 3), "conflicts: a b"),
             [
-                ("red", "abcdef0 build=FAILURE".to_owned()),
+                ("red", "abcdef0 failed: 1".to_owned()),
                 ("threads", "open, 3 in all".to_owned()),
-                ("conflict", "a b".to_owned())
+                ("conflict", "paths: 2".to_owned())
             ]
         );
         let ready = actions("abcdef0123", "ready", &[], (0, 0), "clean");
@@ -671,16 +671,11 @@ mod tests {
         dir
     }
 
-    fn red(checks: &str) -> Vec<(u64, Vec<(&'static str, String)>)> {
+    fn red(count: usize) -> Vec<(u64, Vec<(&'static str, String)>)> {
+        let checks = vec!["a=FAILURE".to_owned(); count];
         vec![(
             7,
-            actions(
-                "abcdef0123",
-                "CI failed",
-                &[checks.to_owned()],
-                (0, 0),
-                "clean",
-            ),
+            actions("abcdef0123", "CI failed", &checks, (0, 0), "clean"),
         )]
     }
 
@@ -689,26 +684,18 @@ mod tests {
         let work = state("once");
         let seen = work.join("board-seen.txt");
         let shown = |prs: Vec<_>| changed(&work, &prs).unwrap();
-        assert_eq!(shown(red("a=FAILURE")), "#7 red abcdef0 a=FAILURE\n");
-        assert_eq!(
-            std::fs::read_to_string(&seen).unwrap(),
-            "#7 red abcdef0 a=FAILURE\n"
-        );
+        let one = "#7 red abcdef0 failed: 1\n";
+        assert_eq!(shown(red(1)), one);
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), one);
         // Unchanged: nothing new, and the record stands.
-        assert_eq!(shown(red("a=FAILURE")), "");
-        assert_eq!(
-            std::fs::read_to_string(&seen).unwrap(),
-            "#7 red abcdef0 a=FAILURE\n"
-        );
+        assert_eq!(shown(red(1)), "");
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), one);
         // Another check going red is new.
-        assert_eq!(
-            shown(red("a=FAILURE,b=FAILURE")),
-            "#7 red abcdef0 a=FAILURE,b=FAILURE\n"
-        );
+        assert_eq!(shown(red(2)), "#7 red abcdef0 failed: 2\n");
         // Cleared: the record empties, so a return shows again.
         assert_eq!(shown(vec![]), "");
         assert_eq!(std::fs::read_to_string(&seen).unwrap(), "");
-        assert_eq!(shown(red("a=FAILURE")), "#7 red abcdef0 a=FAILURE\n");
+        assert_eq!(shown(red(1)), one);
         let _ = std::fs::remove_dir_all(&work);
     }
 
@@ -729,11 +716,11 @@ mod tests {
         };
         assert_eq!(
             changed(&work, &on("abcdef0123")).unwrap(),
-            "#7 red abcdef0 a=FAILURE\n"
+            "#7 red abcdef0 failed: 1\n"
         );
         assert_eq!(
             changed(&work, &on("1234567abc")).unwrap(),
-            "#7 red 1234567 a=FAILURE\n"
+            "#7 red 1234567 failed: 1\n"
         );
         let _ = std::fs::remove_dir_all(&work);
     }
@@ -744,7 +731,7 @@ mod tests {
         let target = work.join("elsewhere");
         std::fs::write(&target, "keep\n").unwrap();
         std::os::unix::fs::symlink(&target, work.join("board-seen.txt")).unwrap();
-        assert!(changed(&work, &red("a=FAILURE")).is_err());
+        assert!(changed(&work, &red(1)).is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
         let _ = std::fs::remove_dir_all(&work);
     }
