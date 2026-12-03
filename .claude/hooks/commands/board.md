@@ -17,8 +17,8 @@ A line with no newline yet waits for the next run.
 When that offset no longer ends a line (the inbox was cut or replaced), the whole inbox is printed.
 In a lead with the `lead-board` mod (see [`lead`](lead.md)), the mod is the one that runs it: a second reader would take lines the mod then never delivers.
 
-`claude-hooks board --changes` reads the open PRs as the screen does but prints no screen, only a line for each action on a PR that is new since its last run, and nothing when none is: `#<n> ready <head>`; `#<n> red <head> <name>=<conclusion>,...`, the failing CI runs, where `<head>` is the first 7 characters of the head, so a new head that is ready or red again prints again; `#<n> threads open, <total> in all`, which prints again when a thread is added, not when one resolves; and `#<n> conflict <paths>`, the files the head's merge into the trunk conflicts in.
-The lines come from the values the rows are built of, never from a row's text, which holds what a worker wrote.
+`claude-hooks board --changes` reads the open PRs as the screen does but prints no screen, only a line for each action on a PR that is new since its last run, and nothing when none is: `#<n> ready <head>`; `#<n> red <head> failed: <count>`, the number of failing CI runs, where `<head>` is the first 7 characters of the head, so a new head that is ready or red again prints again; `#<n> threads open, <total> in all`, which prints again when a thread is added, not when one resolves; and `#<n> conflict paths: <count>`, the number of files the head's merge into the trunk conflicts in.
+The lines hold counts and a head, never a check name or a path, which a worker wrote: the lead reads the board for those.
 `board-seen.txt` in the state directory holds the lines of the last run: an action that clears and comes back prints again.
 The file, like `logs`, is the lead's alone: it is opened without following a link and refused with another hard link, and a failed write exits 2.
 A PR whose state `gh` could not read has no action that run, so its actions print again at the next good read.
