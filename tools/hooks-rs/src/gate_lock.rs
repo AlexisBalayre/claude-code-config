@@ -216,7 +216,7 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
         return Ok(false);
     };
     let holder = lock.holder();
-    if holder.is_empty() {
+    let notice = if holder.is_empty() {
         // No pid for over a minute: a holder killed between mkdir and its pid, or between the
         // release's unlink and rmdir.
         if lock.dir.mtime().is_none_or(|since| now() - since <= 60) {
@@ -229,7 +229,7 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
                 .dir
                 .stray("pid", "empty, which a stopped holder may still write"));
         }
-        eprintln!("gate-lock: clearing an empty lock left by a killed holder");
+        "clearing an empty lock left by a killed holder".to_owned()
     } else {
         let since = lock.pid.as_ref().map_or_else(now, |pid| pid.mtime);
         // Re-read before clearing: the holder may have released and another run taken it.
@@ -238,12 +238,19 @@ fn clear_stale(root: &Dir, slot: &Slot) -> Result<bool, String> {
         }
         let label = lock.label.as_ref().map_or("", |label| &label.text);
         let (holder, label) = (shown(holder.as_bytes()), shown(label.as_bytes()));
-        eprintln!("gate-lock: taking over the stale lock of pid {holder} ({label})");
+        format!("taking over the stale lock of pid {holder} ({label})")
+    };
+    // Not for the empty case: a pid written after `inspect` stays, keeps the directory, and the
+    // `rmdir` below then frees no slot someone holds.
+    if lock.pid.is_some() {
         lock.dir.remove("pid")?;
     }
     lock.dir.remove("label")?;
     match root.rmdir(&slot.name) {
-        Ok(()) => Ok(true),
+        Ok(()) => {
+            eprintln!("gate-lock: {notice}");
+            Ok(true)
+        }
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
         // A file the lock did not make keeps the directory, so no retry can clear it. A pid or
         // label back in it is another run's, which took the slot meanwhile.
