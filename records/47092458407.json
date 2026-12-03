@@ -1,0 +1,109 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T11:07:52.281Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47092458407",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47092458407",
+  "actor": "AlexisBalayre",
+  "commit_sha": "30dfecc919adc6b00bba9bd110914dd12c8eee34",
+  "source": "pr",
+  "pr_number": 189,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "57a990140f142603a9d02180b995b4ab08323836",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "29-39",
+      "status": "unresolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "58",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The insertion makes the end of the row's last sentence ambiguous. It reads: 'refuses a deletion, rename or link on a path that does not begin `.claude/`, holds an empty, `.` or `..` part (the link's target is exempt), or has a character other than letters, digits, ..., through a link on its path, or onto an existing name'. The two `or`s are now chained on different levels: the relative clause's own `or has a character...` and the clause list's `or onto an existing name`. The `through a link on its path` item then hangs after a clause that ends in a long character list. A reader can take 'or has a character ..., through a link on its path' as one condition. Splitting the sentence would fix it, for example 'refuses a deletion, rename or link onto an existing name or through a link on its path, and one on a path that does not begin `.claude/`, holds an empty, `.` or `..` part (a link's target is exempt) or has a character other than ...'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The row says the character limit applies to 'a path'. The lead skill (SKILL.md line 58) and the worker prompt (worker-prompt.md line 10) both apply it to 'a path or link target'. The `(the link's target is exempt)` parenthetical sits inside the list of path conditions. A reader could take the exemption as covering the target's characters too, when it exempts only the `..` rule. Adding 'or link target' to the character clause, or limiting the parenthetical to 'exempt from the `..` rule', would match the other two files.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0368278999999998,
+  "duration_ms": 114786,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 5987,
+    "cache_read": 377640,
+    "cache_creation": 64087,
+    "total": 447728
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 24,
+      "output": 12722,
+      "cache_read": 435547,
+      "cache_creation": 89157,
+      "cost_usd": 0.9796913999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 1812,
+      "cache_read": 18910,
+      "cache_creation": 14847,
+      "cost_usd": 0.05713650000000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cat /home/runner/.claude/projects/-home-runner-work-claude-code-config-claude-code-config/6a46662c-10a1-46a3-91c0-b441d134ce8b/tool-results/bx9efsl9e.txt | python3 -c \"import json,sys; t=sys.stdin.rea"
+    }
+  ]
+}
