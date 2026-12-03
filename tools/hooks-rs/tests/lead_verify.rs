@@ -185,12 +185,346 @@ fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
         "{stamps}"
     );
     fixture.assert_no_worktree_stamp();
-    assert!(!fixture.checkout().exists(), "the checkout was left behind");
+    assert!(fixture.checkout().join("a.ts").exists());
 
     // The checkout's path serves again.
     let out = fixture.verify(&fixture.head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.stamps().lines().count(), 2);
+}
+
+fn set_mtime(path: &Path, seconds: u64) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(time))
+        .expect("set the mtime");
+}
+
+fn mtime(path: &Path) -> std::time::SystemTime {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .expect("read the mtime")
+}
+
+#[test]
+fn moves_the_kept_checkout_to_the_next_head_touching_only_the_files_that_changed() {
+    let fixture = Fixture::new("lead-kept-checkout");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    // A second head that changes a.ts alone.
+    write(&fixture.tree.join("a.ts"), "let b\n");
+    git(&fixture.tree, &["commit", "-qam", "c"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    let (source, changed) = (kept.join("tools/hooks-rs/src/a.rs"), kept.join("a.ts"));
+    // What a build already made reads as old, a file the next run must not touch.
+    set_mtime(&source, 1000);
+    set_mtime(&changed, 1000);
+    write(&kept.join("junk.txt"), "left by the branch's code\n");
+    write(&kept.join("dep.ignored"), "left by the branch's code\n");
+
+    // The same head again: nothing in the tree is written, and the build folder stays.
+    let target = fixture.work.join("verify/target");
+    write(&target.join("kept"), "a build\n");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(mtime(&source), mtime_of(1000));
+    assert_eq!(mtime(&changed), mtime_of(1000));
+    assert!(!kept.join("junk.txt").exists() && !kept.join("dep.ignored").exists());
+    assert!(target.join("kept").exists());
+    assert_eq!(fixture.stamps().lines().count(), 2);
+
+    // A head that changes one file: that file is new, the other is as the build left it.
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        mtime(&source),
+        mtime_of(1000),
+        "an unchanged file was rewritten"
+    );
+    assert!(
+        mtime(&changed) > mtime_of(1000),
+        "a changed file kept its old mtime"
+    );
+    assert_eq!(fs::read_to_string(&changed).expect("read"), "let b\n");
+    assert_eq!(git_stdout(&kept, &["rev-parse", "HEAD"]), second);
+    // Only the trees that went green are stamped.
+    let stamps = fixture.stamps();
+    assert_eq!(stamps.lines().count(), 3, "{stamps}");
+    assert!(stamps.ends_with(&format!(" {second}\n")), "{stamps}");
+}
+
+fn mtime_of(seconds: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)
+}
+
+#[test]
+fn restores_a_tracked_file_the_last_run_changed() {
+    let fixture = Fixture::new("lead-tampered-file");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    write(&kept.join("a.ts"), "tampered\n");
+    write(&kept.join("tools/hooks-rs/src/a.rs"), "tampered\n");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+    assert_eq!(
+        fs::read_to_string(kept.join("tools/hooks-rs/src/a.rs")).unwrap(),
+        "fn b() {}\n"
+    );
+}
+
+/// A fixture with no lint, verified once, whose kept checkout has `a.rs` marked old.
+fn kept_after_a_run(test: &str) -> (Fixture, PathBuf) {
+    let fixture = Fixture::new(test);
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    set_mtime(&kept.join("tools/hooks-rs/src/a.rs"), 1000);
+    (fixture, kept)
+}
+
+fn entry_of(kept: &Path) -> PathBuf {
+    let text = fs::read_to_string(kept.join(".git")).expect("the git file");
+    PathBuf::from(
+        text.trim_end()
+            .strip_prefix("gitdir: ")
+            .expect("a git file"),
+    )
+}
+
+#[test]
+fn restores_a_file_the_last_run_marked_skip_worktree_or_assume_unchanged() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let (fixture, kept) = kept_after_a_run("lead-flagged-file");
+        git(&kept, &["update-index", flag, "a.ts"]);
+        write(&kept.join("a.ts"), "tampered\n");
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "{flag}: {}", out.text());
+        assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+    }
+}
+
+#[test]
+fn makes_a_checkout_again_when_the_entry_holds_sparse_or_worktree_settings() {
+    for name in ["config.worktree", "info/sparse-checkout"] {
+        let (fixture, kept) = kept_after_a_run("lead-entry-state");
+        write(&entry_of(&kept).join(name), "\n");
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+        let source = kept.join("tools/hooks-rs/src/a.rs");
+        assert!(mtime(&source) > mtime_of(1000), "{name}: the tree was kept");
+    }
+}
+
+#[test]
+fn makes_a_checkout_again_for_a_head_that_brings_a_submodule() {
+    let (fixture, kept) = kept_after_a_run("lead-new-submodule");
+    // The second head makes `sub`, where the last run left a file, a submodule.
+    let cache = format!("160000,{},sub", fixture.head);
+    git(
+        &fixture.tree,
+        &["update-index", "--add", "--cacheinfo", &cache],
+    );
+    git(&fixture.tree, &["commit", "-qm", "sub"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    write(&kept.join("sub/leftover.txt"), "from the last run\n");
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = kept.join("tools/hooks-rs/src/a.rs");
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+    assert!(!kept.join("sub/leftover.txt").exists());
+}
+
+#[test]
+fn makes_a_checkout_again_for_a_head_that_changes_an_attributes_file() {
+    let (fixture, kept) = kept_after_a_run("lead-new-attributes");
+    write(&fixture.tree.join(".gitattributes"), "* text eol=crlf\n");
+    git(&fixture.tree, &["add", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "attributes"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = kept.join("tools/hooks-rs/src/a.rs");
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
+fn makes_a_checkout_again_for_a_head_that_drops_an_attributes_file() {
+    let fixture = Fixture::new("lead-dropped-attributes");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    write(&fixture.tree.join(".gitattributes"), "*.md text\n");
+    git(&fixture.tree, &["add", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "attributes"]);
+    let first = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&first, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = fixture.checkout().join("tools/hooks-rs/src/a.rs");
+    set_mtime(&source, 1000);
+    git(&fixture.tree, &["rm", "-q", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "drop"]);
+    let second = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&second, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
+fn makes_a_checkout_again_when_the_kept_head_has_an_attributes_file() {
+    let fixture = Fixture::new("lead-kept-attributes");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    write(&fixture.tree.join(".gitattributes"), "*.md text\n");
+    git(&fixture.tree, &["add", ".gitattributes"]);
+    git(&fixture.tree, &["commit", "-qm", "attributes"]);
+    let head = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let out = fixture.verify(&head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    let source = kept.join("tools/hooks-rs/src/a.rs");
+    set_mtime(&source, 1000);
+    let out = fixture.verify(&head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
+fn makes_a_checkout_again_when_a_filter_is_configured() {
+    let (fixture, kept) = kept_after_a_run("lead-filter");
+    let global = fixture.root().join("gitconfig");
+    write(&global, "[filter \"x\"]\n\tsmudge = cat\n");
+    let global = global.display().to_string();
+    let out = fixture.verify(&fixture.head, &[("GIT_CONFIG_GLOBAL", &global)]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = kept.join("tools/hooks-rs/src/a.rs");
+    assert!(mtime(&source) > mtime_of(1000), "the tree was kept");
+}
+
+#[test]
+fn ignores_a_line_ending_setting_of_the_lead_s_own_git_config() {
+    let (fixture, kept) = kept_after_a_run("lead-autocrlf");
+    let global = fixture.root().join("gitconfig");
+    write(&global, "[core]\n\tautocrlf = true\n\teol = crlf\n");
+    let global = global.display().to_string();
+    write(&kept.join("a.ts"), "let a\r\n");
+    let out = fixture.verify(&fixture.head, &[("GIT_CONFIG_GLOBAL", &global)]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+}
+
+#[test]
+fn restores_a_file_the_last_run_changed_only_in_its_line_endings() {
+    let (fixture, kept) = kept_after_a_run("lead-line-endings");
+    // The run rewrote the file with CRLF only and staged it under the lead's `core.autocrlf`:
+    // the index took its new stat, and the file hashes as its blob.
+    let global = fixture.root().join("gitconfig");
+    write(&global, "[core]\n\tautocrlf = input\n");
+    write(&kept.join("a.ts"), "let a\r\n");
+    // An old mtime keeps the entry from being racily clean, which git would hash again.
+    set_mtime(&kept.join("a.ts"), 1000);
+    let add = run(
+        git_command(&kept)
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .args(["add", "a.ts"]),
+        "",
+    );
+    assert_eq!(add.code, 0, "{}", add.text());
+    let status = run(
+        git_command(&kept)
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .args(["status", "--porcelain"]),
+        "",
+    );
+    assert_eq!(status.stdout, "", "{}", status.text());
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fs::read_to_string(kept.join("a.ts")).unwrap(), "let a\n");
+}
+
+#[test]
+fn makes_a_checkout_again_when_its_git_file_is_not_an_entry_of_the_store() {
+    let fixture = Fixture::new("lead-foreign-git");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let kept = fixture.checkout();
+    let store = fixture.work.join("store.git").display().to_string();
+
+    // An entry elsewhere that does not name the checkout back, and a checkout that is a link to
+    // a directory holding a file the clean must not delete.
+    let foreign = fixture.root().join("foreign/worktrees/x");
+    write(&foreign.join("commondir"), "../..\n");
+    write(&foreign.join("marker"), "mine\n");
+    let outside = fixture.root().join("outside");
+    write(&outside.join("sentinel"), "mine\n");
+    for plant in ["foreign", "link"] {
+        if plant == "foreign" {
+            write(
+                &kept.join(".git"),
+                &format!("gitdir: {}\n", foreign.display()),
+            );
+        } else {
+            fs::remove_dir_all(&kept).expect("delete the checkout");
+            std::os::unix::fs::symlink(&outside, &kept).expect("link the checkout");
+        }
+        let out = fixture.verify(&fixture.head, &[]);
+        assert_eq!(out.code, 0, "{plant}: {}", out.text());
+        assert!(foreign.join("marker").exists(), "{plant}");
+        assert!(outside.join("sentinel").exists(), "{plant}");
+        let text = fs::read_to_string(kept.join(".git")).expect("the git file");
+        assert!(
+            text.contains(&format!("{store}/worktrees/")),
+            "{plant}: {text}"
+        );
+    }
+}
+
+#[test]
+fn keeps_the_checkout_under_a_relative_state_directory_with_a_parent_step() {
+    let fixture = Fixture::new("lead-dotdot-work");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}LINT_CMD=\"\"\n"),
+    );
+    let verify = || {
+        let mut command = fixture.command(&fixture.main, "verify", &fixture.head);
+        run(command.env("AGENT_WORK", "../work"), "")
+    };
+    let out = verify();
+    assert_eq!(out.code, 0, "{}", out.text());
+    let source = fixture.checkout().join("tools/hooks-rs/src/a.rs");
+    set_mtime(&source, 1000);
+    let out = verify();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        mtime(&source),
+        mtime_of(1000),
+        "the checkout was made again"
+    );
 }
 
 #[test]
@@ -229,7 +563,7 @@ fn verifies_two_heads_side_by_side_each_in_a_directory_of_its_own() {
             target.display()
         );
         assert!(calls.contains(&tests), "{calls:?}");
-        assert!(!checkout.exists(), "the checkout was left behind");
+        assert!(checkout.join("a.ts").exists(), "the checkout was not kept");
     }
     assert_eq!(fixture.stamps().lines().count(), 2);
 }
@@ -249,14 +583,10 @@ fn takes_over_the_checkout_entry_a_killed_run_left_in_the_store() {
         let args = [&["--git-dir", &store, "worktree"], args].concat();
         git_stdout(&fixture.main, &args)
     };
-    let listed = git_store(&["list"]);
-    assert!(
-        !listed.contains(&checkout),
-        "an entry was left behind: {listed}"
-    );
     // Locked, as a run killed during `worktree add` leaves it. The checkout deleted, then its
     // parent too.
     for gone in [fixture.checkout(), fixture.work.join("verify")] {
+        git_store(&["remove", "--force", "--force", &checkout]);
         git_store(&["add", "-q", "--detach", "--lock", &checkout, &fixture.head]);
         fs::remove_dir_all(&gone).expect("delete the checkout");
         let out = fixture.verify(&fixture.head, &[]);
@@ -318,7 +648,6 @@ fn a_relative_state_directory_holds_the_stamp_and_the_build() {
         calls.iter().any(|call| call.ends_with(&target)),
         "{calls:?}"
     );
-    assert!(!fixture.checkout().exists(), "the checkout was left behind");
 }
 
 #[test]
@@ -426,7 +755,6 @@ fn stamps_nothing_for_a_red_crate_gate() {
     assert_ne!(out.code, 0, "{}", out.text());
     assert!(out.stderr.contains("verify: red:"), "{}", out.stderr);
     assert_eq!(fixture.stamps(), "");
-    assert!(!fixture.checkout().exists(), "the checkout was left behind");
 }
 
 #[test]
