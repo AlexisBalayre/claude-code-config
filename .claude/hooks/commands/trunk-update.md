@@ -14,11 +14,15 @@ Untracked and ignored files it leaves alone.
 It runs no hook and no `core.fsmonitor`.
 A change staged and not committed is dropped with the old index.
 
-It refuses when an attribute, in the tip's `.gitattributes` or the old commit's, names a filter driver for a file the tip adds or changes and that driver has a `smudge` or `process` command in the git config (git-lfs, git-crypt): the store holds neither such a filter's data nor a remote to fetch it from, so the move would fail partway.
+It refuses when an attribute, in the tip's `.gitattributes` or the old commit's, names a filter driver for a file the tip adds, changes or turns into another type (a link into a file, say) and that driver has a `smudge` or `process` command in the git config (git-lfs, git-crypt): the store holds neither such a filter's data nor a remote to fetch it from, so the move would fail partway.
 A smudge or process filter that no attribute names for those files, such as the one `git lfs install` writes to the global config, does not stop it, and neither does a checkout already at the tip.
 Move the checkout by hand when it refuses.
 
+The compare runs a clean filter in the store too.
+git-lfs's works there; one that needs a key or data the store lacks (git-crypt's) fails or hashes other bytes, so the compare refuses even when the tip touches no such file.
+The refusal then says that a clean filter applies and to compare and move by hand.
+
 It exits 0 when the trunk moved, or is already at the tip with a clean checkout.
-It exits 2, with nothing moved, in a worker session; from inside `.worktrees/`; off the trunk; when the trunk's commit cannot be copied whole; when origin cannot be read; when the trunk is not an ancestor of origin's tip; on a modified or deleted tracked file; on a file the tip adds that the checkout already holds, an ignored one included; on a folder the tip replaces by a file that holds anything the tip does not delete; when a smudge or process filter applies to a file the tip changes; and when git cannot list or copy what it needs.
+It exits 2, with nothing moved, in a worker session; from inside `.worktrees/`; off the trunk; when the trunk's commit cannot be copied whole; when origin cannot be read; when the trunk is not an ancestor of origin's tip; on a modified or deleted tracked file, or a compare that a clean filter makes fail; on a file the tip adds that the checkout already holds, an ignored one included; on a folder the tip replaces by a file that holds anything the tip does not delete; when a smudge or process filter applies to a file the tip changes; and when git cannot list or copy what it needs.
 It exits 1 if a step fails after the files began to move: read `git status` before anything else.
 The lead takes a refusal to the user and runs no `git merge`, `git pull` or `git reset` in its place.
