@@ -145,10 +145,11 @@ impl Fixture {
 
 #[test]
 fn commands_run_in_a_worktree_refuse_planted_git_files() {
-    let commands: [&[&str]; 3] = [
+    let commands: [&[&str]; 4] = [
         &["verify"],
         &["gate-lock", "true"],
         &["check-agent-config", "HEAD", "HEAD"],
+        &["ensure-deps", "--install", "HEAD"],
     ];
     for route in ROUTES {
         for args in commands {

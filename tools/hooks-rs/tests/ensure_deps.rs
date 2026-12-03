@@ -221,6 +221,23 @@ fn the_install_flag_installs_a_differing_lockfile_and_the_next_gate_passes() {
 }
 
 #[test]
+fn the_install_flag_with_an_empty_install_command_runs_nothing_and_stamps_nothing() {
+    let fixture = Fixture::new("deps-empty-install");
+    let empty = profile().replace(INSTALL, "");
+    assert_ne!(empty, profile(), "the profile names no install command");
+    write(&fixture.wt.join(".claude/project.env"), &empty);
+    write(&fixture.wt.join("lock"), "v2\n");
+    git(&fixture.wt, &["commit", "-qam", "empty install"]);
+    let read = head(&fixture.wt);
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.log(), "");
+    assert_eq!(pkg(&fixture.wt), "");
+    let git_dir = git_stdout(&fixture.wt, &["rev-parse", "--absolute-git-dir"]);
+    assert!(!Path::new(&git_dir).join("deps-stamp").exists());
+}
+
+#[test]
 fn a_worktree_install_needs_the_commit_that_was_read() {
     let fixture = Fixture::new("deps-which");
     let older = head(&fixture.wt);
