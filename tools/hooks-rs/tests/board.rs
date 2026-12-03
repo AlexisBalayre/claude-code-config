@@ -401,6 +401,34 @@ fn lists_the_paths_a_pr_head_conflicts_on_with_the_trunk() {
 }
 
 #[test]
+fn changes_prints_each_new_action_once() {
+    let fixture = LeadRepo::new("board-changes-conflict");
+    write(&fixture.repo.join("g"), "trunk\n");
+    git(&fixture.repo, &["add", "g"]);
+    git(&fixture.repo, &["commit", "-qm", "trunk g"]);
+    git(&fixture.repo, &["push", "-q", "origin", "main"]);
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let first = fixture.board(&["--changes"]);
+    assert_eq!(first.code, 0, "{}", first.text());
+    let want = format!("#1 ready {}\n#1 conflict paths: 1\n", &fixture.head[..7]);
+    assert_eq!(first.stdout, want);
+    let second = fixture.board(&["--changes"]);
+    assert_eq!(second.code, 0, "{}", second.text());
+    assert_eq!(second.stdout, "");
+}
+
+#[test]
+fn changes_prints_a_ready_head_and_then_nothing() {
+    let fixture = LeadRepo::new("board-changes-ready");
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    let first = fixture.board(&["--changes"]);
+    assert_eq!(first.code, 0, "{}", first.text());
+    let ready = format!("#1 ready {}\n", &fixture.head[..7]);
+    assert_eq!(first.stdout, ready);
+    assert_eq!(fixture.board(&["--changes"]).stdout, "");
+}
+
+#[test]
 fn merges_against_the_trunk_as_origin_has_it_now() {
     let fixture = LeadRepo::new("board-fetch");
     let other = fixture.tmp.path().join("other");

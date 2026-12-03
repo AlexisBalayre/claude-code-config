@@ -7,8 +7,9 @@ use crate::pinned::{self, Pinned};
 use crate::ready_check::sha7;
 use crate::{gate_lock, verify};
 use std::collections::HashSet;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command};
+use std::process::{exit, Command, Stdio};
 
 fn refuse(command: &str, message: &str) -> ! {
     eprintln!("{command}: {message}");
@@ -89,25 +90,125 @@ impl Lead {
     }
 }
 
+impl Lead {
+    /// The commit `branch` names in the main checkout's repository, or the end of the run.
+    fn head(&self, command: &str, branch: &str) -> String {
+        let out = pinned::git()
+            .env("GIT_DIR", &self.common)
+            .env("GIT_COMMON_DIR", &self.common)
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(format!("refs/heads/{branch}^{{commit}}"))
+            .output();
+        out.ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+            .unwrap_or_else(|| refuse(command, &format!("no branch {branch}")))
+    }
+}
+
+/// `audit <branch> [--terms <file>] [--text <file>]...`: one verdict line for the head, or one
+/// line per hit and exit 1. `--terms` lists names to find as whole words, one a line, and each
+/// `--text` file is PR text or a reply to read as the diff is.
+pub fn audit(args: &[String]) {
+    const USAGE: &str = "usage: claude-hooks audit <branch> [--terms <file>] [--text <file>]...";
+    let [branch, options @ ..] = args else {
+        refuse("audit", USAGE)
+    };
+    let (mut terms, mut texts) = (Vec::new(), Vec::new());
+    let mut options = options.iter();
+    while let Some(flag) = options.next() {
+        let (Some(file), true) = (options.next(), flag == "--terms" || flag == "--text") else {
+            refuse("audit", USAGE)
+        };
+        // A PR text lies where a worker writes: a link there must not send the read elsewhere.
+        let read = crate::common::read_nofollow(Path::new(file)).unwrap_or_else(|| {
+            refuse("audit", &format!("{file}: cannot read it, or it is a link"))
+        });
+        if flag == "--terms" {
+            let lines = read.lines().map(str::trim);
+            terms.extend(lines.filter(|term| !term.is_empty()).map(str::to_owned));
+        } else {
+            texts.push((file.as_str(), read));
+        }
+    }
+    let lead = Lead::new("audit");
+    let head = lead.head("audit", branch);
+    let base = lead.base("audit", &head);
+    let read = |args: &[&str]| {
+        lead.pinned
+            .read(args)
+            .unwrap_or_else(|| refuse("audit", "git could not read the range"))
+    };
+    let range = format!("{base}...{head}");
+    let quote = ["-c", "core.quotePath=false"];
+    let diff = |extra: &[&str]| {
+        let mut args = [&quote[..], &["diff", "-U0", "--no-color", "--no-ext-diff"]].concat();
+        args.extend_from_slice(extra);
+        args.push(&range);
+        read(&args)
+    };
+    // No textconv, so a binary file stays `Binary files ... differ` whatever the lead's attributes.
+    let patch = diff(&["--no-prefix", "--no-textconv"]);
+    let names = diff(&["--name-only", "-z"]);
+    // `-z` ends each message with a NUL, which a message cannot hold.
+    let log = read(&[
+        "log",
+        "--no-show-signature",
+        "--encoding=none",
+        "-z",
+        "--format=%h%n%an <%ae>%n%cn <%ce>%n%B",
+        &format!("{base}..{head}"),
+    ]);
+    // The lead's own identity is the one the repository's config names: a worker cannot write it.
+    let own = {
+        let settings = lead.pinned.repo_options(r"^user\.(name|email)$");
+        let get = |key: &str| {
+            let mut command = lead.pinned.command();
+            command.args(&settings).args(["config", "--get", key]);
+            command
+                .output()
+                .ok()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        match (get("user.name"), get("user.email")) {
+            (Some(name), Some(email)) if !name.is_empty() && !email.is_empty() => {
+                format!("{name} <{email}>")
+            }
+            _ => String::new(),
+        }
+    };
+    let mut audit = crate::audit::Audit::new(&terms);
+    audit.diff(&patch);
+    audit.names(&names);
+    for message in log.split('\0').filter(|message| !message.is_empty()) {
+        let mut parts = message.splitn(4, '\n');
+        let (id, author, committer) = (
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+        );
+        for (role, who) in [("author", author), ("committer", committer)] {
+            if who != own {
+                audit.text(&format!("commit {id} {role}"), who);
+            }
+        }
+        audit.text(&format!("commit {id}"), parts.next().unwrap_or(""));
+    }
+    for (file, text) in &texts {
+        audit.text(file, text);
+    }
+    let verdict = audit.verdict(&head);
+    println!("{}", verdict.join("\n"));
+    exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
+}
+
 /// Print where the lead reads `branch` from, with the ids its diffs take.
 pub fn store(args: &[String]) {
     let [branch] = args else {
         refuse("store", "usage: claude-hooks store <branch>")
     };
     let lead = Lead::new("store");
-    let out = pinned::git()
-        .env("GIT_DIR", &lead.common)
-        .env("GIT_COMMON_DIR", &lead.common)
-        .args(["rev-parse", "--verify", "--quiet"])
-        .arg(format!("refs/heads/{branch}^{{commit}}"))
-        .output();
-    let Some(head) = out
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
-    else {
-        refuse("store", &format!("no branch {branch}"))
-    };
+    let head = lead.head("store", branch);
     let base = lead.base("store", &head);
     println!(
         "store: {}\nbase: {base}\nhead: {head}",
@@ -115,18 +216,74 @@ pub fn store(args: &[String]) {
     );
 }
 
+/// Run `verify <head> --run` with its whole output in a log of the state directory, print the
+/// verdict line and the log's path, and exit with its status.
+fn run_logged(work: &Path, head: &str) -> ! {
+    let log = work.join("logs").join(format!("verify-{}.log", sha7(head)));
+    let Ok(exe) = std::env::current_exe() else {
+        exit(1)
+    };
+    let opened = crate::common::ensure_dir(&work.join("logs"))
+        .and_then(|()| crate::common::open_nofollow(&log))
+        .and_then(|file| Ok((file.try_clone()?, file)));
+    let Ok((out, err)) = opened else {
+        refuse(
+            "verify",
+            &format!("{}: cannot write the log", log.display()),
+        )
+    };
+    let status = Command::new(exe)
+        .args(["verify", head, "--run"])
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .status();
+    // Lossy: output that is not UTF-8 must not blank the verdict.
+    let text = std::fs::read(&log)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    let verdict = |prefix: &str| text.lines().rev().find(|line| line.starts_with(prefix));
+    match status {
+        Ok(status) if status.success() => {
+            println!(
+                "{}\nlog: {}",
+                verdict("verify: tree ").unwrap_or("verify: green"),
+                log.display()
+            );
+            exit(0)
+        }
+        status => {
+            let code = status.map_or(1, |status| {
+                status
+                    .code()
+                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+            });
+            eprintln!(
+                "{}\nlog: {}",
+                verdict("verify: ").unwrap_or("verify: red"),
+                log.display()
+            );
+            exit(code)
+        }
+    }
+}
+
 /// `verify <head>`. It runs itself again under the store's gate lock, with `--locked`, since each
 /// slot of that lock has one checkout and one build directory, both kept for its next run.
 pub fn verify(args: &[String]) {
-    let (head, locked) = match args {
-        [head] => (head, false),
-        [head, flag] if flag == "--locked" => (head, true),
+    let (head, locked, logged) = match args {
+        [head] => (head, false, false),
+        [head, flag] if flag == "--run" => (head, false, true),
+        [head, flag] if flag == "--locked" => (head, true, true),
         _ => refuse("verify", "usage: claude-hooks verify [<commit id>]"),
     };
     if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
         refuse("verify", "name the head by its full commit id")
     }
     let lead = Lead::new("verify");
+    if !logged {
+        run_logged(&lead.work, head)
+    }
     let base = lead.base("verify", head);
     let Ok(exe) = std::env::current_exe() else {
         exit(1)

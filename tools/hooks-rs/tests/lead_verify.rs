@@ -6,8 +6,10 @@ use common::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const BRANCH: &str = "feature/issue-1";
+const LEAD: (&str, &str) = ("Lead", "lead@own.example");
 const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"stub install\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 // The `test` step also records what the checkout it runs in holds.
 const STUB: &str = "#!/bin/bash
@@ -146,10 +148,228 @@ impl Fixture {
 }
 
 #[test]
+fn audits_a_head_in_one_verdict_line() {
+    let fixture = Fixture::new("lead-audit");
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(out.stdout, format!("AUDIT ok {}\n", fixture.head));
+
+    // A listed name is a hit by its place, whatever its case; the matched line is not printed.
+    let terms = fixture.root().join("terms");
+    write(&terms, "\nLET\n");
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    let out = run(command.arg("--terms").arg(&terms), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(out.stdout, "AUDIT hit term LET filename:1:1\n");
+
+    // PR text is read as a commit message is: a real address hits, the attribution trailer
+    // does not, and a link is refused rather than followed.
+    let body = fixture.root().join("pr.md");
+    write(
+        &body,
+        "Co-Authored-By: Claude <noreply@anthropic.com>\nask me@example.org\n",
+    );
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    let out = run(command.arg("--text").arg(&body), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit email {}:2\n", body.display())
+    );
+    let link = fixture.root().join("pr-link.md");
+    std::os::unix::fs::symlink(&body, &link).expect("plant the link");
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    let out = run(command.arg("--text").arg(&link), "");
+    assert_eq!(out.code, 2, "{}", out.text());
+}
+
+/// Commit in the worktree as author `who` and committer `by`, under the message `message`.
+fn commit_as(fixture: &Fixture, who: (&str, &str), by: (&str, &str), message: &str) -> String {
+    let mut command = git_command(&fixture.tree);
+    command
+        .args(["commit", "-q", "--allow-empty", "-m", message])
+        .env("GIT_AUTHOR_NAME", who.0)
+        .env("GIT_AUTHOR_EMAIL", who.1)
+        .env("GIT_COMMITTER_NAME", by.0)
+        .env("GIT_COMMITTER_EMAIL", by.1);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    git_stdout(&fixture.tree, &["rev-parse", "--short", "HEAD"])
+}
+
+#[test]
+fn audits_the_messages_and_identities_of_a_head() {
+    let fixture = Fixture::new("lead-audit-commits");
+    git(&fixture.main, &["config", "user.name", "Lead"]);
+    git(&fixture.main, &["config", "user.email", "lead@own.example"]);
+    // The lead's own identity and a clean message pass.
+    commit_as(&fixture, LEAD, LEAD, "clean");
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+
+    // A foreign author is a hit by its place, and so is an address in a message: neither is
+    // printed.
+    let id = commit_as(
+        &fixture,
+        ("Eve", "eve@foreign.example"),
+        LEAD,
+        "reach me@example.org",
+    );
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit email commit {id} author:1\nAUDIT hit email commit {id}:1\n")
+    );
+}
+
+#[test]
+fn audits_the_committer_of_a_commit() {
+    let fixture = Fixture::new("lead-audit-committer");
+    git(&fixture.main, &["config", "user.name", "Lead"]);
+    git(&fixture.main, &["config", "user.email", "lead@own.example"]);
+    let id = commit_as(&fixture, LEAD, ("Eve", "eve@foreign.example"), "clean");
+    let out = run(&mut fixture.command(&fixture.main, "audit", BRANCH), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("AUDIT hit email commit {id} committer:1\n")
+    );
+}
+
+#[test]
+fn audits_a_signed_head_whatever_the_users_signature_setting() {
+    let fixture = Fixture::new("lead-audit-signed");
+    git(&fixture.main, &["config", "user.name", "Lead"]);
+    git(&fixture.main, &["config", "user.email", "lead@own.example"]);
+    let key = fixture.root().join("key");
+    let made = run(
+        Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key),
+        "",
+    );
+    assert_eq!(made.code, 0, "{}", made.text());
+    let mut sign = git_command(&fixture.tree);
+    sign.args(["-c", "gpg.format=ssh", "-c"])
+        .arg(format!("user.signingkey={}.pub", key.display()))
+        .args(["commit", "-q", "--allow-empty", "-S", "-m", "clean"])
+        .env("GIT_AUTHOR_NAME", "Lead")
+        .env("GIT_AUTHOR_EMAIL", "lead@own.example")
+        .env("GIT_COMMITTER_NAME", "Lead")
+        .env("GIT_COMMITTER_EMAIL", "lead@own.example");
+    let signed = run(&mut sign, "");
+    assert_eq!(signed.code, 0, "{}", signed.text());
+    // The user's own config, which shows each signature's check before its commit's record.
+    let config = fixture.root().join("gitconfig");
+    write(
+        &config,
+        &format!(
+            "[log]\n\tshowSignature = true\n[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tallowedSignersFile = {}\n",
+            fixture.root().join("signers").display()
+        ),
+    );
+    write(
+        &fixture.root().join("signers"),
+        &format!(
+            "lead@own.example {}",
+            std::fs::read_to_string(format!("{}.pub", key.display())).expect("public key")
+        ),
+    );
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    command.env("GIT_CONFIG_GLOBAL", &config);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stdout.starts_with("AUDIT ok "), "{}", out.text());
+}
+
+#[test]
+fn audits_the_name_of_an_added_empty_file() {
+    let fixture = Fixture::new("lead-audit-empty");
+    write(&fixture.tree.join("acme/.keep"), "");
+    git(&fixture.tree, &["add", "acme/.keep"]);
+    git(&fixture.tree, &["commit", "-qm", "keep"]);
+    let terms = fixture.root().join("terms");
+    write(&terms, "Acme\n");
+    let mut command = fixture.command(&fixture.main, "audit", BRANCH);
+    let out = run(command.arg("--terms").arg(&terms), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(out.stdout, "AUDIT hit term Acme filename:2\n");
+}
+
+#[test]
+fn writes_no_log_through_a_linked_logs_directory() {
+    let fixture = Fixture::new("lead-logs-link");
+    let elsewhere = fixture.root().join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("make the folder");
+    fs::create_dir_all(&fixture.work).expect("make the state directory");
+    std::os::unix::fs::symlink(&elsewhere, fixture.work.join("logs")).expect("plant the link");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("cannot write the log"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_dir(&elsewhere).expect("folder").count(), 0);
+}
+
+#[test]
+fn truncates_no_file_the_log_shares_with_another_name() {
+    let fixture = Fixture::new("lead-log-hardlink");
+    let victim = fixture.root().join("victim");
+    write(&victim, "keep\n");
+    let log = fixture
+        .work
+        .join(format!("logs/verify-{}.log", &fixture.head[..7]));
+    fs::create_dir_all(log.parent().expect("a directory")).expect("make logs");
+    fs::hard_link(&victim, &log).expect("plant the hard link");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("cannot write the log"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_to_string(&victim).expect("victim"), "keep\n");
+}
+
+#[test]
+fn follows_no_link_planted_at_the_log() {
+    let fixture = Fixture::new("lead-log-link");
+    let victim = fixture.root().join("victim");
+    write(&victim, "keep\n");
+    let log = fixture
+        .work
+        .join(format!("logs/verify-{}.log", &fixture.head[..7]));
+    fs::create_dir_all(log.parent().expect("a directory")).expect("make logs");
+    std::os::unix::fs::symlink(&victim, &log).expect("plant the link");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("cannot write the log"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(fs::read_to_string(&victim).expect("victim"), "keep\n");
+}
+
+#[test]
 fn verifies_the_head_in_a_checkout_of_the_lead_s_store() {
     let fixture = Fixture::new("lead-green");
     let out = fixture.verify(&fixture.head, &[]);
     assert_eq!(out.code, 0, "{}", out.text());
+    // Only the verdict and the log's path: the gates' own output stays in the log.
+    let log = fixture
+        .work
+        .join(format!("logs/verify-{}.log", &fixture.head[..7]));
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", out.stdout);
+    assert!(lines[0].starts_with("verify: tree "), "{}", out.stdout);
+    assert_eq!(lines[1], format!("log: {}", log.display()));
+    assert!(fs::read_to_string(&log)
+        .expect("the log")
+        .contains("is green."));
 
     let checkout = fixture.checkout().display().to_string();
     let target = fixture.work.join("verify/target").display().to_string();

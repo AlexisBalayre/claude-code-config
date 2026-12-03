@@ -56,7 +56,7 @@ const RESERVED: [&str; 13] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 16] = [
+const LEAD_ONLY: [&str; 19] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -73,6 +73,9 @@ const LEAD_ONLY: [&str; 16] = [
     "stamps",
     "deps-stamp",
     "deps-stamp.new",
+    "logs",
+    "board-seen.txt",
+    "private",
 ];
 
 fn refuse(message: &str) -> ! {
@@ -618,7 +621,7 @@ pub fn run(args: &[String]) {
         ),
     };
     let work = agent_work(".").unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    for dir in ["handoffs", "launch"] {
+    for dir in ["handoffs", "launch", "private", "logs"] {
         if let Err(error) = std::fs::create_dir_all(work.join(dir)) {
             refuse(&format!("{}: {error}", work.join(dir).display()))
         }
@@ -630,6 +633,12 @@ pub fn run(args: &[String]) {
         .unwrap_or_else(|_| exit(2))
         .display()
         .to_string();
+    // The lead's list of private names for `audit --terms` lives in private/: a worker that read
+    // it could write around the audit, or post the names in a comment on its own issue. Denied
+    // whole, as launch/ is: on Linux a rename over a file denied by itself removes that deny
+    // from a running worker.
+    let mut denied_reads = denied_reads;
+    denied_reads.push(format!("{work}/private"));
     let tmux = || {
         let mut command = Command::new("tmux");
         command.arg("-S").arg(&socket).stderr(Stdio::inherit());
