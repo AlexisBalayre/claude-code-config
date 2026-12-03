@@ -45,6 +45,33 @@ fn a_secrets_tool_behind_a_package_runner_is_denied() {
 }
 
 #[test]
+fn a_secrets_tool_in_a_call_the_parser_refuses_is_denied() {
+    for command in [
+        "SECURITY help > out.txt",
+        "X=$(SECURITY help)",
+        "(SECURITY help)",
+        "pnpm exec security help < /dev/null",
+        "SECURITY help \"",
+        "cat <<EOF\nx\nEOF\nSECURITY help",
+        "aws SSM_x > o; AWS secretsmanager list-secrets > o",
+    ] {
+        assert_eq!(decision(command), "deny", "{command}");
+    }
+}
+
+#[test]
+fn a_call_the_parser_refuses_that_names_no_secrets_tool_is_left_alone() {
+    for command in [
+        "echo hi > out.txt",
+        "git status 2> err",
+        "ls $(pwd)",
+        "aws s3 ls > o",
+    ] {
+        assert_eq!(decision(command), "none", "{command}");
+    }
+}
+
+#[test]
 fn a_call_that_only_names_a_secrets_tool_is_left_alone() {
     for command in [
         "git status",

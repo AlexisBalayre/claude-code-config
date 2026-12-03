@@ -565,13 +565,30 @@ pub fn run_secrets() {
         .as_str()
         .unwrap_or_default();
     let parsed = shell_words(&command.replace('\n', ";")).and_then(split_commands);
-    let secret = parsed
-        .iter()
-        .flatten()
-        .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())
-        .find(|words| runs_secret(words));
-    let Some(words) = secret else { return };
-    let shown = named("a secrets tool", &words.join(" "));
+    let shown = match &parsed {
+        Some(commands) => commands
+            .iter()
+            .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())
+            .find(|words| runs_secret(words))
+            .map(|words| words.join(" ")),
+        // A call that no plain split reads (a redirect, subshell, heredoc or open quote) is
+        // judged by its words alone, so it fails closed: a false refusal costs one command.
+        None => {
+            let lower = command.to_ascii_lowercase();
+            let words: Vec<&str> = lower
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                .collect();
+            SECRET_TOOLS
+                .iter()
+                .any(|(tool, needs)| {
+                    words.contains(tool)
+                        && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
+                })
+                .then(|| command.to_owned())
+        }
+    };
+    let Some(shown) = shown else { return };
+    let shown = named("a secrets tool", &shown);
     println!(
         "{}",
         json!({"hookSpecificOutput": {
