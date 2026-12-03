@@ -866,7 +866,7 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 24] = [
+const CREDENTIALS: [&str; 25] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -880,6 +880,7 @@ const CREDENTIALS: [&str; 24] = [
     "~/.minikube",
     "~/.lima",
     "~/.colima",
+    "~/.config/colima",
     "~/.config/containers/auth.json",
     "~/.local/share/containers/podman/machine",
     "~/.kube",
@@ -894,12 +895,18 @@ const CREDENTIALS: [&str; 24] = [
 ];
 
 // Each variable that moves a credential store, and what it moves under the path it names.
-const MOVED: [(&str, &[&str]); 19] = [
+const MOVED: [(&str, &[&str]); 20] = [
     ("GH_CONFIG_DIR", &[""]),
     (
         "XDG_CONFIG_HOME",
-        &["/gh", "/git/credentials", "/containers/auth.json"],
+        &[
+            "/gh",
+            "/git/credentials",
+            "/colima",
+            "/containers/auth.json",
+        ],
     ),
+    ("XDG_RUNTIME_DIR", &["/containers/auth.json"]),
     ("XDG_DATA_HOME", &["/containers/podman/machine"]),
     ("CARGO_HOME", &["/credentials.toml", "/credentials"]),
     ("NPM_CONFIG_USERCONFIG", &[""]),

@@ -99,7 +99,7 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 24] = [
+const DENIED_READS: [&str; 25] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -113,6 +113,7 @@ const DENIED_READS: [&str; 24] = [
     "~/.minikube",
     "~/.lima",
     "~/.colima",
+    "~/.config/colima",
     "~/.config/containers/auth.json",
     "~/.local/share/containers/podman/machine",
     "~/.kube",
@@ -128,12 +129,13 @@ const DENIED_READS: [&str; 24] = [
 
 // The variables that move one of those stores, each with what it moves under the path it names.
 // npm reads its own in either case. KUBECONFIG holds a colon-separated list.
-const MOVED_READS: [(&str, &[&str]); 19] = [
+const MOVED_READS: [(&str, &[&str]); 20] = [
     ("GH_CONFIG_DIR", &[""]),
     (
         "XDG_CONFIG_HOME",
-        &["gh", "git/credentials", "containers/auth.json"],
+        &["gh", "git/credentials", "colima", "containers/auth.json"],
     ),
+    ("XDG_RUNTIME_DIR", &["containers/auth.json"]),
     ("XDG_DATA_HOME", &["containers/podman/machine"]),
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
     ("NPM_CONFIG_USERCONFIG", &[""]),
