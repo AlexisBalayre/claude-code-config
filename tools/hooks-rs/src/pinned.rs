@@ -297,36 +297,6 @@ impl Pinned {
                 .iter()
                 .map(|dir| format!(":(exclude,literal){dir}"))
                 .collect();
-            // Whatever the letter case, which a filesystem may not tell apart.
-            let listed = |flags: &[&str], names: &[&str]| -> Option<String> {
-                let specs: Vec<String> = names
-                    .iter()
-                    .map(|name| format!(":(glob,icase)**/{name}"))
-                    .collect();
-                let mut args = vec!["ls-files", "-z"];
-                args.extend(flags);
-                args.push("--");
-                args.extend(specs.iter().chain(&outside).map(String::as_str));
-                run(&args)
-            };
-            // An ignored `.gitignore` can ignore the folder that holds it, hiding from the
-            // listing above a package a workspace glob still installs. A tool's cache holds
-            // such a file too, and no manifest.
-            let ignored = listed(
-                &["--others", "--ignored", "--exclude-standard"],
-                &[".gitignore"],
-            )?;
-            let manifests = listed(&["--cached", "--others"], &MANIFESTS)?;
-            let hiding: Vec<String> = ignored
-                .split_terminator('\0')
-                .filter(|file| {
-                    let folder = Path::new(file).parent().unwrap_or(Path::new(""));
-                    manifests
-                        .split_terminator('\0')
-                        .any(|manifest| Path::new(manifest).starts_with(folder))
-                })
-                .map(|file| format!("{file}\n"))
-                .collect();
             // None of the listings looks inside a submodule's folder, so it must hold nothing.
             let mut args = vec!["ls-files", "-s", "-z", "--"];
             args.extend(outside.iter().map(String::as_str));
@@ -337,7 +307,22 @@ impl Pinned {
                 .map(|(_, path)| format!("{path}\n"))
                 .collect();
             let untracked = run(&["ls-files", "--others", "--exclude-standard"])?;
-            Some(changed + &untracked + &hiding.concat() + &filled.concat())
+            // Each ignored file too: the install may read an `.npmrc`, and an ignored
+            // `.gitignore` can hide a package a workspace glob still installs.
+            let mut args = vec![
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--",
+            ];
+            args.extend(outside.iter().map(String::as_str));
+            let ignored: Vec<String> = run(&args)?
+                .split_terminator('\0')
+                .map(|file| format!("{file}\n"))
+                .collect();
+            Some(changed + &untracked + &ignored.concat() + &filled.concat())
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);

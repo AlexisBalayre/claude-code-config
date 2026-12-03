@@ -479,7 +479,15 @@ fn sync(
                     Err("the lockfiles changed while they were checked".to_owned())
                 }
             });
-            checked.map_err(|why| unread(top, config, &why))?;
+            // What the worker left in the folders is no commit's: the install starts from none.
+            checked
+                .and_then(|()| {
+                    dirs.iter().try_for_each(|dir| {
+                        check_folder(top, dir)?;
+                        clear(&top.join(dir)).map_err(|error| format!("{dir}: {error}"))
+                    })
+                })
+                .map_err(|why| unread(top, config, &why))?;
         } else if matches_main(top, config, &main) {
             // Main's own run, which changes the folders, holds its tree exclusively.
             let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
