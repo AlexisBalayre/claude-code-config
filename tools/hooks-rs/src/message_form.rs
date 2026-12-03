@@ -14,7 +14,7 @@ const TYPES: &[(&str, &[&str])] = &[
     ("Q", &[]),
     ("INFO", &[]),
 ];
-const FORM: &str = "<sender> <TYPE> key=value ... on the first line, then any free text. Types: PLAN path=, DRAFTS dir=, VERIFY head=, GREEN head=, RED head= check=, PUSHED head= pr=, GRANT id=, APPROVE user=\"..\" q=\"..\", Q, INFO. Name a file under handoffs/ by path instead of quoting it.";
+const FORM: &str = "<sender> <TYPE> key=value ... on the first line, then any free text. Types: PLAN path=, DRAFTS dir=, VERIFY head=, GREEN head=, RED head= check=, PUSHED head= pr=, GRANT id=, APPROVE user=\"..\" q=\"..\", Q, INFO. A value holds no space unless quoted, and only user and q may be quoted. Name a file under handoffs/ by path instead of quoting it.";
 
 fn deny(reason: &str) -> ! {
     println!(

@@ -31,6 +31,7 @@ fn every_type_with_its_keys_passes() {
         "w-1 DRAFTS dir=handoffs/w-1-protected",
         "w-1 VERIFY head=abc123",
         "w-1 GREEN head=abc123\nfree text",
+        "w-1 GREEN head=abc123\n",
         "w-1 RED head=abc123 check=lint",
         "w-1 PUSHED head=abc123 pr=12",
         "w-1 GRANT id=r7",
@@ -57,15 +58,17 @@ fn a_line_that_does_not_parse_is_denied_with_the_form() {
         "w-1 GREEN head=a b",
         "w-1 GREEN head=\"abc\"",
         "w-1 APPROVE user=\"unclosed q=x",
-        "w-1 GREEN head=abc\n",
         "\nw-1 GREEN head=abc",
+        "w-1 PLAN",
+        "w-1 DRAFTS",
+        "w-1 GRANT",
+        "w-1 PUSHED head=abc",
+        "w-1 APPROVE user=\"yes\"",
+        "w-1 APPROVE q=\"ok?\"",
+        "w-1 APPROVE user=\"\" q=\"x\"",
+        "w-1 Q why?",
     ] {
-        let want = if line == "w-1 GREEN head=abc\n" {
-            "allow"
-        } else {
-            "deny"
-        };
-        assert_eq!(decision(json!(line)), want, "{line:?}");
+        assert_eq!(decision(json!(line)), "deny", "{line:?}");
     }
 }
 
