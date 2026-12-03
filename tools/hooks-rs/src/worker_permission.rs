@@ -530,7 +530,8 @@ fn runs_secret(command: &[&str]) -> bool {
     let mut value_options: &[&str] = &[];
     let mut at = 0;
     while let Some(word) = command.get(at) {
-        let name = basename(word);
+        // macOS finds `SECURITY` as `security`.
+        let name = &basename(word).to_ascii_lowercase();
         let assignment = word
             .split_once('=')
             .is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(is_word));
@@ -550,6 +551,35 @@ fn runs_secret(command: &[&str]) -> bool {
         }
     }
     false
+}
+
+/// The `PreToolUse` hook of a worker's launch settings: deny a Bash call that runs a secrets
+/// tool. A sandboxed call that auto-allow runs never reaches `run`, and a deny rule matches the
+/// call's raw text, which misses another letter case and a package runner.
+pub fn run_secrets() {
+    let Some(payload) = payload() else { return };
+    if payload["tool_name"] != "Bash" {
+        return;
+    }
+    let command = payload["tool_input"]["command"]
+        .as_str()
+        .unwrap_or_default();
+    let parsed = shell_words(&command.replace('\n', ";")).and_then(split_commands);
+    let secret = parsed
+        .iter()
+        .flatten()
+        .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())
+        .find(|words| runs_secret(words));
+    let Some(words) = secret else { return };
+    let shown = named("a secrets tool", &words.join(" "));
+    println!(
+        "{}",
+        json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": format!("worker-secrets: {shown}. A secrets tool is the user's own to run: give the lead the exact command for the user."),
+        }})
+    );
 }
 
 /// The text by which a shell or file tool's input names a merge, the frozen-path allow list or

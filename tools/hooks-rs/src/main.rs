@@ -105,6 +105,7 @@ fn main() {
         "tool-result-size" => tool_result_size::run(),
         "validate-file-naming" => validate_file_naming::run(),
         "worker-fence" => worker_fence::run(),
+        "worker-secrets" => worker_permission::run_secrets(),
         "worker-permission" => worker_permission::run(),
         "worker-launch" => worker_launch::run(rest),
         "launch-tick" => worker_launch::tick(rest),
