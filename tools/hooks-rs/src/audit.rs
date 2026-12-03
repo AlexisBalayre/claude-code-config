@@ -11,7 +11,7 @@ const LEAKS: [(&str, &str); 4] = [
     ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+"),
     (
         "token",
-        r"(^|[^A-Za-z0-9_])((gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY",
+        r"(^|[^A-Za-z0-9_]|\\[nrt]|%[0-9A-Fa-f]{2})((gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-)[A-Za-z0-9_-]{10,}|[sr]k_live_[A-Za-z0-9]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY",
     ),
     ("dash", "[\u{2014}\u{2013}]"),
 ];
@@ -199,7 +199,15 @@ mod tests {
             format!("sk_live_{mixed}"),
             format!("rk_live_{mixed}"),
         ] {
-            for text in [format!("key {key}"), format!("KEY={key}"), key.clone()] {
+            for text in [
+                format!("key {key}"),
+                format!("KEY={key}"),
+                key.clone(),
+                // After an escape that ends in a letter, or a percent-encoding.
+                format!("a\\n{key}"),
+                format!("a%3D{key}"),
+                format!("a%20{key}"),
+            ] {
                 let mut audit = Audit::new(&[]);
                 audit.text("m", &text);
                 assert_eq!(audit.verdict("h"), ["AUDIT hit token m:1"], "{text}");
@@ -217,6 +225,11 @@ mod tests {
             "network_live_statistics task_live_updates_enabled",
             "my_ghp_abcdefghijklmnop",
             "AKIA_ABCDEFGHIJKLMNOP",
+            // One character short of each fixed tail.
+            "AKIAABCDEFGHIJKLMNO",
+            "ASIAABCDEFGHIJKLMNO",
+            "AIzaabcDEF0123abcDEF0123abcDEF0123abcD",
+            "npm_abcDEF0123abcDEF0123abcDEF0123abcDE",
         ] {
             let mut audit = Audit::new(&[]);
             audit.text("m", text);
