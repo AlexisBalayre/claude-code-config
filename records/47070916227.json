@@ -1,0 +1,151 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-03T09:00:45.716Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47070916227",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47070916227",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ceff4f7c32f6e7583dd8e09c6b8a333a6297aae8",
+  "source": "pr",
+  "pr_number": 247,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "6c5d09d1c7cec974252461989fc61b5352dabbb7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "420-423",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "403-405, 422-423",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "450-459",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "advance only checks the new head's tree for gitlinks. A head that changes a tracked .gitattributes (eol, text, ident, working-tree-encoding) leaves each file whose blob did not change written the way the old head's attributes said, so verify can stamp a tree that differs from a fresh checkout of id. The new comment says an attributes file the last run left can no longer change what refresh and checkout write. Running `clean` first covers only untracked attributes files, not a tracked .gitattributes the last run edited.",
+      "body": "**A kept checkout keeps the old head's attribute conversions for every file the new head did not change.**\n\n```rust\n        // The untracked files go first, so that an attributes file it left cannot change what\n        // the refresh and the checkout read or write.\n        ...\n        run(&[\"clean\", \"-ffdxq\"])\n            && {\n                run(&[\"update-index\", \"-q\", \"--refresh\"]);\n                run(&[\"checkout\", \"--quiet\", \"--force\", \"--detach\", id])\n            }\n            && run(&[\"clean\", \"-ffdxq\"])\n```\n\nAttributes decide how git turns a blob into a file on disk. The kept path rewrites only the files git sees as changed, so every other file keeps the old head's conversion. The claims below about git's internals come from knowledge of git, not from the tree, so confidence is medium. There are two ways to reach this:\n\n1. **The head changes a tracked `.gitattributes`. No leftover from the last run is needed.**\n   - `checkout --force` resets with a one-way merge. When a path has the same blob in both heads and its stat data matches, git leaves the file on disk as it is.\n   - A fresh `worktree add` writes every file through the new attributes.\n   - Example: a PR adds `* text eol=crlf`, `ident` or a `working-tree-encoding` rule. Every file the rule covers that the PR did not touch keeps its old bytes, and verify gates and stamps that tree.\n2. **The last run edited a tracked `.gitattributes`, or the lead's global `core.autocrlf` applies.**\n   - `clean` removes only untracked files.\n   - `update-index --refresh` hashes each file in the check-in direction. It reads the `.gitattributes` in the work tree and the lead's `core.autocrlf`, because `Pinned::command` overrides neither.\n   - A file that differs from its blob only by a conversion (CRLF endings under `text`, an expanded `$Id$` under `ident`) hashes equal to the blob and is marked clean.\n   - `checkout --force` then restores `.gitattributes` but leaves that file's bytes in place.\n\nSo the new comment holds only for untracked attributes files. The PR body's \"resets every tracked one before use\" does not hold either. `Pinned::changes` (pinned.rs L264-291) already guards against this exact case (\"one can make a changed file compare equal\") with `-c core.autocrlf=false --attr-source=<empty tree>`. The only caller, `lead_store::verify` (lead_store.rs L146-178), goes straight from the checkout to the install, the gates and `verify::record`.\n\n**Possible fix:**\n- Run the refresh with `-c core.autocrlf=false --attr-source=<empty tree>`, as `changes` does. This covers case 2.\n- Fall back to a fresh checkout when the `.gitattributes` entries of the entry's current `HEAD` and of `id` differ. This covers case 1.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ceff4f7c32f6e7583dd8e09c6b8a333a6297aae8/tools/hooks-rs/src/pinned.rs#L450-L459",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "349-356",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: no test fails if the new pre-refresh `clean -ffdxq` in `Pinned::advance` is deleted. Revert mutant: `run(&[\"clean\", \"-ffdxq\"]) && { update-index --refresh; checkout } && run(&[\"clean\", \"-ffdxq\"])` becomes the old `update-index --refresh; checkout && clean`. The suite still passes, because no test plants an untracked `.gitattributes` (or `info/attributes`) with a filter, eol or ident rule in the kept checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "314-324",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The skip-worktree/assume-unchanged test asserts only the content of `a.ts` after the run. A fresh checkout and a reuse that checkout restores both pass it. Whether it fails with the `ls-files -v` guard deleted depends on whether `checkout --force` rewrites a flagged, same-tree entry. For assume-unchanged it probably does not, so that case likely discriminates. For skip-worktree it may rewrite the file, so that case may pass with no guard. Fix: split the loop into one test per flag and assert the guard's own effect, that the tree was made again. For example, assert `mtime(a.rs) > mtime_of(1000)` as the sibling tests do, which holds only if the guard refused reuse. Name in the test which flag needs the guard.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "289-312",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers the new fail-closed branches, where `ls-tree` or `ls-files -v` fails or exits non-zero, for example when the index is corrupt or the head object is missing. Neither failure is a path a caller can force from the existing fixtures. Also, `kept_after_a_run` and `entry_of` are bespoke helpers beside the existing `Fixture`; `entry_of` re-parses the `.git` file, so check whether `Fixture` or `Pinned` already exposes a helper that does this before keeping it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "450-459",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `advance`, two comment blocks sit stacked above the clean/refresh/checkout chain: the stat/exit-1 one describes only the nested `update-index --refresh` yet reads as covering the leading `clean`, and \"an attributes file it left\" has no antecedent. Move the stat comment above `update-index` and write \"an attributes file the last run's code left\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "339",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `makes_a_checkout_again_for_a_head_that_brings_a_submodule`, the comment \"The second head makes `sub`, where the last run left a file, a submodule\" is inaccurate: the test writes `sub/leftover.txt` after the commit, not during the last run. Say the second head adds `sub` as a gitlink and the stray file stands in for what a run would leave there.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR's verify.md still says only that a checkout whose `.git` is not an entry this store made is made again from scratch. Since the delta, a fresh checkout also happens when the entry holds `config.worktree`, `info/sparse-checkout` or `modules`, when the head has a gitlink, when an index entry is flagged skip-worktree or assume-unchanged, or when `ls-tree`/`ls-files` fails. List these fallbacks, or say \"a checkout the last run's code could have altered\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1968779999999994,
+  "duration_ms": 279396,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 13156,
+    "cache_read": 327070,
+    "cache_creation": 53134,
+    "total": 393374
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 72,
+      "output": 46619,
+      "cache_read": 919396,
+      "cache_creation": 147056,
+      "cost_usd": 2.0112292
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 7041,
+      "cache_read": 111773,
+      "cache_creation": 41607,
+      "cost_usd": 0.18564880000000003
+    }
+  ],
+  "permission_denials": []
+}
