@@ -10,7 +10,8 @@ Objects enter it only by `git fetch`, which names each by its content and checks
 An object rewritten under another id, a replace ref, a graft, a shallow file, a commit-graph, a multi-pack-index, an `info/attributes` line or an alternate planted in the repository therefore changes no read.
 A commit that cannot be fetched whole is not read: `board` shows its merge as `failed`, `grant allow` and `worker-merge` refuse and `worktree-remove` keeps the branch.
 `board`, `grant allow` and `worktree-remove` stop, naming the file, when a `commondir` file points git at another repository.
-A `verify` with no id, a worker's uncommitted files and the lead's fast-forward of the main checkout after a merge are not read this way: [#135](https://github.com/AlexisBalayre/claude-code-config/issues/135) tracks that fast-forward.
+The lead's fast-forward of the main checkout after a merge, [`trunk-update`](trunk-update.md), reads it too.
+A `verify` with no id and a worker's uncommitted files are not read this way.
 
 The first run copies the trunk's whole history into the store, from origin, even in a partial or shallow clone, and origin history that fails git's object checks (`fetch.fsckObjects`) is refused.
 A read of origin takes the user and system config and, from the repository's, the `url`, `proxy` and `uploadpack` of the remote `origin` and the `core.sshCommand`, `core.gitProxy`, `core.askPass`, `ssh.*`, `http.*`, `credential.*`, `protocol.*` and `url.*.insteadOf` keys.
