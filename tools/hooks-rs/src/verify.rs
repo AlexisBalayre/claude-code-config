@@ -66,18 +66,26 @@ pub fn run(args: &[String]) {
         git_loud(&["hash-object", "-t", "tree", "/dev/null"]).unwrap_or_else(|code| exit(code))
     });
 
-    if let Err(code) = gates(&exe, &config, &base, &head) {
+    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
+    let stamps = Path::new(&git_dir).join("verify-stamp");
+    if let Err(code) = gates(&exe, &config, &base, &head, &stamps) {
         exit(code)
     }
-    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
-    if let Err(code) = record(&Path::new(&git_dir).join("verify-stamp"), &head) {
+    if let Err(code) = record(&stamps, &head) {
         exit(code)
     }
 }
 
 /// Run the gates on the checkout in the current directory, whose HEAD is `head`, for the range
-/// from `base`. Err holds the exit code of a run that stamps nothing.
-pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), i32> {
+/// from `base`; `stamps` holds the green trees seen so far. Err holds the exit code of a run that
+/// stamps nothing.
+pub fn gates(
+    exe: &Path,
+    config: &Config,
+    base: &str,
+    head: &str,
+    stamps: &Path,
+) -> Result<(), i32> {
     let extensions: Vec<String> = config
         .get("SOURCE_EXTENSIONS")
         .split(' ')
@@ -145,6 +153,7 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
             .args(outside)
             .status()
             .is_ok_and(|status| status.success());
+    let untouched = untouched || docs_only_since_stamp(stamps, head, krate, &outside);
     let mut steps: Vec<String> = if untouched {
         Vec::new()
     } else {
@@ -185,6 +194,47 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
         return Err(1);
     }
     Ok(())
+}
+
+/// Whether the stamps file holds a green tree of an ancestor of `head`, and only `.md` files that
+/// no crate gate reads differ since: then the crate gates cannot change. Any doubt says no.
+fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str, outside: &[&str]) -> bool {
+    let Ok(text) = std::fs::read_to_string(stamps) else {
+        return false;
+    };
+    let read_by_a_gate = |file: &str| {
+        let under = |dir: &str| {
+            file.strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        !file.ends_with(".md")
+            || under(krate)
+            || outside.iter().any(|entry| file == *entry || under(entry))
+    };
+    for line in text.lines().rev() {
+        let mut fields = line.split(' ');
+        let (Some(tree), Some(_), Some(commit)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let stamped = git(".", &["rev-parse", &format!("{commit}^{{tree}}")]);
+        let ancestor = git_command()
+            .args(["merge-base", "--is-ancestor", commit, head])
+            .status()
+            .is_ok_and(|status| status.success());
+        if stamped.as_deref() != Some(tree) || !ancestor {
+            continue;
+        }
+        let diff = git(
+            ".",
+            &["diff", "--name-only", "-z", "--no-renames", commit, head],
+        );
+        if diff.is_some_and(|names| !names.split('\0').any(read_by_a_gate)) {
+            println!("verify: crate gates skipped: only docs changed since green tree {tree}.");
+            return true;
+        }
+    }
+    false
 }
 
 /// Stamp the tree of `head` green in the file `stamps`.
