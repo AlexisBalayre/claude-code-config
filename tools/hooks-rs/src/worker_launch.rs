@@ -993,15 +993,16 @@ pub fn run(args: &[String]) {
         }
         model.extend(["--model".to_owned(), worker]);
     }
-    // The local review's agents live in the review plugin, which a worker loads from the main
-    // checkout: a bare agent name does not resolve from a plugin, so `review:review-*`.
-    let review = main.join("plugins/review");
-    let review_plugin = review
-        .join(".claude-plugin/plugin.json")
-        .is_file()
-        .then(|| ["--plugin-dir".to_owned(), review.display().to_string()])
+    // The local review's agents live in the review plugin and the worker's own skills
+    // (address-review-comments, pr-description, resolve-merge-conflicts) in core. A worker loads
+    // both from the main checkout; a bare agent name does not resolve from a plugin, so
+    // `review:review-*`.
+    let plugins: Vec<String> = ["review", "core"]
         .into_iter()
-        .flatten();
+        .map(|name| main.join("plugins").join(name))
+        .filter(|dir| dir.join(".claude-plugin/plugin.json").is_file())
+        .flat_map(|dir| ["--plugin-dir".to_owned(), dir.display().to_string()])
+        .collect();
     let opened = tmux()
         .args(["new-window", "-d", "-P", "-F", "#{pane_id}"])
         .args(["-t", &format!("={SESSION}:"), "-n", name, "-c", &start])
@@ -1028,7 +1029,7 @@ pub fn run(args: &[String]) {
         ])
         .arg("--settings")
         .arg(&settings_file)
-        .args(review_plugin)
+        .args(plugins)
         .args(model)
         .args(extra.iter().map(|arg| match arg.strip_suffix(';') {
             Some(head) => format!("{head}\\;"),
