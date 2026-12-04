@@ -1,0 +1,184 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T16:32:40.643Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47375440883",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47375440883",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f05d98f1fc5ca78a1e957693a5a94fa723709e4d",
+  "source": "pr",
+  "pr_number": 289,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "260",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`: < \"$0/$1\"` puts a redirection on a special built-in (`:`). Under POSIX sh (dash as Debian/Ubuntu /bin/sh, bash in POSIX mode as macOS /bin/sh), a redirection error on a special built-in exits the non-interactive shell. The `|| printf` after it never runs, and `2>/dev/null` hides the error. So the one case the open is there for, a regular file the worker can stat but cannot open, is never named.",
+      "body": "**The read check in `PROBE_CHANGED` can never name a path. When the open fails, the shell exits before it reaches `printf`.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/tools/hooks-rs/src/worker_merge.rs#L260\n\n```sh\n[ -L \"$0/$1\" ] || [ -d \"$0/$1\" ] || { [ -f \"$0/$1\" ] && : < \"$0/$1\"; } 2>/dev/null || printf \"%s: the worker cannot read it: ...\" \"$1\"\n```\n\n`:` is a POSIX special built-in. POSIX 2.8.1 (Consequences of Shell Errors) says a redirection error on a special built-in makes a non-interactive shell exit, and an `||` list does not catch that:\n- dash's `evalcommand` raises `EXERROR` when `spclbltin > 0` and exits with status 2.\n- bash in POSIX mode (macOS `/bin/sh`) does the same.\n\nThe group's `2>/dev/null` is already in place when the error is written, so the message is lost. `xargs` moves on to the next path, and the pipeline's status is the final `grep .`'s. `grep` got no input, so `! … | grep .` succeeds and the take goes on.\n\n**What follows:** this branch is meant for a regular file the worker can stat but cannot open (mode bits, another owner, an ACL).\n- If the file's stat still matches the index, `diff --quiet`, `ls-files --modified` and `read-tree -i` never open it, and the take goes ahead.\n- If the stat no longer matches (a `chmod` changes ctime), `ls-files --modified` lists the file and `grep -zq` stops the take without naming it. That is the silent stop that #275 and the new docs rule out.\n\nThe new test makes the folder `0o000`, so `[ -f ]` already fails at the stat and this branch never runs.\n\n**Fix:** use a regular built-in such as `true`. A failed redirection on it only sets a non-zero status, so `|| printf` still runs.",
+      "suggestion": "const PROBE_CHANGED: &str = r#\"[ -L \"$0/$1\" ] || [ -d \"$0/$1\" ] || { [ -f \"$0/$1\" ] && true < \"$0/$1\"; } 2>/dev/null || printf \"%s: the worker cannot read it: a Read deny worker-merge does not know hides it, or it is deleted in the worktree\\n\" \"$1\"\"#;"
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "108",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The worker can produce the new \"cannot read it: a Read deny worker-merge does not know hides it\" stop whenever it likes, without any deny. It can `chmod 000` or `mkfifo` a tracked path the merge changes, or `chmod 000` a folder above a path the merge adds. The docs tell the lead to read that line as a deny and take it to the user. One of the two remedies they then offer is that the user \"takes the merge into that worktree themself\". That is by-hand git in a worker's worktree, outside the sandbox. `docs/workflow.md:82` calls any such command unsafe, `SKILL.md` §3 says \"run no git inside its worktree\", and `workflow.md:110` says to run the take command \"in the worker's sandbox only\". So a worker can steer the user into running git where its planted config (a worktree-config `core.fsmonitor`, `hook.<name>.command`, filters, a nested repository) runs unsandboxed. Even a real deny leads to the same unsafe step, because no safe procedure is named.",
+      "body": "**The new stop line does not prove a Read deny, and one of the remedies it prescribes is a step these same docs call unsafe.**\n\nThe worker can produce the line without any deny:\n- `PROBE_CHANGED` ([worker_merge.rs#L260](https://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/tools/hooks-rs/src/worker_merge.rs#L260)) prints it for a FIFO at a changed path, for a path inside a folder the worker made unreadable, and for a file the worker deleted without committing.\n- `PROBE_ADDED` ([#L267](https://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/tools/hooks-rs/src/worker_merge.rs#L267)) prints it after a `chmod 000` on any folder above an added path, which is exactly what the new test does.\n\nThe response that [docs/workflow.md#L108](https://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/docs/workflow.md#L108) and the lead skill's **Files left to install** ([SKILL.md#L64](https://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/.claude/skills/lead/SKILL.md#L64)) prescribe offers the user to \"take the merge into that worktree themself\". By hand, that means running git outside the sandbox in a tree whose git config the worker writes. The same docs already rule that out:\n- [workflow.md#L82](https://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/docs/workflow.md#L82): \"any git command run in the worktree is unsafe\".\n- [#L110](https://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/docs/workflow.md#L110): a `hook.<name>.command`, a URL rewrite and a filter still run, so \"Run the command in the worker's sandbox only.\"\n- SKILL.md §3: \"run no git inside its worktree\".\n\nSo a worker can steer the user into running its planted config unsandboxed.\n\n**Suggested fix:**\n- Drop the by-hand remedy, or point it at a procedure that stays in the sandbox (for example, the user lifts the deny for the worker's session and the worker takes again).\n- Say that a file mode, a special file or an uncommitted delete the worker made can also produce the line. Have the worker show `ls -ld` on the named path and each folder above it, and restore any of those, before the lead goes to the user.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "634-672",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the new test only reaches the probes through a mode-000 folder, so most branches of PROBE_CHANGED and PROBE_ADDED can break without any test failing. Mutants the suite passes: deleting PROBE_ADDED's `[ -c ] && [ ! -L ]` clause (the Linux /dev/null stub the PR body says is caught); dropping either half of its `[ ! -r ] || [ ! -x ]`, or never flagging a hidden folder above the first; in PROBE_CHANGED, dropping `[ -L ]` (a changed link then falsely stops), changing `-f` to `-e` (the /dev/null stub or a FIFO passes silently), or dropping `: <` (an unreadable regular file in a readable folder is not named).",
+      "body": "`docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix\". The new test ([L634-672](https://github.com/AlexisBalayre/claude-code-config/blob/f05d98f1fc5ca78a1e957693a5a94fa723709e4d/tools/hooks-rs/tests/worker_merge.rs#L634-L672)) only makes `private/` mode `0o000`. That makes every stat under it fail, so it reaches PROBE_ADDED's walk and PROBE_CHANGED's final `printf`, and nothing else.\n\nNo test runs either probe against a character device: `the_stub_script_passes_over_a_device_and_prints_a_link_or_a_file` picks `STUB` only. No ordinary take changes a link, and no test makes a regular file unreadable inside a readable folder. These mutants survive:\n- **PROBE_ADDED:** delete `[ -c ] && [ ! -L ]`; drop `[ ! -r ]` or `[ ! -x ]`; stop the walk at the first folder.\n- **PROBE_CHANGED:** drop `[ -L ]`; change `-f` to `-e`; drop `: <`. The last one hides the `:` special built-in defect at L260.\n\nThe submodule tests (L531-564) already pin the `[ -d ]` branch.\n\nA script-level test next to the stub test would kill most of them:\n\n```rust\nfn probe_script(command: &str, start: &str) -> String {\n    command\n        .split(\"sh -c '\")\n        .skip(1)\n        .filter_map(|rest| rest.split('\\'').next())\n        .find(|script| script.starts_with(start))\n        .expect(\"the probe script\")\n        .to_string()\n}\n\n#[test]\nfn the_probes_name_a_device_or_an_unreadable_file_and_pass_a_link_or_a_file() {\n    let fixture = Fixture::new(\"merge-probes\");\n    fixture.move_trunk(\".env.test\", \"k\\n\");\n    let command = fixture.merged().command;\n    let (changed, added) = (probe_script(&command, \"[ -L \"), probe_script(&command, \"if [ -c \"));\n    let dir = fixture.tree.display().to_string();\n    write(&fixture.tree.join(\"plain\"), \"x\\n\");\n    symlink(\"/nonexistent\", fixture.tree.join(\"dangling\")).expect(\"link\");\n    for script in [&changed, &added] {\n        assert!(stub_prints(script, \"/dev\", \"null\").starts_with(\"null:\"));\n        assert_eq!(stub_prints(script, &dir, \"plain\"), \"\");\n        assert_eq!(stub_prints(script, &dir, \"dangling\"), \"\");\n    }\n    assert!(stub_prints(&changed, &dir, \"gone\").starts_with(\"gone: \"));\n    let secret = fixture.tree.join(\"secret\");\n    write(&secret, \"x\\n\");\n    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).expect(\"chmod\");\n    assert!(stub_prints(&changed, &dir, \"secret\").starts_with(\"secret:\"));\n}\n```\n\nFor the folder test, also run the add case with a `0o444` and a `0o111` folder, and with a nested path such as `private/sub/key` where only `private` is chmodded.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "254-267",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two statements in the doc comments do not match the shell. (1) PROBE_CHANGED says 'Only a regular file passes'. The script also passes any symlink (`[ -L ]`) and any directory (`[ -d ]`) without a read check, so that sentence is false as written. (2) PROBE_ADDED says it stops when 'the worker can neither list nor enter' the folder. The condition is `[ ! -r ] || [ ! -x ]`, so it stops when the worker can do either one, not only neither. The same const's printed message, 'a folder above it is hidden from the worker', fits the code. The doc-comment wording does not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "108",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The added sentence says the command stops 'when it cannot read a path the commit changes or deletes, or a folder above one it adds'. PROBE_ADDED (worker_merge.rs, new const) also stops, naming the path, when the added path itself is a character device and not a link. That is the stub a Linux sandbox binds over a denied path. The paragraph does not say so. It adds 'A path the sandbox hides from a stat looks like a missing one, so an added path there is not seen', which sits oddly beside that device-stub stop. A changed path that is a symlink or a directory passes silently (`[ -L ] || [ -d ]` short-circuits in PROBE_CHANGED), and the prose does not say that either.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-merge.md",
+      "line": "16, 21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "This is the hook's own doc. Line 21 reads 'A changed file the worker cannot read that is not hidden still stops the command, through `ls-files --modified`.' Line 16 lists the stop conditions. The change adds a new stop. It names a changed or deleted path the worker cannot read, or a folder above an added path, and it fires before `ls-files --modified`. Neither line mentions it, nor the lead-facing 'do not retry, take the path to the user' guidance. The change updated docs/workflow.md and the lead SKILL.md but not this file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "262-267",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Item 1 reads: \"so no take stops silently or restores stale content\". The PR claims it through `Closes #275` and a ticked `Detects a hidden path it cannot read and stops naming it`. The PR also declares a limit: \"a path the sandbox hides from a stat (a denied file on macOS) looks like a missing one, so an added path there, or a stale denied file at it, is not seen\". The PROBE_ADDED doc says the same: \"A path the sandbox hides from a stat looks like a missing one: that is not seen.\" For an added path whose own file is hidden from a stat, the take neither stops nor names it, so it can still restore content from before the branch moved. That is the ticket's addition case, and it is only partly met. The limit is declared openly, so this may be accepted, but `Closes #275` claims the whole item. Either narrow the claim (`Refs #275` with the macOS addition case named as deferred) or cover that case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "742-751",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `stub_script` rewrite (skip, filter_map, find by `starts_with(\"[ -c \")`) is more code than needed and couples the helper to the stub's text. The stub's `sh -c '` is the last in the take command (the probes come before it, and the trailing `leading` loop adds none), so `command.rsplit(\"sh -c '\").next()` followed by the original `split('\\'').next()` finds it. Delta: -7 +2. Verify that nothing appended after the stub contains `sh -c '`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "108",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new sentences repeat the lead skill's new text almost word for word: do not retry, take the path to the user, who adds the name to `HIDDEN_NAMES` or takes the merge themself, and the `The same line ... deleted in the worktree without committing: have the worker restore it` sentence. `docs/workflow.md` is the mechanics, and the lead skill is the operational instruction. Keep the stop condition and the stat caveat in workflow.md and drop the two operator-instruction sentences, which live in `.claude/skills/lead/SKILL.md`. Delta: about -2 sentences, roughly -1 line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "666-667",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment says a root runner 'proves nothing', but nothing guards it. Under root, `chmod 000` is read through, the take succeeds, and `assert_ne!(out.code, 0)` fails the test instead of skipping it. That matches the existing comments at lines 566, 623 and 915, so it is the repo's pattern. A guard would be an early return when `fs::read_dir(&dir).is_ok()` after the chmod, but only if the repo wants it. The comment wording ('proves nothing') is also wrong, since the test fails.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "641-663",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "If `fixture.take` or the `chmod 0o755` restore is skipped by a panic, the 000 folder stays and `TempDir` cleanup can fail. `mode(0o755)` runs right after `take`, before the asserts, so this is mostly handled. Only a panic inside `take` leaves it. This is minor.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.8261182000000007,
+  "duration_ms": 462389,
+  "num_turns": 15,
+  "tokens": {
+    "input": 16,
+    "output": 23147,
+    "cache_read": 353840,
+    "cache_creation": 71365,
+    "total": 448368
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 96,
+      "output": 78725,
+      "cache_read": 1234591,
+      "cache_creation": 247381,
+      "cost_usd": 3.2728022
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 66,
+      "output": 21100,
+      "cache_read": 497415,
+      "cache_creation": 116977,
+      "cost_usd": 0.5533160000000001
+    }
+  ],
+  "permission_denials": []
+}
