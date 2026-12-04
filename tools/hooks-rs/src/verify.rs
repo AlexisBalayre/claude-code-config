@@ -137,7 +137,8 @@ pub fn gates(
 
     // The hooks crate's own gates, only when the branch changed it, or a file its tests read, and
     // still holds it (its manifest: a deleted crate's ignored target/ survives): they cost a
-    // release build. A diff that fails counts as a change.
+    // release build. A diff that fails counts as a change. A stamped green ancestor with only
+    // unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings and the Hooks
     // workflow, and compile in files of .claude/worker/. That workflow's paths list the same.
@@ -229,8 +230,16 @@ fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str, outside: &[&str
             ".",
             &["diff", "--name-only", "-z", "--no-renames", commit, head],
         );
-        if diff.is_some_and(|names| !names.split('\0').any(read_by_a_gate)) {
-            println!("verify: crate gates skipped: only docs changed since green tree {tree}.");
+        // -z ends each name with a NUL, the last included, and the lead's verdict line is the last
+        // one that starts with "verify: ", so this one does not.
+        let read = |names: &str| {
+            names
+                .split('\0')
+                .filter(|name| !name.is_empty())
+                .any(read_by_a_gate)
+        };
+        if diff.is_some_and(|names| !read(&names)) {
+            println!("crate gates skipped: only docs changed since green tree {tree}.");
             return true;
         }
     }

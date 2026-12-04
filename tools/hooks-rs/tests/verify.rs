@@ -503,8 +503,12 @@ fn runs_the_crate_gates_when_the_stamp_cannot_be_trusted() {
     assert!(run(&repo), "a stamp off the head's history skips the gates");
     // A stamps file that cannot be read.
     fs::remove_file(&stamps).expect("remove the stamps");
-    fs::create_dir(&stamps).expect("make a directory of the stamps");
-    assert!(run(&repo), "an unreadable stamps file skips the gates");
+    // Not text, so it cannot be read, but the run can still append its own stamp.
+    fs::write(&stamps, [0xff, 0xfe, b'\n']).expect("write the stamps");
+    assert!(
+        run(&repo),
+        "an unreadable stamps file must still run the gates"
+    );
 }
 
 #[test]
