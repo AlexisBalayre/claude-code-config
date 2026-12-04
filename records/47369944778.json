@@ -1,0 +1,138 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T15:58:36.035Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47369944778",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47369944778",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f616b336265b9ef457d199e9157d6dd1e3cf6ab5",
+  "source": "pr",
+  "pr_number": 288,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "329",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test fails if `report.newest.is_some() &&` is dropped from the `needs` condition. The deleted unit test's \"no round yet → None\" case, `with(None, false, Some(2))`, has no integration replacement.",
+      "body": "**Test adequacy:** this PR deletes `needs_only_on_a_counted_verdict`, which was the only test of \"no review round yet, but the head's `claude-review` status counts importants, so no `needs` line\". None of the integration cases that replace it cover that combination.\n\nThe clause is reachable. `report.newest` comes from `rounds.last()`, where `rounds` holds the bot reviews in `pr[\"reviews\"]` (`src/ready_check.rs` L261-273). `report.importants` comes only from the head status (L295-299). So `reviews: []` together with a `SUCCESS` status reading `3 important finding(s)` gives `newest = None` and `importants = Some(3)`. If `report.newest.is_some() &&` were dropped, `--changes` would print a spurious `#1 needs <sha>: review,importants` line.\n\nNo test in `tests/board.rs` would catch that:\n- Every `--changes` needs test uses `ready_pr`, which carries a round on the head.\n- `shows_a_pr_with_no_review` has empty reviews, but its status is `PENDING`, so `importants` is `None`. It also checks only the row, not `--changes`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f616b336265b9ef457d199e9157d6dd1e3cf6ab5/tools/hooks-rs/src/board.rs#L328-L330\n\nA possible case for `tests/board.rs`, next to the pending test:\n```rust\n#[test]\nfn changes_prints_no_needs_for_a_head_with_no_review_round_yet() {\n    let fixture = LeadRepo::new(\"board-changes-no-round\");\n    let mut pr = ready_pr(1, &fixture.head);\n    pr[\"reviews\"] = json!([]);\n    fixture.serve(&[pr], &head_state(\"SUCCESS\", \"3 important finding(s)\", &[]));\n    let out = fixture.board(&[\"--changes\"]);\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert!(!out.stdout.contains(\"needs\"), \"{}\", out.stdout);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "156-158",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The rewritten README sentence says zsh gets the line in `~/.zshrc`, but setup.sh (L103-104) writes `${ZDOTDIR:-$HOME}/.zshrc`, so a zsh user with ZDOTDIR set gets it elsewhere; the sentence could name `$ZDOTDIR/.zshrc` too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "520-540",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The race test's odd rounds reach the new branch (remove_file failing because a winner already made the folder) only on a lucky thread interleaving, so a revert of the placeholder fix could pass some runs; there is no deterministic case for that branch.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "27-37",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The remove_file error guard in ensure_dir's placeholder branch could be `let _ = std::fs::remove_file(dir); make()`: make() already accepts a winner's real folder and still errors (AlreadyExists, not a dir) when the unlink truly failed, at the cost of a less specific error (-9 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_queue.rs",
+      "line": "345-358",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The pid extraction chain (split/nth/split/unwrap_or_default/to_owned plus a digit check) is heavier than needed: read the pid from the lock file and assert `contains(&format!(\"(pid {pid})\"))`, which also checks it is the first run's pid (about -9 +3).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "481-501",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The first half of `changes_prints_needs_once_while_the_failing_set_changes_on_one_head` repeats `changes_prints_needs_once_for_a_head_s_own_round` (L439-452); its second serve-and-assert step could fold into that test (about -10 +6).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5681612999999994,
+  "duration_ms": 215423,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 17347,
+    "cache_read": 349991,
+    "cache_creation": 62672,
+    "total": 430024
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 96,
+      "output": 37378,
+      "cache_read": 1167974,
+      "cache_creation": 187445,
+      "cost_usd": 2.1067798
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 12130,
+      "cache_read": 410580,
+      "cache_creation": 119563,
+      "cost_usd": 0.46138149999999994
+    }
+  ],
+  "permission_denials": []
+}
