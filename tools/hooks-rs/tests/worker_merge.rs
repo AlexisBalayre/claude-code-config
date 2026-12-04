@@ -635,6 +635,46 @@ fn the_printed_command_takes_a_hidden_name_added_changed_or_deleted() {
     }
 }
 
+/// Take, with its folder unreadable, a merge that adds, changes or deletes a name the project's
+/// own denies lack: the take names it and moves nothing.
+fn stops_on_an_unlisted_hidden_name(test: &str, before: Option<&str>, after: Option<&str>) {
+    let path = "private/key";
+    let fixture = Fixture::new(test);
+    if let Some(text) = before {
+        fixture.move_trunk(path, text);
+        fixture.merge_and_take();
+    }
+    match after {
+        Some(text) => {
+            fixture.move_trunk(path, text);
+        }
+        None => {
+            git(&fixture.other, &["rm", "-q", path]);
+            git(&fixture.other, &["commit", "-qm", "rm"]);
+            git(&fixture.other, &["push", "-q", "origin", "main"]);
+        }
+    }
+    let merged = fixture.merged();
+    let head = fixture.head();
+    let dir = fixture.tree.join("private");
+    fs::create_dir_all(&dir).expect("a folder");
+    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
+    mode(0o000);
+    let out = fixture.take(&merged);
+    mode(0o755);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.text().contains("private/key:"), "{}", out.text());
+    assert_eq!(fixture.head(), head);
+}
+
+/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
+#[test]
+fn the_printed_command_names_a_name_hidden_by_a_deny_it_does_not_know() {
+    stops_on_an_unlisted_hidden_name("merge-unlisted-add", None, Some("one\n"));
+    stops_on_an_unlisted_hidden_name("merge-unlisted-change", Some("one\n"), Some("two\n"));
+    stops_on_an_unlisted_hidden_name("merge-unlisted-delete", Some("one\n"), None);
+}
+
 #[test]
 fn names_a_hidden_name_for_the_lead_to_install() {
     let fixture = Fixture::new("merge-hidden-names");
@@ -703,9 +743,18 @@ fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name() 
 }
 
 // The script the printed command runs on each untracked path, as `$1` under the worktree `$0`.
+fn probe_script(command: &str, start: &str) -> String {
+    command
+        .split("sh -c '")
+        .skip(1)
+        .filter_map(|rest| rest.split('\'').next())
+        .find(|script| script.starts_with(start))
+        .expect("the script")
+        .to_string()
+}
+
 fn stub_script(command: &str) -> String {
-    let rest = command.split("sh -c '").nth(1).expect("the stub script");
-    rest.split('\'').next().expect("its end").to_string()
+    probe_script(command, "[ -c ")
 }
 
 fn stub_prints(script: &str, dir: &str, name: &str) -> String {
@@ -728,6 +777,48 @@ fn the_stub_script_passes_over_a_device_and_prints_a_link_or_a_file() {
     write(&fixture.tree.join("plain"), "x\n");
     assert_eq!(stub_prints(&script, &dir, "link"), "link\n");
     assert_eq!(stub_prints(&script, &dir, "plain"), "plain\n");
+}
+
+/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
+#[test]
+fn the_probes_name_a_device_or_an_unreadable_path_and_pass_a_link_or_a_file() {
+    let fixture = Fixture::new("merge-probes");
+    fixture.move_trunk(".env.test", "k\n");
+    let command = fixture.merged().command;
+    let changed = probe_script(&command, "[ -L ");
+    let added = probe_script(&command, "if [ -c ");
+    let dir = fixture.tree.display().to_string();
+    write(&fixture.tree.join("plain"), "x\n");
+    symlink("/nonexistent", fixture.tree.join("dangling")).expect("link");
+    for script in [&changed, &added] {
+        assert!(stub_prints(script, "/dev", "null").starts_with("null: "));
+        assert_eq!(stub_prints(script, &dir, "plain"), "");
+        assert_eq!(stub_prints(script, &dir, "dangling"), "");
+    }
+    assert!(stub_prints(&changed, &dir, "gone").starts_with("gone: "));
+    let chmod = |path: &str, mode| {
+        fs::set_permissions(fixture.tree.join(path), fs::Permissions::from_mode(mode))
+            .expect("chmod")
+    };
+    // A file the worker cannot open, in a folder it can read: the open must fail and name it.
+    write(&fixture.tree.join("secret"), "x\n");
+    chmod("secret", 0o000);
+    assert!(stub_prints(&changed, &dir, "secret").starts_with("secret: "));
+    chmod("secret", 0o644);
+    // A folder above an added path that cannot be listed or cannot be entered, at any depth.
+    fs::create_dir_all(fixture.tree.join("private/sub")).expect("folders");
+    for (mode, path) in [
+        (0o444, "private/key"),
+        (0o111, "private/key"),
+        (0o000, "private/sub/key"),
+    ] {
+        chmod("private", mode);
+        assert!(
+            stub_prints(&added, &dir, path).starts_with(path),
+            "{mode:o} {path}"
+        );
+    }
+    chmod("private", 0o755);
 }
 
 #[test]
