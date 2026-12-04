@@ -16,7 +16,7 @@ Your questions are "does this change follow the project's written rules", "is th
 ## Rules
 
 - `docs/conventions/*` first: before judging, Read the doc governing each changed file's area (`AGENTS.md` §Conventions maps paths to docs), plus `testing.md` for a test file. The rule against reading a conventions doc yourself is for sessions where `.claude/rules/` injects it; in CI you read the change through `gh pr diff` and `git show`, which fire no rule.
-- `.claude/skills/ci-and-agent-config/SKILL.md`: Read it too when the change touches `.github/workflows/`, a hook in `tools/hooks-rs`, `.claude/settings*.json` or a shell script, and judge the change against its checklist.
+- `.claude/skills/ci-and-agent-config/SKILL.md`, when the project has it: Read it too when the change touches `.github/workflows/`, a hook in `tools/hooks-rs`, `.claude/settings*.json` or a shell script, and judge the change against its checklist.
 - `docs/adr/*`: a change that uses an accepted ADR's rejected alternative or reintroduces a retired pattern is a violation; cite the ADR.
 - `AGENTS.md`, imported by `CLAUDE.md`.
 - New code that near-duplicates an existing helper: cite the helper to reuse by file and line, tagged `nit`, citing this manifest.
