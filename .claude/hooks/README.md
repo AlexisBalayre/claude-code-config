@@ -61,6 +61,7 @@ Each subcommand has its own file under [`commands/`](commands/).
 - [`launch-tick`](commands/launch-tick.md): run by the lead
 - [`worker-merge`](commands/worker-merge.md): run by the lead
 - [`install-drafts`](commands/install-drafts.md): run by the lead
+- [`remove-path`](commands/remove-path.md): run by the lead
 - [`store`](commands/store.md): run by the lead
 - [`audit`](commands/audit.md): run by the lead
 - [`trunk-update`](commands/trunk-update.md): run by the lead
