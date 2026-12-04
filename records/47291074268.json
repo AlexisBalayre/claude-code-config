@@ -1,0 +1,155 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T07:46:32.118Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47291074268",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47291074268",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ebc9063a7640dc5425f67a905c54f33f1856a351",
+  "source": "pr",
+  "pr_number": 255,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "README.md",
+      "line": "108",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Root README still says `@claude review` covers the whole PR 'after ... a merge from the base'. This PR makes a merge of the base (whose replay applies cleanly) incremental from the replayed prior head, so the statement is now false. The file is not in the diff, but this PR's code change is what made it false.",
+      "body": "The root README's comment table now describes behaviour this PR removed:\n\n```\n| `@claude review` | the changes since the last complete review; the whole PR when there is none, when it reviewed this same head, or after a rebase or a merge from the base |\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ebc9063a7640dc5425f67a905c54f33f1856a351/README.md#L108-L108\n\nAfter this PR, `decideMode` returns `incremental` with `fromSha = trunkReplay` when every merge since the prior head brings in only the base and the replay applies cleanly ([`tools/review/src/preflight.utils.ts` L149-151](https://github.com/AlexisBalayre/claude-code-config/blob/ebc9063a7640dc5425f67a905c54f33f1856a351/tools/review/src/preflight.utils.ts#L149-L151)). A comment trigger takes that path too: the only thing that forces a full round on a comment is the same head or `@claude review full`. So someone who merges the base and comments `@claude review` gets the delta since the prior review, not the whole PR. The README says otherwise.\n\nThis PR updated the matching sentence in `tools/review/README.md` L31 but missed this row. A full round now happens only after a rebase, a merge of another branch, a replay that conflicts, or a git failure.",
+      "suggestion": "| `@claude review` | the changes since the last complete review; the whole PR when there is none, when it reviewed this same head, or after a rebase, a merge of anything but the base, or a merge of the base that cannot be replayed cleanly |"
+    },
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "103-106",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`incremental_from_sha` can now be a replay commit that exists only on the runner, but the code that reads it still treats it as the prior review's head. (1) The schema text the model gets (L106) still says \"The prior review's head SHA the delta ran from\". That conflicts with SKILL.md's \"echo what the Mode line gave you\", so the orchestrator may echo either SHA. (2) The posted review body (`review-body.utils.ts` L144-145, L153-154) and the metrics summary (`review-metrics.script.ts` L203) print a 7-character SHA that no remote has, so the author cannot find what was reviewed. The PR body declares this limit, so it stays a nit. Fix: update the schema description, and add the prior head to the Mode line so the body can name a real commit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/rebase-only.utils.ts",
+      "line": "54-56",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`rev-list --merges --parents prior..HEAD` also lists every merge commit the trunk brought in. That costs one `merge-base --is-ancestor` subprocess per trunk merge, and each one always passes. The output is also bound by `execFileSync`'s default 1 MB `maxBuffer`: past about 8,500 merges it fails with ENOBUFS, and the round silently drops to full. Adding `--not origin/${baseRef}` to the `rev-list` gives the same answer without that work, and makes the comment above the loop unnecessary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "239-257",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`decideMode` takes both `hasMerges` and `trunkReplay` and only uses them as `hasMerges ? trunkReplay : prior.commit_sha`. The script could compute that one delta base itself and drop a param and the ternary (about -3 +1 lines). The trade-off is that `decideMode` would no longer own the merge-versus-no-merge rule. In the same block (L254-257), `hasMerges` can only be true when `priorSha !== null`, so the `&& priorSha !== null` check only narrows the type. Computing the replay inside the existing `if (priorSha !== null)` block would drop it (-3 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "254-257",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: no test reaches the wiring `trunkReplay: hasMerges && priorSha !== null ? replayOnTrunk({ cwd: process.env.GITHUB_WORKSPACE, baseRef, prior: priorSha, mergeBase }) : null`. Replacing it with `trunkReplay: null`, or passing the wrong `baseRef` or `mergeBase`, still passes every unit test, and the feature would silently never fire. Nothing tests `main()` and nothing imports `review-preflight`. Fix: move the `hasMerges`/replay/`decideMode` composition into a util that takes the git calls as input, or add an integration test with a `gh` stub like `tools/review/test/integration/*.test.ts`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/rebase-only-utils.test.ts",
+      "line": "90",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two error paths of `replayOnTrunk` have no test. (1) A prior that is not in the repo: the script's own `catch` sets `hasMerges = true`, so this path is reachable. A test like `it(\"returns null when the prior head is not in the repo\", () => { git(\"checkout\", \"-q\", \"-b\", \"gone\", \"main\"); expect(replay(\"0\".repeat(40))).toBeNull(); })` would cover it. (2) The `-c user.name=... commit-tree --no-gpg-sign` arguments: the test helper sets `GIT_*` identity env vars, so removing those arguments still passes. On a runner with no git identity, every merge-bearing delta would then quietly fall back to full.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "correctness",
+      "description": "In the depth-lens correctness instance, `gh pr diff 255` failed in the sandbox with \"Can't get type of source .git/config.worktree.lock\". It read the change path by path with `git diff <merge_base>..HEAD -- <path>` instead and reported no lost coverage."
+    },
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer did not review the `.claude/` prose edits: the first `gh pr diff 255` output was truncated and it did not page through it. The code files under tools/review were covered."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.285544900000001,
+  "duration_ms": 338483,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 18490,
+    "cache_read": 390373,
+    "cache_creation": 64779,
+    "total": 473658
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 152,
+      "output": 89836,
+      "cache_read": 2271685,
+      "cache_creation": 309209,
+      "cost_usd": 3.992047000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9990,
+      "cache_read": 313864,
+      "cache_creation": 64851,
+      "cost_usd": 0.29349790000000003
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Grep",
+      "input": "{\"pattern\":\"fromSha|from_sha\",\"path\":\"/home/runner/work/claude-code-config\",\"glob\":\"!**/node_modules/**\",\"output_mode\":\"content\"}"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 255 -- tools/review"
+    }
+  ]
+}
