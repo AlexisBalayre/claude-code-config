@@ -156,7 +156,8 @@ pub fn audit(args: &[String]) {
     let diff = |prefix: &str, audit: &mut crate::audit::Audit, command: &[&str], tail: &[&str]| {
         let run = |extra: &[&str]| {
             let (config, rest) = flags.split_at(2);
-            read(&[config, command, rest, extra, tail].concat())
+            // A deleted file adds no line, and a deleted binary is no binary hit.
+            read(&[config, command, rest, &["--diff-filter=d"], extra, tail].concat())
         };
         let numstat = run(&["--numstat", "-z"]);
         audit.diff(prefix, &numstat, &run(&[]));
@@ -336,8 +337,9 @@ pub fn verify(args: &[String]) {
             .status()
             .is_ok_and(|status| status.success());
     let checked = if installed {
-        verify::gates(&exe, &lead.config, &base, head)
-            .and_then(|()| verify::record(&lead.work.join("stamps"), head))
+        let stamps = lead.work.join("stamps");
+        verify::gates(&exe, &lead.config, &base, head, &stamps)
+            .and_then(|()| verify::record(&stamps, head))
     } else {
         eprintln!("verify: red: {install}");
         Err(1)

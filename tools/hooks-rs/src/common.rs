@@ -21,7 +21,18 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
             std::fs::create_dir(dir)
         }
         Ok(_) => Err(bad("a link or not a directory")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir),
+        // Two lead commands can make the folder at once: the loser finds a real one.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match std::fs::create_dir(dir) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AlreadyExists
+                        && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>
+                {
+                    Ok(())
+                }
+                made => made,
+            }
+        }
         Err(error) => Err(error),
     }
 }
@@ -383,7 +394,8 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
 }
 
 /// Lock `file` exclusively until it is closed, retrying for `wait` while another process holds
-/// it: Ok(false) when one still does then, and Err when flock fails for another reason.
+/// it. Ok(true) once locked, Ok(false) when another process still holds it after `wait`, and
+/// Err when flock fails for another reason.
 // Never a blocking flock: a worker can open the lead's state, and one that held a lock there
 // would stall the lead for good.
 #[allow(unsafe_code)]
@@ -495,6 +507,33 @@ mod tests {
         assert!(ensure_dir(&empty).is_ok() && empty.is_dir());
         assert!(ensure_dir(&full).is_err() && full.is_file());
         assert!(ensure_dir(&linked).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_dir_lets_the_loser_of_a_race_find_the_folder_the_winner_made() {
+        let root = std::env::temp_dir().join(format!("ensure-dir-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // Many callers meet one missing folder at once: each must end with it made.
+        for round in 0..200 {
+            let dir = root.join(round.to_string());
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let runs: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            ensure_dir(&dir)
+                        })
+                    })
+                    .collect();
+                for run in runs {
+                    assert!(run.join().unwrap().is_ok(), "round {round}");
+                }
+            });
+            assert!(dir.is_dir());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

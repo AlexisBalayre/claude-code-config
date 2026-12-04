@@ -444,6 +444,20 @@ fn audits_a_signed_head_whatever_the_users_signature_setting() {
 }
 
 #[test]
+fn a_binary_file_a_later_commit_deletes_is_no_hit_in_that_commit() {
+    let fixture = Fixture::new("lead-audit-deleted-binary");
+    own_identity(&fixture);
+    fs::write(fixture.tree.join("blob"), [0u8, 159, 146, 150]).expect("write a binary");
+    let added = commit_all(&fixture, "add");
+    git(&fixture.tree, &["rm", "-q", "blob"]);
+    commit_all(&fixture, "remove");
+    let out = audit_head(&fixture);
+    // Only the commit that adds it holds a binary file.
+    assert_eq!(out.stdout.matches("binary").count(), 1, "{}", out.text());
+    assert!(out.stdout.contains(&added), "{}", out.text());
+}
+
+#[test]
 fn audits_the_name_of_an_added_empty_file() {
     let fixture = Fixture::new("lead-audit-empty");
     write(&fixture.tree.join("acme/.keep"), "");

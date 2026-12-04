@@ -269,9 +269,10 @@ impl Pinned {
     /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
     /// untracked ones included, one per line, as is each ignored file outside the folders
     /// `skip` but `.claude/bin`, which the launcher fills and a worker cannot write, and each
-    /// submodule path outside them that holds anything, and each folder git cannot open. The index and excludes are the store's or the
-    /// user's, so none a worker writes hides a file. The tree's attributes are off, since one
-    /// can make a changed file compare equal: a file they or `core.autocrlf` convert differs.
+    /// submodule path outside them that holds anything, and each folder git cannot open. The
+    /// index and excludes are the store's or the user's, so none a worker writes hides a file.
+    /// The tree's attributes are off, since one can make a changed file compare equal: a file
+    /// they or `core.autocrlf` convert differs.
     /// None when git fails, as one without `--attr-source` does.
     pub fn changes(&self, tree: &Path, id: &str, skip: &[String]) -> Option<String> {
         let index = self

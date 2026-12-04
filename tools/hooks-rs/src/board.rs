@@ -322,7 +322,14 @@ impl Board {
             pr["headRefName"].as_str().unwrap_or_default(),
             self.statuses.owner(&format!(r"#{number}\b")),
         );
-        let found = actions(head, &word, &report.red, report.threads, &merge);
+        let needs = needs(
+            report.newest.as_ref(),
+            pr["isDraft"] == true,
+            report.importants,
+            &failing,
+        );
+        let mut found = actions(head, &word, &report.red, report.threads, &merge);
+        found.extend(needs.map(|fails| ("needs", format!("{}: {fails}", sha7(head)))));
         (row, word, notices, found)
     }
 
@@ -438,12 +445,26 @@ fn inbox(work: &Path) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", mark.display()))
 }
 
+/// The failing checks of a head whose review verdict counts findings. `importants` is read from
+/// the head's own `claude-review` status, so a verdict CI carried over to a trunk-merge or
+/// rebase head counts for it; a pending or failed status has no count, and a head with no
+/// review round yet or a draft is left unreported.
+fn needs(
+    newest: Option<&(String, String)>,
+    draft: bool,
+    importants: Option<u64>,
+    failing: &[&str],
+) -> Option<String> {
+    (newest.is_some() && !draft && importants > Some(0)).then(|| failing.join(","))
+}
+
 /// One thing on a PR that needs the lead: a kind and a detail that changes with the thing.
 type Action = (&'static str, String);
 
-/// What on a PR needs the lead, as counts and a head: never a check name or a path, which a
-/// worker wrote and which would reach the lead's wake-up lines. `threads` is `(unresolved, all)`: the line is keyed
-/// on the total, so a thread that opens beside another still prints once.
+/// What on a PR needs the lead, as counts and a head: never a CI check name or a path, which a
+/// worker wrote and which would reach the lead's wake-up lines. (A `needs` line, added by
+/// the caller, holds only ready-check's fixed row names.) `threads` is `(unresolved, all)`:
+/// the line is keyed on the total, so a thread that opens beside another still prints once.
 fn actions(
     head: &str,
     word: &str,
@@ -483,10 +504,16 @@ fn changed(work: &Path, prs: &[(u64, Vec<Action>)], out: &mut impl Write) -> Res
                 .trim_end()
                 .to_owned()
                 + "\n";
-            if !seen.lines().any(|old| old == line.trim_end()) {
+            // The record holds a needs line up to its colon: the head is once, whichever
+            // checks fail on later runs.
+            let key = match (*kind, line.split_once(':')) {
+                ("needs", Some((key, _))) => key.to_owned() + "\n",
+                _ => line.clone(),
+            };
+            if !seen.lines().any(|old| old == key.trim_end()) {
                 shown += &line;
             }
-            current += &line;
+            current += &key;
         }
     }
     out.write_all(shown.as_bytes())
@@ -641,7 +668,7 @@ pub fn run(args: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{actions, changed};
+    use super::{actions, changed, needs};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -662,6 +689,50 @@ mod tests {
         );
         let ready = actions("abcdef0123", "ready", &[], (0, 0), "clean");
         assert_eq!(ready, [("ready", "abcdef0".to_owned())]);
+    }
+
+    #[test]
+    fn needs_prints_once_per_head_and_again_on_a_new_one() {
+        let work = state("needs");
+        let on = |head: &str, fails: &str| {
+            let found = vec![("needs", format!("{head}: {fails}"))];
+            lines(&work, &[(7, found)]).unwrap()
+        };
+        assert_eq!(
+            on("abcdef0", "importants,checks"),
+            "#7 needs abcdef0: importants,checks\n"
+        );
+        // The same head with other checks failing is not new.
+        assert_eq!(on("abcdef0", "importants"), "");
+        assert_eq!(on("abcdef0", "importants,threads"), "");
+        assert_eq!(
+            on("1234567", "importants"),
+            "#7 needs 1234567: importants\n"
+        );
+    }
+
+    #[test]
+    fn needs_only_on_a_counted_verdict() {
+        let round = |oid: &str| ("2026-12-04T10:00:00Z".to_owned(), oid.to_owned());
+        let (own, old) = (round("head1"), round("older"));
+        let fails = ["importants", "threads"];
+        let with = |newest: Option<&(String, String)>, draft, importants| {
+            needs(newest, draft, importants, &fails)
+        };
+        assert_eq!(
+            with(Some(&own), false, Some(2)).as_deref(),
+            Some("importants,threads")
+        );
+        // A verdict carried over from an older commit's round still counts.
+        assert_eq!(
+            with(Some(&old), false, Some(2)).as_deref(),
+            Some("importants,threads")
+        );
+        // No round yet, no verdict (pending), no findings, a draft.
+        assert_eq!(with(None, false, Some(2)), None);
+        assert_eq!(with(Some(&own), false, None), None);
+        assert_eq!(with(Some(&own), false, Some(0)), None);
+        assert_eq!(with(Some(&own), true, Some(2)), None);
     }
 
     fn state(name: &str) -> PathBuf {

@@ -123,7 +123,7 @@ test('a failed board run keeps the ready set', async ($, on) => {
   expect(seen.toasts).toEqual([])
 })
 
-test('/board during a poll shares its run, and puts nothing in the context', async ($, on) => {
+test('/board answers at once while a poll runs, and puts nothing in the context', async ($, on) => {
   const clock = mock.clock(on)
   let release = () => {}
   const gate = new Promise<void>((done) => (release = done))
@@ -139,8 +139,29 @@ test('/board during a poll shares its run, and puts nothing in the context', asy
   await clock.settle()
   expect(opened).toEqual(['lead-board'])
   expect(seen.runs).toEqual([`${BOARD} in /repo`])
+  expect(await command).toEqual({ text: 'PR board opened', isTextDisplayOnly: true })
   release()
-  expect(await command).toEqual({})
+  await clock.settle()
+  expect(seen.runs).toEqual([`${BOARD} in /repo`])
+})
+
+test('/board with no poll running starts a board run, and the pane shows it once it ends', async ($, on) => {
+  const clock = mock.clock(on)
+  let verdict = 'FAIL [ci]'
+  const seen = stub(on, { board: () => ok(ROW(5, verdict) + '\n') })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+
+  await $.session.start(START)
+  await clock.settle()
+  expect(seen.runs).toEqual([`${BOARD} in /repo`])
+
+  verdict = 'PASS'
+  expect(await $.command.run({ command: 'board' })).toEqual({ text: 'PR board opened', isTextDisplayOnly: true })
+  await clock.settle()
+  expect(seen.runs).toEqual([`${BOARD} in /repo`, `${BOARD} in /repo`])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /READY/ }))?.text).toBe(' READY ')
+  await ui.unmount()
 })
 
 test('inbox lines enter this session as one prompt, marked as data and without control bytes', async ($, on) => {

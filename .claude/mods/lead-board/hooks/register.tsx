@@ -154,11 +154,12 @@ export const register: Register = (on) => {
     return { sections: [...sections, { id: 'lead-board:inbox', text: INBOX_NOTE, scope: 'session' }] }
   })
 
-  // Returns {} so the board never enters the lead's context.
+  // Answers at once: awaiting the refresh (seconds) left the engine with no answer. The pane
+  // redraws when the refresh ends, and the display-only text keeps the board out of the context.
   on('command.run', { command: 'board' }, async ($) => {
     await $.ui.open({ id: PANE, title: 'PR board', closeOnEscape: true })
-    await refresh($)
-    return {}
+    void refresh($)
+    return { text: 'PR board opened', isTextDisplayOnly: true }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
