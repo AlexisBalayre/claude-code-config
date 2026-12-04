@@ -308,13 +308,13 @@ mod tests {
         // An added empty file has no `+++` header: its name comes from the listing alone.
         let mut audit = Audit::new(&["Acme".to_owned()]);
         audit.diff(
-            "commit abc ",
+            "commit c0ffee ",
             "0\t0\tacme/.keep\0",
             "diff --git acme/.keep acme/.keep\nnew file mode 100644\nindex 0000000..e69de29\n",
         );
         assert_eq!(
             audit.verdict("h"),
-            ["AUDIT hit term Acme commit abc filename:1"]
+            ["AUDIT hit term Acme commit c0ffee filename:1"]
         );
     }
 
@@ -341,17 +341,17 @@ mod tests {
     #[test]
     fn reads_the_raw_headers_and_the_whole_body_of_a_commit() {
         let own = "Lead <lead@own.example>";
-        let raw = "tree abc\nauthor Lead <lead@own.example> 1 +0000\n\
+        let raw = "tree c0ffee\nauthor Lead <lead@own.example> 1 +0000\n\
                    committer Eve <eve@foreign.example> 2 +0000\n\
                    mergetag see me@example.org\n gpgsig  x\n\nsubject\nbody\0me@example.org\n";
         let mut audit = Audit::new(&[]);
-        audit.commit("abc", raw, own);
+        audit.commit("c0ffee", raw, own);
         assert_eq!(
             audit.verdict("h"),
             [
-                "AUDIT hit email commit abc committer:1",
-                "AUDIT hit email commit abc header:4",
-                "AUDIT hit email commit abc:3",
+                "AUDIT hit email commit c0ffee committer:1",
+                "AUDIT hit email commit c0ffee header:4",
+                "AUDIT hit email commit c0ffee:3",
             ]
         );
     }
@@ -359,8 +359,8 @@ mod tests {
     #[test]
     fn an_octopus_merge_is_a_hit_and_a_spaced_name_keeps_its_number() {
         let mut audit = Audit::new(&[]);
-        audit.commit("abc", "tree t\nparent 1\nparent 2\nparent 3\n\nm\n", "");
-        assert_eq!(audit.verdict("h"), ["AUDIT hit octopus commit abc"]);
+        audit.commit("c0ffee", "tree t\nparent 1\nparent 2\nparent 3\n\nm\n", "");
+        assert_eq!(audit.verdict("h"), ["AUDIT hit octopus commit c0ffee"]);
 
         // Git ends the `+++` header of a name with a space in it with a tab.
         let mut audit = Audit::new(&[]);
