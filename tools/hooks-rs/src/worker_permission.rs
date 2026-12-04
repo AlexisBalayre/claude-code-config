@@ -599,6 +599,26 @@ pub fn run_secrets() {
         .as_ref()
         .map(|words| words.join(" "))
         .unwrap_or_default();
+    // fish takes its code in any option cluster (`-ic'code'`, `-iC`) and any prefix of
+    // `--command`, so a fish call with an option that may carry code is refused outright.
+    let fish_inline = words.as_ref().is_some_and(|words| {
+        words.iter().enumerate().any(|(at, word)| {
+            basename(word).eq_ignore_ascii_case("fish")
+                && words[at + 1..].iter().any(|arg| {
+                    arg.starts_with("--")
+                        || arg.strip_prefix('-').is_some_and(|flags| {
+                            flags
+                                .chars()
+                                .take_while(char::is_ascii_alphabetic)
+                                .any(|c| matches!(c, 'c' | 'C'))
+                        })
+                })
+        })
+    });
+    if fish_inline {
+        secrets_deny("fish with inline code, which no text match reads");
+        return;
+    }
     let unreadable = ["`", "$", "-exec", "\r"]
         .iter()
         .any(|text| command.contains(text) || decoded.contains(text))
@@ -727,7 +747,10 @@ pub fn run_secrets() {
         }
     };
     let Some(shown) = shown else { return };
-    let shown = named("a secrets tool", &shown);
+    secrets_deny(&named("a secrets tool", &shown));
+}
+
+fn secrets_deny(shown: &str) {
     println!(
         "{}",
         json!({"hookSpecificOutput": {
