@@ -518,6 +518,17 @@ fn changes_prints_needs_again_when_it_clears_and_returns() {
 }
 
 #[test]
+fn changes_prints_no_needs_for_a_head_with_no_review_round_yet() {
+    let fixture = LeadRepo::new("board-changes-no-round");
+    let mut pr = ready_pr(1, &fixture.head);
+    pr["reviews"] = json!([]);
+    fixture.serve(&[pr], &head_state("SUCCESS", "3 important finding(s)", &[]));
+    let out = fixture.board(&["--changes"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.stdout.contains("needs"), "{}", out.stdout);
+}
+
+#[test]
 fn changes_prints_no_needs_while_the_head_s_review_is_pending() {
     let fixture = LeadRepo::new("board-changes-pending");
     let mut pr = ready_pr(1, &fixture.head);
