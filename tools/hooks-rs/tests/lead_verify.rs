@@ -242,8 +242,6 @@ fn audits_the_committer_of_a_commit() {
     );
 }
 
-const TOKEN: &str = "ghp_ABCDEFGHIJabcdefghij0123456789ABCDEF";
-
 /// Stage everything in the worktree and commit it as the lead, returning the short id.
 fn commit_all(fixture: &Fixture, message: &str) -> String {
     git(&fixture.tree, &["add", "-A"]);
@@ -265,7 +263,10 @@ fn audits_each_commit_not_only_the_net_diff() {
     let fixture = Fixture::new("lead-audit-each");
     own_identity(&fixture);
     // A token added by one commit and removed by the next is no part of the net diff.
-    write(&fixture.tree.join("k.txt"), &format!("{TOKEN}\n"));
+    write(
+        &fixture.tree.join("k.txt"),
+        &format!("ghp_{}\n", "A".repeat(36)),
+    );
     let id = commit_all(&fixture, "add");
     git(&fixture.tree, &["rm", "-q", "k.txt"]);
     commit_all(&fixture, "remove");
