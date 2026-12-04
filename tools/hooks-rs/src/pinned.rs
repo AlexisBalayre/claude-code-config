@@ -299,9 +299,11 @@ impl Pinned {
             for line in String::from_utf8_lossy(&out.stderr).lines() {
                 if let Some(name) = line.split("could not open directory '").nth(1) {
                     let name = name.split('\'').next().unwrap_or_default();
-                    unreadable
-                        .borrow_mut()
-                        .push_str(&format!("{name} (git cannot open it)\n"));
+                    // Both work-tree listings warn about the same folder.
+                    let entry = format!("{} (git cannot open it)\n", name.escape_debug());
+                    if !unreadable.borrow().contains(&entry) {
+                        unreadable.borrow_mut().push_str(&entry);
+                    }
                 }
             }
             out.status
@@ -323,7 +325,7 @@ impl Pinned {
                 .split_terminator('\0')
                 .filter_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t'))
                 .filter(|(_, path)| !blank(tree, path))
-                .map(|(_, path)| format!("{path}\n"))
+                .map(|(_, path)| format!("{}\n", path.escape_debug()))
                 .collect();
             let untracked = run(&["ls-files", "--others", "--exclude-standard"])?;
             // Each ignored file too: the install may read an `.npmrc`, and an ignored
@@ -340,7 +342,7 @@ impl Pinned {
             args.push(":(exclude,literal).claude/bin");
             let ignored: Vec<String> = run(&args)?
                 .split_terminator('\0')
-                .map(|file| format!("{file}\n"))
+                .map(|file| format!("{}\n", file.escape_debug()))
                 .collect();
             Some(changed + &untracked + &ignored.concat() + &filled.concat() + &unreadable.borrow())
         };

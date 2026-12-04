@@ -444,6 +444,10 @@ fn a_worktree_install_refuses_an_ignored_file_outside_the_dependency_folders() {
 #[test]
 fn a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_binary() {
     use std::os::unix::fs::PermissionsExt;
+    // Root reads a folder whatever its mode.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fixture = Fixture::new("deps-unreadable");
     write(
         &fixture.wt.join(".gitignore"),
@@ -457,6 +461,8 @@ fn a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_b
     let out = install();
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).expect("chmod back");
     refused(&out, "hidden/");
+    // Two listings open the folder, and the refusal names it once.
+    assert_eq!(out.stderr.matches("hidden/").count(), 1, "{}", out.text());
     assert_eq!(fixture.log(), "");
     fs::remove_dir_all(&hidden).expect("remove the folder");
     write(&fixture.wt.join(".claude/bin/claude-hooks"), "x\n");
