@@ -1,0 +1,111 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T13:02:17.764Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47339285429",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47339285429",
+  "actor": "AlexisBalayre",
+  "commit_sha": "16a9f9fe83f3a2bf54e7d94a58d1ce3093383293",
+  "source": "pr",
+  "pr_number": 278,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/statusline.rs",
+      "line": "183",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the below-5% boundary is unpinned; changing `used < 5.0` to `used <= 5.0` passes the suite, since the only below-5% case is `gauge(4.0, ...)` and nothing sends exactly 5%.",
+      "body": "**Test adequacy: the below-5% boundary is not pinned.**\n\n```rust\nSome(used) if used < 5.0 => 0,\n```\n\nThe PR's rule is that only a percentage *below* 5% hides the size. The one test for this branch is `gauge(4.0, 8000, 1_000_000)`, and no test sends exactly 5%. So the mutant `used <= 5.0` passes the whole suite, and a 5% session would silently lose its size. Every other `used_percentage` sent with a size is 10, 47 or 62.5.\n\nThis PR is a fix, so the changed branch's boundary needs a test. Add to `the_size_is_the_window_the_percentage_is_of` in `tools/hooks-rs/tests/statusline.rs`:\n\n```rust\n// 5% is not below 5%, so the size prints.\nassert_eq!(gauge(5.0, 10_000, 200_000), format!(\" ctx {} 5% of 200k\", bar(1)));\n```\n\nThis prints `of 200k` because 200k lies within 10,000×100/(5±0.5) ≈ 181.8k–222.2k, and 5% of 28 cells fills 1.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/16a9f9fe83f3a2bf54e7d94a58d1ce3093383293/tools/hooks-rs/src/statusline.rs#L182-L184",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/statusline.rs",
+      "line": "248-271",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_size_is_the_window_the_percentage_is_of` pins six distinct behaviours (derive, no auto-compact window, fit keeps model window, 10k rounding, cap, below-5% silence) in one test; `docs/conventions/testing.md` asks for one reason to fail per test, so a failure here does not say which rule broke.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/statusline.rs",
+      "line": "258-262",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`assert_eq!(gauge(10.0, 100_000, 1_000_000), want)` takes the same branch as the next case, `gauge(10.0, 95_000, 1_000_000)`: in both the model window of 1,000,000 lies inside the interval 10% allows, so the `size` arm returns it, and the expected string is identical, so the second `let want = format!(\" ctx {} 10% of 1000k\", bar(2));` is a repeat. Delete the 100_000 assertion and its `want` binding and keep the 95_000 case (-2 lines, no loss of branch coverage).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/statusline.rs",
+      "line": "186",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `Some(used) if tokens > 0` guard is unpinned; dropping `if tokens > 0` makes a session with `used_percentage`, a model window and no token counts print no size instead of the model window, and no test sends that payload.",
+      "refutation": "`a_full_payload_renders_the_three_colored_lines` (tools/hooks-rs/tests/statusline.rs:49-91) sends `used_percentage: 62.5` with `context_window_size: 200000` and no `current_usage`. It asserts the line ends in `of 200k`. Without the guard, low = high = 0 and the derived window is 0, so the size is dropped and that assertion fails. The mutant is killed."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1698480999999998,
+  "duration_ms": 130663,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 10821,
+    "cache_read": 341321,
+    "cache_creation": 44823,
+    "total": 396981
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 30,
+      "output": 16662,
+      "cache_read": 412629,
+      "cache_creation": 71018,
+      "cost_usd": 0.9054448
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 9074,
+      "cache_read": 151903,
+      "cache_creation": 63362,
+      "cost_usd": 0.2644033
+    }
+  ],
+  "permission_denials": []
+}
