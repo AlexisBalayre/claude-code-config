@@ -946,13 +946,21 @@ pub fn run(args: &[String]) {
         "matcher": "*",
         "hooks": [{"type": "command", "command": format!("{exe} worker-permission"), "timeout": 30}],
     }]);
-    settings["hooks"]["PreToolUse"] = json!([{
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
-        "hooks": [{"type": "command", "command": format!("{exe} worker-fence"), "timeout": 30, "onFailure": "block"}],
-    }, {
-        "matcher": "SendMessage",
-        "hooks": [{"type": "command", "command": format!("{exe} message-form"), "timeout": 30, "onFailure": "block"}],
-    }]);
+    settings["hooks"]["PreToolUse"] = json!([
+        {
+            "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+            "hooks": [{"type": "command", "command": format!("{exe} worker-fence"), "timeout": 30, "onFailure": "block"}],
+        },
+        {
+            "matcher": "SendMessage",
+            "hooks": [{"type": "command", "command": format!("{exe} message-form"), "timeout": 30, "onFailure": "block"}],
+        },
+        // A sandboxed call that auto-allow runs never reaches worker-permission.
+        {
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": format!("{exe} worker-secrets"), "timeout": 30, "onFailure": "block"}],
+        },
+    ]);
 
     // In the state directory, not TMPDIR: a worker that could rewrite its own settings file
     // could loosen its profile.

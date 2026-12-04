@@ -530,7 +530,8 @@ fn runs_secret(command: &[&str]) -> bool {
     let mut value_options: &[&str] = &[];
     let mut at = 0;
     while let Some(word) = command.get(at) {
-        let name = basename(word);
+        // macOS finds `SECURITY` as `security`.
+        let name = &basename(word).to_ascii_lowercase();
         let assignment = word
             .split_once('=')
             .is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(is_word));
@@ -550,6 +551,106 @@ fn runs_secret(command: &[&str]) -> bool {
         }
     }
     false
+}
+
+/// The `PreToolUse` hook of a worker's launch settings: deny a Bash call that runs a secrets
+/// tool. A sandboxed call that auto-allow runs never reaches `run`, and a deny rule matches the
+/// call's raw text, which misses another letter case and a package runner.
+pub fn run_secrets() {
+    let Some(payload) = payload() else { return };
+    if payload["tool_name"] != "Bash" {
+        return;
+    }
+    let command = payload["tool_input"]["command"]
+        .as_str()
+        .unwrap_or_default();
+    // A newline ends a command, but a backslash-newline is a continuation, which `shell_words`
+    // drops only if it still sees it: a backslash that an earlier backslash escapes is none.
+    let mut flat = String::new();
+    let mut escaped = false;
+    for c in command.chars() {
+        match c {
+            '\n' if !escaped => flat.push(';'),
+            _ => flat.push(c),
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    // `shell_words` knows no comment and no `$(` inside double quotes, so a call with either
+    // also goes to the word scan: the denies of both checks count.
+    let words = shell_words(&flat);
+    let plain = !command.contains('#')
+        && words
+            .as_ref()
+            .is_some_and(|words| words.iter().all(|word| !word.contains("$(")));
+    let parsed = words.and_then(split_commands);
+    let found = parsed.as_ref().and_then(|commands| {
+        commands
+            .iter()
+            .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())
+            .find(|words| runs_secret(words))
+            .map(|words| words.join(" "))
+    });
+    let shown = match found {
+        Some(found) => Some(found),
+        None if parsed.is_some() && plain => None,
+        // A call that no plain split reads (a redirect, subshell, heredoc or open quote) is
+        // judged by its words alone, so it fails closed: a false refusal costs one command.
+        None => {
+            // The shell drops quotes and backslashes and joins the pieces (`sec''urity`).
+            // A backslash-newline goes whole, as in `flat`.
+            // The state directory and the project root are the launcher's paths, not the
+            // call's words: a component named `vault` or `op` in one would refuse every
+            // status append and recorded merge command.
+            let mut bare = command.to_owned();
+            let cwd = payload["cwd"].as_str().unwrap_or(".");
+            let root = git(
+                cwd,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .and_then(|common| Path::new(&common).parent().map(|p| p.display().to_string()));
+            let work = agent_work(cwd).map(|work| work.display().to_string());
+            for path in [work, root].into_iter().flatten() {
+                if path.len() > 1 {
+                    bare = bare.replace(&path, " ");
+                }
+            }
+            let mut lower = String::new();
+            let mut escaped = false;
+            for c in bare.to_ascii_lowercase().chars() {
+                if escaped && c == '\n' {
+                    escaped = false;
+                    continue;
+                }
+                escaped = c == '\\' && !escaped;
+                if !matches!(c, '\'' | '"' | '\\') {
+                    lower.push(c);
+                }
+            }
+            let words: Vec<&str> = lower
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                .collect();
+            let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
+                words.contains(tool)
+                    && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
+            });
+            let script = SCRIPT_RUNNERS.iter().any(|runner| words.contains(runner))
+                && words.iter().any(|word| {
+                    word.strip_prefix("secrets")
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '-']))
+                });
+            (tool || script).then(|| command.to_owned())
+        }
+    };
+    let Some(shown) = shown else { return };
+    let shown = named("a secrets tool", &shown);
+    println!(
+        "{}",
+        json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": format!("worker-secrets: {shown}. A secrets tool is the user's own to run: give the lead the exact command for the user."),
+        }})
+    );
 }
 
 /// The text by which a shell or file tool's input names a merge, the frozen-path allow list or
