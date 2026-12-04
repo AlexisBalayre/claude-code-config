@@ -601,26 +601,29 @@ pub fn run_secrets() {
         .unwrap_or_default();
     // fish takes its code in any option cluster (`-ic'code'`, `-iC`) and any prefix of
     // `--command`, so a fish call with an option that may carry code is refused outright.
-    // A call the split cannot read fails closed: a `fish` word anywhere refuses it.
-    let fish_inline = match words.as_ref() {
-        Some(words) => words.iter().enumerate().any(|(at, word)| {
-            basename(word).eq_ignore_ascii_case("fish")
-                && words[at + 1..].iter().any(|arg| {
-                    arg.starts_with("--")
-                        || arg.strip_prefix('-').is_some_and(|flags| {
-                            flags
-                                .chars()
-                                .take_while(char::is_ascii_alphabetic)
-                                .any(|c| matches!(c, 'c' | 'C'))
-                        })
-                })
-        }),
-        None => command
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| word.eq_ignore_ascii_case("fish")),
+    // A call the split cannot read is refused whatever it holds: bash joins `fi''sh` and
+    // `f\ish`, so no text match of the raw call can be trusted.
+    let Some(split) = words.as_ref() else {
+        secrets_deny(
+            "a call the splitter cannot read (an unbalanced quote, a heredoc, `$'..'`): rewrite it without them",
+            false,
+        );
+        return;
     };
+    let fish_inline = split.iter().enumerate().any(|(at, word)| {
+        basename(word).eq_ignore_ascii_case("fish")
+            && split[at + 1..].iter().any(|arg| {
+                arg.starts_with("--")
+                    || arg.strip_prefix('-').is_some_and(|flags| {
+                        flags
+                            .chars()
+                            .take_while(char::is_ascii_alphabetic)
+                            .any(|c| matches!(c, 'c' | 'C'))
+                    })
+            })
+    });
     if fish_inline {
-        secrets_deny("fish with inline code, which no text match reads");
+        secrets_deny("fish with inline code, which no text match reads", true);
         return;
     }
     let unreadable = ["`", "$", "-exec", "\r"]
@@ -751,16 +754,21 @@ pub fn run_secrets() {
         }
     };
     let Some(shown) = shown else { return };
-    secrets_deny(&named("a secrets tool", &shown));
+    secrets_deny(&named("a secrets tool", &shown), true);
 }
 
-fn secrets_deny(shown: &str) {
+fn secrets_deny(shown: &str, own: bool) {
+    let advice = if own {
+        " A secrets tool is the user's own to run: give the lead the exact command for the user."
+    } else {
+        ""
+    };
     println!(
         "{}",
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": format!("worker-secrets: {shown}. A secrets tool is the user's own to run: give the lead the exact command for the user."),
+            "permissionDecisionReason": format!("worker-secrets: {shown}.{advice}"),
         }})
     );
 }

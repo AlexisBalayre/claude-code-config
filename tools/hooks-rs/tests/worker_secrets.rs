@@ -123,6 +123,8 @@ fn a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied() {
         "FISH -c 'echo hi'",
         "/usr/bin/fish --comm 'x'",
         "fish -ic'op read x' # don't",
+        "fi''sh -ic'op read x' # don't",
+        "echo it's",
         "fish -ic'op read x' <<EOF\nit's\nEOF",
         "fish -ic$'op read x'",
         "fish -ic'op read x'",
