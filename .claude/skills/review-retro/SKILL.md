@@ -16,7 +16,7 @@ You run the retrospective for the automated review setup (the learn stage of the
 > [`claude-code-review.yml`](../../../.github/workflows/claude-code-review.yml) (which runs
 > `/pr-ci-review` with a `--json-schema` from [`tools/review`](../../../tools/review/) and
 > appends each run's record). Until that workflow is enabled and has history, the retro
-> degrades gracefully — it reports there is no history to mine and stops.
+> degrades gracefully: it reports there is no history to mine and stops.
 
 ## Evidence
 
@@ -32,7 +32,7 @@ Three sources, all reachable through `gh` or `git`:
 
 ## Judgment
 
-You are looking for patterns, not incidents; "recurring" is your call, with no numeric threshold. Wherever the evidence shows the pipeline misfiring — in its process, its judgment, or its coverage — trace the failure to the mechanism in the setup that produced it and propose the fix there: a reviewer brief or area in `pr-ci-review`, the consolidator's citation-first assignment, the validator, the workflow, or the schema. Never blunt a reviewer wholesale to make the numbers look better, and the review's philosophy (record-all / rank-by-display, precision over speculation, small inconsistencies compound) is not yours to rewrite.
+You are looking for patterns, not incidents; "recurring" is your call, with no numeric threshold. Wherever the evidence shows the pipeline misfiring (in its process, its judgment, or its coverage), trace the failure to the mechanism in the setup that produced it and propose the fix there: a reviewer brief or area in `pr-ci-review`, the consolidator's citation-first assignment, the validator, the workflow, or the schema. Never blunt a reviewer wholesale to make the numbers look better, and the review's philosophy (record-all / rank-by-display, precision over speculation, small inconsistencies compound) is not yours to rewrite.
 
 ## Act
 

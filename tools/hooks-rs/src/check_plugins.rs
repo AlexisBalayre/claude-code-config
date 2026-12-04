@@ -66,6 +66,12 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         .filter_map(|entry| entry.split_once('\t'))
         .map(|(meta, path)| (path, meta.split(' ').next().unwrap_or("")))
         .collect();
+    // path to blob id, for the plugin files that copy a `.claude/` original
+    let oids: BTreeMap<&str, &str> = listing
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\t'))
+        .filter_map(|(meta, path)| Some((path, meta.split(' ').nth(2)?)))
+        .collect();
     let changed = git_loud(&["diff", "--name-only", "--no-renames", "-z", base, head])?;
     let changed: Vec<&str> = changed
         .split('\0')
@@ -134,6 +140,16 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             }
             continue;
         }
+        // A copy of a file still kept under `.claude/` must match it byte for byte.
+        let original = format!(".claude/{file}");
+        if component.is_some()
+            && tree
+                .get(original.as_str())
+                .is_some_and(|mode| mode.starts_with("100"))
+            && oids.get(original.as_str()) != oids.get(path)
+        {
+            found.push(format!("{path} differs from its original {original}"));
+        }
         let Some((kind, name, true)) = component else {
             continue;
         };
@@ -155,6 +171,50 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             if !tree.contains_key(skill.as_str()) {
                 found.push(format!("{path} has no {skill}"));
             }
+        }
+    }
+
+    // Each shipped skill or agent has its file.
+    for line in &shipped {
+        let file = match line.split('/').collect::<Vec<_>>()[..] {
+            [plugin, "skills", name] => format!("plugins/{plugin}/skills/{name}/SKILL.md"),
+            [plugin, "agents", name] => format!("plugins/{plugin}/agents/{name}.md"),
+            _ => continue,
+        };
+        if !tree.contains_key(file.as_str()) {
+            found.push(format!("{SHIPPED} lists {line}, which has no {file}"));
+        }
+    }
+    // A skill folder kept under .claude/ and copied into a plugin holds the same files in both.
+    let regular = |path: &str| tree.get(path).is_some_and(|mode| mode.starts_with("100"));
+    for &path in tree.keys() {
+        let parts: Vec<&str> = path.split('/').collect();
+        match parts[..] {
+            [".claude", "skills", name, ..]
+                if regular(&format!(".claude/skills/{name}/SKILL.md")) =>
+            {
+                let rest = parts[3..].join("/");
+                for plugin in plugins.keys() {
+                    let copy = format!("plugins/{plugin}/skills/{name}");
+                    if tree.contains_key(format!("{copy}/SKILL.md").as_str())
+                        && !tree.contains_key(format!("{copy}/{rest}").as_str())
+                    {
+                        found.push(format!("{path} has no copy {copy}/{rest}"));
+                    }
+                }
+            }
+            ["plugins", _, "skills", name, ..]
+                if regular(path)
+                    && regular(&format!(".claude/skills/{name}/SKILL.md"))
+                    && !tree.contains_key(
+                        format!(".claude/skills/{name}/{}", parts[4..].join("/")).as_str(),
+                    ) =>
+            {
+                found.push(format!(
+                    "{path} has no original under .claude/skills/{name}"
+                ));
+            }
+            _ => {}
         }
     }
 
