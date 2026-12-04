@@ -44,7 +44,7 @@ The marketplace is `claude-code-config` (`.claude-plugin/marketplace.json`), and
 
 - Each plugin sets its own semver in `plugin.json`. `check-plugins` fails a PR that changes `plugins/<p>/` without raising that version above the base branch's. CI also runs `claude plugin validate --strict` on the marketplace and on each plugin.
 - A merge to `main` is the release for skills and agents: there is no tag and no extra job. A `<name>--vX.Y.Z` tag is added only if a plugin comes to depend on another by version.
-- The check compares with the base branch's tip, not the merge base. Two PRs that raise one plugin to the same version merge without a conflict, and the second change would then reach nobody, so the check must see the other PR's bump.
+- The check compares with the base branch's tip, not the merge base. Two PRs that raise one plugin to the same version merge without a conflict, and the second change would then reach nobody, so the check must see the other PR's bump. It sees it only if the other PR merged before this PR's check ran: a check that ran green earlier stays stale unless the trunk's ruleset requires up-to-date branches, which this repository no longer requires. Choosing distinct versions is therefore a manual rule.
 - The `claude-hooks` binary releases separately, as `vX.Y.Z` with macOS and Linux assets, and only when the binary's source changes (#249).
 - Each plugin has an install line: `claude plugin install <plugin>@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`. It is built from the CLI's help text and has not been run (see the open runs).
 - A team checks `extraKnownMarketplaces` (with `autoUpdate`) and `enabledPlugins` into the project. Auto-update is off by default for third-party marketplaces and runs in interactive sessions (documentation). Headless `-p` use runs `claude plugin update` explicitly.
@@ -67,7 +67,7 @@ Claude Code 2.1.332 throughout.
 | A project skill or agent with the same name as a plugin one | A local lab with an empty HOME and config, a stand-in model server | Both appear in the listing (`probe` and `core:probe`). The bare skill name gives the project's, the namespaced one the plugin's. A plugin-only skill resolves by its bare name. The bare agent name gives the project's, the namespaced one the plugin's, and a plugin-only agent called by its bare name fails with `Agent type 'solo-agent' not found`. | done |
 | Plugin auto-update | The same lab, a git marketplace served over HTTP, `autoUpdate` on | A short `-p` turn did not update. One interactive session updated the versioned plugin after 81 s, and an unversioned plugin to the new commit. A commit that changes a versioned plugin without raising its version updates nobody, and a commit outside both plugins updates the unversioned one. The next launch loaded the new version. | done; `autoUpdate` was set in two places, so neither alone is shown to be enough |
 | Plugin agents inside the CI review action | A private scratch repository, the same pinned action and managed settings as this workflow, and a `--plugin-dir` copy outside the checkout | The namespaced dispatch worked and the agent read a file under the plugin. A bare name failed with "not found". The Read needed no extra allow rule and `permission_denials` was empty. | done for `--plugin-dir`; the action's `plugin_marketplaces` input could not be tried on a private repository and is not used |
-| This workflow's first run with the plugin loaded | #283 changed the workflow, and the preflight skips a PR that does that | none yet | open: the first PR after #283 is the first live run |
+| This workflow with the plugin loaded | The workflow after #283: the default branch's `plugins/review` through `--plugin-dir`, on a real PR (#289, run 47380490845); the preflight had skipped #283's own run | The "Set the review plugin aside" and "Run Claude Code Review" steps succeeded and the review was posted | done |
 | `--scope project` install, and checked-in `enabledPlugins` with `autoUpdate` on a second clone, with the trust dialog | needs a real clone, because the lab sandbox cannot write `.claude/settings*.json` | none yet | open (R3) |
 | The one-line install above | as the row above | none yet | open |
 
@@ -78,7 +78,7 @@ Two parts of the plan are not built and not decided here. `guards` is planned bu
 - A project can turn each plugin on or off and gets a new version on a merge to `main`, with no copy step.
 - Components are namespaced. A caller that dispatches an agent must use the namespaced name, since a bare agent name does not resolve from a plugin.
 - A project file cannot override a namespaced dispatch. Customization goes through `project.env` and `docs/`.
-- Every PR that changes a plugin must raise its version, and two open PRs on one plugin must pick different versions.
+- Every PR that changes a plugin must raise its version, and two open PRs on one plugin must pick different versions, by hand.
 - With auto-update on, an adopter runs new plugin code from `main`. Pinning with `#<tag>` is the way out.
 - Adopters of `review` need their own CI workflow and the sandbox setup: a plugin carries neither.
 - A shadowing project copy leaves both descriptions in context, so it costs tokens twice.
