@@ -1578,14 +1578,14 @@ fn the_prompt_has_the_worker_stamp_status_lines_in_utc() {
 }
 
 #[test]
-fn the_prompt_merges_the_trunk_only_on_the_leads_report_of_a_conflict() {
+fn the_prompt_merges_the_trunk_only_through_a_worker_merge_command() {
     // The trunk needs no up-to-date branch: a worker that merges it unasked fails on the paths
     // the sandbox protects and the lead then makes a merge nobody needed.
     for stale in ["committed, the trunk in", "bring it in with"] {
         assert!(!PROMPT.contains(stale), "{stale:?} in {PROMPT}");
     }
     for kept in [
-        "only when the lead tells you your branch conflicts",
+        "merge it only by running, unchanged in your worktree, a `worker-merge` command the lead sends you",
         "Never run `git fetch origin` and `git merge origin/<trunk>` yourself",
         "`git diff origin/<trunk>...HEAD`",
     ] {
