@@ -47,14 +47,15 @@ and `worktree-remove` keeps it.
 By-hand git there is unsafe: see
 [docs/workflow.md](../../docs/workflow.md#commands-in-a-workers-worktree).
 
-The subcommands below serve worker sessions: `worker-launch` wires `worker-permission` and
-`worker-fence` into the session it starts, the user runs `lead` and `workers`, any session runs
+The subcommands below serve worker sessions: `worker-launch` wires `worker-permission`,
+`worker-fence` and `message-form` into the session it starts, the user runs `lead` and `workers`, any session runs
 `verify` and `gate-lock`, and the lead runs the rest.
 
 Each subcommand has its own file under [`commands/`](commands/).
 
 - [`worker-permission`](commands/worker-permission.md): `PermissionRequest`
 - [`worker-fence`](commands/worker-fence.md): `PreToolUse`
+- [`message-form`](commands/message-form.md): `PreToolUse(SendMessage)`
 - [`grant`](commands/grant.md): run by the lead
 - [`worker-launch`](commands/worker-launch.md): run by the lead
 - [`launch-tick`](commands/launch-tick.md): run by the lead
