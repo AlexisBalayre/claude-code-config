@@ -1,0 +1,146 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T13:46:57.957Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47345842189",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47345842189",
+  "actor": "AlexisBalayre",
+  "commit_sha": "44ebc714f2b8a6a08a8b2d8134ffd1a5221b05e0",
+  "source": "pr",
+  "pr_number": 282,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "121-140, 235-237",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The takeover checks one lock (by reading its pid) but then renames whatever is at `runner` by that time. If another runner put a live lock there in between, it gets deleted, and both runners go on to drain the queue.",
+      "body": "**Two runners can both hold the runner lock after a stale-lock takeover.**\n\n`lock()` decides the lock is stale from a pid it read earlier, then renames whatever directory sits at `runner` when the rename runs:\n\n```rust\n        let pid = holder(&held);\n        if matches!(kill0(&pid), 0 | libc::EPERM) { ... refuse(...) }\n        // One winner: the rename takes the stale lock away from every other runner.\n        let stale = dir.join(format!(\"stale.{}\", std::process::id()));\n        if std::fs::rename(&held, &stale).is_ok() {\n            let _ = std::fs::remove_dir_all(&stale);\n        }\n```\n\nThe comment's \"one winner\" only holds if nothing replaced `runner` between the pid read and the rename. Nothing checks that.\n\n**Interleaving 1 (stale lock, two `run`s start together):** B and C both fail to install and read dead pid P. B renames the stale lock away, and on its next pass installs its own live lock. C's `kill0(P)` then returns ESRCH, so C renames **B's live lock** to `stale.C`, deletes it, and installs its own. Both runners drain.\n\n**Interleaving 2 (no stale lock needed):** while a finishing runner's `remove_dir_all(&held)` (line 235) has removed `pid` but not yet the directory, a starter reads `holder()` as `\"\"`. `kill0(\"\")` maps to ESRCH (`common.rs:415-422`), so it judges the lock stale. Meanwhile another starter's rename onto the now-empty directory succeeds, and the first then renames that live lock away.\n\n**What the doubled lock reaches:**\n- \"A second `run` exits 2\" (`.claude/hooks/commands/verify-queue.md`, ticket #270) no longer holds.\n- Both runners start the same heads, so each head is verified twice and takes two gate-lock slots.\n- Both copies write `logs/verify-<sha7>.log` (`lead_store.rs` `run_logged`), and the second truncates the first's log while it is still being written.\n- When one runner prints and removes `queue/<head>`, the other reads the missing file as a `drop`. It SIGTERMs its own verify and discards that result, so each runner reports part of the heads and its exit code covers only those.\n\nThe trigger is rare, but a lead issuing parallel tool calls, or a `run` started next to a lock left by SIGKILL, can reach it.\n\n**Fix:** after the rename, check that the directory moved aside still holds the pid judged stale, and give it back otherwise. An `flock(LOCK_EX|LOCK_NB)` on a file in `verify-queue/` would remove the stale case entirely.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/44ebc714f2b8a6a08a8b2d8134ffd1a5221b05e0/tools/hooks-rs/src/verify_queue.rs#L121-L140",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "218-232",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A head dropped in the last ≤200 ms before its verify finishes still has its verdict printed, and a red there still makes the run exit 1. The docs say a dropped running head's result is not printed.",
+      "body": "**A drop that lands between the last queue read and the verify's exit is printed and counted.**\n\nThe runner only learns about a drop when it rereads the queue folder (line 183). When a result arrives, it is printed without checking that the head's file still exists:\n\n```rust\nif let Ok((head, output)) = receiver.recv_timeout(Duration::from_millis(200)) {\n    running.remove(&head);\n    if dropped.remove(&head) {\n        continue;\n    }\n    ...\n    red |= !green;\n    println!(\"{}: {line}\", sha7(&head));\n    let _ = std::fs::remove_file(queue.join(&head));\n```\n\nSuppose the lead runs `verify-queue drop X` during the `recv_timeout` wait, and X's verify exits before the next loop pass. Then:\n- `X: verify: ...` is printed. That contradicts `.claude/hooks/commands/verify-queue.md` (\"its result is not printed\"), the lead skill's new line (\"`verify-queue drop <head>` stops a head whose branch moved, and its result is not printed\"), and ticket #270 (\"its result is not printed as current\").\n- `red |= !green` counts the dropped head, so a red from a head the lead has already abandoned sets exit 1.\n- `remove_file` quietly gets NotFound.\n\nWhile a head runs, only `drop` removes its queue file. So a missing file at result time means the head was dropped, and checking for it closes the window. A drop followed by a re-add before the result arrives leaves the file in place, so that result is still printed, which is correct.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/44ebc714f2b8a6a08a8b2d8134ffd1a5221b05e0/tools/hooks-rs/src/verify_queue.rs#L218-L232",
+      "suggestion": "            if dropped.remove(&head) || !queue.join(&head).exists() {\n                continue;\n            }"
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_queue.rs",
+      "line": "267-286",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`a_dropped_running_head_is_stopped_and_not_printed` can fail on a timestamp tie, and \"oldest first\" has no test",
+      "body": "**This test assumes `heads[0]` starts first, but the queue order on a timestamp tie is the commit id.**\n\n`Fixture::add_all` (lines 99-103) queues all three heads in one `verify-queue add` call, so their three files are created microseconds apart. `read_queue` sorts by `(modified, name)`. New-inode mtimes on Linux come from the coarse clock (about one jiffy), so the three files usually share an mtime. The order then falls back to the 40-hex commit id, which has no relation to creation order.\n\nWith one slot, the runner starts `queued[0]`, and the test then asserts it is `heads[0]`:\n\n```rust\nlet first = fixture.calls()[0].clone();\nassert!(\n    dropped.starts_with(first.trim_start_matches(\"start \")),\n    \"{first}\"\n);\n```\n\nThat passes only when `heads[0]` also sorts first by id, which is roughly one run in three on a tie. Confidence is medium because it rests on kernel timestamp granularity.\n\nNo test pins the \"oldest first\" order either: `adds_lists_and_drops_heads` sorts the listed output before comparing.\n\n**Fix:** drop whichever head the stub reports as started first, instead of hard-coding `heads[0]`. Then add an ordering test that adds heads one call at a time, with a pause longer than the mtime granularity, and asserts the `list` order.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/44ebc714f2b8a6a08a8b2d8134ffd1a5221b05e0/tools/hooks-rs/tests/verify_queue.rs#L267-L286",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "47-51",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The queue is ordered by file mtime, with ties broken by name. Linux timestamps tick coarsely, so `add C B A` in one call usually gives all three files the same mtime, and `list`/`run` then use id order rather than the order given (it matters when GATE_SLOTS < heads). The doc's \"oldest first\" holds only across separate `add` calls.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_queue.rs",
+      "line": "141",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test gaps: `runs_one_verify_at_a_time_with_one_slot` cannot catch a runner that ignores its own cap, because the gate lock at GATE_SLOTS=1 serializes anyway. There is also no test that dropping a queued, not-yet-running head during `run` keeps it from starting, and none for the SIGINT/SIGTERM path (exit 130, running groups killed) or the `verify: red: could not start` branch.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "223-229",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The result match builds `(green, line)` twice, and its `Err(_)` arm writes a \"verify: red\" string of its own that `verdict` already falls back to. `let green = output.as_ref().is_ok_and(|o| o.status.success()); let (out, err) = output.map(|o| (o.stdout, o.stderr)).unwrap_or_default(); let line = verdict(green, &out, &err);` is shorter (-4 +3).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "27",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`is_head` adds a third copy of the 40-hex check already in `pinned.rs:468` (and a near-identical one in `ready_check.rs:87`). A shared `pub(crate)` helper in `common.rs` would let all three use one definition.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.3387099000000005,
+  "duration_ms": 400096,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 19473,
+    "cache_read": 460278,
+    "cache_creation": 61083,
+    "total": 540852
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 144,
+      "output": 89884,
+      "cache_read": 2485693,
+      "cache_creation": 299837,
+      "cost_usd": 3.9778285999999987
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 11841,
+      "cache_read": 176578,
+      "cache_creation": 89895,
+      "cost_usd": 0.36088129999999996
+    }
+  ],
+  "permission_denials": []
+}
