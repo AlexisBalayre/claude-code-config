@@ -452,12 +452,26 @@ fn changes_prints_needs_once_for_a_head_s_own_round() {
 }
 
 #[test]
-fn changes_prints_no_needs_for_a_past_round_on_a_new_head() {
-    let fixture = LeadRepo::new("board-changes-stale");
+fn changes_prints_needs_for_a_verdict_carried_over_to_a_new_head() {
+    let fixture = LeadRepo::new("board-changes-carried");
     let mut pr = ready_pr(1, &fixture.head);
     pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
-    // The status still carries the past round's count: the head's own review has not run.
+    // CI carried the older round's counted status over to this head.
     fixture.serve(&[pr], &head_state("SUCCESS", "3 important finding(s)", &[]));
+    let out = fixture.board(&["--changes"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        out.stdout,
+        format!("#1 needs {}: review,importants\n", &fixture.head[..7])
+    );
+}
+
+#[test]
+fn changes_prints_no_needs_while_the_head_s_review_is_pending() {
+    let fixture = LeadRepo::new("board-changes-pending");
+    let mut pr = ready_pr(1, &fixture.head);
+    pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
+    fixture.serve(&[pr], &head_state("PENDING", "", &[]));
     let out = fixture.board(&["--changes"]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(!out.stdout.contains("needs"), "{}", out.stdout);

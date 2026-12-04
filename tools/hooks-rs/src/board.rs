@@ -324,7 +324,6 @@ impl Board {
         );
         let needs = needs(
             report.newest.as_ref(),
-            head,
             pr["isDraft"] == true,
             report.importants,
             &failing,
@@ -446,18 +445,17 @@ fn inbox(work: &Path) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", mark.display()))
 }
 
-/// The failing checks of a head whose own review round finished with findings. Only that round
-/// counts: a round on an older commit, or none yet, leaves the head unreported, so a past
-/// round's findings never show on a new head.
+/// The failing checks of a head whose review verdict counts findings. `importants` is read from
+/// the head's own `claude-review` status, so a verdict CI carried over to a trunk-merge or
+/// rebase head counts for it; a pending or failed status has no count, and a head with no
+/// review round yet or a draft is left unreported.
 fn needs(
     newest: Option<&(String, String)>,
-    head: &str,
     draft: bool,
     importants: Option<u64>,
     failing: &[&str],
 ) -> Option<String> {
-    let own_round = newest.is_some_and(|(_, oid)| oid == head);
-    (own_round && !draft && importants > Some(0)).then(|| failing.join(","))
+    (newest.is_some() && !draft && importants > Some(0)).then(|| failing.join(","))
 }
 
 /// One thing on a PR that needs the lead: a kind and a detail that changes with the thing.
@@ -714,19 +712,23 @@ mod tests {
     }
 
     #[test]
-    fn needs_only_on_the_head_s_own_finished_round() {
+    fn needs_only_on_a_counted_verdict() {
         let round = |oid: &str| ("2026-12-04T10:00:00Z".to_owned(), oid.to_owned());
         let (own, old) = (round("head1"), round("older"));
         let fails = ["importants", "threads"];
         let with = |newest: Option<&(String, String)>, draft, importants| {
-            needs(newest, "head1", draft, importants, &fails)
+            needs(newest, draft, importants, &fails)
         };
         assert_eq!(
             with(Some(&own), false, Some(2)).as_deref(),
             Some("importants,threads")
         );
-        // A past round's findings on a new head, no round yet, no verdict, no findings, a draft.
-        assert_eq!(with(Some(&old), false, Some(2)), None);
+        // A verdict carried over from an older commit's round still counts.
+        assert_eq!(
+            with(Some(&old), false, Some(2)).as_deref(),
+            Some("importants,threads")
+        );
+        // No round yet, no verdict (pending), no findings, a draft.
         assert_eq!(with(None, false, Some(2)), None);
         assert_eq!(with(Some(&own), false, None), None);
         assert_eq!(with(Some(&own), false, Some(0)), None);
