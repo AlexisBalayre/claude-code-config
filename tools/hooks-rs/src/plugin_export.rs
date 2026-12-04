@@ -40,9 +40,10 @@ fn export(args: &[String]) -> Result<(), String> {
         return Err(format!("{sha} is not the full id of a commit here"));
     }
 
-    let trunk = Some(Config::load(&main).get("GIT_TRUNK"))
-        .filter(|trunk| !trunk.is_empty())
-        .unwrap_or_else(|| "main".into());
+    let mut trunk = Config::load(&main).get("GIT_TRUNK");
+    if trunk.is_empty() {
+        trunk = "main".into();
+    }
     let head = format!("refs/heads/{trunk}");
     // From origin itself: a worker can rewrite the local refs.
     let listed = pinned_out(&main, &["ls-remote", "origin", &head])

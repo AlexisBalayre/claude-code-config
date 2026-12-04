@@ -111,6 +111,57 @@ fn with_held_plugin(name: &str) -> Repo {
 }
 
 #[test]
+fn a_plugin_file_may_copy_its_claude_original_byte_for_byte() {
+    let repo = Repo::new("plugins-copy");
+    repo.write(".claude/skills/pr-description/SKILL.md", NAMED);
+    repo.write(MANIFEST, &manifest("1.2.1"));
+    repo.passes("a copy equal to its original");
+}
+
+#[test]
+fn a_plugin_file_may_not_differ_from_its_claude_original() {
+    let repo = Repo::new("plugins-copy-differs");
+    repo.write(
+        ".claude/skills/pr-description/SKILL.md",
+        "---\nname: pr-description\n---\nolder body\n",
+    );
+    repo.write(MANIFEST, &manifest("1.2.1"));
+    repo.fails_with("differs from its original .claude/skills/pr-description/SKILL.md");
+}
+
+#[test]
+fn a_shipped_line_needs_its_file() {
+    let repo = Repo::new("plugins-shipped-file");
+    repo.write(SHIPPED, "core/skills/pr-description\ncore/agents/ghost\n");
+    repo.fails_with("lists core/agents/ghost, which has no plugins/core/agents/ghost.md");
+}
+
+#[test]
+fn a_shipped_skill_line_needs_its_skill_file() {
+    let repo = Repo::new("plugins-shipped-skill");
+    repo.write(SHIPPED, "core/skills/pr-description\ncore/skills/ghost\n");
+    repo.fails_with("lists core/skills/ghost, which has no plugins/core/skills/ghost/SKILL.md");
+}
+
+#[test]
+fn a_file_added_to_a_copied_skill_must_be_copied() {
+    let repo = Repo::new("plugins-copy-added");
+    repo.write(".claude/skills/pr-description/SKILL.md", NAMED);
+    repo.write(".claude/skills/pr-description/REF.md", "ref\n");
+    repo.write(MANIFEST, &manifest("1.2.1"));
+    repo.fails_with(".claude/skills/pr-description/REF.md has no copy");
+}
+
+#[test]
+fn a_copied_skill_file_must_keep_its_original() {
+    let repo = Repo::new("plugins-copy-stale");
+    repo.write(".claude/skills/pr-description/SKILL.md", NAMED);
+    repo.write("plugins/core/skills/pr-description/EXTRA.md", "extra\n");
+    repo.write(MANIFEST, &manifest("1.2.1"));
+    repo.fails_with("EXTRA.md has no original under .claude/skills/pr-description");
+}
+
+#[test]
 fn a_held_plugin_needs_no_marketplace_entry() {
     with_held_plugin("plugins-held").passes("a held plugin");
 }

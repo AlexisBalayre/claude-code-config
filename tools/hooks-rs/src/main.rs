@@ -31,6 +31,7 @@ mod push_check;
 mod push_gate;
 mod quality_checks;
 mod ready_check;
+mod remove_path;
 mod session;
 mod source_check;
 mod stamp;
@@ -115,6 +116,7 @@ fn main() {
         "launch-tick" => worker_launch::tick(rest),
         "worker-merge" => worker_merge::run(rest),
         "install-drafts" => install_drafts::run(rest),
+        "remove-path" => remove_path::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         "source-check" => source_check::run(),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.

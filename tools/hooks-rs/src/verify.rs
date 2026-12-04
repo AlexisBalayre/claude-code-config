@@ -132,7 +132,7 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
     // release build. A diff that fails counts as a change.
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings and the Hooks
-    // workflow, and compile in files of .claude/worker/. That workflow's paths list the same.
+    // workflow and compile in files of .claude/worker/. That workflow's paths list the same.
     let outside = [
         "setup.sh",
         ".claude/settings.json",

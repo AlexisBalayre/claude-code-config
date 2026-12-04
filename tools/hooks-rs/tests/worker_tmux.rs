@@ -1109,6 +1109,24 @@ fn a_title_reaches_tmux_as_text_cut_to_60_characters() {
     assert!(line.ends_with(&format!("  {}", "é".repeat(60))), "{line}");
 }
 
+#[test]
+fn a_title_loses_the_characters_that_hide_or_reorder_text() {
+    for (name, mark) in [
+        ("zwsp", '\u{200b}'),
+        ("zwj", '\u{200d}'),
+        ("rlo", '\u{202e}'),
+        ("pdi", '\u{2069}'),
+    ] {
+        let line = tree_line(
+            &format!("line-hidden-{name}"),
+            "idle",
+            &format!("a{mark}b"),
+            None,
+        );
+        assert!(line.ends_with("  ab"), "{name}: {line}");
+    }
+}
+
 // The cut comes first, then the `;` trim, then the doubling of `#`: a title that puts either
 // mark on the 60th character tells the orders apart.
 #[test]

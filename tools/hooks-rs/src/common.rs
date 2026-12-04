@@ -383,7 +383,7 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
 }
 
 /// Lock `file` exclusively until it is closed, retrying for `wait` while another process holds
-/// it: false when one still does.
+/// it: Ok(false) when one still does then, and Err when flock fails for another reason.
 // Never a blocking flock: a worker can open the lead's state, and one that held a lock there
 // would stall the lead for good.
 #[allow(unsafe_code)]
