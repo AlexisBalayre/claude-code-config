@@ -1,0 +1,204 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T12:23:26.095Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47332604888",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47332604888",
+  "actor": "AlexisBalayre",
+  "commit_sha": "74e69f71fd683f8de6093e21e47f1ffd924a7ea0",
+  "source": "pr",
+  "pr_number": 268,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "588",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Turning a carriage return into `;` lets `aws --cli-read-timeout 5\\r ssm get-parameter ...` through; the base refused it, and bash still runs `aws ssm` there because a carriage return is an ordinary character to bash.",
+      "body": "**This is a regression: a call the base refused now passes.** `flat` now turns every `\\r` into `;`. Bash does not treat a carriage return as a separator or as whitespace: it stays part of the word it touches. So the hook now splits what bash runs as one command into two.\n\nTrace for `aws --cli-read-timeout 5\\r ssm get-parameter --name /db/pw --with-decryption`:\n- **Base:** `shell_words` reads `\\r` as whitespace, so the call stays one command. `invokes_secret(\"aws\", …)` finds `ssm` and denies.\n- **Head:** the split gives `[aws --cli-read-timeout 5]` and `[ssm get-parameter …]`.\n  - Neither command matches `runs_secret`.\n  - Neither first word starts with `$`.\n  - No unreadable marker is present (`$`, backtick, `-exec`, `eval`/`function`, shell `-c`, `#`), so `plain` is true and the call gets no decision.\n- Bash passes `5\\r` as one argument and runs `aws ssm get-parameter`.\n\nThe doc line \"A carriage return is read as a separator, which only over-refuses\" (`.claude/hooks/commands/worker-secrets.md`) is false for the same reason.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/74e69f71fd683f8de6093e21e47f1ffd924a7ea0/tools/hooks-rs/src/worker_permission.rs#L583-L600\n\n**Fix:** don't split on `\\r`. Send a call that holds one to the word scan instead: add `\"\\r\"` to the `unreadable` substring list. The scan already treats `\\r` as a word boundary, so `echo hi\\rSECURITY help` stays denied. Then fix the doc line to match.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "598-603",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The `eval` and `-exec` checks read the raw command text, so a quoted or escaped spelling bash still runs (`ev''al 'op read x'`, `e\\val 'op read x'`, `find . -ex''ec op read x {} +`) is never marked unreadable and is allowed.",
+      "body": "**The `eval` and `-exec` forms this PR claims to close can still pass with quoting.** Both checks read the raw `command`, before quotes are removed:\n\n```rust\nlet unreadable = [\"`\", \"$\", \"-exec\"].iter().any(|text| command.contains(text))\n    || command.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))\n        .any(|word| matches!(word, \"function\" | \"eval\"))\n```\n\nBash removes quotes and backslashes before it looks up a builtin or hands `find` its arguments:\n- `ev''al` and `e\\val` both run `eval`.\n- `-ex''ec` reaches `find` as `-exec`.\n\nTrace for `ev''al 'op read x'`:\n- The raw split gives `ev`, `al`, `op`, `read`, `x`, so no `eval` word is found.\n- No `$`, backtick or `-exec` is present, so `plain` is true.\n- `runs_secret([\"eval\",\"op read x\"])` is false, so the call gets no decision.\n\n`find . -ex''ec op read x {} +` passes the same way: `runs_secret` stops at `find`. The doc lists `eval` and `-exec` as refused constructs, and the tool name in these calls is literal, so this is not the declared open case of a name built at run time.\n\nThe shell `-c` check already gets this right because it reads the `shell_words` output.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/74e69f71fd683f8de6093e21e47f1ffd924a7ea0/tools/hooks-rs/src/worker_permission.rs#L598-L603\n\n**Fix:** run the `eval`/`function`/`-exec` checks on the text with `'`, `\"` and `\\` removed, or on the `shell_words` output.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "651-663",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The word scan drops quotes but keeps the `$` of `$'...'`/`$\"...\"`, so `o$'p' item list` scans as `o`,`p` while the shell runs `op item list`.",
+      "body": "**A plain `$'...'` quote still hides a secrets tool from the word scan.** The doc says the scan \"drops quotes and backslashes as the shell drops them\" and lists `$'...'` as an unreadable construct. But the scan removes only `'`, `\"` and `\\`, and keeps the `$` that opens an ANSI-C (`$'...'`) or locale (`$\"...\"`) quote. It then splits words on that `$`.\n\n```rust\nescaped = c == '\\\\' && !escaped;\nif !matches!(c, '\\'' | '\"' | '\\\\') {\n    lower.push(c);\n}\n```\n\nTrace for `o$'p' item list`:\n- The `$` marks the call unreadable, so it goes to the scan.\n- `shell_words` gives `o$p`, and `runs_secret` is false.\n- The first word does not start with `$`.\n- The scan builds `o$p item list` and splits it into `o`, `p`, `item`, `list`, so no tool matches.\n- Bash and zsh read `$'p'` as `p` and run `op item list`.\n\n`s$'ecurity' find-generic-password -s foo -w` and `o$\"p\" item list` pass the same way. Nothing is decoded or built at run time here, so this is not the declared open `$'\\x6f\\x70'` case.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/74e69f71fd683f8de6093e21e47f1ffd924a7ea0/tools/hooks-rs/src/worker_permission.rs#L651-L663\n\n**Fix:** before the loop, drop a `$` that opens a quote: `bare.replace(\"$'\", \"'\").replace(\"$\\\"\", \"\\\"\")`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "604-612",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The shell `-c` check knows only bash/sh/zsh/dash/ksh/fish with a short `-c`, so `csh -c`/`tcsh -c` (shipped in macOS /bin), `rbash -c` (Debian/Ubuntu) and `fish --command` pass.",
+      "body": "**This PR claims to close `sh -c`, but the check covers only six shell names and only a short `-c` cluster.**\n\n```rust\nmatches!(\n    basename(word).to_ascii_lowercase().as_str(),\n    \"bash\" | \"sh\" | \"zsh\" | \"dash\" | \"ksh\" | \"fish\"\n) && words[at + 1..].iter().any(|arg| inline_code(\"sh\", arg))\n```\n\nTrace for `tcsh -c 'op item list'`:\n- `tcsh` is not in the list, and there is no `$`, backtick or `#`, so `plain` is true.\n- `invokes_secret(\"tcsh\", …)` is false, because `tcsh` is neither a tool nor an interpreter. The call gets no decision.\n- `csh`, which macOS ships in `/bin`, and `rbash` behave the same.\n\n`fish --command 'op item list'` also passes: `inline_code(\"sh\", \"--command\")` fails the option-cluster test. The doc names `fish` as a shell whose `-c` is refused.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/74e69f71fd683f8de6093e21e47f1ffd924a7ea0/tools/hooks-rs/src/worker_permission.rs#L604-L612\n\n**Fix:** add the other common shells (`csh`, `tcsh`, `rbash`, `ash`, `mksh`), and accept fish's long `--command`.",
+      "suggestion": "                    \"bash\" | \"sh\" | \"zsh\" | \"dash\" | \"ksh\" | \"fish\" | \"csh\" | \"tcsh\" | \"rbash\" | \"ash\" | \"mksh\"\n                ) && words[at + 1..].iter().any(|arg| inline_code(\"sh\", arg) || arg.starts_with(\"--command\"))"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "647-663",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `join = false` pass (the backslash-newline becomes a space) is never needed by any test. Reducing `[true, false]` to `[true]` leaves the suite green.",
+      "body": "**No test fails without the split pass that this fix adds.** `docs/conventions/testing.md` says: \"A bug fix lands with a regression test that fails without the fix.\"\n\nThe shipped comment cases have a space or `:` before the backslash:\n- `cat x # a note \\` then newline, then `op read x`\n- `# a note \\` then newline, then `npm --prefix x run secrets`\n- `# see C:\\` then newline, then `SECURITY help`\n\nIn each, the joined pass alone already has a word boundary (`note op`, `c:security`). The `join = false` pass matters only when the backslash follows a word character: `cat x #note\\` then newline, then `op read x` joins to `#noteop`. No test has that shape. Changing `[true, false]` to `[true]` keeps every test's verdict.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/74e69f71fd683f8de6093e21e47f1ffd924a7ea0/tools/hooks-rs/src/worker_permission.rs#L647-L663\n\n**Fix:** add `\"cat x #note\\\\\\nop read x\"` and `\"#note\\\\\\nnpm --prefix x run secrets\"` to the deny list in `a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "556, 561",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `matches!(name, \"npx\" | \"bunx\")` and `.to_ascii_lowercase()` on `later` are not pinned. Dropping the `npx`/`bunx` arm, or the lowercase of the later word, leaves the suite green.",
+      "body": "**Two parts of the new runner clause have no test that fails without them** (`docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix\").\n\n- **The `npx`/`bunx` arm (line 556).** Every `npx`/`bunx` case in the tests is already denied by `invokes_secret`'s `runs_operand`, which skips `-p`/`--package`. The arm matters only when another option that takes a value comes first, as in `npx --registry URL op read x`. No test has that shape.\n- **The `.to_ascii_lowercase()` on `later` (line 561).** Every wrapper case that reaches this clause is lowercase. `ls && pnpm exec SECURITY help` is denied earlier, through `runs_operand`. A case like `pnpm exec --filter app OP read x` would pin the lowercase.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/74e69f71fd683f8de6093e21e47f1ffd924a7ea0/tools/hooks-rs/src/worker_permission.rs#L552-L564\n\n**Fix:** add `\"npx --registry https://r op read x\"`, `\"bunx --bun security help\"` and `\"pnpm exec --filter app SECURITY help\"` to the deny test.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "598-613",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A string run by another interpreter or reader (`python3 -c \"...os.system('op read x')\"`, `node -e`, `echo 'op read x' | sh`) is allowed even though the tool name is literal in the text; the doc declares these open, but its reason (\"no text shows them\") does not hold, and `inline_code` already recognizes those interpreters' code flags.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "598-613",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "Brace expansion (`{op,read} op://vault/item`), zsh `=op item list` and a glob command (`/usr/bin/securit? find-generic-password`) are not in the unreadable list, so the plain split reads the word as a literal command name and the call passes; the base allowed these too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "361-394",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "The \"a secrets tool named anywhere after a wrapper counts\" rule fires only for wrappers in RUN_NEXT, so runners outside the list (uv run, poetry run, bundle exec, watch, flock, direnv/mise exec, git bisect run) still run op/security/vault while the call passes as plain.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "651-663",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "An empty substitution inside the name (``o``p item list``, `o$()p item list`) passes the word scan; this falls under the doc's declared limit of a tool name built at run time.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "14",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc says a `$(...)` as the command word is not seen, but the new first-word check refuses any command whose first word starts with `$`, and `$(printf op)` splits to a first word `$(printf`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "81-115",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Several new deny cases repeat a path another case already covers (`-execdir` beside `-exec`, `ksh -c` and `bash -lc` beside `sh -c`/`bash -l -c`, `\"${ op read x; }\"` beside `echo $X op read`); dropping them saves about 7 lines with the same coverage.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The benign `cat secrets.md` case is a plain call that never reaches the new file predicate; a benign secrets-adjacent file behind an unreadable form (e.g. `echo $HOME; cat docs/secret-handling.md`) would pin it, and only the `sh`/`py` extension arms are exercised.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.4078688000000006,
+  "duration_ms": 391821,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 19349,
+    "cache_read": 347735,
+    "cache_creation": 60282,
+    "total": 427382
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 76,
+      "output": 81702,
+      "cache_read": 898483,
+      "cache_creation": 202739,
+      "cost_usd": 3.0085816000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 16039,
+      "cache_read": 208202,
+      "cache_creation": 87202,
+      "cost_usd": 0.3992872
+    }
+  ],
+  "permission_denials": []
+}
