@@ -1,0 +1,155 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T14:35:50.767Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47354846201",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47354846201",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4dfea2c3eae96e98dc31dbe71af1ec5e47f27d01",
+  "source": "pr",
+  "pr_number": 248,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ea54517ceafbc67c5d256bf5035fbc01df121525",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "302-304",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "133-137",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "618-670",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "618-670",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "745-762",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "530",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `!(lead && left_behind)` — no test pins the `lead &&`. Mutant `&& !left_behind` (empty-file exemption extended to visible paths) passes the suite.",
+      "body": "**Concern.** The delta limits the empty-file exemption to paths left to the lead. The only test that writes an empty file, `takes_an_added_hidden_path_over_an_empty_file_a_sandbox_left` (tests/worker_merge.rs L742-748), uses `.env.test`, which is a lead path. It passes with or without `lead &&`. Every visible-path test writes a non-empty `notes.txt` (`\"mine\\n\"` at L754, L801, L817), so `left_behind` is false in all of them.\n\n**Mutant that passes.** `&& !left_behind` in place of `&& !(lead && left_behind)`. With it, an empty untracked `notes.txt` in the way of an added visible `notes.txt` is accepted without a word.\n\n**Missing test.**\n```rust\n#[test]\nfn refuses_an_empty_untracked_file_in_the_way_of_a_visible_added_path() {\n    let fixture = Fixture::new(\"merge-visible-empty-in-the-way\");\n    fixture.move_trunk(\"notes.txt\", \"k\\n\");\n    write(&fixture.tree.join(\"notes.txt\"), \"\");\n    fixture.assert_refused(\"notes.txt is in the worktree and not in the branch\");\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4dfea2c3eae96e98dc31dbe71af1ec5e47f27d01/tools/hooks-rs/src/worker_merge.rs#L525-L531",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "520",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `lead && left_to_the_lead(above) || *above == path` — nothing pins that a visible path stops only on itself. Mutant `!above.is_empty()` alone (every ancestor checked for visible paths) passes.",
+      "body": "**Concern.** The comment at L513 says a visible path \"stops only on itself\". The only visible-path test of `run()`, `refuses_an_untracked_file_in_the_way_of_a_visible_added_path` (L751), has `above == path`, so both arms of the `||` lead to the same refusal. No test reaches `run()` with an untracked ancestor folder of a visible added path. Every fixture that adds into an existing folder either tracks that folder at HEAD, or plants the blocker after `merged()` has run.\n\n**Mutant that passes.** `.filter(|above| !above.is_empty())`. It also checks every ancestor of a visible path, so an untracked sibling in the added path's folder (`docs2/y` beside an added `docs2/a.txt`) refuses a merge that should go through. The suite stays green. It also stays green if only `lead &&` is dropped.\n\n**Missing test**, modelled on `takes_an_added_hidden_path_into_a_tracked_folder`:\n```rust\n#[test]\nfn takes_a_visible_added_path_beside_an_untracked_file_in_its_folder() {\n    let fixture = Fixture::new(\"merge-visible-beside-untracked\");\n    fixture.move_trunk(\"docs2/a.txt\", \"k\\n\");\n    write(&fixture.tree.join(\"docs2/y\"), \"mine\\n\");\n    let out = fixture.merge();\n    assert_eq!(out.code, 0, \"{}\", out.text());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4dfea2c3eae96e98dc31dbe71af1ec5e47f27d01/tools/hooks-rs/src/worker_merge.rs#L512-L532",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "534-539",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `whose` branch is unpinned. Mutants that swap the two strings, or hard-code either one, pass the suite.",
+      "body": "**Concern.** `assert_refused` (tests/worker_merge.rs L188-200) matches a substring of stderr. Each refusal test that reaches this code (L722, L730, L738, L755, L764) passes it only the shared prefix: `X is in the worktree and not in the branch` or `in the way of X`. No test anywhere contains `leaves to you` or `move it away`. A visible-path refusal that tells the lead the sandbox left the path to them still passes. So does a lead-path refusal that drops the install-by-hand hint.\n\n**Missing test.** Tighten the existing assertions instead of adding tests:\n```rust\nfixture.assert_refused(\"in the way of notes.txt: move it away\"); // L755\nfixture.assert_refused(\"in the way of .env.test, a path the worker's sandbox leaves to you\"); // L722\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4dfea2c3eae96e98dc31dbe71af1ec5e47f27d01/tools/hooks-rs/src/worker_merge.rs#L533-L543",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "512-544",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The visible-path case-fold check runs in `run()` when the lead runs worker-merge, not when the worker takes the command. On macOS, an untracked case-variant file created between those two moments is still overwritten by `restore --worktree`. The take command's `ls-files --others` under `--literal-pathspecs` is case-sensitive, so it misses `README.md` for an added `readme.md`. Like the hidden-path window recorded last round, this needs the worker to write while it waits for the merge.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "495-496",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment \"it is here, outside the sandbox, that one in the way of a path left to the lead stops\" is now incomplete. The loop at L512 checks every added path, so an untracked file on a visible added path also stops here. Suggested wording: \"...that an untracked file in the way of an added path stops\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "513-514",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment's \"`read-tree -i` no longer finds\" describes how the code used to behave, which `docs/conventions/core.md` §Comments bans as a changelog comment. State the standing WHY instead: the command's `read-tree -i` cannot see a macOS case-folded clash with an untracked file, so `run()` checks it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6225274,
+  "duration_ms": 216352,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 11241,
+    "cache_read": 401219,
+    "cache_creation": 66206,
+    "total": 478682
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 26,
+      "output": 17842,
+      "cache_read": 475719,
+      "cache_creation": 104073,
+      "cost_usd": 1.1710708000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 16376,
+      "cache_read": 526956,
+      "cache_creation": 93962,
+      "cost_usd": 0.4514566
+    }
+  ],
+  "permission_denials": []
+}
