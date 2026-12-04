@@ -1,0 +1,101 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T12:48:26.087Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47337298498",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47337298498",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0bf690ccc0041e6e7a2eb8142040ac254244ea5d",
+  "source": "pr",
+  "pr_number": 276,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "161",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `void refresh($)` line in the `command.run` hook is not pinned. Delete it and the suite still passes, because the test always has the session-start poll in flight and only asserts the single run count.",
+      "body": "**Test adequacy: the hook's `void refresh($)` call is not covered by any test.**\n\nThis PR changes `void refresh($)`, and that call is what gives `/board` a current board. Only one test runs `/board`: `/board answers at once while a poll runs, and puts nothing in the context`. It calls the command while the `session.start` refresh is still held by the gate. `refresh` is `running ??= run($).finally(...)`, so the hook's call just joins the run already in flight. Every assertion in that test therefore comes out the same whether the hook calls `refresh` or not: `opened`, `seen.runs` before and after `release()`, and the returned answer.\n\nThe suite would pass with this version of the hook:\n```tsx\non('command.run', { command: 'board' }, async ($) => {\n  await $.ui.open({ id: PANE, title: 'PR board', closeOnEscape: true })\n  return { text: 'PR board opened', isTextDisplayOnly: true }\n})\n```\nThat hook leaves the pane stale once the first poll has finished.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0bf690ccc0041e6e7a2eb8142040ac254244ea5d/.claude/mods/lead-board/hooks/register.tsx#L159-L163\n\n**Missing test**, written in the file's style. It runs `/board` with no poll in flight and checks that the pane redraws after the refresh, which is what the new comment says happens:\n```tsx\ntest('/board with no poll running starts a board run, and the pane shows it once it ends', async ($, on) => {\n  const clock = mock.clock(on)\n  let verdict = 'FAIL [ci]'\n  const seen = stub(on, { board: () => ok(ROW(5, verdict) + '\\n') })\n  on('ui.open', () => ({ value: { isPlaced: true } }))\n\n  await $.session.start(START)\n  await clock.settle()\n  expect(seen.runs).toEqual([`${BOARD} in /repo`])\n\n  verdict = 'PASS'\n  expect(await $.command.run({ command: 'board' })).toEqual({ text: 'PR board opened', isTextDisplayOnly: true })\n  await clock.settle()\n  expect(seen.runs).toEqual([`${BOARD} in /repo`, `${BOARD} in /repo`])\n  const ui = await $.ui.mount(PANE)\n  expect((await ui.find({ type: 'Text', text: /READY/ }))?.text).toBe(' READY ')\n  await ui.unmount()\n})\n```\nAdjust the helper names (`stub`, `ok`, `ROW`, `START`) to match the file if they differ.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/test/lead-board.test.tsx",
+      "line": "142-145",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "After `release()` the test only re-asserts the run count. It does not check that the refresh finished and the board was updated: no status or pane assertion follows the release. A hook that answered and dropped the refresh result entirely would pass. The test above closes this too, but only for the unshared-run case. Adding `expect(seen.status).toContain('ready: #5')` after `await clock.settle()` would pin the post-answer completion in the shared-run case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "157-158",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment is two lines, and its second sentence, \"The pane redraws when the refresh ends\", restates what `run()` already does at `$.ui.invalidate('ui.render')`. The seam-duplication test in `docs/conventions/core.md` §Comments says to delete a call-site copy of what the callee already shows. Only the WHY of the unawaited refresh and the display-only text is load-bearing. Replace the pair with a single line: `// Answers at once: awaiting the refresh (seconds) left the engine with no answer; display-only keeps the board out of the context.` Line delta: `-2 +1`. Behavior is unchanged because only a comment goes.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0065791999999998,
+  "duration_ms": 97502,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 9856,
+    "cache_read": 239694,
+    "cache_creation": 37553,
+    "total": 287115
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 22,
+      "output": 13532,
+      "cache_read": 308585,
+      "cache_creation": 61705,
+      "cost_usd": 0.753629
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 5887,
+      "cache_read": 148912,
+      "cache_creation": 71650,
+      "cost_usd": 0.25295019999999996
+    }
+  ],
+  "permission_denials": []
+}
