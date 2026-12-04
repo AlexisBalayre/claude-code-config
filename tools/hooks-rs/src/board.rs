@@ -329,14 +329,8 @@ impl Board {
             report.importants,
             &failing,
         );
-        let found = actions(
-            head,
-            &word,
-            &report.red,
-            report.threads,
-            &merge,
-            needs.as_deref(),
-        );
+        let mut found = actions(head, &word, &report.red, report.threads, &merge);
+        found.extend(needs.map(|fails| ("needs", format!("{}: {fails}", sha7(head)))));
         (row, word, notices, found)
     }
 
@@ -469,25 +463,22 @@ fn needs(
 /// One thing on a PR that needs the lead: a kind and a detail that changes with the thing.
 type Action = (&'static str, String);
 
-/// What on a PR needs the lead, as counts and a head: never a check name or a path, which a
-/// worker wrote and which would reach the lead's wake-up lines. `threads` is `(unresolved, all)`: the line is keyed
-/// on the total, so a thread that opens beside another still prints once.
+/// What on a PR needs the lead, as counts and a head: never a CI check name or a path, which a
+/// worker wrote and which would reach the lead's wake-up lines. (A `needs` line, added by
+/// the caller, holds only ready-check's fixed row names.) `threads` is `(unresolved, all)`:
+/// the line is keyed on the total, so a thread that opens beside another still prints once.
 fn actions(
     head: &str,
     word: &str,
     red: &[String],
     threads: (usize, u64),
     merge: &str,
-    needs: Option<&str>,
 ) -> Vec<Action> {
     let mut found = Vec::new();
     // The head is in the line, so a new head that is ready or red again is new.
     let head = sha7(head);
     if word == "ready" {
         found.push(("ready", head.to_owned()));
-    }
-    if let Some(fails) = needs {
-        found.push(("needs", format!("{head}: {fails}")));
     }
     if word == "CI failed" {
         found.push(("red", format!("{head} failed: {}", red.len())));
@@ -515,10 +506,16 @@ fn changed(work: &Path, prs: &[(u64, Vec<Action>)], out: &mut impl Write) -> Res
                 .trim_end()
                 .to_owned()
                 + "\n";
-            if !seen.lines().any(|old| old == line.trim_end()) {
+            // The record holds a needs line up to its colon: the head is once, whichever
+            // checks fail on later runs.
+            let key = match (*kind, line.split_once(':')) {
+                ("needs", Some((key, _))) => key.to_owned() + "\n",
+                _ => line.clone(),
+            };
+            if !seen.lines().any(|old| old == key.trim_end()) {
                 shown += &line;
             }
-            current += &line;
+            current += &key;
         }
     }
     out.write_all(shown.as_bytes())
@@ -678,61 +675,55 @@ mod tests {
 
     #[test]
     fn a_quiet_pr_has_no_action() {
-        assert!(actions("abcdef0123", "CI pending", &[], (0, 2), "clean", None).is_empty());
+        assert!(actions("abcdef0123", "CI pending", &[], (0, 2), "clean").is_empty());
     }
 
     #[test]
     fn reads_ready_red_threads_and_conflicts() {
         let red = ["build=FAILURE".to_owned()];
         assert_eq!(
-            actions(
-                "abcdef0123",
-                "CI failed",
-                &red,
-                (1, 3),
-                "conflicts: a b",
-                None
-            ),
+            actions("abcdef0123", "CI failed", &red, (1, 3), "conflicts: a b"),
             [
                 ("red", "abcdef0 failed: 1".to_owned()),
                 ("threads", "open, 3 in all".to_owned()),
                 ("conflict", "paths: 2".to_owned())
             ]
         );
-        let ready = actions("abcdef0123", "ready", &[], (0, 0), "clean", None);
+        let ready = actions("abcdef0123", "ready", &[], (0, 0), "clean");
         assert_eq!(ready, [("ready", "abcdef0".to_owned())]);
     }
 
     #[test]
     fn needs_prints_once_per_head_and_again_on_a_new_one() {
         let work = state("needs");
-        let on = |head: &str| {
-            let found = actions(
-                head,
-                "1 important",
-                &[],
-                (0, 0),
-                "clean",
-                Some("importants,review"),
-            );
+        let on = |head: &str, fails: &str| {
+            let found = vec![("needs", format!("{head}: {fails}"))];
             lines(&work, &[(7, found)]).unwrap()
         };
-        assert_eq!(on("abcdef0123"), "#7 needs abcdef0: importants,review\n");
-        assert_eq!(on("abcdef0123"), "");
-        assert_eq!(on("1234567abc"), "#7 needs 1234567: importants,review\n");
+        assert_eq!(
+            on("abcdef0", "importants,checks"),
+            "#7 needs abcdef0: importants,checks\n"
+        );
+        // The same head with other checks failing is not new.
+        assert_eq!(on("abcdef0", "importants"), "");
+        assert_eq!(on("abcdef0", "importants,threads"), "");
+        assert_eq!(
+            on("1234567", "importants"),
+            "#7 needs 1234567: importants\n"
+        );
     }
 
     #[test]
     fn needs_only_on_the_head_s_own_finished_round() {
         let round = |oid: &str| ("2026-12-04T10:00:00Z".to_owned(), oid.to_owned());
         let (own, old) = (round("abc"), round("old"));
-        let fails = ["review", "importants"];
+        let fails = ["importants", "threads"];
         let with = |newest: Option<&(String, String)>, draft, importants| {
             needs(newest, "abc", draft, importants, &fails)
         };
         assert_eq!(
             with(Some(&own), false, Some(2)).as_deref(),
-            Some("review,importants")
+            Some("importants,threads")
         );
         // A past round's findings on a new head, no round yet, no verdict, no findings, a draft.
         assert_eq!(with(Some(&old), false, Some(2)), None);
@@ -759,7 +750,7 @@ mod tests {
         let checks = vec!["a=FAILURE".to_owned(); count];
         vec![(
             7,
-            actions("abcdef0123", "CI failed", &checks, (0, 0), "clean", None),
+            actions("abcdef0123", "CI failed", &checks, (0, 0), "clean"),
         )]
     }
 
@@ -795,7 +786,6 @@ mod tests {
                     &["a=FAILURE".to_owned()],
                     (0, 0),
                     "clean",
-                    None,
                 ),
             )]
         };
