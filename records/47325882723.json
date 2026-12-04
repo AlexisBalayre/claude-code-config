@@ -1,0 +1,105 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T11:34:22.469Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47325882723",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47325882723",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e066e6e3e21c8a1d73f253c40a2d6f30270c6f82",
+  "source": "pr",
+  "pr_number": 262,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "33c877ddea2ed251a50d93559d1c99a6f7dabdfc",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "143-152",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "180",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `[plugin, \"skills\", name] => format!(\"plugins/{plugin}/skills/{name}/SKILL.md\")` arm of the shipped-line rule is covered by no test; only the agents arm is asserted failing.",
+      "body": "**Test adequacy: no test covers the skills arm of the new shipped-line rule.**\n\nThis delta is a fix, and `docs/conventions/testing.md` asks that a bug fix land with a regression test that fails without the fix. The new rule has two arms:\n\n```rust\n[plugin, \"skills\", name] => format!(\"plugins/{plugin}/skills/{name}/SKILL.md\"),\n[plugin, \"agents\", name] => format!(\"plugins/{plugin}/agents/{name}.md\"),\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e066e6e3e21c8a1d73f253c40a2d6f30270c6f82/tools/hooks-rs/src/check_plugins.rs#L177-L183\n\n`a_shipped_line_needs_its_file` writes `core/agents/ghost`, so it covers only the agents arm. In every other test, each shipped skill line has its `SKILL.md` in the tree, so the skills arm never fires. If that arm is replaced with `[_, \"skills\", _] => continue,`, the whole suite still passes.\n\nThe earlier rule at L166-175 does not cover this case. It reports a missing `SKILL.md` only when some other file exists under `plugins/<p>/skills/<name>/`. That leaves the skills arm as the only check for a shipped skill line whose plugin folder is gone entirely. This is case 4 of the previous round's finding, the plugin copy deleted while its `shipped.txt` line stays.\n\nA test that pins it, in `tools/hooks-rs/tests/check_plugins.rs`:\n\n```rust\n#[test]\nfn a_shipped_skill_line_needs_its_skill_file() {\n    let repo = Repo::new(\"plugins-shipped-skill\");\n    repo.write(SHIPPED, \"core/skills/pr-description\\ncore/skills/ghost\\n\");\n    repo.fails_with(\"lists core/skills/ghost, which has no plugins/core/skills/ghost/SKILL.md\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "139-155",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The copy-check guards are not pinned by a focused passing test: a `.claude/skills/<name>/` folder with extra files that no plugin ships, a held plugin, and a nested file such as `refs/a.md` (the `parts[3..].join` path). Dropping the `{copy}/SKILL.md` guard may be caught only if `this_repository_passes` happens to contain such a private skill with extra files.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "177",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment `// Each shipped skill or agent has its file.` only restates what the loop and its error message already say. `docs/conventions/core.md` §Comments asks a comment to explain WHY, never WHAT, so delete it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1455833999999996,
+  "duration_ms": 143620,
+  "num_turns": 11,
+  "tokens": {
+    "input": 14,
+    "output": 9151,
+    "cache_read": 315717,
+    "cache_creation": 45788,
+    "total": 370670
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 26,
+      "output": 16114,
+      "cache_read": 393833,
+      "cache_creation": 72618,
+      "cost_usd": 0.9016045999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 6911,
+      "cache_read": 171418,
+      "cache_creation": 63070,
+      "cost_usd": 0.2439788
+    }
+  ],
+  "permission_denials": []
+}
