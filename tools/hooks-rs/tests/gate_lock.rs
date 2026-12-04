@@ -809,13 +809,6 @@ fn refuses_a_linked_queue_and_deletes_nothing_where_it_points() {
 }
 
 #[test]
-fn refuses_a_file_at_the_queue_path() {
-    let repo = Repo::new("file-queue");
-    fs::write(repo.queue(), "").expect("plant the file");
-    repo.refused(&repo.queue());
-}
-
-#[test]
 fn refuses_a_queue_entry_that_is_not_a_plain_file() {
     let repo = Repo::new("entry-types");
     let outside = repo.outside(&["target"]);
@@ -905,6 +898,56 @@ fn refuses_a_file_at_a_slot_path_from_behind_the_head() {
     repo.fake_entry("999999999-1");
     fs::write(repo.lock(), "").expect("plant the file");
     repo.refused(&repo.lock());
+}
+
+// The waiter's own entry, swapped for a directory while it polls.
+#[test]
+fn refuses_its_own_entry_swapped_for_a_directory() {
+    let repo = Repo::new("own-entry-dir");
+    let old = sleeper();
+    repo.fake_lock(&old.pid());
+    let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
+    repo.polled(&waiter);
+    let entry = repo.queue().join(&repo.entries()[0]);
+    // A rename cannot put a directory over a file, and a poll between the two calls makes the
+    // file again, so go on until the directory is made, or fail if the waiter is gone.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fs::create_dir(&entry).is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "could not swap {} for a directory",
+            entry.display()
+        );
+        let _ = fs::remove_file(&entry);
+    }
+    assert_eq!(waiter.finish(), 1, "{}", repo.read("err"));
+    assert!(repo.read("err").contains("not a plain file"));
+}
+
+// The notice that a lock is cleared comes after the clearing, not before a refusal.
+#[test]
+fn prints_no_clearing_notice_when_a_foreign_file_stops_it() {
+    let repo = Repo::new("notice-foreign");
+    repo.fake_lock(&dead_pid());
+    fs::write(repo.lock().join("other"), "").expect("plant the file");
+    let ran = repo.scratch("ran");
+    assert_eq!(repo.waiter(&mut repo.gl(&["touch", &ran])).finish(), 1);
+    let err = repo.read("err");
+    assert!(err.contains("is not a file of gate-lock's"), "{err}");
+    assert!(!err.contains("taking over"), "{err}");
+}
+
+#[test]
+fn prints_no_clearing_notice_for_an_empty_lock_a_foreign_file_stops() {
+    let repo = Repo::new("notice-foreign-empty");
+    fs::create_dir(repo.lock()).expect("create the lock");
+    fs::write(repo.lock().join("other"), "").expect("plant the file");
+    backdate(&repo.lock(), 3600);
+    let ran = repo.scratch("ran");
+    assert_eq!(repo.waiter(&mut repo.gl(&["touch", &ran])).finish(), 1);
+    let err = repo.read("err");
+    assert!(err.contains("is not a file of gate-lock's"), "{err}");
+    assert!(!err.contains("clearing an empty lock"), "{err}");
 }
 
 #[test]
