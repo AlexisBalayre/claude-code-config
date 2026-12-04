@@ -1,0 +1,139 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T13:39:56.176Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47345002818",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47345002818",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7fe919288042b2a67ee8ad5dbe629cc7531e83f8",
+  "source": "pr",
+  "pr_number": 281,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "459",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A head whose `claude-review` verdict was copied from the previous head never gets a `needs` line, even though that copied count is its real and final verdict. The gate `newest.is_some_and(|(_, oid)| oid == head)` assumes a new head's status can still hold a past round's count. It can't: the status is read by the head's own commit id. The only way a new head gets a SUCCESS status with a count but no review of its own is the preflight's carry-over, and that is the head's real verdict. So the gate only ever silences the carry-over case.",
+      "body": "**A head whose verdict was carried over never prints `needs`**\n\nThe gate keeps the line quiet unless the newest review is on the current head:\n\n```rust\nlet own_round = newest.is_some_and(|(_, oid)| oid == head);\n(own_round && !draft && importants > Some(0)).then(|| failing.join(\",\"))\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/7fe919288042b2a67ee8ad5dbe629cc7531e83f8/tools/hooks-rs/src/board.rs#L452-L461>\n\nThe gate assumes a new head's status can still show an older round's count. It can't:\n\n- `importants` is read from the head's own `claude-review` status, looked up by commit id (`object(oid:$oid){... status{context(name:\"claude-review\")}}`): <https://github.com/AlexisBalayre/claude-code-config/blob/7fe919288042b2a67ee8ad5dbe629cc7531e83f8/tools/hooks-rs/src/ready_check.rs#L16-L23>. It is only set when the state is `SUCCESS` (L295-299).\n- The poster writes that status to the sha it reviewed (`REVIEW_COMMIT_SHA`): <https://github.com/AlexisBalayre/claude-code-config/blob/7fe919288042b2a67ee8ad5dbe629cc7531e83f8/tools/review/src/post-review.script.ts#L234-L240>.\n\nSo a new head shows a counted SUCCESS without its own review in only one case: `carryOverVerdict`. On a rebase-only `synchronize` push (a clean `git merge origin/<trunk>` or a rebase), it copies the old head's description, `3 important finding(s)` included, onto the new head. It then sets `skip`, so no round ever runs on that head: <https://github.com/AlexisBalayre/claude-code-config/blob/7fe919288042b2a67ee8ad5dbe629cc7531e83f8/tools/review/src/review-preflight.script.ts#L127-L154>. The copied count is that head's final verdict. It is exactly the state `changes_prints_no_needs_for_a_past_round_on_a_new_head` builds and expects to stay silent.\n\nThe same thing happens when a head returns to an earlier commit (A→B→A). A's own status is kept, but the newest round is on B, so A is silenced too.\n\n**Why it matters.** Such a head's word is `N important`, so it never prints `ready`, and it never prints `needs`. The lead hears of the findings only if a board run printed the old head's `needs` line before the push. With a 300 s poll that is a matter of timing, and if the loop was not running then, it never happens. The timing also decides whether the gate passes at all: a review posted after the push has no `commit_id`, so GitHub records it on the new head (post-review.script.ts L119-134).\n\nThe ticket's \"a past round's status prints nothing\" asks you to wait for the head's own round. A carried-over head never gets one.\n\n**Fix:** drop the review-oid gate. The status, read by head, already holds either that head's own full-pass verdict or its same-patch copy. Then update the stale-round test and the `needs` doc comment's premise (\"a past round's findings never show on a new head\"). Keep pending, no-round and draft silent: they already give `importants == None` or `draft`.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/board.md",
+      "line": "20-22",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "board.md says a needs line prints \"once per head ... and again only on a new head\", but `changed` records a needs key only while it fires. Draft-and-back, a failed gh read, or a status that goes pending (e.g. a base-change re-review) and then back to SUCCESS reprints it on the same head. Also, `board-seen.txt` holds a needs line only up to its colon, not the whole line. Suggested wording: \"again on a new head or after it clears\" and \"(a needs line up to its colon)\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "438-452",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The \"once per head whatever checks fail later\" keying is only tested with hand-built actions in the unit test. No `board --changes` run changes the failing set on the same head (e.g. a thread opening beside `importants`) and asserts nothing prints.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "454-464",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No integration test covers a draft head with an own-round findings status (it should print no needs), or a needs that clears and comes back on the same head (e.g. draft on, then off), which should print again because the key leaves the seen record.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "452-461, 325-333",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`needs` is a five-param helper with one caller, and every argument is a value that caller already holds. Inlining it as a three-line `if` that pushes onto `found` saves about 13 lines. Keep it only if the six-case unit table is worth its own function.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "509-518",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The seen-key `match` clones every non-needs line and adds a newline that is then trimmed. Borrowing the key (`if *kind == \"needs\" { line.split(':').next()... } else { &line }`) and adding the newline once saves about 2 lines and an allocation per line.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9212500000000006,
+  "duration_ms": 300214,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 15889,
+    "cache_read": 321229,
+    "cache_creation": 54190,
+    "total": 391322
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 108,
+      "output": 46175,
+      "cache_read": 1653745,
+      "cache_creation": 227454,
+      "cost_usd": 2.5545210000000007
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 54,
+      "output": 10469,
+      "cache_read": 433735,
+      "cache_creation": 87423,
+      "cost_usd": 0.36672899999999997
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 281 -- tools/hooks-rs"
+    }
+  ]
+}
