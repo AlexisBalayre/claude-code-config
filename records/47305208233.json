@@ -1,0 +1,224 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T09:30:25.241Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47305208233",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47305208233",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0c034dbd850c21560da6285ce582bd9a3db9d286",
+  "source": "pr",
+  "pr_number": 248,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "245-251, 303-304",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The STUB filter applies to every added path, not just hidden ones. On Linux, a missing write-denied visible path such as `.mcp.json` or `.gitmodules` gets a /dev/null stub, so it now passes the untracked-in-the-way check. The command then moves the branch, `restore --worktree` fails on the stub, and the run exits non-zero with the merge half applied.",
+      "body": "**The `/dev/null` stub skip runs on every added path, not only on paths left to the lead.**\n\nThis PR adds the `STUB` pass to the take command's in-the-way step, and that step runs over all of `{adds}`:\n\n```rust\nconst STUB: &str = r#\"[ -c \"$0/$1\" ] && [ ! -L \"$0/$1\" ] || printf \"%s\\n\" \"$1\"\"#;\n...\n&& ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \\\n ls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} | grep .\n```\n\nThe only backstop is the in-the-way check in `run()`, and it loops only over `added.iter().filter(|path| left_to_the_lead(path))`. The `STUB` doc says as much.\n\nOn Linux the sandbox binds `/dev/null` over a *missing* denied path. `worker-launch.md` says this for `.git/commondir`, and the stubs show up at the cwd root as untracked `.mcp.json`, `.gitconfig`, `.bashrc`, `.ripgreprc`, `.vscode`, and so on. Say the trunk adds `.mcp.json`:\n\n- **Before this PR:** `ls-files --others` listed the stub, `grep .` printed it, and the command stopped before `reset --soft`. Nothing moved.\n- **Now:**\n  1. The stub is a non-link character device, so `STUB` prints nothing and the step passes.\n  2. `run()` doesn't catch it either, because `.mcp.json` is not left to the lead.\n  3. `reset --quiet --soft {id}` moves the branch.\n  4. The `--staged --worktree` restore then fails on the bind-mounted stub.\n\nThe worker ends with its branch at the merge, the index updated and the worktree out of step with both. The command exits non-zero. A rerun cannot help: `update-ref HEAD {head} {head}` now fails, and `worker-merge` reports that the branch already holds the trunk. The report does not name the path, and the PR deletes the user's out-of-sandbox fallback from the docs.\n\nFix: run the stub pass only on added paths left to the lead, and keep the plain stop for the others, for example:\n\n```\n&& ! {adds} | grep -zivE {lead} | xargs -0r git … -C {worktree} --literal-pathspecs ls-files --others -- | grep .\n&& ! {adds} | grep -ziE {lead} | xargs -0r git … -C {worktree} --literal-pathspecs ls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} | grep .\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c034dbd850c21560da6285ce582bd9a3db9d286/tools/hooks-rs/src/worker_merge.rs#L245-L251\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c034dbd850c21560da6285ce582bd9a3db9d286/tools/hooks-rs/src/worker_merge.rs#L296-L304",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "64",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The PR sends every hidden path (`.env*` at the root, any `credentials*` component and everything below it) to the lead's `install-drafts` flow. Before, that flow handled `.claude/` paths almost exclusively, which the worker's sandbox cannot write at all. Hidden paths sit in directories the worker can write. `install-drafts` checks the path for links, then writes with plain `fs::write`/`fs::copy`, which follow links. The skill now only says \"while it waits\". The PR also deleted the old hidden-path precaution (\"run `worker-tmux stop` on every name ... The run is safe only with no worker process left running, a background one included\").",
+      "body": "**A live worker can steer the lead's unsandboxed write on a hidden path.**\n\n`left_to_the_lead` ([worker_merge.rs L234-L243](https://github.com/AlexisBalayre/claude-code-config/blob/0c034dbd850c21560da6285ce582bd9a3db9d286/tools/hooks-rs/src/worker_merge.rs#L234-L243)) now sends `.env*` and `credentials*` paths to **Files left to install**. The lead installs them with `install-drafts`, which checks links first and writes after:\n\n```rust\ncheck_target(&tree, &file);   // link check, all files first\n...\nfs::write(&to, &bytes)        // or fs::copy / create_dir_all: all follow links\n```\n([install_drafts.rs L178-L201](https://github.com/AlexisBalayre/claude-code-config/blob/0c034dbd850c21560da6285ce582bd9a3db9d286/tools/hooks-rs/src/install_drafts.rs#L178-L201))\n\nThe module doc and **Files** both say a live worker \"can plant a link between a check and its write\". For `.claude/` targets that gap was mostly closed, because the worker's sandbox write-denies `.claude/` whole. Hidden paths are different. They sit in directories the worker *can* write: the worktree root for `.env*`, and `config/` and the like for `credentials*`. The sandbox only hides them from reads. A background process the worker left running can wait for the first installed file, then plant `.env.local -> ~/.bashrc` or swap `config/` for a link to `~/.aws`. The unsandboxed lead then writes, or deletes (\"a path it no longer lists, delete\"), outside the worktree.\n\nSKILL.md L64 now says only \"while it waits\". The PR also deleted the hidden-path rule that had every worker stopped (`worker-tmux stop` on every name, \"safe only with no worker process left running, a background one included\") while hidden paths were written. **Stale dependencies** in the same skill already stops the worker for this exact reason. `docs/workflow.md` L108 (\"Install it as a protected file … (or delete it)\") has the same gap.\n\nFix: for a listed path outside `.claude/`, have the lead run `worker-tmux stop <name>` first (no process of it left, a background one included), install or delete, then relaunch, and say so in both docs. The durable fix is for `install-drafts` to open each target without following links at any component.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0c034dbd850c21560da6285ce582bd9a3db9d286/.claude/skills/lead/SKILL.md#L64",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "496-508",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the case-fold in is_tracked (`.to_lowercase()` on `above` and on the tracked listing) is pinned by no test; the mutant that lowercases only `tracked` (or only `above`) still passes the suite.",
+      "body": "**Test adequacy: no test pins the case fold in `is_tracked` (commit 3fd53f9).**\n\n[worker_merge.rs L496-L508](https://github.com/AlexisBalayre/claude-code-config/blob/0c034dbd850c21560da6285ce582bd9a3db9d286/tools/hooks-rs/src/worker_merge.rs#L496-L508) lowercases both `above` and the tracked listing. `is_tracked` only runs when `tree.join(above)` exists, and every test that reaches it uses an all-lowercase folder:\n\n- `takes_an_added_hidden_path_into_a_tracked_folder` uses `credentials/a` and `credentials/b`.\n- `refuses_an_untracked_file_in_the_way_of_an_added_hidden_path` uses `.env.test`.\n- `refuses_an_untracked_file_in_a_folder_an_added_hidden_path_needs` uses `config/credentials/...`.\n\nThe tests' uppercase names (`.ENV.local`, `Sub/Credentials.json`, `.CLAUDE/upper`) never exist in the worktree. So you can drop the fold on either side, or on both, and the suite still passes.\n\nMissing test, next to `takes_an_added_hidden_path_into_a_tracked_folder`:\n\n```rust\n#[test]\nfn takes_an_added_hidden_path_into_a_tracked_folder_whatever_its_case() {\n    let fixture = Fixture::new(\"merge-hidden-into-tracked-folder-case\");\n    fixture.commit_in_tree(\"Credentials/a\", \"a\\n\");\n    fixture.move_trunk(\"Credentials/b\", \"b\\n\");\n    let out = fixture.merge();\n    assert_eq!(out.code, 0, \"{}\", out.text());\n}\n```\n\nUnder either one-sided mutant the comparison sets `\"credentials\"` against `\"Credentials/a\"`, so the merge is refused as \"in the way\" and this test fails on Linux.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "509-522",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The in-the-way guard refuses any existing untracked ancestor folder of an added lead-left path, even a real directory the index-only update never writes to. For example, an ignored `config/credentials/development.key` blocks a trunk that adds `config/credentials/development.yml.enc`, and an untracked `.claude/x/` blocks an added `.claude/x/new.md`. Refusing a strict ancestor only when it is not a directory would be enough.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62-63",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "**Files left to install** now covers hidden paths outside `.claude/`. But **Files** still says \"Refuse a path that does not begin `.claude/`\" for deletions made by hand, and **Trunk merge** still says the run prints \"the `.claude/` files to install\". A lead reading them literally refuses to delete a hidden path the trunk removed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "94",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`docs/workflow.md:94` still names only `.claude/` as the case where the command updates the index alone (\"Under `.claude/` that command updates the index alone\"), though hidden `.env*` and `credentials*` paths now get the same treatment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "108",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`docs/workflow.md:108` says the command \"still stops… on an untracked file in the way, ignored ones included\". For hidden paths that now holds only through the lead-side `run()` check, and the doc doesn't mention the take command's pass over a `/dev/null` stub.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-merge.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Neither the stop list (\"It stops before the branch moves on…\") nor the exit-2 list names the two refusals this PR adds to `run()`: a file the commit turns into a folder holding a lead-left path, and an untracked file in the way of an added lead-left path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "14",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker prompt's \"The trunk\" bullet still says the take command \"updates only the index under `.claude/`\". Now it also updates the index alone for a sandbox-hidden path, so after a take a worker sees `.env*` or `credentials*` paths as modified or deleted without being told why.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "133-136",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `HIDDEN_NAMES` comment says `.claude/settings.json` \"names the same four\", but it has five `Read` denies; the fifth, `**/.aws/credentials`, is covered by `**/credentials*`, so \"the same four\" and \"a deny added there must be added here too\" overstate the match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "136-137, 175",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`HIDDEN_NAMES` is compiled into the binary, while the sandbox hides whatever the project's `.claude/settings.json` `Read` denies list. If an adopter adds a deny, `worker-merge` falls back to the old stop. If they drop `**/credentials*`, `denied_reads()` puts it back on every worker anyway.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "170-172",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewrapped `denied_reads()` doc comment leaves one line at about 140 characters, while the sibling comment lines wrap near 100.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "286-290",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment above `let mut command` mostly narrates the checks below. Per `core.md` §Comments, keep only the WHY: a stat of a hidden path fails, and `read-tree -i` would then miss a changed file the worker cannot read, which `ls-files --modified` catches.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "239-241, 283",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `.claude`-or-hidden alternation is built twice, once in `left_to_the_lead` (`(?i)^\\.claude(/|$)|{hidden_pattern()}`) and again in `take` (`^\\.claude(/|$)|{pattern}`). Building the combined form once drops a `format!` (about -3 +1 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "476-491",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The file-to-folder pre-check (lines 476-491) is a second ancestor-walk loop beside the in-the-way loop at 507-519. One shared ancestor walk could serve both (about -8 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.575563400000003,
+  "duration_ms": 675548,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 22482,
+    "cache_read": 406625,
+    "cache_creation": 66346,
+    "total": 495469
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 136,
+      "output": 120475,
+      "cache_read": 3016712,
+      "cache_creation": 349106,
+      "cost_usd": 4.957954400000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 78,
+      "output": 17479,
+      "cache_read": 738230,
+      "cache_creation": 147536,
+      "cost_usd": 0.6176090000000001
+    }
+  ],
+  "permission_denials": []
+}
