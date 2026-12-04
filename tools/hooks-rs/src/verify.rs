@@ -140,10 +140,12 @@ pub fn gates(
     // release build. A diff that fails counts as a change. A stamped green ancestor with only
     // unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
-    // What the tests read outside the crate: they run setup.sh, read the settings and the Hooks
-    // workflow and compile in files of .claude/worker/. That workflow's paths list the same.
+    // What the tests read outside the crate: they run setup.sh, read the settings, the guards
+    // plugin and the Hooks workflow and compile in files of .claude/worker/. That workflow's paths
+    // list the same.
     let outside = [
         "setup.sh",
+        "plugins/guards",
         ".claude/settings.json",
         ".claude/worker",
         ".github/workflows/hooks-rs.yml",
