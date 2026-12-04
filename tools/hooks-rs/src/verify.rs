@@ -66,18 +66,26 @@ pub fn run(args: &[String]) {
         git_loud(&["hash-object", "-t", "tree", "/dev/null"]).unwrap_or_else(|code| exit(code))
     });
 
-    if let Err(code) = gates(&exe, &config, &base, &head) {
+    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
+    let stamps = Path::new(&git_dir).join("verify-stamp");
+    if let Err(code) = gates(&exe, &config, &base, &head, &stamps) {
         exit(code)
     }
-    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
-    if let Err(code) = record(&Path::new(&git_dir).join("verify-stamp"), &head) {
+    if let Err(code) = record(&stamps, &head) {
         exit(code)
     }
 }
 
 /// Run the gates on the checkout in the current directory, whose HEAD is `head`, for the range
-/// from `base`. Err holds the exit code of a run that stamps nothing.
-pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), i32> {
+/// from `base`; `stamps` holds the green trees seen so far. Err holds the exit code of a run that
+/// stamps nothing.
+pub fn gates(
+    exe: &Path,
+    config: &Config,
+    base: &str,
+    head: &str,
+    stamps: &Path,
+) -> Result<(), i32> {
     let extensions: Vec<String> = config
         .get("SOURCE_EXTENSIONS")
         .split(' ')
@@ -129,7 +137,8 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
 
     // The hooks crate's own gates, only when the branch changed it, or a file its tests read, and
     // still holds it (its manifest: a deleted crate's ignored target/ survives): they cost a
-    // release build. A diff that fails counts as a change.
+    // release build. A diff that fails counts as a change. A stamped green ancestor with only
+    // unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings and the Hooks
     // workflow and compile in files of .claude/worker/. That workflow's paths list the same.
@@ -145,6 +154,7 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
             .args(outside)
             .status()
             .is_ok_and(|status| status.success());
+    let untouched = untouched || docs_only_since_stamp(stamps, head, krate, &outside);
     let mut steps: Vec<String> = if untouched {
         Vec::new()
     } else {
@@ -185,6 +195,55 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
         return Err(1);
     }
     Ok(())
+}
+
+/// Whether the stamps file holds a green tree of an ancestor of `head`, and only `.md` files that
+/// no crate gate reads differ since: then the crate gates cannot change. Any doubt says no.
+fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str, outside: &[&str]) -> bool {
+    let Ok(text) = std::fs::read_to_string(stamps) else {
+        return false;
+    };
+    let read_by_a_gate = |file: &str| {
+        let under = |dir: &str| {
+            file.strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        !file.ends_with(".md")
+            || under(krate)
+            || outside.iter().any(|entry| file == *entry || under(entry))
+    };
+    for line in text.lines().rev() {
+        let mut fields = line.split(' ');
+        let (Some(tree), Some(_), Some(commit)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let stamped = git(".", &["rev-parse", &format!("{commit}^{{tree}}")]);
+        let ancestor = git_command()
+            .args(["merge-base", "--is-ancestor", commit, head])
+            .status()
+            .is_ok_and(|status| status.success());
+        if stamped.as_deref() != Some(tree) || !ancestor {
+            continue;
+        }
+        let diff = git(
+            ".",
+            &["diff", "--name-only", "-z", "--no-renames", commit, head],
+        );
+        // -z ends each name with a NUL, the last included, and the lead's verdict line is the last
+        // one that starts with "verify: ", so this one does not.
+        let read = |names: &str| {
+            names
+                .split('\0')
+                .filter(|name| !name.is_empty())
+                .any(read_by_a_gate)
+        };
+        if diff.is_some_and(|names| !read(&names)) {
+            println!("crate gates skipped: only docs changed since green tree {tree}.");
+            return true;
+        }
+    }
+    false
 }
 
 /// Stamp the tree of `head` green in the file `stamps`.

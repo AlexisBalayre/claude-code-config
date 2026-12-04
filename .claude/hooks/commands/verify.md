@@ -6,6 +6,10 @@ Gates the committed tree of the current checkout: `check-agent-config` and `LINT
 A green run stamps the tree in the checkout's `verify-stamp`.
 A dirty tree, or a HEAD or tree that changed during the run, stamps nothing.
 With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gates side by side, each in its own checkout.
+The crate's cargo gates are skipped when the stamps file holds a green tree of an ancestor of the head, and `git diff --name-only` from that commit to the head lists only `.md` files that no crate gate reads: none under `tools/hooks-rs/` or `.claude/worker/`, none named by the gates' path list.
+A stamp counts only when its tree is the tree of its commit.
+`check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD` still run, and the run prints `crate gates skipped: only docs changed since green tree <tree>.`, a line that does not start with `verify: `, so a red run's verdict is never that line.
+Any other path in that diff, no stamped ancestor, or a stamps file that cannot be read runs the cargo gates.
 
 # `verify <commit id>`
 

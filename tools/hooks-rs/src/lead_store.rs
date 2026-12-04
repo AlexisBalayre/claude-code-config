@@ -336,8 +336,9 @@ pub fn verify(args: &[String]) {
             .status()
             .is_ok_and(|status| status.success());
     let checked = if installed {
-        verify::gates(&exe, &lead.config, &base, head)
-            .and_then(|()| verify::record(&lead.work.join("stamps"), head))
+        let stamps = lead.work.join("stamps");
+        verify::gates(&exe, &lead.config, &base, head, &stamps)
+            .and_then(|()| verify::record(&stamps, head))
     } else {
         eprintln!("verify: red: {install}");
         Err(1)
