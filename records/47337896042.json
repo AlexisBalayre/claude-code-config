@@ -1,0 +1,184 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T12:56:48.559Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47337896042",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47337896042",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e68e141cd5c6d47ba50347699f3a891eb5f790c9",
+  "source": "pr",
+  "pr_number": 277,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "494-495",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: deleting the `merge-base --is-ancestor` check in docs_only_since_stamp (`|| !ancestor`) still passes runs_the_crate_gates_when_the_stamp_cannot_be_trusted, because the side commit branches from the initial commit and the diff side..head already contains tools/hooks-rs/Cargo.toml, which is not docs-only.",
+      "body": "**Test adequacy: the non-ancestor stage does not test the ancestor check.**\n\nAt line 494, `HEAD` is the first docs commit, `HEAD~1` is the stamped crate commit (line 469) and `HEAD~2` is the initial commit from `Repo::new`. The side branch is cut from `HEAD~2` and adds `side.txt`, so `git diff --name-only side <head>` lists `tools/hooks-rs/Cargo.toml` (added since then) and `side.txt` (deleted). Neither name ends in `.md`, so `read_by_a_gate` refuses the skip and the gates run even with the ancestor check gone:\n\n```rust\nif stamped.as_deref() != Some(tree) || !ancestor {\n    continue;\n}\n```\n\nIf `|| !ancestor` is deleted, the test still passes. Ticket #266 asks for exactly this case (\"a head whose base stamp is not an ancestor ... run[s] them\"), and the PR's Done list claims it is covered.\n\nTo fix it, branch the side from the stamped crate commit and commit only a `.md`. Then `side..head` holds only `docs/a.md` and `side.md`, and the ancestor check is the only thing that refuses the skip.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e68e141cd5c6d47ba50347699f3a891eb5f790c9/tools/hooks-rs/tests/verify.rs#L493-L507",
+      "suggestion": "    git(&repo.dir(), &[\"checkout\", \"-q\", \"-b\", \"side\", \"HEAD~1\"]);\n    repo.commit(&[(\"side.md\", \"x\\n\")]);"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "215-228",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "docs_only_since_stamp starts at least one git process per stamp line, two for each line whose commit resolves, and the stamps file is append-only, so in the lead's ever-growing `stamps` file each verify that touches the crate scans further, inside the gate lock. Capping the scan to the newest N lines would bound it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "339-341",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The lead store's `verify <commit>` now passes `lead.work/stamps` into gates, but no lead_verify.rs test runs a doc-only skip through that path (a stamp written by one lead verify, then seen by the next). Only the worktree `.git/verify-stamp` path is tested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "508-515",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unreadable-stamps stage would also pass with a lossy read, because its garbage line has fewer than 3 fields and is skipped anyway. Also untested: a malformed line before a valid older one, an empty diff on an unchanged stamped head, and the `tools/hooks-rs-x/a.md` boundary of `under`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "233-234",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment above the `read` closure joins two unrelated facts (the trailing NUL of -z, and the lead's verdict-line parsing) with \"so this one does not\". The verdict-line reason belongs on the `println!` of the skip line (core.md §Comments).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unchanged summary line still says the cargo gates run \"when the branch touches them\", but the new lines add a second skip condition that does not depend on the branch's diff from the base. The summary is slightly stale.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "206-214",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `under` closure and the `file == *entry` test can become `Path::new(file).starts_with(p)`, which matches whole path components, over `once(&krate).chain(outside)` (-8 +3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "235-241",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `read` closure has a single caller. Inline it as `diff.is_some_and(|names| !names.split_terminator('\\0').any(read_by_a_gate))`, since split_terminator drops the trailing empty name (-7 +1 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "474-478",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `Cell` counter in runs_the_crate_gates_when_the_stamp_cannot_be_trusted can become an explicit `n` parameter of the `run` closure (`run(&repo, 1)` and so on), which drops `Cell`, `set` and `get` (-3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "140-141",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The sentence added to the gates comment (\"A stamped green ancestor with only unread docs since also skips them\") repeats docs_only_since_stamp's own doc comment, and the call at line 157 already names that function. It is a seam duplicate (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "111-136",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Ticket #266 says the skipped run \"still runs ... `check-dashes`\", but verify::gates has never run check-dashes, before or after this PR (pre-commit and quality.yml do). So the skip leaves it as it was. The ticked Done item and verify.md do not mention this, which is worth stating.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.858435599999999,
+  "duration_ms": 371307,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 15873,
+    "cache_read": 280180,
+    "cache_creation": 57889,
+    "total": 353956
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 126,
+      "output": 72897,
+      "cache_read": 2436378,
+      "cache_creation": 270782,
+      "cost_usd": 3.4732965999999994
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 12897,
+      "cache_read": 288755,
+      "cache_creation": 90879,
+      "cost_usd": 0.38513899999999995
+    }
+  ],
+  "permission_denials": []
+}
