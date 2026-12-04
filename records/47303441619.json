@@ -1,0 +1,268 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T09:17:29.359Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47303441619",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47303441619",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d7d03232b676015a157f6f4f39141c7fb1ccecba",
+  "source": "pr",
+  "pr_number": 253,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "580-584",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "When `plain` holds, the hook trusts the result of `split_commands(shell_words(..))`. Two forms parse cleanly but bash runs a different program:\n    - `X=1<CR>a SECURITY help` (a literal carriage return): `shell_words` treats CR as a blank. Bash does not.\n    - `: ${ SECURITY help; }`: the bash 5.3 command substitution that runs without a fork.",
+      "body": "**Concern.** `run_secrets` gives no decision when `parsed.is_some() && plain` and no split command passes `runs_secret` (L595). `plain` only screens for `#` and `$(`:\n\n```rust\nlet plain = !command.contains('#')\n    && words\n        .as_ref()\n        .is_some_and(|words| words.iter().all(|word| !word.contains(\"$(\")));\n```\n\nThat is sound only where `shell_words` (L217-265) reads words the way bash does. Three inputs break that, and the raw-text deny rules are case-sensitive, so with `SECURITY` this hook is the only guard on an auto-allowed sandboxed call:\n\n- **ANSI-C quoting, hiding a whole line.** Input (real newlines):\n  ```\n  echo $'\\''\n  SECURITY find-generic-password -s x -w\n  echo \\'\n  ```\n  `flat` is `echo $'\\'';SECURITY find-generic-password -s x -w;echo \\'`. `shell_words` closes the quote at `\\'` and opens a new one at the next `'`, so the middle line ends up inside one quoted word of `echo`. No `#` or `$(` → plain → no decision. Bash reads `$'\\''` as a single `'` and runs `SECURITY` (`/usr/bin/security` on macOS). The secrets command is written literally, so this is not one of the doc's declared program-word rewrites.\n- **Carriage return.** L224 treats `'\\r'` as a blank, so `X=1<CR>a SECURITY help` splits into `X=1`, `a`, `SECURITY`, `help`, and `runs_secret` takes `a` as the program. Bash's blanks are space and tab only: it reads `X=1<CR>a` as one assignment and runs `SECURITY help`.\n- **`${ ...; }` (bash 5.3+).** `: ${ SECURITY help; }` splits into `[\":\", \"${\", \"SECURITY\", \"help\"]` and `[\"}\"]`; no word holds `$(`. Bash 5.3 runs it as a command substitution. Narrower (needs a new bash), but the same routing gap as `$(`.\n\nThe word scan catches each of these once `plain` is false: it drops quotes and backslashes and splits on any non-word character, leaving `security`. The same parse feeds `run`'s `runs_secret` at L740-741/L819, where a miss only takes the grant route (pre-existing).\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7d03232b676015a157f6f4f39141c7fb1ccecba/tools/hooks-rs/src/worker_permission.rs#L580-L595\n\nThe comment at L578-579 and the trigger list in `worker-secrets.md` would need `$'`, CR and `${` added.",
+      "suggestion": "    let plain = !command.contains(['#', '\\r'])\n        && !command.contains(\"$'\")\n        && words.as_ref().is_some_and(|words| {\n            words\n                .iter()\n                .all(|word| !word.contains(\"$(\") && !word.contains(\"${\"))\n        });"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "593-626",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The fallback word scan reads every path component the call contains. A path the worker can't choose (its own state directory, the checkout path, a directory the trunk merge adds) is enough to deny two worker-flow commands that always reach the scan: the status-line append and the `worker-merge` command.",
+      "body": "**Root cause.** A call holding `#`, `$(`, a redirect or a subshell goes to the word scan, which splits the whole lowercased text on `/`, `.` and every other non-word character (L613-615). Each path component becomes a \"word\", so a component `op`, `vault` or `security` (or `aws` + `ssm`, `gcloud` + `secrets`) denies the call even though no program word runs a tool:\n\n```rust\nlet words: Vec<&str> = lower\n    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))\n    .collect();\nlet tool = SECRET_TOOLS.iter().any(|(tool, needs)| {\n    words.contains(tool)\n        && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))\n});\n```\n\nTwo commands the worker flow requires always take this path, and their paths are not the worker's to reword:\n\n1. **The status-line append, every step.** `.claude/worker/worker-prompt.md` requires `echo \"STATUS $(date -u ...): #<pr> ...\" >> @AGENT_WORK@/handoffs/<day>-<worker>.md`. It holds `$(` and `#`, so it is always scanned. `agent_work` (`tools/hooks-rs/src/common.rs` L466-480) defaults to `$HOME/.agent-work/<checkout dir name>`, so for a checkout named `vault` (the default clone dir of `hashicorp/vault`), `security` or `op`, every status append is denied. Unlike the prose case raised earlier, no rewording avoids it.\n2. **The `worker-merge` command.** `take` (`tools/hooks-rs/src/worker_merge.rs` L251-282) emits `! { find <written> \\( -type l ... \\) || echo 'find failed'; } | grep . && ...`. `\\(` becomes a lone `(` word, so `split_commands` returns `None` and the command is always scanned. It embeds the worktree path, the `.git` admin/log/ref paths and a `test ! -L` for every ancestor directory of each file the merge adds (L267-281). A checkout path with such a component, or a trunk commit adding a file under `docs/security/`, `src/op/` or `vault/`, denies it. `worker-secrets` is a `PreToolUse` hook, so it fires before `worker-permission`'s byte-for-byte allow of the recorded merge command (L726-738, a `PermissionRequest` hook). Re-running `worker-merge` prints the same paths, so the deny repeats and the worker cannot take that merge at all.\n\n\"A false refusal costs one command\" (L597) does not hold when the same required command is refused on every retry. This repo is a config installed into other projects, so a project named or containing `vault`/`security`/`op` is realistic.\n\nPossible directions: strip the state-directory and project-root prefixes before scanning and skip a command equal to the `merge-command.<worker>` record; or scan only words in command position after `;|&(` and newlines.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7d03232b676015a157f6f4f39141c7fb1ccecba/tools/hooks-rs/src/worker_permission.rs#L593-L626",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "424-436, 361-394, 497-515, 545-548",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`runs_secret` and `runs_operand` skip an option they don't list as one word, so its value becomes the \"program\". Example: `env -P /usr/bin SECURITY help` gives no decision on macOS.",
+      "body": "**Concern.** Both loops step over an unknown option by one word only:\n- `runs_secret` L547: `} else if word.starts_with('-') || assignment || duration { at += 1;`\n- `runs_operand` L429: `} else if arg.starts_with('-') { at += 1;`\n\nSo an unlisted option's value is read as the program, `invokes_secret` returns false, and in a plain call the hook gives no decision:\n- `pnpm exec --filter app SECURITY help` (or `-F app`): after `exec`, `runs_operand` (L509) knows only `-p`/`--package`, so the program read is `app`. This is a package-runner wrapper the PR claims to close.\n- `pnpm --loglevel error SECURITY help`: `--loglevel` is not in L511-514's list, so the program read is `error`.\n- `env -P /usr/bin SECURITY help`: BSD/macOS `env -P altpath` takes a value; `env`'s list (L368) is only `-u -C --unset --chdir`, so the program read is `bin`.\n- `printf help | xargs -J % SECURITY %` (macOS), `xargs --delimiter , SECURITY`: not in `xargs`'s list (L373).\n\nThe deny rules (`deny_rules`, L458-481) are case-sensitive prefixes, so none of these is caught there either. These lines predate the PR, but before it they judged only calls that reached the `PermissionRequest` hook, where a miss took the grant route; the PR makes `run_secrets` the only case-insensitive guard on auto-allowed sandboxed calls, and `worker-secrets.md` says it unwraps `pnpm|npm|yarn exec|dlx` and \"closes both\" gaps. The declared limit \"a package script behind an option\" is about a `secrets*` script, not a tool behind `exec --filter`.\n\nAdding options to the lists cannot fully fix this, since a flag with no value (pnpm's `-w`) would then hide the real program. A fail-closed fix: after any unknown option, also test the word after the next one as the program.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7d03232b676015a157f6f4f39141c7fb1ccecba/tools/hooks-rs/src/worker_permission.rs#L424-L436",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "951-955",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The new hook only matches `Bash`. A launched worker's other shell-running tool, `Monitor`, takes the same `{\"command\": ...}` input, so a secrets tool run through it gets past the new hook (`SECURITY ...`, `npx ...`). `worker-permission` reads the command for Bash only, so it doesn't refuse such a call as the user's own either.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "620-624",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The word scan only treats npm, pnpm and yarn as script runners, so `bun run secrets > o` or `deno task secrets > o` gets no decision; the same call without the redirect is denied, because the parsed path reaches `secret_file` through the interpreter branch of `invokes_secret`. This is one more case of the declared limit 'a script file named for secrets behind a call the splitter cannot read'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "497, 509",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`npx -c 'SECURITY help'` and `pnpm exec -c 'SECURITY help'` (shell mode) parse as one program word, `security help`, so a plain call gets no decision. This is the `sh -c` class the doc already declares, reached through a claimed package runner.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "384",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`RUN_NEXT` treats `coproc` as running the next word, so `coproc x { SECURITY help; }` reads `x` as the program and gets no decision, while bash runs the `{...}` body. This is a further case of the declared `function f {...}` body limit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "361-394",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "None of these is unwrapped, so a plain call gets no decision: macOS `arch -arm64 SECURITY help` and `caffeinate -i SECURITY help`, `builtin exec SECURITY help`, and zsh's `noglob SECURITY help` and `nocorrect SECURITY help`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "534",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`to_ascii_lowercase` leaves U+017F (`ſ`) as it is, but Unicode case folding maps it to `s`. If APFS's case-insensitive lookup applies full folding, `ſecurity help` runs `/usr/bin/security` and the hook gives no decision. Whether APFS folds this is a dependency-internal claim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "503-506",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hook only counts `secrets` alone or followed by `:._-`, while the deny rule is `secrets*`. So `NPM run secrets2` gets past both on macOS: the deny rule because the text is upper case, the hook because of the suffix.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "128-133",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins `worker-secrets` on an empty, malformed or absent `tool_input.command` payload (a Bash call with no command should exit 0 silently). A mutant turning `unwrap_or_default()` into a panic would be caught only through `onFailure: block`, which blocks every such call. Test: `let payload = json!({\"cwd\": \"/\", \"tool_name\": \"Bash\", \"tool_input\": {}}); assert_eq!(decision_of(payload), \"none\");`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "7-20",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The deny's `permissionDecisionReason` (the `worker-secrets:` prefix and the instruction to give the lead the command) is never asserted. Only `hookEventName` and `permissionDecision` are checked, so a dropped or blank reason survives. Add `assert!(output[\"hookSpecificOutput\"][\"permissionDecisionReason\"].as_str().unwrap().starts_with(\"worker-secrets:\"))` in the deny case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-permission.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The sentence says the `worker-secrets` hook runs this check on every Bash call, 'so the forms a text match cannot see stay open, such as ... and the script runner, script file and package script forms'. That contradicts `.claude/hooks/commands/worker-secrets.md`. The hook runs `runs_secret`, which handles runners and interpreters, and `worker-secrets.md` says 'a script file named for secrets stays seen' for a call the splitter can read. Only the forms behind an unreadable call, or a package script behind an option, are actually unseen. Name those cases instead of 'script runner, script file and package script forms'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "10",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "'a `npm`, `pnpm` or `yarn` with a `secrets*` script word' reads as a glob. The word scan in `tools/hooks-rs/src/worker_permission.rs` (about L626-L630) denies only `secrets`, or `secrets` followed by `_` or `-`. `secretsfoo` is not denied, and `worker-permission.md` says the hook allows that script. Spell out the exact shape.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "567-577, 599-612",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two `escaped`-tracking backslash loops handle the same backslash-newline rule: build `flat` and the word-scan `lower`. Make one escape-aware pass that drops a backslash-newline, `let joined: String = ...`, then derive both: `flat = joined.replace('\\n', \";\")` and `lower = joined.to_ascii_lowercase()` with `'\\''`, `'\"'` and `'\\\\'` filtered out. That is one loop instead of two, with the `escaped` comment kept once. Delta about -8 +0. One edge differs: a backslash-newline inside single quotes is now dropped before `shell_words` sees it. That only changes which words are shown, and the fallback scan fails closed either way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "620-625",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The fallback's `script` check re-implements the `strip_prefix(\"secrets\")...is_some_and(...)` closure already in `invokes_secret` (lines 503-506). Extract a `fn secrets_script(arg: &str) -> bool` that uses the existing separator set `[':', '.', '_', '-']`, and call it from both places. The fallback splits words on non-`[a-z0-9_-]`, so `:` and `.` never occur there and the wider set changes nothing. Delta about -4 +4 across both sites, with one rule instead of two that can drift.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "586-627",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `found` / `shown` / `match` shape can be shorter. `Some(found) => Some(found)` is just `found.or_else(...)`. The `.map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())` re-borrows words for `runs_secret`. Write `let shown = found.or_else(|| (!(parsed.is_some() && plain)).then(|| scan(command)).flatten())`, with the scan body kept inline. Delta about -4.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "48-79",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The 'parser refuses' deny list has about 26 entries, several on the same path. Examples: `npm run secrets_dev > o` and `secrets-dev` (separator variants), `PNPM secrets > o` and `yarn run secrets.dev > o` (script runners), `SEC''URITY ... > out.txt` and `(sec\"\"urity help)` (quote-join), `SEC\\\\\\nURITY` and `o\\\\\\np read x > o` (continuation). Keep one per distinct branch and drop roughly 8. Delta about -8.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "116-126",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_call_that_only_names_a_secrets_tool_is_left_alone` covers `git status`, `pnpm test` and `echo security`. `runs_secret` and its existing tests already cover those inputs, and `echo hi > out.txt`, `npm test > o` and `aws s3 ls > o` in the previous test cover the same none-path. Fold the single `git commit -m 'SECURITY fix'` case into the previous list and delete this test. Delta about -10 +1.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.453713200000003,
+  "duration_ms": 610348,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 29606,
+    "cache_read": 483831,
+    "cache_creation": 89795,
+    "total": 603250
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 156,
+      "output": 124240,
+      "cache_read": 2374028,
+      "cache_creation": 373072,
+      "cost_usd": 5.094974600000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 10557,
+      "cache_read": 188741,
+      "cache_creation": 93689,
+      "cost_usd": 0.3587386
+    }
+  ],
+  "permission_denials": []
+}
