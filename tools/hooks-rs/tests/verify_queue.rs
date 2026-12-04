@@ -342,8 +342,16 @@ fn a_second_run_refuses_while_one_runs() {
         }
         let second = run(&mut fixture.queue("run", &[]), "");
         assert_eq!(second.code, 2, "{}", second.stderr);
+        // The refusal names the first run's pid, which the lock file holds.
+        let named = second
+            .stderr
+            .split("a run is already going (pid ")
+            .nth(1)
+            .and_then(|rest| rest.split(')').next())
+            .unwrap_or_default()
+            .to_owned();
         assert!(
-            second.stderr.contains("a run is already going"),
+            !named.is_empty() && named.bytes().all(|b| b.is_ascii_digit()),
             "{}",
             second.stderr
         );

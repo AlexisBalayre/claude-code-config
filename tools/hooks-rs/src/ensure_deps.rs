@@ -323,7 +323,10 @@ fn lock(git_dir: &Path, kind: libc::c_int, wait: bool) -> Result<fs::File, Strin
     });
     held.map_err(|error| {
         let waited = if wait && error.kind() == io::ErrorKind::WouldBlock {
-            format!(", still held after {} s", LOCK_WAIT.as_secs())
+            format!(
+                ", still held after {} s (an install that takes minutes may hold it: retry)",
+                LOCK_WAIT.as_secs()
+            )
         } else {
             String::new()
         };
@@ -500,7 +503,8 @@ fn sync(
             // What the worker left in the folders is no commit's: the install starts from none.
             // The old stamp must not stand over a half-cleared folder: every folder is checked
             // and the `installing` stamp written before the first is removed. With no install
-            // command nothing follows the clear, so there is no half-made state to mark.
+            // command the run ends below without an install or a stamp to replace it, so an
+            // `installing` stamp written here would stay for good.
             checked
                 .and_then(|()| dirs.iter().try_for_each(|dir| check_folder(top, dir)))
                 .and_then(|()| {

@@ -360,9 +360,10 @@ fn shortcuts_write_the_functions_and_one_rc_line_once() {
 fn shortcuts_go_to_the_startup_file_a_bash_login_shell_reads() {
     let startups = [".bash_profile", ".bash_login", ".profile", ".bashrc"];
     // (system, files the home holds, the file that gets the line)
-    let cases: [(&str, &[&str], &str); 7] = [
+    let cases: [(&str, &[&str], &str); 8] = [
         ("Darwin", &[], ".bash_profile"),
         ("Darwin", &[".bash_login"], ".bash_login"),
+        ("Darwin", &[".bash_login", ".profile"], ".bash_login"),
         ("Darwin", &[".profile"], ".profile"),
         ("Darwin", &[".bash_profile", ".profile"], ".bash_profile"),
         ("Darwin", &[".bashrc"], ".bash_profile"),
