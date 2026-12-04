@@ -1,0 +1,253 @@
+mod common;
+
+use common::{executable, git, git_stdout, hook, run, write, Output, TempDir};
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"\"\nLINT_CMD=\"\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"stub test\"\n";
+// The `test` step logs its head, holds for STUB_SLEEP seconds, then logs its end.
+const STUB: &str = "#!/bin/bash
+id=$(git rev-parse --short HEAD)
+echo \"start $id\" >>\"$STUB_CALLS\"
+sleep \"${STUB_SLEEP:-0.3}\"
+echo \"end $id\" >>\"$STUB_CALLS\"
+";
+
+struct Fixture {
+    tmp: TempDir,
+    main: PathBuf,
+    heads: Vec<String>,
+}
+
+impl Fixture {
+    fn new(test: &str, slots: &str) -> Fixture {
+        let tmp = TempDir::new(test);
+        let root = tmp.path().canonicalize().expect("resolve the temp dir");
+        let main = root.join("main");
+        executable(&root.join("bin/stub"), STUB);
+        git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git(&root, &["init", "-q", "-b", "main", "main"]);
+        let url = root.join("origin.git").display().to_string();
+        git(&main, &["remote", "add", "origin", &url]);
+        write(
+            &main.join(".claude/project.env"),
+            &format!("{ENV}GATE_SLOTS=\"{slots}\"\n"),
+        );
+        git(&main, &["add", "-A"]);
+        git(&main, &["commit", "-qm", "a"]);
+        git(&main, &["push", "-q", "origin", "main"]);
+        let heads = (1..=3)
+            .map(|n| {
+                git(&main, &["checkout", "-q", "-b", &format!("h{n}"), "main"]);
+                write(&main.join(format!("f{n}.txt")), "x\n");
+                git(&main, &["add", "-A"]);
+                git(&main, &["commit", "-qm", &format!("h{n}")]);
+                git_stdout(&main, &["rev-parse", "HEAD"])
+            })
+            .collect();
+        git(&main, &["checkout", "-q", "main"]);
+        Fixture { tmp, main, heads }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.tmp
+            .path()
+            .canonicalize()
+            .expect("resolve the temp dir")
+    }
+
+    fn queue(&self, verb: &str, args: &[&str]) -> Command {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let mut command = hook("verify-queue");
+        command
+            .arg(verb)
+            .args(args)
+            .current_dir(&self.main)
+            .env(
+                "PATH",
+                format!("{}:{path}", self.root().join("bin").display()),
+            )
+            .env("STUB_CALLS", self.root().join("calls"))
+            .env("AGENT_WORK", self.root().join("work"));
+        command
+    }
+
+    fn calls(&self) -> Vec<String> {
+        fs::read_to_string(self.root().join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// The most verifies the stub saw running at once.
+    fn peak(&self) -> usize {
+        let (mut now, mut peak) = (0usize, 0usize);
+        for call in self.calls() {
+            if call.starts_with("start") {
+                now += 1;
+                peak = peak.max(now);
+            } else {
+                now -= 1;
+            }
+        }
+        peak
+    }
+
+    fn add_all(&self) {
+        let heads: Vec<&str> = self.heads.iter().map(String::as_str).collect();
+        let out = run(&mut self.queue("add", &heads), "");
+        assert_eq!(out.code, 0, "{}", out.stderr);
+    }
+}
+
+fn lines(out: &Output) -> Vec<&str> {
+    out.stdout.lines().collect()
+}
+
+#[test]
+fn adds_lists_and_drops_heads() {
+    let fixture = Fixture::new("vq-list", "1");
+    let (a, b) = (&fixture.heads[0], &fixture.heads[1]);
+    assert_eq!(run(&mut fixture.queue("add", &[a, b, a]), "").code, 0);
+    let out = run(&mut fixture.queue("list", &[]), "");
+    assert_eq!(lines(&out), [a.as_str(), b.as_str()]);
+    assert_eq!(run(&mut fixture.queue("drop", &[a]), "").code, 0);
+    let out = run(&mut fixture.queue("list", &[]), "");
+    assert_eq!(lines(&out), [b.as_str()]);
+    // A short id adds nothing, whatever else was named.
+    let out = run(&mut fixture.queue("add", &[a, "abc1234"]), "");
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert_eq!(
+        lines(&run(&mut fixture.queue("list", &[]), "")),
+        [b.as_str()]
+    );
+}
+
+#[test]
+fn refuses_in_a_worker_session() {
+    let fixture = Fixture::new("vq-worker", "1");
+    let out = run(fixture.queue("list", &[]).env("AGENT_WORKER", "w-1"), "");
+    assert_eq!(out.code, 2, "{}", out.stderr);
+}
+
+#[test]
+fn runs_one_verify_at_a_time_with_one_slot() {
+    let fixture = Fixture::new("vq-one", "1");
+    fixture.add_all();
+    let out = run(&mut fixture.queue("run", &[]), "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(fixture.peak(), 1);
+    assert_eq!(lines(&out).len(), 3, "{}", out.stdout);
+    for head in &fixture.heads {
+        let want = format!("{}: verify: tree ", &head[..7]);
+        assert!(out.stdout.contains(&want), "{want}: {}", out.stdout);
+    }
+    let out = run(&mut fixture.queue("list", &[]), "");
+    assert_eq!(out.stdout, "");
+}
+
+#[test]
+fn runs_up_to_gate_slots_verifies_at_once() {
+    let fixture = Fixture::new("vq-two", "2");
+    fixture.add_all();
+    let mut command = fixture.queue("run", &[]);
+    let out = run(command.env("STUB_SLEEP", "1"), "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(fixture.peak(), 2, "{:?}", fixture.calls());
+    assert_eq!(lines(&out).len(), 3, "{}", out.stdout);
+}
+
+#[test]
+fn a_red_head_prints_its_verdict_and_fails_the_run() {
+    let fixture = Fixture::new("vq-red", "1");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}GATE_SLOTS=\"1\"\nTEST_CMD=\"false\"\n"),
+    );
+    let _ = fs::remove_file(fixture.root().join("calls"));
+    let head = &fixture.heads[0];
+    assert_eq!(run(&mut fixture.queue("add", &[head]), "").code, 0);
+    let out = run(&mut fixture.queue("run", &[]), "");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(lines(&out), [format!("{}: verify: red: false", &head[..7])]);
+}
+
+#[test]
+fn a_dropped_running_head_is_stopped_and_not_printed() {
+    let fixture = Fixture::new("vq-drop", "1");
+    fixture.add_all();
+    let dropped = fixture.heads[0].clone();
+    let out = std::thread::scope(|scope| {
+        let runner = scope.spawn(|| {
+            let mut command = fixture.queue("run", &[]);
+            run(command.env("STUB_SLEEP", "30"), "")
+        });
+        let started = Instant::now();
+        while !fixture.calls().iter().any(|call| call.starts_with("start")) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "no verify began"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let first = fixture.calls()[0].clone();
+        assert!(
+            dropped.starts_with(first.trim_start_matches("start ")),
+            "{first}"
+        );
+        // Dropping every head ends the run once the running one is stopped.
+        for head in &fixture.heads {
+            assert_eq!(run(&mut fixture.queue("drop", &[head]), "").code, 0);
+        }
+        let dropped_at = Instant::now();
+        let out = runner.join().expect("the run");
+        assert!(dropped_at.elapsed() < Duration::from_secs(20));
+        out
+    });
+    assert_eq!(out.stdout, "", "{}", out.stderr);
+    assert!(
+        !fixture.calls().iter().any(|call| call.starts_with("end")),
+        "{:?}",
+        fixture.calls()
+    );
+}
+
+#[test]
+fn a_second_run_refuses_while_one_runs_and_a_stale_lock_is_taken() {
+    let fixture = Fixture::new("vq-lock", "1");
+    fixture.add_all();
+    std::thread::scope(|scope| {
+        let runner = scope.spawn(|| {
+            let mut command = fixture.queue("run", &[]);
+            run(command.env("STUB_SLEEP", "2"), "")
+        });
+        let started = Instant::now();
+        while !fixture.calls().iter().any(|call| call.starts_with("start")) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "no verify began"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let second = run(&mut fixture.queue("run", &[]), "");
+        assert_eq!(second.code, 2, "{}", second.stderr);
+        assert!(
+            second.stderr.contains("a run is already going"),
+            "{}",
+            second.stderr
+        );
+        assert_eq!(runner.join().expect("the run").code, 0);
+    });
+    // A lock whose pid is gone is no lock.
+    let held = fixture.root().join("work/verify-queue/runner");
+    fs::create_dir_all(&held).expect("plant the lock");
+    fs::write(held.join("pid"), "2147483646").expect("plant the pid");
+    let head = &fixture.heads[0];
+    assert_eq!(run(&mut fixture.queue("add", &[head]), "").code, 0);
+    let out = run(&mut fixture.queue("run", &[]), "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!held.exists());
+}

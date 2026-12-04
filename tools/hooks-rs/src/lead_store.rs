@@ -16,16 +16,16 @@ fn refuse(command: &str, message: &str) -> ! {
     exit(2)
 }
 
-struct Lead {
+pub(crate) struct Lead {
     common: PathBuf,
-    config: Config,
-    work: PathBuf,
+    pub(crate) config: Config,
+    pub(crate) work: PathBuf,
     pinned: Pinned,
 }
 
 impl Lead {
     /// The lead's view from its main checkout, or the end of the run.
-    fn new(command: &str) -> Lead {
+    pub(crate) fn new(command: &str) -> Lead {
         if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
             refuse(command, "run it as the lead, not in a worker session")
         }
