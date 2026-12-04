@@ -258,7 +258,7 @@ const STUB: &str = r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf "%s\n" "$1""#
 /// without a word. A path deleted in the worktree reads the same. Only a regular file passes: a
 /// Linux sandbox binds a character device over a denied path, which opens, and a FIFO would block.
 /// The open is `true <`, not `: <`: a failed redirection on a special built-in ends the shell.
-const PROBE_CHANGED: &str = r#"[ -L "$0/$1" ] || [ -d "$0/$1" ] || { [ -f "$0/$1" ] && true < "$0/$1"; } 2>/dev/null || printf "%s: the worker cannot read it: a Read deny worker-merge does not know hides it, or it is deleted in the worktree\n" "$1""#;
+const PROBE_CHANGED: &str = r#"[ -L "$0/$1" ] || [ -d "$0/$1" ] || { [ -f "$0/$1" ] && true < "$0/$1"; } 2>/dev/null || printf "%s: the worker cannot read it: a Read deny worker-merge does not know hides it, it is deleted in the worktree, or a file mode or a special file blocks the open\n" "$1""#;
 
 /// The same for a path the branch adds: it names the path when a folder above it exists and the
 /// worker can neither list nor enter it, as a file left from before the branch moved could hide
@@ -302,12 +302,12 @@ fn take(
     let stub = single(STUB);
     let (probe_changed, probe_added) = (single(PROBE_CHANGED), single(PROBE_ADDED));
     // The worker cannot read a hidden path, and a stat of one that exists in its tree fails: the
-    // checks below leave it out. The command opens with `true`, not `!`: a worker takes a leading
-    // `!` for the prompt prefix and strips it, which makes the call differ from the stored one.
-    // `read-tree -i` ignores the worktree, which would also let
+    // checks below leave it out. `read-tree -i` ignores the worktree, which would also let
     // through a changed file the worker cannot read that is not hidden: `ls-files --modified`
     // lists it, and grep -q stops the command without naming it. For an added path, ls-files looks for
     // any file git does not track, ignored ones included.
+    // The command opens with `true`, not `!`: a worker takes a leading `!` for the prompt prefix
+    // and strips it, which makes the call differ from the stored one.
     let mut command = format!(
         "true && ! {{ find {written} \\( -type l -o -type f -links +1 \\) \
          || echo 'find failed'; }} | grep . \
