@@ -1,0 +1,111 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T13:55:36.865Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47347895959",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47347895959",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c1565bb9fea24ee8f30b37e01b1ecf6dc8a0648f",
+  "source": "pr",
+  "pr_number": 268,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "8a83bb0e59f6c79d0db6dedb2a1a07ae6f8bc7d8",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "625-627",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "620-624",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "625-631, 687",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The attached-code fix matches only `-c`/`-C` right after a literal space. `fish -ic'op read x'` is not marked unreadable at all, and `fish -iC'op read x'` and `fish<TAB>-c'op read x'` are marked unreadable but the word scan never splits `op` out. All three get no decision, so `op` runs.",
+      "body": "**The fix handles attached fish code only when `-c`/`-C` opens a word and a literal space comes before it.** fish parses its short options with getopt (`+hPilNnvc:C:...`), so `-c` or `-C` can come later in a cluster and take the rest of the word as their code: `-ic'code'` means `-i -c code`. A tab also separates words, for the outer shell and for `shell_words` (L224).\n\nAn unreadable call is refused only when the word scan finds a tool word (L670-726). Marking it unreadable just routes it into the scan.\n\n1. **`fish -ic'op read x'` (also `-lc`, `-Nc`): never marked unreadable.** The word is `-icop read x`. `inline_code` is false because the cluster holds spaces. It does not start with `--` or `-c`, and it holds no uppercase `C`. So `plain` is true, `runs_secret` gets nothing from `fish`, and L646 gives no decision.\n   https://github.com/AlexisBalayre/claude-code-config/blob/c1565bb9fea24ee8f30b37e01b1ecf6dc8a0648f/tools/hooks-rs/src/worker_permission.rs#L625-L631\n2. **`fish -iC'op read x'`: unreadable, but not refused.** The scan lowercases the text to `fish -icop read x`. `replace(\" -c\", \" -c \")` does not match ` -ic`, and since `-` is a word character the words are `fish`, `-icop`, `read`, `x`. There is no `op` word.\n   https://github.com/AlexisBalayre/claude-code-config/blob/c1565bb9fea24ee8f30b37e01b1ecf6dc8a0648f/tools/hooks-rs/src/worker_permission.rs#L686-L687\n3. **`fish<TAB>-c'op read x'` (and `<TAB>-C`):** L629 marks the call unreadable. The scan keeps the tab, though, so the replace (which needs a space) misses and `-cop` stays a single word.\n\nPR doc line 12 says a listed shell with \"`-c` (code attached too, `-c'code'`), `-C`, or any long option … after any options\" is refused. None of these three is among the declared open forms. The new tests use only a space and a bare `-c'…'`.\n\n**Fix sketch** (it only adds false refusals, which the PR accepts):\n- **Gate:** treat any single-dash word after a listed shell that holds `c` or `C` as inline code: `arg.starts_with(\"--\") || arg.strip_prefix('-').is_some_and(|f| f.contains(['c', 'C']))`.\n- **Scan:** after lowercasing, split each whitespace-separated single-dash word after its first `c`, whatever whitespace comes before it.\n- **Tests:** add `\"fish -ic'op item list'\"`, `\"fish -iC'op read x'\"` and `\"fish\\t-c'op item list'\"` to the deny cases.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "145",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The shell check now fires on any `--` word or `-c…` word after a shell, and the `\" -c\"` replace applies to the whole text, but no benign case pins calls near them. Add `bash --version`, `bash --norc build.sh`, `bash build.sh --verbose` and `ls -color` to `a_benign_call_near_an_unreadable_form_is_left_alone`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "626",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"fish takes any prefix of `--command` and `-c'code'` or `-C`\" reads as if fish takes prefixes of `-c'code'` and `-C`. Clearer: \"fish accepts any prefix of `--command`, `-c` with code attached (`-c'code'`), and `-C`.\"",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6041110000000003,
+  "duration_ms": 194663,
+  "num_turns": 11,
+  "tokens": {
+    "input": 14,
+    "output": 10224,
+    "cache_read": 316054,
+    "cache_creation": 48659,
+    "total": 374951
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 50,
+      "output": 29940,
+      "cache_read": 543604,
+      "cache_creation": 123525,
+      "cost_usd": 1.4713228000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 6629,
+      "cache_read": 66137,
+      "cache_creation": 23941,
+      "cost_usd": 0.1327882
+    }
+  ],
+  "permission_denials": []
+}
