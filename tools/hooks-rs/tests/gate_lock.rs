@@ -938,18 +938,18 @@ fn refuses_its_own_entry_swapped_for_a_directory() {
 // The notice that a lock is cleared comes after the clearing, not before a refusal.
 #[test]
 fn prints_no_clearing_notice_when_a_foreign_file_stops_it() {
-    for (name, notice) in [
-        ("notice-foreign", "taking over"),
-        ("notice-foreign-empty", "clearing an empty lock"),
+    for (name, notice, empty) in [
+        ("notice-foreign", "taking over", false),
+        ("notice-foreign-empty", "clearing an empty lock", true),
     ] {
         let repo = Repo::new(name);
-        if name == "notice-foreign" {
-            repo.fake_lock(&dead_pid());
-        } else {
+        if empty {
             fs::create_dir(repo.lock()).expect("create the lock");
+        } else {
+            repo.fake_lock(&dead_pid());
         }
         fs::write(repo.lock().join("other"), "").expect("plant the file");
-        if name != "notice-foreign" {
+        if empty {
             // After the file: planting it renews the folder's age.
             backdate(&repo.lock(), 3600);
         }

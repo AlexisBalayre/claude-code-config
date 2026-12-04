@@ -436,6 +436,13 @@ fn a_worktree_install_refuses_an_ignored_file_outside_the_dependency_folders() {
     refused(&install(), ".ruff_cache/0.1/entry");
     assert_eq!(fixture.log(), "");
     fs::remove_dir_all(fixture.wt.join(".ruff_cache")).expect("remove the cache");
+    // A name the worker picks cannot add a line to the listing.
+    let forged = fixture.wt.join(".ruff_cache/a\nforged");
+    write(&forged, "x\n");
+    let out = install();
+    refused(&out, "a\\nforged");
+    assert!(!out.stderr.contains("\nforged"), "{}", out.text());
+    fs::remove_dir_all(fixture.wt.join(".ruff_cache")).expect("remove the cache");
     write(&fixture.wt.join("node_modules/dep/.gitignore"), "*\n");
     let out = install();
     assert_eq!(out.code, 0, "{}", out.text());
@@ -446,6 +453,7 @@ fn a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_b
     use std::os::unix::fs::PermissionsExt;
     // Root reads a folder whatever its mode.
     if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: running as root");
         return;
     }
     let fixture = Fixture::new("deps-unreadable");
@@ -456,15 +464,24 @@ fn a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_b
     let read = commit_lock(&fixture.wt, "v2\n");
     let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
     let hidden = fixture.wt.join("hidden");
-    write(&hidden.join(".npmrc"), "x\n");
-    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o311)).expect("chmod");
+    // A folder whose path ends in the other's must still be listed.
+    let nested = fixture.wt.join("x/hidden");
+    let folders = [&hidden, &nested];
+    for folder in folders {
+        write(&folder.join(".npmrc"), "x\n");
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o311)).expect("chmod");
+    }
     let out = install();
-    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    for folder in folders {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    }
     refused(&out, "hidden/");
-    // Two listings open the folder, and the refusal names it once.
-    assert_eq!(out.stderr.matches("hidden/").count(), 1, "{}", out.text());
+    // Two listings open each folder, and the refusal names each once.
+    let named = out.stderr.matches("hidden/ (git cannot open it)").count();
+    assert_eq!(named, 2, "{}", out.text());
     assert_eq!(fixture.log(), "");
     fs::remove_dir_all(&hidden).expect("remove the folder");
+    fs::remove_dir_all(fixture.wt.join("x")).expect("remove the nested folder");
     write(&fixture.wt.join(".claude/bin/claude-hooks"), "x\n");
     let out = install();
     assert_eq!(out.code, 0, "{}", out.text());

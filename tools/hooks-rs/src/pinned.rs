@@ -279,7 +279,7 @@ impl Pinned {
             .join(format!("tree-index.{}", std::process::id()));
         let empty = self.read(&["hash-object", "-t", "tree", "/dev/null"])?;
         let attributes = format!("--attr-source={empty}");
-        let unreadable = std::cell::RefCell::new(String::new());
+        let unreadable = std::cell::RefCell::new(std::collections::BTreeSet::new());
         let run = |args: &[&str]| -> Option<String> {
             let out = self
                 .command()
@@ -300,10 +300,9 @@ impl Pinned {
                 if let Some(name) = line.split("could not open directory '").nth(1) {
                     let name = name.split('\'').next().unwrap_or_default();
                     // Both work-tree listings warn about the same folder.
-                    let entry = format!("{} (git cannot open it)\n", name.escape_debug());
-                    if !unreadable.borrow().contains(&entry) {
-                        unreadable.borrow_mut().push_str(&entry);
-                    }
+                    unreadable
+                        .borrow_mut()
+                        .insert(format!("{} (git cannot open it)\n", name.escape_debug()));
                 }
             }
             out.status
@@ -344,7 +343,13 @@ impl Pinned {
                 .split_terminator('\0')
                 .map(|file| format!("{}\n", file.escape_debug()))
                 .collect();
-            Some(changed + &untracked + &ignored.concat() + &filled.concat() + &unreadable.borrow())
+            Some(
+                changed
+                    + &untracked
+                    + &ignored.concat()
+                    + &filled.concat()
+                    + &unreadable.borrow().iter().cloned().collect::<String>(),
+            )
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);
