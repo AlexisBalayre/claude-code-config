@@ -69,6 +69,10 @@ fn a_secrets_tool_in_a_call_the_parser_refuses_is_denied() {
         "o\\\np read x > o",
         "npm run secrets_dev > o",
         "npm run secrets-dev > o",
+        "node scripts/secrets.mjs # x",
+        "cd \"$(git rev-parse --show-toplevel)\" && ./scripts/secrets.sh",
+        "git commit -m \"fix #244\" && python3 tools/load_secrets.py",
+        "echo \"started $(date)\"; bash scripts/rotate-secrets.sh",
     ] {
         assert_eq!(decision(command), "deny", "{command}");
     }
@@ -98,6 +102,10 @@ fn a_call_the_parser_refuses_that_names_no_secrets_tool_is_left_alone() {
         "my_security-x > o",
         "npm test > o",
         "echo hi # a note",
+        // An escaped backslash, then a real newline: sec and urity stay apart.
+        "SEC\\\\\nURITY help > o",
+        // Only the first newline is dropped: the second still splits.
+        "SEC\\\n\nURITY help > o",
         "npm run secretsfoo > o",
         "pnpm secretsmanager > o",
     ] {

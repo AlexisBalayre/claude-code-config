@@ -576,16 +576,23 @@ pub fn run_secrets() {
         escaped = c == '\\' && !escaped;
     }
     // `shell_words` knows no comment and no `$(` inside double quotes, so a call with either
-    // goes to the word scan too.
-    let parsed = shell_words(&flat)
-        .filter(|_| !command.contains('#') && !flat.contains("$("))
-        .and_then(split_commands);
-    let shown = match &parsed {
-        Some(commands) => commands
+    // also goes to the word scan: the denies of both checks count.
+    let words = shell_words(&flat);
+    let plain = !command.contains('#')
+        && words
+            .as_ref()
+            .is_some_and(|words| words.iter().all(|word| !word.contains("$(")));
+    let parsed = words.and_then(split_commands);
+    let found = parsed.as_ref().and_then(|commands| {
+        commands
             .iter()
             .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())
             .find(|words| runs_secret(words))
-            .map(|words| words.join(" ")),
+            .map(|words| words.join(" "))
+    });
+    let shown = match found {
+        Some(found) => Some(found),
+        None if parsed.is_some() && plain => None,
         // A call that no plain split reads (a redirect, subshell, heredoc or open quote) is
         // judged by its words alone, so it fails closed: a false refusal costs one command.
         None => {
