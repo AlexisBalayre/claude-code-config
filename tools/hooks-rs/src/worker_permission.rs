@@ -540,8 +540,8 @@ fn runs_secret(command: &[&str]) -> bool {
         let number = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
         let duration = number.starts_with(|c: char| c.is_ascii_digit())
             && number.bytes().all(|c| c.is_ascii_digit() || c == b'.');
-        if let Some((prefix, options)) = RUN_NEXT.iter().find(|(prefix, _)| *prefix == name) {
-            wrapped |= !options.is_empty() || matches!(*prefix, "exec");
+        if let Some((_, options)) = RUN_NEXT.iter().find(|(prefix, _)| *prefix == name) {
+            wrapped |= !options.is_empty();
             value_options = options;
             at += 1;
         } else if value_options.contains(word) {
@@ -552,8 +552,9 @@ fn runs_secret(command: &[&str]) -> bool {
             let rest = &command[at + 1..];
             // The options a wrapper takes a value for are too many to list: a secrets tool
             // named anywhere after a wrapper or a package runner counts.
-            let runner =
-                wrapped || matches!(name.as_str(), "npx" | "bunx" | "pnpm" | "npm" | "yarn");
+            let runner = wrapped
+                || matches!(name.as_str(), "npx" | "bunx")
+                || SCRIPT_RUNNERS.contains(&name.as_str());
             return invokes_secret(name, rest)
                 || runner
                     && rest.iter().enumerate().any(|(i, later)| {
@@ -594,10 +595,12 @@ pub fn run_secrets() {
     // construct the split cannot read (an expansion, a backtick, a function body, `-exec`,
     // `eval`, a shell's `-c`): a tool named anywhere in it is refused.
     let words = shell_words(&flat);
-    let lowered = command.to_ascii_lowercase();
-    let unreadable = ["`", "$", "function", "eval", "-exec"]
+    let unreadable = ["`", "$", "-exec"]
         .iter()
-        .any(|text| lowered.contains(text))
+        .any(|text| command.contains(text))
+        || command
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .any(|word| matches!(word, "function" | "eval"))
         || words.as_ref().is_some_and(|words| {
             words.windows(2).any(|pair| {
                 matches!(basename(&pair[0]), "bash" | "sh" | "zsh") && inline_code("sh", &pair[1])

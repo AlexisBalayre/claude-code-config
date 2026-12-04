@@ -102,6 +102,8 @@ fn a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied() {
         "env -P dir op read x",
         "xargs -J % op read %",
         "sudo -E security help",
+        "exec -a x op read x",
+        "echo $X op read",
         "echo hi\rSECURITY help",
         "${ op read x; }",
     ] {
@@ -122,6 +124,8 @@ fn a_benign_call_near_an_unreadable_form_is_left_alone() {
         "xargs -J % echo %",
         "cat secrets.md",
         "echo `date`",
+        "git commit -m \"evaluate the vault design\"",
+        "echo retrieval security",
         "echo \"STATUS 1: #1 refuse secrets forms\" > o",
     ] {
         assert_eq!(decision(command), "none", "{command:?}");
