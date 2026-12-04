@@ -96,7 +96,7 @@ Tell the worker to use the `address-review-comments` skill on the open threads, 
 
 Run `.claude/bin/claude-hooks ready-check <pr>`. On `VERDICT: PASS`, give the user the PR link, the head, what changed and the minors left open, and wait. Merge only when they say to merge that PR, pinned to the head you reported: `gh pr merge <pr> --squash --match-head-commit <head>`.
 
-While a reported PR waits for its merge, keep one Monitor loop running, and stop it once none waits. When your system prompt says the `lead-board` mod is loaded, it delivers the inbox lines to you, and the loop only polls:
+While a worker's PR is open, in review or reported and waiting for its merge, keep one Monitor loop running, and stop it once none is open. When your system prompt says the `lead-board` mod is loaded, it delivers the inbox lines to you, and the loop only polls:
 
 `while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --changes; sleep 300; done 2>&1`
 
@@ -104,7 +104,7 @@ Otherwise the loop reads the inbox too:
 
 `while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --inbox; .claude/bin/claude-hooks board --changes; sleep 300; done 2>&1`
 
-`board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> red <head> failed: <count>`, `#<n> threads ...`, `#<n> conflict paths: <count>`: counts, never a name or a path) and nothing else, so the loop wakes you only on its output: an error, a new inbox line it reads, a merged PR, or such an action. While it runs, it alone calls its commands.
+`board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> needs <head>: <failing ready-check names>` once that head's own review round has finished with findings, `#<n> red <head> failed: <count>`, `#<n> threads ...`, `#<n> conflict paths: <count>`: counts and ready-check's own check names, never a worker's name or a path) and nothing else, so the loop wakes you only on its output: an error, a new inbox line it reads, a merged PR, or such an action. While it runs, it alone calls its commands.
 
 ## 8. After the merge
 

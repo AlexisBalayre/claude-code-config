@@ -716,10 +716,10 @@ mod tests {
     #[test]
     fn needs_only_on_the_head_s_own_finished_round() {
         let round = |oid: &str| ("2026-12-04T10:00:00Z".to_owned(), oid.to_owned());
-        let (own, old) = (round("abc"), round("old"));
+        let (own, old) = (round("head1"), round("older"));
         let fails = ["importants", "threads"];
         let with = |newest: Option<&(String, String)>, draft, importants| {
-            needs(newest, "abc", draft, importants, &fails)
+            needs(newest, "head1", draft, importants, &fails)
         };
         assert_eq!(
             with(Some(&own), false, Some(2)).as_deref(),
