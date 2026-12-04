@@ -585,7 +585,6 @@ pub fn run_secrets() {
     for c in command.chars() {
         match c {
             '\n' if !escaped => flat.push(';'),
-            '\r' => flat.push(';'),
             _ => flat.push(c),
         }
         escaped = c == '\\' && !escaped;
@@ -595,19 +594,37 @@ pub fn run_secrets() {
     // construct the split cannot read (an expansion, a backtick, a function body, `-exec`,
     // `eval`, a shell's `-c`): a tool named anywhere in it is refused.
     let words = shell_words(&flat);
-    let unreadable = ["`", "$", "-exec"]
+    // The words are read as the shell reads them, quotes and backslashes gone (`ev''al`).
+    let decoded = words
+        .as_ref()
+        .map(|words| words.join(" "))
+        .unwrap_or_default();
+    let unreadable = ["`", "$", "-exec", "\r"]
         .iter()
-        .any(|text| command.contains(text))
-        || command
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .any(|word| matches!(word, "function" | "eval"))
+        .any(|text| command.contains(text) || decoded.contains(text))
+        || [command, decoded.as_str()].iter().any(|text| {
+            text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .any(|word| matches!(word, "function" | "eval"))
+        })
         || words.as_ref().is_some_and(|words| {
             // Any option may stand before the `-c`, and macOS finds `BASH` as `bash`.
             words.iter().enumerate().any(|(at, word)| {
                 matches!(
                     basename(word).to_ascii_lowercase().as_str(),
-                    "bash" | "sh" | "zsh" | "dash" | "ksh" | "fish"
-                ) && words[at + 1..].iter().any(|arg| inline_code("sh", arg))
+                    "bash"
+                        | "sh"
+                        | "zsh"
+                        | "dash"
+                        | "ksh"
+                        | "fish"
+                        | "csh"
+                        | "tcsh"
+                        | "rbash"
+                        | "ash"
+                        | "mksh"
+                ) && words[at + 1..]
+                    .iter()
+                    .any(|arg| inline_code("sh", arg) || arg.starts_with("--command"))
             })
         });
     let plain = !command.contains('#') && !unreadable && words.is_some();
@@ -631,7 +648,8 @@ pub fn run_secrets() {
             // The state directory and the project root are the launcher's paths, not the
             // call's words: a component named `vault` or `op` in one would refuse every
             // status append and recorded merge command.
-            let mut bare = command.to_owned();
+            // A `$` that opens a quote is dropped with it (`o$'p'` is `op`).
+            let mut bare = command.replace("$'", "'").replace("$\"", "\"");
             let cwd = payload["cwd"].as_str().unwrap_or(".");
             let root = git(
                 cwd,
