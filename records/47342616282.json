@@ -1,0 +1,213 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T13:25:34.028Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47342616282",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47342616282",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5e4a072bbaeeb847180c93f428ee9d322336c149",
+  "source": "pr",
+  "pr_number": 279,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "24-35",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new arm lets a losing `create_dir` race return `Ok(())` when the folder is a real directory. No test (the `ensure_dir_replaces_only_an_empty_file` unit test in common.rs or anything in tests/) exercises the race; reverting the arm to `Err(error) if error.kind() == NotFound => std::fs::create_dir(dir)` passes every existing test.",
+      "body": "**Test adequacy: the `ensure_dir` race fix is unpinned.**\n\nThe new arm returns `Ok(())` when a losing `create_dir` hits `AlreadyExists` over a real directory:\n\n```rust\nErr(error)\n    if error.kind() == std::io::ErrorKind::AlreadyExists\n        && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>\n{\n    Ok(())\n}\n```\n\n`ensure_dir_replaces_only_an_empty_file` (common.rs ~499-511) only reaches the `Ok(meta)` arms: an empty file, a non-empty file and a link. No test in `tests/` has two lead commands make the same `logs` folder. The two callers are `lead_store.rs:230` and `worker_merge.rs:476`. If you revert the arm to `Err(error) if error.kind() == NotFound => std::fs::create_dir(dir)`, the whole suite still passes, so the bug this PR fixes can come back unnoticed.\n\nA missing test, to go next to the existing unit test. It is racy by construction, so after a revert it fails with high probability rather than on every run:\n\n```rust\n#[test]\nfn ensure_dir_tolerates_a_concurrent_creator() {\n    let tmp = tempfile::tempdir().expect(\"tempdir\");\n    for n in 0..200 {\n        let dir = tmp.path().join(format!(\"d{n}\"));\n        let gate = std::sync::Barrier::new(8);\n        std::thread::scope(|scope| {\n            let runs: Vec<_> = (0..8)\n                .map(|_| scope.spawn(|| { gate.wait(); ensure_dir(&dir) }))\n                .collect();\n            for run in runs {\n                assert!(run.join().expect(\"thread\").is_ok());\n            }\n        });\n        assert!(dir.is_dir());\n    }\n}\n```\n\nUse the temp-dir helper the sibling unit test uses.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/5e4a072bbaeeb847180c93f428ee9d322336c149/tools/hooks-rs/src/common.rs#L24-L35>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "242-248",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The source refuses `b\"\\\\:*?\\\"<>|\"`, but the test table in `a_name_a_disk_could_alias_is_refused` (tests/plugin_export.rs) covers `x.`, `x `, `:`, `*`, `?`, `\"`, `<`, `>`, `|` and not `\\`; the only other backslash name in the suite also holds ESC, which the printable-ASCII check refuses anyway, and this PR changed the `k\\\\` link in `a_refusal_escapes_the_names_the_branch_chose` to `k`. Dropping the backslash from the refused set goes unnoticed.",
+      "body": "**Test adequacy: no test pins the backslash in the refused export characters.**\n\n`written_as_named` refuses `b\"\\\\:*?\\\"<>|\"` (line 248). The table in `a_name_a_disk_could_alias_is_refused` (`tests/plugin_export.rs` ~470-488) has a row for `x.`, `x `, `:`, `*`, `?`, `\"`, `<`, `>` and `|`, but none for `\\`. The suite's only other path name with a backslash is `\"\\u{1b}[8m\\\\/.gitattributes\"`, and it also holds ESC, which the printable-ASCII check refuses whether or not `\\` is in the set. This PR renamed the one backslash-only name, the `k\\\\` link, to `k`. So if `\\` is dropped from the set, every test still passes.\n\nAdd one row to the table:\n\n```rust\n(\"backslash\", \"a\\\\b.md\"),\n```\n\nThe sibling expectation `plugins/core/k\\\\ points at` suggests `shown()` prints a backslash escaped. Build the expected reason with `name.replace('\\\\', \"\\\\\\\\\")`, or check `shown()` first.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/5e4a072bbaeeb847180c93f428ee9d322336c149/tools/hooks-rs/src/plugin_export.rs#L239-L251>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "289-290, 302-321",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The 30 s cap does not distinguish a worker holding the lock forever from a legitimate run that holds it while `INSTALL_CMD` runs (often minutes for `npm ci` or `cargo fetch`): a worktree Gate waiting for `LOCK_SH` on main's `.git` (line 521), or a second Gate in the same tree (line 438), now fails with `cannot lock ..., still held after 30 s` where it used to wait, and the message gives no hint that a running install may hold it or that a retry is enough. The literal also goes against `docs/conventions/core.md` §Structure (\"timeouts ... come from configuration, not literals\"). Kept as a nit because the PR body's Merge danger declares this trade-off (\"a long install in the main checkout holds it longer\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "500-512",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment's reason for the empty-command exemption (\"With no install command nothing follows the clear, so there is no half-made state to mark\") is wrong: a clear can fail partway (a read-only subfolder, as the new test `a_failed_clear_leaves_the_installing_stamp_over_the_half_cleared_folders` builds), and with an empty `INSTALL_CMD` the old stamp, still current and listing the folder, stays over the half-cleared folder, so the next Gate skips the clone that would repair it. Writing `installing` before the clear even when the command is empty would cover it; at minimum the comment should not claim there is no half-made state.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "19-22",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR makes the NotFound branch tolerate two lead commands creating the folder at once, but the sibling empty-placeholder branch (`std::fs::remove_file(dir)?; std::fs::create_dir(dir)`) has the same race unhandled: when two callers both see the empty file a worker sandbox left, the loser's `remove_file` (NotFound/EISDIR) or `create_dir` (AlreadyExists) returns Err even though a real directory is now there. Applying the same re-check after `remove_file` and `create_dir` would complete the race fix; the trigger is rare.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/release.yml",
+      "line": "66-68, 79-83",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR body says the tag-exists check now runs once, after the version branches, but the old copy in the explicit-version branch is still there (`elif git rev-parse -q --verify \"refs/tags/$VERSION\" ...`, lines 66-68) beside the new one at lines 79-83, so a `vX.Y.Z` input is checked twice. Both fail the same way; deleting the `elif` at 66-68 gives the single check the PR body describes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/audit.md",
+      "line": "5, 7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "This doc no longer matches what `audit` does: `lead_store.rs:160` now passes `--diff-filter=d` to both the numstat and the patch call, so a deleted file gets no `filename:<n>` entry and a deleted binary is no `binary` hit, but line 5 still says it reads \"the name of each changed file\" with flags `diff --numstat -z --no-renames`, and line 7 describes `binary` as \"a binary file\" with no word about deletions. Name the filter on line 5 and note on line 7 that a deleted binary is not a hit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/plugin_export.rs",
+      "line": "241-249",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new name rule covers trailing dots/spaces and the reserved characters but not 8.3 short-name aliasing on the same FAT/NTFS/SMB disks the comment names: a branch adding `plugins/core/skills/long-n~1/SKILL.md` beside the trunk's `long-name/` passes the case-fold check, and on a volume with short names tar writes it through the alias over `long-name/SKILL.md`, a file the diff shows as unchanged. Needs an export onto such a volume, so a nit; refusing `~` followed by a digit (as git's `core.protectNTFS` does) or narrowing the comment and security-model row would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "483-485",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Err(\"a commit id is for a .worktrees tree, which this is not\".into())` also refuses the main checkout and a worktree kept outside `.worktrees`, whose supported command is `ensure-deps --install` with no id (as `docs/workflow.md` describes); the message does not name that command. No in-tree caller is broken.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "386",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`None => Err(format!(\"git could not compare the tree with commit {head}\"))` no longer says why, while `Pinned::changes` still documents \"None when git fails, as one without `--attr-source` does\" and `docs/workflow.md` says a tree under a git too old for `--attr-source` cannot go through `--install`; a user with an old git now gets an error that does not name the likely cause.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_export.rs",
+      "line": "436-444",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_grafts_file_does_not_change_the_export` carries two comments saying the same thing (\"A graft that cuts the commit off from its parent hides the diff's base from a history read.\" and \"A graft would hide the diff's base; the export still shows the change.\"); `core.md` §Comments: \"A comment whose removal wouldn't confuse a future reader should not exist.\" Keep one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "289",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment on `LOCK_WAIT` (\"How long a gate waits for another run's lock before it refuses.\") paraphrases the constant's name, which `core.md` §Comments forbids (\"Never paraphrase the symbol name\"); drop it or reduce it to the WHY (a sandboxed worker can hold main's git-directory lock), which the in-function comment already gives.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "500-503",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment in `sync` restates the code's order (\"every folder is checked and the `installing` stamp written before the first is removed\"); only the reason the old stamp must not stand, and the empty-command clause, explain something the code doesn't. Trim to those. Delta: about -2.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "requirements",
+      "description": "The requirements reviewer read neither issue #195 nor its comments, and it checked the Proof lines plus the ensure_deps.rs and common.rs items only. It did not open the diffs of audit.rs, lead_store.rs, plugin_export.rs, release.yml, pinned.rs or the docs, so the check against the ticket's wording is incomplete. Other areas covered those files."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.723936899999999,
+  "duration_ms": 314500,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 20620,
+    "cache_read": 333466,
+    "cache_creation": 63813,
+    "total": 417913
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 168,
+      "output": 91311,
+      "cache_read": 2816750,
+      "cache_creation": 345351,
+      "cost_usd": 4.3084359999999995
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 12072,
+      "cache_read": 463414,
+      "cache_creation": 99331,
+      "cost_usd": 0.41550089999999984
+    }
+  ],
+  "permission_denials": []
+}
