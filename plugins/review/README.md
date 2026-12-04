@@ -2,7 +2,7 @@
 
 The multi-agent pull-request review of the claude-code-config template.
 
-> **Not usable yet, and not in the marketplace.** This plugin is a copy kept byte-identical to `.claude/skills/pr-ci-review` and `.claude/agents/review-*.md` while the template's own CI and workers still read those. Its skill still dispatches the bare names `review-*`, which do not resolve from a plugin; the move that renames them to `review:review-*` raises this to 1.0.0.
+Install: `claude plugin install review@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`. The skill runs as `/review:pr-ci-review` and dispatches the reviewers by their namespaced names, `review:review-correctness` and so on: a bare agent name does not resolve from a plugin.
 
 | Component | Use |
 | --- | --- |

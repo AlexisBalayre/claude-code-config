@@ -130,7 +130,7 @@ After a merge lands, run `.claude/bin/claude-hooks trunk-update` from the main c
 Every PR is reviewed in CI by `.github/workflows/claude-code-review.yml`; nothing runs the paid panel by hand.
 
 1. A deterministic preflight (`tools/review`) checks the head, resolves the merge base and decides the mode: a first review is full, a push after it gets an incremental review of the delta. A push that only rebases the PR (the same `git patch-id` against its new merge base, and the old head's `claude-review` status is `success`) copies that status to the new head, naming the run that copied it, and skips the paid round; anything unclear reviews as usual.
-2. The `pr-ci-review` skill orchestrates: it spawns only the `review-*` agents whose area the change touches (`.claude/agents/README.md`), consolidates their findings, and has `review-validator` try to refute each `important`.
+2. The `pr-ci-review` skill orchestrates: it spawns only the `review-*` agents whose area the change touches (`plugins/review/README.md`), consolidates their findings, and has `review-validator` try to refute each `important`.
 3. The model has no write channel. It emits a structured record, and the poster script renders it: each `important` as an inline comment, at most 5 minors (`REVIEW_MAX_MINORS`) and the refuted findings in collapsed sections of one review, and a `claude-review` commit status on the head.
 4. Each run's record lands on the `ci/review-metrics` orphan branch, which the `tooling` skill's retro mode reads.
 

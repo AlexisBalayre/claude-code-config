@@ -60,17 +60,17 @@ Do not discover `CLAUDE.md` files: there is one (root, importing `AGENTS.md`), a
 
 ## 4. Gate which reviewers to spawn
 
-Spawn a reviewer (via the **Agent** tool, by its `subagent_type`) **only when its area is actually touched**. An untouched area is the cheapest cut there is. The roster is fixed:
+Spawn a reviewer (via the **Agent** tool, by its `subagent_type`, always the plugin-namespaced name below: a bare `review-*` does not resolve) **only when its area is actually touched**. An untouched area is the cheapest cut there is. The roster is fixed:
 
 | Reviewer (`subagent_type`) | Default model | Spawn when |
 | :--- | :--- | :--- |
-| `review-correctness` | opus | code with real logic changed; owns behavioral regressions on the surface tests do not cover |
-| `review-security` | opus | a trust boundary is touched (auth, routes, realtime handlers, input handling, secrets, config) |
-| `review-qa` | sonnet | source a test suite could cover changed; owns test adequacy, the edge-case hunt and the integration test that runs the changed flow |
-| `review-perf` | sonnet | non-test source changed under a hot path its manifest lists |
-| `review-quality` | sonnet | almost always: the written rules (`docs/conventions/*`, `docs/adr/*`, `CLAUDE.md`), the prose the change adds, and the spec, protocol and infra surfaces it touches |
-| `review-simplicity` | sonnet | code added on a full review (§1's mode = full); never on an incremental round, even when `Areas:` names it |
-| `review-requirements` | sonnet | a full review with a ticket read (§3); never under `Depth: quick`, nor on an incremental round, even when `Areas:` names it |
+| `review:review-correctness` | opus | code with real logic changed; owns behavioral regressions on the surface tests do not cover |
+| `review:review-security` | opus | a trust boundary is touched (auth, routes, realtime handlers, input handling, secrets, config) |
+| `review:review-qa` | sonnet | source a test suite could cover changed; owns test adequacy, the edge-case hunt and the integration test that runs the changed flow |
+| `review:review-perf` | sonnet | non-test source changed under a hot path its manifest lists |
+| `review:review-quality` | sonnet | almost always: the written rules (`docs/conventions/*`, `docs/adr/*`, `CLAUDE.md`), the prose the change adds, and the spec, protocol and infra surfaces it touches |
+| `review:review-simplicity` | sonnet | code added on a full review (§1's mode = full); never on an incremental round, even when `Areas:` names it |
+| `review:review-requirements` | sonnet | a full review with a ticket read (§3); never under `Depth: quick`, nor on an incremental round, even when `Areas:` names it |
 
 Coverage is already transparent without you: the review body states which areas were checked and which skipped. So a skip earns a `process_issues` entry only when the area plausibly applied and you skipped it anyway, with the reason; a routine skip of an untouched area is not an impediment.
 
@@ -129,7 +129,7 @@ You hold every finding and have the only cross-area view, so dedup inline; do no
 
 Validation buys precision, never recall, and precision is only worth paying for where the machine is about to act loudly on the finding: an `important` becomes an inline comment on the author's diff, where a false positive is public and expensive. Sub-important findings render in collapsed sections and are never auto-fixed, so they enter the record exactly as their reviewer returned them, unvalidated; their reviewers self-validated, and the collapsed rendering is priced for that.
 
-Once consolidation (§6) is done, one `review-validator` per tier, by each consolidated finding's area: opus for `correctness`/`security`, sonnet for the rest. Each carries every `important` of its tier, descriptions byte-identical (§6), and returns a verdict per finding (`review-validator.md`); a tier with no `important` spawns none. A `requirements` important cites the ticket, so its tier's brief also quotes the ticket and the PR body. Every tier's brief names the decisions (§3) and the PR body's `Scope:` lines. One call per tier saves the cold start of every validator past the first. A confirmed finding (with any location correction) survives; a refuted one is dropped from the posting set and carried in `refuted_findings` with its refutation reason, which CI renders in a collapsed section so a wrongly-killed finding is still catchable by the author. A validator's verdict is `confirmed` or `refuted`, never a tag: a confirmed `important` stays `important` unless §6's checks, rerun on what the validator established, say otherwise, and a trigger that is rare (a narrow race, a reconnect window) is not one that is unreachable.
+Once consolidation (§6) is done, one `review:review-validator` per tier, by each consolidated finding's area: opus for `correctness`/`security`, sonnet for the rest. Each carries every `important` of its tier, descriptions byte-identical (§6), and returns a verdict per finding (`review-validator.md`); a tier with no `important` spawns none. A `requirements` important cites the ticket, so its tier's brief also quotes the ticket and the PR body. Every tier's brief names the decisions (§3) and the PR body's `Scope:` lines. One call per tier saves the cold start of every validator past the first. A confirmed finding (with any location correction) survives; a refuted one is dropped from the posting set and carried in `refuted_findings` with its refutation reason, which CI renders in a collapsed section so a wrongly-killed finding is still catchable by the author. A validator's verdict is `confirmed` or `refuted`, never a tag: a confirmed `important` stays `important` unless §6's checks, rerun on what the validator established, say otherwise, and a trigger that is rare (a narrow race, a reconnect window) is not one that is unreachable.
 
 Every tier's brief says the run is CI, so the validator settles each finding by reading and tracing the code (§5's static rules).
 

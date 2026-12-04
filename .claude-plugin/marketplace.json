@@ -7,6 +7,11 @@
       "name": "core",
       "source": "./plugins/core",
       "description": "PR descriptions, merge conflicts, review comments, and four proactive review agents."
+    },
+    {
+      "name": "review",
+      "source": "./plugins/review",
+      "description": "The multi-agent pull-request review: an orchestrator skill, seven reviewers and a validator, for a CI workflow to run."
     }
   ]
 }

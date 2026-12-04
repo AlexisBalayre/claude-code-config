@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const REVIEW: &str = ".claude/skills/pr-ci-review/REVIEW.md";
+const REVIEW: &str = "plugins/review/skills/pr-ci-review/REVIEW.md";
 const LINK: &str = "plugins/core/skills/pr-ci-review/REVIEW.md";
 
 /// A main checkout on `feature`, one branch off the trunk its origin holds.

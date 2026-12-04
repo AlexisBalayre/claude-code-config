@@ -47,8 +47,8 @@ around one stack. This one is built on three different bets:
 | **`project.env`** | 1 | The project profile: format/lint/typecheck/test/install commands, generated paths, file-naming pattern, trunk. Every hook and script reads it; an empty key turns its check off. |
 | **`rules/`** | 2+ | Path-scoped symlinks (core, testing, plus one per project area once adapted) that load `docs/conventions/*.md` only when you touch files matching the doc's `paths:`. |
 | **`plugins/core/`** | 7 | The [`core` plugin](plugins/core/README.md): `pr-description`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
-| **`skills/`** | 6 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), CI review (`pr-ci-review`, `review-retro`), worker sessions (`lead`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (planning, TDD, debugging, grilling, domain modeling) come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin: `claude plugin install mattpocock-skills@claude-plugins-official`. |
-| **`agents/`** | 9 | Isolated subagents: 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review`, and `comment-pruner` dispatched by its Stop hook. |
+| **`skills/`** | 5 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), CI review tuning (`review-retro`; the review itself is the `review` plugin), worker sessions (`lead`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (planning, TDD, debugging, grilling, domain modeling) come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin: `claude plugin install mattpocock-skills@claude-plugins-official`. |
+| **`agents/`** | 1 | `comment-pruner`, dispatched by its Stop hook. The 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review` ship in the `review` plugin. |
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
 
 The full architecture — what loads when, the context budget, and how to extend each layer — is
@@ -69,7 +69,7 @@ see the **[skill catalog](.claude/skills/README.md)**.
 
 The multi-agent PR review runs end to end in GitHub Actions:
 **[`claude-code-review.yml`](.github/workflows/claude-code-review.yml)** wires a deterministic
-preflight (PR-head checkout, full-vs-incremental mode), the `/pr-ci-review` orchestrator (which
+preflight (PR-head checkout, full-vs-incremental mode), the `/review:pr-ci-review` orchestrator (which
 spawns the `review-*` agents and emits a structured record), and a poster script that renders
 the record to the PR — inline comments for blocking findings, collapsed sections for the rest,
 and a commit status so an unreviewed diff is never mistaken for a clean one. The model itself

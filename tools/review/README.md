@@ -1,8 +1,8 @@
 # Review tooling
 
 The deterministic half of the CI review pipeline. The model half lives in
-[`.claude/skills/pr-ci-review`](../../.claude/skills/pr-ci-review/SKILL.md) (orchestrator) and
-the `.claude/agents/review-*.md` manifests (reviewers + validator); the wiring is
+the [`review` plugin](../../plugins/review/skills/pr-ci-review/SKILL.md): the `pr-ci-review`
+orchestrator and the `plugins/review/agents/review-*.md` manifests (reviewers + validator); the wiring is
 [`.github/workflows/claude-code-review.yml`](../../.github/workflows/claude-code-review.yml).
 
 ## Design
@@ -78,7 +78,7 @@ reviews it from a clone of that branch alone, where no ref holds the unplanted o
 the PR, its branch or the folders around its checkout names the eval, the case or the plant: the
 index files and `results.json` sit in a `review-eval-*` folder of the repo's git directory, which a
 dry run removes and `--run` keeps for its results (delete it once read). The workflow skips drafts,
-though a `@claude review` comment on one still starts a billed review. It runs `/pr-ci-review` on
+though a `@claude review` comment on one still starts a billed review. It runs `/review:pr-ci-review` on
 the PR locally under the workflow's permission lock, read from the workflow itself, with the repo's
 own grants dropped as CI drops them, but outside CI's sandbox. Then it grades the record, closes the
 PR and deletes its branches; `results.json` is rewritten after each case, and the run ends with
