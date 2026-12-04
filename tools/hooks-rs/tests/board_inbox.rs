@@ -51,3 +51,41 @@ fn prints_nothing_without_an_inbox_and_reads_no_github() {
     assert_eq!((out.code, out.stdout.as_str()), (0, ""), "{}", out.stderr);
     assert!(!fixture.tmp.path().join("gh/calls").exists());
 }
+
+#[test]
+fn reads_only_the_state_directory_of_its_own_checkout() {
+    let fixture = LeadRepo::new("inbox-two-checkouts");
+    let home = fixture.tmp.path().join("home");
+    let origin = fixture.tmp.path().join("origin.git");
+    let other = fixture.tmp.path().join("other");
+    common::git(
+        fixture.tmp.path(),
+        &["clone", "-q", &origin.display().to_string(), "other"],
+    );
+    write(
+        &home.join(".agent-work/repo/lead-inbox.txt"),
+        "GRANT? w-1 aaa this checkout\n",
+    );
+    write(
+        &home.join(".agent-work/other/lead-inbox.txt"),
+        "GRANT? w-9 zzz the other checkout\n",
+    );
+    let read = |dir: &std::path::Path| {
+        let mut command = fixture.board_command(&["--inbox"]);
+        command
+            .current_dir(dir)
+            .env_remove("AGENT_WORK")
+            .env("HOME", &home);
+        common::run(&mut command, "")
+    };
+    let mine = read(&fixture.repo);
+    assert_eq!(mine.code, 0, "{}", mine.stderr);
+    assert_eq!(mine.stdout, "GRANT? w-1 aaa this checkout\n");
+    let theirs = read(&other);
+    assert_eq!(theirs.code, 0, "{}", theirs.stderr);
+    assert_eq!(theirs.stdout, "GRANT? w-9 zzz the other checkout\n");
+    // Each read moved only its own checkout's mark.
+    assert!(home.join(".agent-work/repo/lead-inbox.read").exists());
+    assert!(home.join(".agent-work/other/lead-inbox.read").exists());
+    assert_eq!(read(&fixture.repo).stdout, "");
+}
