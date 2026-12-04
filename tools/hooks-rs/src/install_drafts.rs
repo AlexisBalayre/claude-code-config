@@ -48,7 +48,7 @@ fn files_under(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
 }
 
 /// The refusal for what stopped the open of `name` in `dir`, on the way to `file`.
-fn stopped(dir: &Dir, name: &str, at: &Path, file: &Path, error: std::io::Error) -> String {
+pub fn stopped(dir: &Dir, name: &str, at: &Path, file: &Path, error: std::io::Error) -> String {
     match error.raw_os_error() {
         Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::ENXIO) if dir.is_link(name) => {
             format!(
@@ -176,6 +176,20 @@ fn lies_under(dir: &Path, holder: &Path) -> bool {
     })
 }
 
+/// The main checkout and the worktree of `worker`, for a lead verb run from the main checkout.
+pub fn lead_tree(worker: &str) -> Result<(PathBuf, PathBuf), String> {
+    let Some(issue) = issue_of(worker) else {
+        return Err(format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{worker}')"));
+    };
+    let main = match anchor_here()? {
+        Some((main, None)) => main,
+        _ => return Err("run it from the main checkout, not inside .worktrees/".into()),
+    };
+    pin(main_pin(&main)?);
+    let tree = worktree_of(&main, &format!("issue-{issue}"))?;
+    Ok((main, tree))
+}
+
 pub fn run(args: &[String]) {
     if in_worker() {
         refuse("run it as the lead, not in a worker session")
@@ -184,16 +198,7 @@ pub fn run(args: &[String]) {
         eprintln!("{USAGE}");
         exit(2)
     };
-    let Some(issue) = issue_of(worker) else {
-        refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{worker}')"))
-    };
-    let main = match anchor_here().unwrap_or_else(|reason| refuse(&reason)) {
-        Some((main, None)) => main,
-        _ => refuse("run it from the main checkout, not inside .worktrees/"),
-    };
-    pin(main_pin(&main).unwrap_or_else(|reason| refuse(&reason)));
-    let tree =
-        worktree_of(&main, &format!("issue-{issue}")).unwrap_or_else(|reason| refuse(&reason));
+    let (main, tree) = lead_tree(worker).unwrap_or_else(|reason| refuse(&reason));
 
     // Without its trailing slash, which would make the link test follow the link.
     let copy: PathBuf = Path::new(copy).components().collect();
