@@ -266,6 +266,11 @@ fn the_size_is_the_window_the_percentage_is_of() {
         gauge(47.0, 94_000, 100_000),
         format!(" ctx {} 47% of 100k", bar(13))
     );
+    // 5% is not below 5%, so the size prints.
+    assert_eq!(
+        gauge(5.0, 10_000, 200_000),
+        format!(" ctx {} 5% of 200k", bar(1))
+    );
     // Below 5% the rounding of the percentage makes the window a guess, so no size prints.
     assert_eq!(gauge(4.0, 8000, 1_000_000), format!(" ctx {} 4%", bar(1)));
 }
