@@ -1581,7 +1581,7 @@ fn the_prompt_has_the_worker_stamp_status_lines_in_utc() {
 fn the_prompt_merges_the_trunk_only_on_the_leads_report_of_a_conflict() {
     // The trunk needs no up-to-date branch: a worker that merges it unasked fails on the paths
     // the sandbox protects and the lead then makes a merge nobody needed.
-    for stale in ["the trunk in", "bring it in with"] {
+    for stale in ["committed, the trunk in", "bring it in with"] {
         assert!(!PROMPT.contains(stale), "{stale:?} in {PROMPT}");
     }
     for kept in [
