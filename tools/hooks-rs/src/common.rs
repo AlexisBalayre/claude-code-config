@@ -14,25 +14,30 @@ use std::time::{Duration, Instant};
 /// what the sandbox of a worker leaves at a denied path that was missing, so it makes way.
 pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     let bad = |what: &str| std::io::Error::other(format!("{}: {what}", dir.display()));
+    // Two lead commands can make the folder at once: the loser finds a real one.
+    let make = || match std::fs::create_dir(dir) {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::AlreadyExists
+                && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>
+        {
+            Ok(())
+        }
+        made => made,
+    };
     match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(meta) if meta.is_file() && meta.len() == 0 => {
-            std::fs::remove_file(dir)?;
-            std::fs::create_dir(dir)
-        }
-        Ok(_) => Err(bad("a link or not a directory")),
-        // Two lead commands can make the folder at once: the loser finds a real one.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match std::fs::create_dir(dir) {
+        Ok(meta) if meta.is_file() && meta.len() == 0 => match std::fs::remove_file(dir) {
+            // A winner may have made the folder first: unlinking a folder fails, not NotFound.
+            Err(error)
+                if error.kind() != std::io::ErrorKind::NotFound
+                    && !std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>
+            {
                 Err(error)
-                    if error.kind() == std::io::ErrorKind::AlreadyExists
-                        && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>
-                {
-                    Ok(())
-                }
-                made => made,
             }
-        }
+            _ => make(),
+        },
+        Ok(_) => Err(bad("a link or not a directory")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => make(),
         Err(error) => Err(error),
     }
 }
@@ -515,9 +520,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ensure-dir-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        // Many callers meet one missing folder at once: each must end with it made.
         for round in 0..200 {
             let dir = root.join(round.to_string());
+            // Odd rounds meet the empty file a worker's sandbox leaves, even ones a missing path.
+            if round % 2 == 1 {
+                std::fs::write(&dir, "").unwrap();
+            }
             let start = std::sync::Barrier::new(8);
             std::thread::scope(|scope| {
                 let runs: Vec<_> = (0..8)

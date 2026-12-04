@@ -467,6 +467,68 @@ fn changes_prints_needs_for_a_verdict_carried_over_to_a_new_head() {
 }
 
 #[test]
+fn changes_prints_no_needs_for_a_draft_head_with_a_counted_status() {
+    let fixture = LeadRepo::new("board-changes-draft");
+    let mut pr = ready_pr(1, &fixture.head);
+    pr["isDraft"] = json!(true);
+    fixture.serve(&[pr], &head_state("SUCCESS", "3 important finding(s)", &[]));
+    let out = fixture.board(&["--changes"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.stdout.contains("needs"), "{}", out.stdout);
+}
+
+#[test]
+fn changes_prints_needs_once_while_the_failing_set_changes_on_one_head() {
+    let fixture = LeadRepo::new("board-changes-set");
+    let pr = ready_pr(1, &fixture.head);
+    fixture.serve(
+        &[pr.clone()],
+        &head_state("SUCCESS", "3 important finding(s)", &[]),
+    );
+    let first = fixture.board(&["--changes"]);
+    assert_eq!(
+        first.stdout,
+        format!("#1 needs {}: importants\n", &fixture.head[..7])
+    );
+    // An open thread joins the failing set: its own line prints, the needs line does not.
+    fixture.serve(
+        &[pr],
+        &head_state("SUCCESS", "3 important finding(s)", &[false]),
+    );
+    let second = fixture.board(&["--changes"]);
+    assert_eq!(second.code, 0, "{}", second.text());
+    assert!(!second.stdout.contains("needs"), "{}", second.stdout);
+}
+
+#[test]
+fn changes_prints_needs_again_when_it_clears_and_returns() {
+    let fixture = LeadRepo::new("board-changes-return");
+    let pr = ready_pr(1, &fixture.head);
+    let counted = head_state("SUCCESS", "3 important finding(s)", &[]);
+    let want = format!("#1 needs {}: importants\n", &fixture.head[..7]);
+    fixture.serve(&[pr.clone()], &counted);
+    assert_eq!(fixture.board(&["--changes"]).stdout, want);
+    fixture.serve(
+        &[pr.clone()],
+        &head_state("SUCCESS", "no blocking issues", &[]),
+    );
+    assert!(!fixture.board(&["--changes"]).stdout.contains("needs"));
+    fixture.serve(&[pr], &counted);
+    assert_eq!(fixture.board(&["--changes"]).stdout, want);
+}
+
+#[test]
+fn changes_prints_no_needs_for_a_head_with_no_review_round_yet() {
+    let fixture = LeadRepo::new("board-changes-no-round");
+    let mut pr = ready_pr(1, &fixture.head);
+    pr["reviews"] = json!([]);
+    fixture.serve(&[pr], &head_state("SUCCESS", "3 important finding(s)", &[]));
+    let out = fixture.board(&["--changes"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!out.stdout.contains("needs"), "{}", out.stdout);
+}
+
+#[test]
 fn changes_prints_no_needs_while_the_head_s_review_is_pending() {
     let fixture = LeadRepo::new("board-changes-pending");
     let mut pr = ready_pr(1, &fixture.head);

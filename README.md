@@ -153,8 +153,9 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    ```
    It also prints the `lead` and `workers` shell functions, which start a lead session and open the
    workers' tmux session. `bash setup.sh --shortcuts` writes them to `.claude/bin/shortcuts.sh` and
-   adds one `source` line for that file to your `~/.zshrc` or `~/.bashrc`, once; without the flag
-   no startup file is touched. On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
+   adds one `source` line for that file, once, to your `~/.zshrc` (zsh) or to the startup file
+   bash reads (`~/.bashrc`; on macOS the first of `~/.bash_profile`, `~/.bash_login` and
+   `~/.profile` that exists, else `~/.bash_profile`); without the flag no startup file is touched. On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
    builds the binary with cargo, or prints the `cargo build` line when cargo is missing.
 2. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
    `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
