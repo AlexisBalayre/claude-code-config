@@ -682,8 +682,20 @@ pub fn run_secrets() {
                         let name = basename(token);
                         let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
                         name.starts_with("secrets") && !ext.is_empty()
-                            || name.contains("_secrets")
-                                && matches!(ext, "sh" | "py" | "js" | "mjs" | "ts" | "rb")
+                            || name.contains("secret")
+                                && matches!(
+                                    ext,
+                                    "sh" | "bash"
+                                        | "zsh"
+                                        | "py"
+                                        | "pl"
+                                        | "rb"
+                                        | "js"
+                                        | "mjs"
+                                        | "cjs"
+                                        | "ts"
+                                        | "mts"
+                                )
                     });
                 tool || script || file
             });

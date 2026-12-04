@@ -99,6 +99,8 @@ fn a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied() {
         "# a note \\\nnpm --prefix x run secrets",
         "echo $'x'; ./secrets.sh",
         "./scripts/load_secrets.py > o",
+        "./scripts/rotate-secrets.sh > o",
+        "(./get_secret.py)",
         "npm --prefix x run secrets",
         "pnpm --filter app run secrets:dev",
         "pnpm exec --filter app op read x",
