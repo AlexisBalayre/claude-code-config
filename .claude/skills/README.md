@@ -20,8 +20,7 @@ This template ships only the skills bound to its own machinery: the project prof
 
 | Skill | When to use | Invoke |
 | :---- | :---------- | :----- |
-| `pr-ci-review` | Cost-optimal multi-agent code review of local changes or a PR: relevance-gated `review-*` subagents, a validation pass, and inline posting. | Manual only (`/pr-ci-review`) |
-| `review-retro` | Mine past automated-review runs for recurring failures and propose fixes to the review setup as one PR. Needs CI-produced run history. | Manual only (`/review-retro`) |
+| `review-retro` | Mine past automated-review runs for recurring failures and propose fixes to the review setup as one PR. Needs CI-produced run history. The review itself is the `review` plugin's `pr-ci-review`. | Manual only (`/review-retro`) |
 
 ## Agent config
 

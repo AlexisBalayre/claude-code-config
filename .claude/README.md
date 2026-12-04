@@ -56,15 +56,11 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 │
 ├── skills/                # Auto-discoverable knowledge + workflows (each is <name>/SKILL.md)
 │   ├── adapt-to-project/                                         # setup (run once per project)
-│   ├── pr-ci-review/   review-retro/                             # CI review
+│   ├── review-retro/                                             # CI review tuning (the review is plugins/review)
 │   ├── writing-for-agents/   ci-and-agent-config/                # agent config
 │   └── lead/                                                     # worker sessions
 │
 ├── agents/                # Custom subagents for specialized tasks
-│   ├── review-context.md          review-conventions.md          # dispatched by pr-ci-review
-│   ├── review-correctness.md      review-docs.md
-│   ├── review-maintainability.md  review-security.md
-│   ├── review-spec.md             review-validator.md
 │   └── comment-pruner.md          # dispatched by the comment-pruner Stop hook
 │
 ├── worker/                # Templates claude-hooks worker-launch and workers fill
@@ -147,7 +143,7 @@ Specialized AI workers that run in their own context window. Claude delegates to
 | `core:migration-reviewer` | Sonnet | Read, Glob, Grep | Schema change safety review |
 | `core:security-reviewer` | Opus | Read, Glob, Grep, Bash | Deep security analysis |
 | `core:architecture-explainer` | Sonnet | Read, Glob, Grep | Answer why/how architecture questions, grounded in `docs/` |
-| `review-*` (8 agents) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `pr-ci-review` skill |
+| `review:review-*` (8 agents, `review` plugin) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `review:pr-ci-review` skill |
 | `comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner` Stop hook |
 
 **Frontmatter options:**
@@ -198,7 +194,7 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 
 ### 6. Plugins
 
-`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent (bar the held copies of `pr-ci-review` and the `review-*` agents in `plugins/review/`, which `check-plugins` keeps byte-identical until they move there), so its own sessions install `core` as any project does:
+`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install `core` as any project does:
 
 ```bash
 claude plugin marketplace add AlexisBalayre/claude-code-config
@@ -260,7 +256,6 @@ Shared project configuration. Contains:
 1. Create `.claude/agents/<name>.md` with `name`, `description`, and `tools`
 2. Choose `model` based on task complexity (haiku/sonnet/opus)
 3. Restrict `tools` to minimum needed
-4. For a `review-*` agent, add the same file under `plugins/review/agents/`, list it as `review/agents/<name>` in `.claude-plugin/shipped.txt` and raise the version in `plugin.json`, while both copies exist
 
 ### New hook
 1. Add its module under `tools/hooks-rs/src/` and its arm in `main.rs`

@@ -65,7 +65,7 @@ Present a keep-or-delete table for every skill and agent under `.claude/`, with 
 
 | Set | Delete when |
 | :-- | :---------- |
-| CI review pipeline: `.github/workflows/claude-code-review.yml`, `tools/review/`, `pr-ci-review`, `review-retro`, the `review-*` agents | the repo is not on GitHub, or the user doesn't want automated PR review |
+| CI review pipeline: `.github/workflows/claude-code-review.yml`, `tools/review/`, the `review` plugin (`pr-ci-review`, the `review-*` agents), `review-retro` | the repo is not on GitHub, or the user doesn't want automated PR review |
 | This template's own marketplace: `.claude-plugin/` and `plugins/core/`, never the rest of `plugins/` | `.claude-plugin/marketplace.json` is present and named `claude-code-config`, as in a "Use this template" copy: the project installs `core` from the `AlexisBalayre/claude-code-config` marketplace; rewrite the Plugins section of `.claude/README.md` to say so |
 
 Then drop the matching keys from `.env.example` and update every catalog: `.claude/skills/README.md`, `.claude/agents/README.md`, the counts and trees in `.claude/README.md` and `README.md`.
