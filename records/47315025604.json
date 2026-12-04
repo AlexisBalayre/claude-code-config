@@ -1,0 +1,174 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T10:26:53.382Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47315025604",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47315025604",
+  "actor": "AlexisBalayre",
+  "commit_sha": "14bb0c289ebbdd714c2a6ffdeb42574a403f705a",
+  "source": "pr",
+  "pr_number": 263,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "241-249",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Now that the docs say the worker need not stop, a running worker's hooks and session can read a .claude/ target while install-drafts has it empty or half-written, because the write empties the file in place before rewriting it.",
+      "body": "**A running worker can now read a target while it is empty or half-written.**\n\nThe write pass replaces each target in place:\n- An existing file is opened `O_RDWR`, then `set_len(0)` and `write_all` (L246-248).\n- A new file is created empty at its final name with `O_CREAT|O_EXCL`, then gets its mode and is written (L242-244).\n\nNo temporary name or `renameat` is involved, so between the truncate or create and the end of `write_all`, anyone reading the path sees an empty or partial file.\n\nThat window was harmless before, because the base SKILL said to install \"with the worker waiting\". This PR removes that wait:\n- `.claude/skills/lead/SKILL.md` (**Files**) now says to install \"the worker running or not\".\n- `.claude/hooks/commands/install-drafts.md` now says \"The worker need not stop.\"\n\n**Who reads the file during the window.** Every hook a running worker triggers runs `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks <hook>` against its own worktree. `Config::load` (`tools/hooks-rs/src/common.rs:431-433`) reads `<worktree>/.claude/project.env` with `read_to_string(...).unwrap_or_default()`, so an empty read gives no keys and raises no error. The hooks then fail open:\n- `frozen_paths.rs` returns early when `FROZEN_PATHS_REGEX` is empty.\n- `git_safety.rs` falls back to `main` when `GIT_TRUNK` is empty.\n\nThe worker's session can also read a torn `.claude/settings.json`, rule or skill. The window is short, but this PR's own procedure now overlaps it with an active worker.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/14bb0c289ebbdd714c2a6ffdeb42574a403f705a/tools/hooks-rs/src/install_drafts.rs#L241-L249\n\n**Fix: either of these.**\n- Write to a fresh `O_CREAT|O_EXCL` temporary name in the held parent `Dir`. Give it its final mode with `fchmod` and read it back. Then `renameat` it over the target name through the same directory fd. `renameat` replaces a link at the destination rather than following it, so the no-follow guarantee holds.\n- Or keep \"with the worker waiting\" in the SKILL and the doc for installs.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "62, 65, 67",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The PR closes #259 but leaves the by-hand delete the owner's comment asks to cover (a delete that walks from the worktree root without following a link): the SKILL still deletes leftover and no-longer-listed paths by hand with the worker waiting, and no link-safe delete is added.",
+      "body": "**#259's owner comment asks for a link-safe delete. This PR closes #259 without adding one.**\n\nThe owner's comment on #259 (from #248) asks: \"the lead's by-hand delete of a path a worker merge lists (a hidden `.env*` or `credentials*` outside `.claude/`, or a leftover file) still follows a link the worker planted before it was stopped. Cover it here too: a delete that walks from the worktree root without following a link and refuses one anywhere on the path.\"\n\nThe PR body says `Closes #259`, but the diff adds no such delete:\n- `install_drafts.rs` only writes.\n- `worker_merge.rs` is untouched.\n- The SKILL keeps the `ls -ld` check followed by a by-hand delete, which is the same check-then-act race that #259 removes for writes:\n  - L62 **Files**: \"The by-hand changes below follow links, so make them with the worker waiting (stopped, if it is not).\"\n  - L65 **Files left to install**: \"a path it no longer lists, delete, as a by-hand change under **Files**, with the worker waiting\".\n  - L67 **Leftover file**: \"delete it as a by-hand change under **Files**, with the worker waiting (stopped, if it is not)\".\n\nFor the same reason, Done item 3 (\"kept only where the tool cannot cover it\") is not met for deletes, which the owner says a tool should cover. The PR body never says it defers this.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/14bb0c289ebbdd714c2a6ffdeb42574a403f705a/.claude/skills/lead/SKILL.md#L62-L67\n\n**Fix: either of these.**\n- Add a link-safe delete. The new `nofollow::Dir::enter` walk plus an `unlinkat` of the last component would do it.\n- Or change `Closes #259` to `Refs #259` and name the owner-comment delete as follow-up work.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "246",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test fails if `set_len(0)` is removed: every existing-target fixture in tests/install_drafts.rs replaces content of equal length, so a shorter draft leaving the old file's tail behind goes uncaught.",
+      "body": "**Test adequacy: no test would fail if the truncation were removed.**\n\nAn existing target is now opened `O_RDWR` with no `O_TRUNC` (L91), so `out.set_len(0)` at L246 is the only thing that truncates it. Every fixture that replaces an existing target in `tools/hooks-rs/tests/install_drafts.rs` uses old and new content of the same length:\n- `\"old readme\\n\"` → `\"new readme\\n\"` (11 bytes each)\n- `\"old skill\\n\"` → `\"new skill\\n\"` (10 bytes each)\n\nWithout `set_len(0)`, the write at offset 0 still overwrites everything and the read-back matches, so the suite passes. A shorter draft over a longer file would then keep the old tail. The read-back would only refuse it after the file was already corrupted.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/14bb0c289ebbdd714c2a6ffdeb42574a403f705a/tools/hooks-rs/src/install_drafts.rs#L246\n\nA test that closes the gap:\n\n```rust\n#[test]\nfn replaces_a_longer_existing_target_without_leaving_its_tail() {\n    let fixture = Fixture::new(\"drafts-shorter-draft\");\n    write(&fixture.tree.join(\".claude/hooks/README.md\"), \"old readme that is much longer\\n\");\n    let out = fixture.install();\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert_eq!(fixture.read(\".claude/hooks/README.md\"), \"new readme\\n\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/nofollow.rs",
+      "line": "1-2",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The module doc still says these no-follow calls are \"for the gate lock\" under `.git`, but `Dir::open`/`enter`/`is_link` are now public for install-drafts, so it should also name install-drafts and its worker-writable worktree paths.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "264-288",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The unit test `the_write_open_makes_nothing_through_a_link` repeats what the nofollow.rs `enter` test and the integration test `writes_nothing_through_a_linked_folder_to_a_file_already_outside` already pin; it can be deleted (-26 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/nofollow.rs",
+      "line": "108-121",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Dir::is_link` adds an unsafe `fstatat` only to choose the wording of a refusal that the no-follow open already made; `std::fs::symlink_metadata(at).is_ok_and(|m| m.is_symlink())` in `stopped` does the same (-15 lines, one fewer unsafe block).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "51-62, 77, 108-119",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`stopped` repeats the same errno pattern in two arms, the \"is a link\" and \"is in the way of\" messages are written out three and two times, and the hand-built `at` path duplicates what `Dir::path(name)` already tracks; collapsing them saves about 15 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "235-238",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With `make` set, `open_target` practically never returns `Ok(None)`, so the write pass's `let Some(..) else { refuse(\"could not be made\") }` branch and the Option wrapping on that path could go if a missing part were an `Err` when `make` is set.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/install_drafts.rs",
+      "line": "142",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test puts a FIFO or other special file at a target path, so the new `!found.is_file()` refusal and the ENXIO arm of `stopped` in install_drafts.rs could be dropped without a test failing.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "274-287",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new unit test's scratch directory `open-target-<pid>` leaves out the test name and is removed only on success; adding the test name, as nofollow.rs's `scratch` helper does, would keep it from colliding if a second test joins the module.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.327010400000001,
+  "duration_ms": 326977,
+  "num_turns": 19,
+  "tokens": {
+    "input": 12,
+    "output": 18674,
+    "cache_read": 299598,
+    "cache_creation": 66764,
+    "total": 385048
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 80,
+      "output": 66566,
+      "cache_read": 1184948,
+      "cache_creation": 222866,
+      "cost_usd": 2.8832516000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 14011,
+      "cache_read": 217253,
+      "cache_creation": 112739,
+      "cost_usd": 0.44375880000000006
+    }
+  ],
+  "permission_denials": []
+}
