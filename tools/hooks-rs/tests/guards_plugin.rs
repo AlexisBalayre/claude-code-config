@@ -28,8 +28,30 @@ fn hooks_of(path: &str) -> Vec<(String, Option<String>, Value)> {
     found
 }
 
+const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
+
+/// Whether this checkout is not the template: a copy has no release tags to read, and its owner
+/// may edit the settings hooks, so neither test can hold there. CI of the template always runs them.
+fn is_a_copy() -> bool {
+    let pin = read("plugins/guards/PIN");
+    let has_tag = Command::new("git")
+        .current_dir(root())
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{}^{{commit}}", pin.trim()),
+        ])
+        .output()
+        .is_ok_and(|out| out.status.success());
+    !has_tag && std::env::var("GITHUB_REPOSITORY").as_deref() != Ok(TEMPLATE)
+}
+
 #[test]
 fn the_plugin_runs_the_hooks_this_repository_wires() {
+    if is_a_copy() {
+        return;
+    }
     assert_eq!(
         hooks_of("plugins/guards/hooks/hooks.json"),
         hooks_of(".claude/settings.json")
@@ -38,6 +60,10 @@ fn the_plugin_runs_the_hooks_this_repository_wires() {
 
 #[test]
 fn the_plugin_names_only_commands_the_pinned_release_ships() {
+    if is_a_copy() {
+        return;
+    }
+    // A text match of each dispatch arm in main.rs at the tag, not a run of the binary.
     let pin = read("plugins/guards/PIN");
     let tag = pin.trim();
     let shown = Command::new("git")
