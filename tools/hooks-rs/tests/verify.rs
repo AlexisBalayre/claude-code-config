@@ -432,7 +432,8 @@ fn second_run(test: &str, files: &[(&str, &str)]) -> (Repo, Output, Vec<String>)
 fn stamps_a_doc_only_commit_on_a_stamped_head_without_the_crate_gates() {
     let (repo, out, calls) = second_run("docs-on-stamp", &[("docs/a.md", "text\n")]);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(calls, ["typecheck", "test"]);
+    // Lint runs on the sources of a range with no trunk to diff from; the crate gates do not.
+    assert_eq!(calls, ["lint", "typecheck", "test"]);
     assert!(
         out.stdout
             .contains("crate gates skipped: only docs changed since green tree"),
@@ -470,8 +471,11 @@ fn runs_the_crate_gates_when_the_stamp_cannot_be_trusted() {
     let stamped = stamped.trim();
     let stamps = repo.dir().join(".git/verify-stamp");
     let wrong_tree = "0".repeat(40);
+    let docs = std::cell::Cell::new(0);
     let run = |repo: &Repo| {
-        repo.commit(&[("docs/a.md", "text\n")]);
+        // Each run commits a different text, or the commit would be empty.
+        docs.set(docs.get() + 1);
+        repo.commit(&[("docs/a.md", &format!("text {}\n", docs.get()))]);
         let out = repo.verify(&[]);
         assert_eq!(out.code, 0, "{}", out.stderr);
         let ran = repo
