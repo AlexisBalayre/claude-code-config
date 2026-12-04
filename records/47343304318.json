@@ -1,0 +1,233 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T13:31:37.194Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47343304318",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47343304318",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2118814f5622328ee5845542ed2e41473c64ef90",
+  "source": "pr",
+  "pr_number": 280,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "103-115",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "With bash as the login shell on macOS, the source line goes into `~/.bashrc`, which new terminal windows never read. The script still reports success.",
+      "body": "**`--shortcuts` writes the bash line to a file macOS login shells never read**\n\n```sh\ncase \"$(basename \"${SHELL:-}\")\" in\n  zsh) RC=\"${ZDOTDIR:-$HOME}/.zshrc\" ;;\n  bash) RC=\"$HOME/.bashrc\" ;;\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2118814f5622328ee5845542ed2e41473c64ef90/setup.sh#L103-L115\n\nOn macOS, Terminal.app, iTerm2 and tmux all start login shells. A bash login shell reads `~/.bash_profile`, `~/.bash_login` or `~/.profile`, never `~/.bashrc`, and stock macOS ships none of those files with a line that sources `~/.bashrc`.\n\nSo for a user whose `$SHELL` is bash, `--shortcuts` prints `Wrote … and added one line to ~/.bashrc`, and then `lead` and `workers` are undefined in every new window, including the `workers` tmux panes. A re-run sees the line and prints `Shortcuts already sourced from ~/.bashrc`, which hides the problem further.\n\nmacOS is a supported target: README.md:150 names it, `release.yml` builds darwin assets, and the workers run macOS. zsh has been the macOS default shell since Catalina, which makes this less common but does not remove it.\n\nPossible fixes:\n- On Darwin, print the line for bash the way the `*)` branch does.\n- Or write to `~/.bash_profile` only when it already exists. Creating it would make bash skip an existing `~/.profile`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "185-193",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `guard(...)` call at L191 sits in the plan loop that runs before the first write. Mutant: move `guard` into the write loop at L194, or call it only for the last path. Every shipped test still passes. `an_install_keeps_a_file_that_is_not_the_branch_s_own_version` records a single path, so a file written before the refusal would not show. `an_install_refuses_a_link_on_the_path_and_writes_nothing` and `an_install_refuses_a_link_entry_in_the_merge_commit` pin the ordering for `plan` and `open_target`, not for `guard`. Tests checked: `tools/hooks-rs/tests/worker_merge.rs` (all `an_install_*`) and `tools/hooks-rs/tests/install_drafts.rs`.",
+      "body": "**The guard's \"refuse before any write\" ordering has no test**\n\nThe second commit's main safety feature is `guard`: it refuses a worktree file that is neither the branch head's version nor the one the install writes. It runs in the plan loop, before the first write:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2118814f5622328ee5845542ed2e41473c64ef90/tools/hooks-rs/src/install_left.rs#L185-L193\n\nNo shipped test fails if `guard` moves into the write loop, or runs only for the last path:\n- `an_install_keeps_a_file_that_is_not_the_branch_s_own_version` records one path (`.claude/a`). A refusal before that path's own write gives the same result either way.\n- The two link tests assert that `.claude/a` stays unwritten, but they refuse in `plan` or `open_target`, never in `guard`.\n- The `Plan::Gone` plus tampered-file case (deleting a file the lead never read) is not tested either.\n\nThe missing case needs two recorded paths, with the later one tampered, and asserts the earlier one stayed unwritten. A sketch in the style of the existing `an_install_*` tests in `tools/hooks-rs/tests/worker_merge.rs` (check the fixture helper names):\n\n```rust\n#[test]\nfn an_install_writes_nothing_when_a_later_path_is_not_the_branch_s_own_version() {\n    let fixture = Fixture::new(\"merge-install-tampered-second\");\n    fixture.move_trunk(\".claude/a\", \"a\\n\");\n    fixture.move_trunk(\".claude/b\", \"b\\n\");\n    let merged = fixture.merged();\n    assert_eq!(fixture.take(&merged).code, 0);\n    write(&fixture.tree.join(\".claude/b\"), \"tampered\\n\");\n    let out = fixture.install_left();\n    assert_eq!(out.code, 2, \"{}\", out.text());\n    assert!(out.stderr.contains(\"neither\"), \"{}\", out.stderr);\n    assert!(!fixture.tree.join(\".claude/a\").exists());\n    assert_eq!(fs::read_to_string(fixture.tree.join(\".claude/b\")).unwrap(), \"tampered\\n\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "374-377",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every `worker-merge` run deletes `merge-left.<name>` before trying a merge, even a run that makes none, such as an \"already holds\" re-check or a failed origin read. That throws away a still-valid record for a merge the worker took but the lead has not installed. `--install-left` then says \"run worker-merge first\", which cannot bring the record back. `install_left`'s `HEAD == id` check already makes a stale record harmless, so the early delete protects nothing. The behaviour is documented and tested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "111-116, 206-207",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`guard` compares only content, never mode, while the install writes the tree's mode exactly (0o755/0o644). Suppose a worker commits a mode-only change to a `.claude/` file (`git update-index --chmod=+x`) and the trunk then edits that file's content. The clean merge keeps the worker's mode, and the lead installs an execute bit nobody reviewed. Impact is low because the content is the trunk's reviewed version. Comparing the head tree's mode in `guard` would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "45-47, 188-190",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`.claude/rules/*.md` are symlinks by design (mode 120000), so any trunk merge that adds, retargets or deletes a rule link makes `--install-left` refuse the whole set, regular files included, and the lead falls back to a manual install. For a deleted link the refusal isn't even needed: `remove()` already unlinks without following. The refusal is documented, so this is a scope gap rather than a break.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "186-192",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The pre-check opens every target against the worktree as it is before any path is applied. So when one merge turns `.claude/x` from a file into a folder (or the reverse), the plan refuses with ENOTDIR/EISDIR, \"is in the way of\", and the whole install falls back to a manual one. It fails safe, and the trigger is rare.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "196-199",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A `gone` path unlinks only its last component. When the trunk deletes a whole folder (for example `.claude/skills/foo/SKILL.md`), the now-empty `.claude/skills/foo/` stays in the worktree, where a git checkout of the same merge would have removed it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "135-151",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc comment on `replace` still says the result takes the target's mode plus the draft's execute bits. It does not mention the new `exact` parameter, under which `draft` becomes the whole mode even when the target exists. That is the path `install_left`'s `replace(&root, &target, mode, true, &bytes)` relies on, and a reader can't tell what `true` does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_drafts.rs",
+      "line": "322-323",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In the test `a_failed_swap_removes_the_staged_file`, `let draft = base.join(\"draft\"); fs::write(&draft, ...)` is now dead setup. `replace` takes a mode (`0o644`) instead of reading a draft path, so these two lines can go.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "107-110",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "For a shell other than zsh or bash (the test uses fish), the fallback tells the user to source `shortcuts.sh` from \"the startup file of your shell\". That file holds POSIX `lead() { …; }` definitions, which fish cannot parse. The message could say the file needs a POSIX shell.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "152-157",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "README says `--shortcuts` adds the line to `~/.zshrc` or `~/.bashrc`, but `setup.sh` writes `${ZDOTDIR:-$HOME}/.zshrc`. For any other shell it only prints the line, which the README doesn't mention. The default case matches, so the wording is loose rather than false.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new shortcuts tests leave several paths untested:\n- the `ZDOTDIR` branch: changing `${ZDOTDIR:-$HOME}` to `$HOME` still passes;\n- the bash → `~/.bashrc` branch;\n- the `--shortcuts` refusal in a worktree;\n- the unknown-flag exit 2;\n- an rc file that does not exist yet.\n\n`shortcuts()` also doesn't clear `ZDOTDIR`, so a CI environment that sets it would make the zsh test write elsewhere. Adding `.env_remove(\"ZDOTDIR\")` keeps it hermetic.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only the symlink (120000) arm of `install_left`'s tree-entry check is tested. The submodule (160000) entry, a folder at the path (`Entry::Dir`), an absent leading folder (`Plan::Gone` from `plan`), and a malformed record first line are unpinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "125-150",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`record` builds the same \"does not start with two commit ids\" error twice: once when the first line isn't two fields, once when the ids aren't hex. Fold the checks into one `let [id, head] = ...` plus `if !(hex(&id) && hex(&head))` and build the message once (about -6 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "44-46",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The match arm `[] => Err(format!(\"{path}: unreadable entry in commit {id}\"))` is unreachable, because `split(' ')` always yields at least one field. Fold it into the final catch-all arm (-3 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.9769301,
+  "duration_ms": 443360,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 20169,
+    "cache_read": 320021,
+    "cache_creation": 58663,
+    "total": 398867
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 146,
+      "output": 112027,
+      "cache_read": 2465938,
+      "cache_creation": 325688,
+      "cost_usd": 4.538740600000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 12072,
+      "cache_read": 315395,
+      "cache_creation": 114332,
+      "cost_usd": 0.43818949999999995
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff-tree -r HEAD^{tree} 4b825dc642cb6eb9a060e54bf8d69288fbee4904 --raw --abbrev=7 -- .claude/rules .claude"
+    }
+  ]
+}
