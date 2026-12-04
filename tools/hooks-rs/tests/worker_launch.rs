@@ -243,6 +243,7 @@ impl Fixture {
             "launch",
             "store.git",
             "verify",
+            "verify-queue",
             "stamps",
             "deps-stamp",
             "deps-stamp.new",
