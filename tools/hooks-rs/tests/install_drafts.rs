@@ -118,6 +118,52 @@ fn adds_the_copy_s_execute_bits_to_an_existing_target_and_clears_none() {
 }
 
 #[test]
+fn replaces_a_longer_existing_target_without_leaving_its_tail() {
+    let fixture = Fixture::new("drafts-shorter-draft");
+    let target = fixture.tree.join(".claude/hooks/README.md");
+    write(&target, "old readme that is much longer\n");
+    write(&fixture.copy.join(".claude/hooks/README.md"), "new\n");
+    let out = fixture.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read(".claude/hooks/README.md"), "new\n");
+}
+
+#[test]
+fn leaves_no_staged_file_after_an_install() {
+    let clean = Fixture::new("drafts-no-stage-left");
+    let out = clean.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    for dir in [".claude", ".claude/hooks", ".claude/skills/lead"] {
+        let names: Vec<_> = fs::read_dir(clean.tree.join(dir))
+            .expect("list")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(
+            names.iter().all(|name| !name.contains(".install-")),
+            "{names:?}"
+        );
+    }
+}
+
+#[test]
+fn replaces_a_target_atomically_so_its_old_inode_is_left_alone() {
+    // The rename swaps the name: a reader holding the old file open still sees its old bytes.
+    let fixture = Fixture::new("drafts-atomic");
+    let target = fixture.tree.join(".claude/hooks/README.md");
+    let held = fs::File::open(&target).expect("open the old target");
+    let out = fixture.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read(".claude/hooks/README.md"), "new readme\n");
+    assert_eq!(std::io::read_to_string(held).expect("read"), "old readme\n");
+}
+
+#[test]
 fn refuses_a_linked_directory_on_a_target_s_path() {
     for (test, linked) in [
         ("drafts-link-top", ".claude/skills"),
@@ -137,6 +183,28 @@ fn refuses_a_linked_directory_that_stays_inside_the_worktree() {
     fs::create_dir_all(fixture.tree.join("elsewhere")).expect("create the directory");
     symlink("../elsewhere", fixture.tree.join(".claude/skills")).expect("plant the link");
     fixture.assert_refused(fixture.install(), "is a link");
+}
+
+#[test]
+fn writes_nothing_through_a_linked_folder_to_a_file_already_outside() {
+    for (test, linked) in [
+        ("drafts-outside-mid", ".claude/skills"),
+        ("drafts-outside-deep", ".claude/skills/lead"),
+    ] {
+        let fixture = Fixture::new(test);
+        let mut at = fixture.outside.clone();
+        // The target already stands where a followed link would land.
+        at.extend(Path::new(SKILL).strip_prefix(linked));
+        write(&at, "kept\n");
+        let link = fixture.tree.join(linked);
+        fs::create_dir_all(link.parent().expect("a parent")).expect("create parents");
+        symlink(&fixture.outside, &link).expect("plant the link");
+        let out = fixture.install();
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert!(out.stderr.contains("is a link"), "{}", out.stderr);
+        assert_eq!(fs::read_to_string(&at).expect("read"), "kept\n");
+        assert_eq!(fixture.read(".claude/hooks/README.md"), "old readme\n");
+    }
 }
 
 #[test]

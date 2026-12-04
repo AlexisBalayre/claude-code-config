@@ -98,10 +98,49 @@ impl Dir {
         names
     }
 
-    fn open(&self, name: &str, flags: libc::c_int) -> io::Result<File> {
+    pub fn open(&self, name: &str, flags: libc::c_int) -> io::Result<File> {
         match open_at(self.fd(), &c(name), flags) {
             fd if fd < 0 => Err(io::Error::last_os_error()),
             fd => Ok(unsafe { File::from_raw_fd(fd) }),
+        }
+    }
+
+    /// Whether `name` is a symbolic link, which the lookup does not follow.
+    pub fn is_link(&self, name: &str) -> bool {
+        let mut found: libc::stat = unsafe { std::mem::zeroed() };
+        let status = unsafe {
+            libc::fstatat(
+                self.fd(),
+                c(name).as_ptr(),
+                &mut found,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        status == 0 && found.st_mode & libc::S_IFMT == libc::S_IFLNK
+    }
+
+    /// The directory at `name`, made first when `make` and none is there; no link is followed.
+    /// None when nothing is there and `make` is not set.
+    pub fn enter(&self, name: &str, make: bool) -> io::Result<Option<Dir>> {
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY;
+        let mut opened = self.open(name, flags);
+        if make
+            && opened
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            match self.mkdir(name) {
+                Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
+                _ => opened = self.open(name, flags),
+            }
+        }
+        match opened {
+            Ok(file) => Ok(Some(Dir {
+                file,
+                path: self.path(name),
+            })),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
         }
     }
 
@@ -216,6 +255,13 @@ impl Dir {
         }
     }
 
+    /// Move `from` over `to`, both names in this directory: a link at `to` is replaced, not
+    /// followed.
+    pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        let (from, to) = (c(from), c(to));
+        check(unsafe { libc::renameat(self.fd(), from.as_ptr(), self.fd(), to.as_ptr()) })
+    }
+
     pub fn rmdir(&self, name: &str) -> io::Result<()> {
         check(unsafe { libc::unlinkat(self.fd(), c(name).as_ptr(), libc::AT_REMOVEDIR) })
     }
@@ -246,6 +292,22 @@ mod tests {
         assert!(open(&dir).create("pid", "7\n").is_err());
         let target = fs::read_to_string(dir.join("target"));
         assert_eq!(target.ok().as_deref(), Some("kept\n"));
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
+    #[test]
+    fn makes_nothing_through_a_link_planted_at_a_directory_name() {
+        let dir = scratch("enter");
+        let (tree, outside) = (dir.join("tree"), dir.join("outside"));
+        fs::create_dir_all(&tree).expect("create the tree");
+        fs::create_dir_all(&outside).expect("create the outside");
+        symlink(&outside, tree.join("d")).expect("plant the link");
+        let root = open(&tree);
+        assert!(root.enter("d", true).is_err());
+        assert!(root.is_link("d"));
+        assert_eq!(fs::read_dir(&outside).expect("list").count(), 0);
+        assert!(root.enter("fresh", true).is_ok_and(|made| made.is_some()));
+        assert!(root.enter("absent", false).is_ok_and(|made| made.is_none()));
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
 
