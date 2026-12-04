@@ -751,6 +751,22 @@ fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_visible_added_
 }
 
 #[test]
+fn the_printed_command_stops_on_a_visible_added_path_even_if_its_blocker_looks_like_a_stub() {
+    let fixture = Fixture::new("merge-visible-stub-blocker");
+    fixture.move_trunk("notes.txt", "k\n");
+    let merged = fixture.merged();
+    let script = stub_script(&merged.command);
+    let skipping = Merged {
+        id: merged.id.clone(),
+        command: merged.command.replace(&script, "exit 0"),
+    };
+    write(&fixture.tree.join("notes.txt"), "mine\n");
+    let head = fixture.head();
+    assert_ne!(fixture.take(&skipping).code, 0);
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
 fn the_printed_command_stops_on_a_moved_head() {
     let fixture = Fixture::new("merge-take-moved");
     let merged = fixture.merged();
