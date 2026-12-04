@@ -926,6 +926,23 @@ fn an_install_keeps_a_file_that_is_not_the_branch_s_own_version() {
 }
 
 #[test]
+fn an_install_guards_every_path_before_it_writes_the_first() {
+    let fixture = Fixture::new("merge-install-order");
+    fixture.move_trunk(".claude/a", "a\n");
+    fixture.move_trunk(".claude/b", "b\n");
+    let merged = fixture.merged();
+    assert_eq!(fixture.take(&merged).code, 0);
+    // The second path is the one that is guarded: the first must stay unwritten.
+    write(&fixture.tree.join(".claude/b"), "tampered\n");
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains(".claude/b"), "{}", out.stderr);
+    assert!(!fixture.tree.join(".claude/a").exists());
+    let text = fs::read_to_string(fixture.tree.join(".claude/b")).unwrap();
+    assert_eq!(text, "tampered\n");
+}
+
+#[test]
 fn an_install_clears_an_execute_bit_the_tree_dropped() {
     let fixture = Fixture::new("merge-install-mode");
     fixture.move_trunk(".claude/tool.sh", "#!/bin/sh\n");

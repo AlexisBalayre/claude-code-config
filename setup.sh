@@ -102,7 +102,10 @@ if [ "$SHORTCUTS" -eq 1 ]; then
   mv "$FILE.new" "$FILE"
   case "$(basename "${SHELL:-}")" in
     zsh) RC="${ZDOTDIR:-$HOME}/.zshrc" ;;
-    bash) RC="$HOME/.bashrc" ;;
+    bash)
+      # A macOS login shell reads ~/.bash_profile and never ~/.bashrc.
+      if [ "$(uname -s)" = Darwin ]; then RC="$HOME/.bash_profile"; else RC="$HOME/.bashrc"; fi
+      ;;
     *) RC= ;;
   esac
   LINE="$(printf '[ -r %q ] && . %q' "$FILE" "$FILE")"

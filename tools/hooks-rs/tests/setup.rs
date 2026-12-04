@@ -357,6 +357,22 @@ fn shortcuts_write_the_functions_and_one_rc_line_once() {
 }
 
 #[test]
+fn shortcuts_go_to_the_startup_file_a_bash_login_shell_reads() {
+    let repo = Repo::new("setup-shortcuts-bash", Some(0));
+    git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
+    let out = shortcuts(&repo, "/bin/bash");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let (read, other) = if uname("-s") == "Darwin" {
+        (".bash_profile", ".bashrc")
+    } else {
+        (".bashrc", ".bash_profile")
+    };
+    let text = fs::read_to_string(repo.path(read)).unwrap_or_default();
+    assert!(text.contains("shortcuts.sh"), "{text}");
+    assert!(!repo.path(other).exists());
+}
+
+#[test]
 fn shortcuts_are_written_only_with_the_flag_and_only_for_a_known_shell() {
     let repo = Repo::new("setup-shortcuts-optin", Some(0));
     git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
