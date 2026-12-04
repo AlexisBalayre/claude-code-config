@@ -255,14 +255,16 @@ const STUB: &str = r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf "%s\n" "$1""#
 /// the worktree `$0`, for a path the branch changes or deletes: it names the path when the
 /// worker cannot read it. The project's own denies are the list the lead leaves alone; a deny
 /// from another settings layer hides a name the list lacks, and the checks below would stop on it
-/// without a word. A path deleted in the worktree reads the same.
-const PROBE_CHANGED: &str = r#"[ -L "$0/$1" ] || [ -d "$0/$1" ] || 2>/dev/null : < "$0/$1" || printf "%s: the worker cannot read it: a Read deny worker-merge does not know hides it, or it is deleted in the worktree\n" "$1""#;
+/// without a word. A path deleted in the worktree reads the same. Only a regular file passes: a
+/// Linux sandbox binds a character device over a denied path, which opens, and a FIFO would block.
+const PROBE_CHANGED: &str = r#"[ -L "$0/$1" ] || [ -d "$0/$1" ] || { [ -f "$0/$1" ] && : < "$0/$1"; } 2>/dev/null || printf "%s: the worker cannot read it: a Read deny worker-merge does not know hides it, or it is deleted in the worktree\n" "$1""#;
 
 /// The same for a path the branch adds: it names the path when a folder above it exists and the
 /// worker can neither list nor enter it, as a file left from before the branch moved could hide
-/// there. A sandbox that hides the folder from a stat too looks like a missing one: that is not
-/// seen.
-const PROBE_ADDED: &str = r#"d="$0/$1"; while d="${d%/*}"; [ "$d" != "$0" ]; do if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then printf "%s: a folder above it is hidden from the worker by a Read deny worker-merge does not know\n" "$1"; break; fi; done"#;
+/// there, or when the path itself is a character device and no link, the stub a Linux sandbox
+/// binds over a denied path. A path the sandbox hides from a stat looks like a missing one: that
+/// is not seen.
+const PROBE_ADDED: &str = r#"if [ -c "$0/$1" ] && [ ! -L "$0/$1" ]; then printf "%s: the worker cannot read it: a Read deny worker-merge does not know hides it\n" "$1"; fi; d="$0/$1"; while d="${d%/*}"; [ "$d" != "$0" ]; do if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then printf "%s: a folder above it is hidden from the worker by a Read deny worker-merge does not know\n" "$1"; break; fi; done"#;
 
 /// Every git call of the take command, as `worker-merge` pins its own: `-c` outranks the config
 /// a worker can write for these two keys only. The user's global and system config stay in
