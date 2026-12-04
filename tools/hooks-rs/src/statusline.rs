@@ -178,11 +178,20 @@ pub fn run() {
     );
     // The reported percentage counts against the auto-compact window, which the payload does not
     // name, so recover it from the token count; below 5% the rounding makes that guess too loose.
+    // The percentage is a whole number, so a model window that fits it is the window.
     let window = match reported {
         Some(used) if used < 5.0 => 0,
         Some(used) if tokens > 0 => {
-            let derived = (tokens as f64 * 100.0 / used / 10_000.0).round() as u64 * 10_000;
-            derived.min(size)
+            let (low, high) = (
+                tokens as f64 * 100.0 / (used + 0.5),
+                tokens as f64 * 100.0 / (used - 0.5),
+            );
+            if (low..=high).contains(&(size as f64)) {
+                size
+            } else {
+                let derived = (tokens as f64 * 100.0 / used / 10_000.0).round() as u64 * 10_000;
+                derived.min(size)
+            }
         }
         _ => size,
     };

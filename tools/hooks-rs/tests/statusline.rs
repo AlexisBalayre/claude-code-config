@@ -253,6 +253,19 @@ fn the_size_is_the_window_the_percentage_is_of() {
     assert_eq!(gauge(47.0, 94000, 200_000), want);
     let want = format!(" ctx {} 10% of 1000k", bar(2));
     assert_eq!(gauge(10.0, 100_000, 1_000_000), want);
+    // A whole-number percentage that a model window fits keeps that window, not a nearby guess.
+    let want = format!(" ctx {} 10% of 1000k", bar(2));
+    assert_eq!(gauge(10.0, 95_000, 1_000_000), want);
+    // A rounded percentage still derives the window to the nearest 10k.
+    assert_eq!(
+        gauge(47.0, 93_500, 1_000_000),
+        format!(" ctx {} 47% of 200k", bar(13))
+    );
+    // The derived window never exceeds the model window.
+    assert_eq!(
+        gauge(47.0, 94_000, 100_000),
+        format!(" ctx {} 47% of 100k", bar(13))
+    );
     // Below 5% the rounding of the percentage makes the window a guess, so no size prints.
     assert_eq!(gauge(4.0, 8000, 1_000_000), format!(" ctx {} 4%", bar(1)));
 }
