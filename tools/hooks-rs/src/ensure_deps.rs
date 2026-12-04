@@ -299,31 +299,36 @@ fn lock(git_dir: &Path, kind: libc::c_int, wait: bool) -> Result<fs::File, Strin
             0 => Ok(()),
             _ => Err(io::Error::last_os_error()),
         };
-        take().or_else(|error| {
-            if !wait || error.kind() != io::ErrorKind::WouldBlock {
-                return Err(error);
-            }
-            // Anything that opens the folder can hold its lock, so a wait is never silent and
-            // never endless: a sandboxed worker can hold the lock of main's git directory.
-            eprintln!(
-                "waiting for the lock on {}, which another process holds",
-                git_dir.display()
-            );
-            let start = std::time::Instant::now();
-            while start.elapsed() < LOCK_WAIT {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                match take() {
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                    done => return done,
+        // Anything that opens the folder can hold its lock, so a wait is never silent and never
+        // endless: a sandboxed worker can hold the lock of main's git directory.
+        let (start, mut told) = (std::time::Instant::now(), false);
+        loop {
+            match take() {
+                Err(error)
+                    if wait
+                        && error.kind() == io::ErrorKind::WouldBlock
+                        && start.elapsed() < LOCK_WAIT =>
+                {
+                    if !std::mem::replace(&mut told, true) {
+                        eprintln!(
+                            "waiting for the lock on {}, which another process holds",
+                            git_dir.display()
+                        );
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
                 }
+                done => return done.map(|()| dir),
             }
-            Err(error)
-        })?;
-        Ok(dir)
+        }
     });
     held.map_err(|error| {
+        let waited = if wait && error.kind() == io::ErrorKind::WouldBlock {
+            format!(", still held after {} s", LOCK_WAIT.as_secs())
+        } else {
+            String::new()
+        };
         format!(
-            "cannot lock {}, which another ensure-deps may hold: {error}",
+            "cannot lock {}, which another ensure-deps may hold{waited}: {error}",
             git_dir.display()
         )
     })
@@ -494,7 +499,8 @@ fn sync(
             });
             // What the worker left in the folders is no commit's: the install starts from none.
             // The old stamp must not stand over a half-cleared folder: every folder is checked
-            // and the `installing` stamp written before the first is removed.
+            // and the `installing` stamp written before the first is removed. With no install
+            // command nothing follows the clear, so there is no half-made state to mark.
             checked
                 .and_then(|()| dirs.iter().try_for_each(|dir| check_folder(top, dir)))
                 .and_then(|()| {

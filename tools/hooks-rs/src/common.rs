@@ -22,15 +22,17 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
         }
         Ok(_) => Err(bad("a link or not a directory")),
         // Two lead commands can make the folder at once: the loser finds a real one.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir)
-            .or_else(|error| {
-                let made = std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir());
-                if error.kind() == std::io::ErrorKind::AlreadyExists && made {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match std::fs::create_dir(dir) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AlreadyExists
+                        && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>
+                {
                     Ok(())
-                } else {
-                    Err(error)
                 }
-            }),
+                made => made,
+            }
+        }
         Err(error) => Err(error),
     }
 }

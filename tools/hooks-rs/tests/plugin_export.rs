@@ -468,7 +468,17 @@ fn a_name_outside_ascii_is_refused() {
 
 #[test]
 fn a_name_a_disk_could_alias_is_refused() {
-    for (test, name) in [("dot-end", "x."), ("space-end", "x "), ("colon", "a:b.md")] {
+    for (test, name) in [
+        ("dot-end", "x."),
+        ("space-end", "x "),
+        ("colon", "a:b.md"),
+        ("star", "a*b.md"),
+        ("question", "a?b.md"),
+        ("quote", "a\"b.md"),
+        ("less", "a<b.md"),
+        ("more", "a>b.md"),
+        ("pipe", "a|b.md"),
+    ] {
         let repo = Repo::new(test);
         let sha = repo.commit_entry(&format!("plugins/core/agents/{name}"));
 
@@ -480,13 +490,10 @@ fn a_name_a_disk_could_alias_is_refused() {
 #[test]
 fn a_grafts_file_does_not_change_the_export() {
     let repo = Repo::new("grafts");
-    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
     write(&repo.main().join("plugins/core/agents/a.md"), "swapped\n");
     let other = repo.commit("other");
-    write(
-        &repo.main().join(".git/info/grafts"),
-        &format!("{other} {sha}\n"),
-    );
+    // A graft that cuts the commit off from its parent hides the diff's base from a history read.
+    write(&repo.main().join(".git/info/grafts"), &format!("{other}\n"));
 
     let out = repo.export(&other);
 

@@ -198,7 +198,8 @@ fn check_tree(main: &Path, sha: &str) -> Result<(), String> {
         if !written_as_named(path, &folders) {
             return Err(format!(
                 "refused, since a disk could write {} elsewhere than it says: each part of a path \
-                 must be printable ASCII and not empty, . or .., under a folder the tree lists",
+                 must be printable ASCII, not empty, . or .., not ending in a dot or a space and \
+                 free of \\ : * ? \" < > |, under a folder the tree lists",
                 shown(path)
             ));
         }
@@ -241,8 +242,7 @@ fn written_as_named(path: &[u8], folders: &HashSet<&[u8]>) -> bool {
         // FAT, NTFS and SMB drop a trailing dot or space and refuse these characters, so a
         // name with one can land under another.
         !matches!(part, b"" | b"." | b"..")
-            && !part.ends_with(b".")
-            && !part.ends_with(b" ")
+            && !matches!(part.last(), Some(b'.' | b' '))
             && part
                 .iter()
                 .all(|byte| (b' '..=b'~').contains(byte) && !b"\\:*?\"<>|".contains(byte))
