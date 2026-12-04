@@ -1,0 +1,83 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T08:22:54.876Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47296762382",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47296762382",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1b8378fb2af88fc8711ff4dcfde1f31c7012a8ca",
+  "source": "pr",
+  "pr_number": 255,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ebc9063a7640dc5425f67a905c54f33f1856a351",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "README.md",
+      "line": "108",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "README.md",
+      "line": "108",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `@claude review` row says a full round follows \"a rebase or a merge of anything but the base\", but a merge of the base also gets a full round when its replay onto the base conflicts or git fails (`replayOnTrunk` returns null, `rebase-only.utils.ts:41`; `decideMode` then returns full, `preflight.utils.ts:151`). Appending \"or a merge of the base whose replay conflicts\" would make the row exact.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5712305,
+  "duration_ms": 41691,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 2848,
+    "cache_read": 182626,
+    "cache_creation": 50657,
+    "total": 236141
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 2848,
+      "cache_read": 182626,
+      "cache_creation": 50657,
+      "cost_usd": 0.4987812
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 1710,
+      "cache_read": 62178,
+      "cache_creation": 19643,
+      "cost_usd": 0.0724493
+    }
+  ],
+  "permission_denials": []
+}
