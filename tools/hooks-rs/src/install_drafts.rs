@@ -129,7 +129,7 @@ pub(crate) fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<
 pub(crate) struct Target {
     held: Option<Dir>,
     name: String,
-    current: Option<File>,
+    pub(crate) current: Option<File>,
 }
 
 /// Put `bytes` at the `target`, whole or not at all: they go to a new name beside it, with the
@@ -141,12 +141,13 @@ pub(crate) fn replace(
     root: &Dir,
     target: &Target,
     draft: u32,
+    exact: bool,
     bytes: &[u8],
 ) -> std::io::Result<()> {
     let parent = target.held.as_ref().unwrap_or(root);
     let mode = match &target.current {
-        Some(current) => current.metadata()?.permissions().mode() | (draft & 0o111),
-        None => draft,
+        Some(current) if !exact => current.metadata()?.permissions().mode() | (draft & 0o111),
+        _ => draft,
     };
     let temp = format!(".{}.install-{}", target.name, std::process::id());
     let mut out = parent.open(&temp, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL)?;
@@ -279,7 +280,7 @@ pub fn run(args: &[String]) {
             refuse(&format!("{} could not be made", to.display()))
         };
         let draft = fs::metadata(&from).unwrap_or_else(|error| failed(&from, error));
-        replace(&root, &target, draft.permissions().mode(), &bytes)
+        replace(&root, &target, draft.permissions().mode(), false, &bytes)
             .unwrap_or_else(|error| failed(&to, error));
         println!("installed {}", to.display());
     }
@@ -326,7 +327,7 @@ mod tests {
             name: "f".to_string(),
             current: None,
         };
-        assert!(replace(&root, &target, 0o644, b"new\n").is_err());
+        assert!(replace(&root, &target, 0o644, false, b"new\n").is_err());
         let names: Vec<_> = fs::read_dir(&tree)
             .expect("list")
             .map(|entry| entry.expect("entry").file_name())

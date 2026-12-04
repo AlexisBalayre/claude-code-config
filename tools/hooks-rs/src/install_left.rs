@@ -3,11 +3,13 @@
 //! would take a write anywhere: each path opens one component at a time without following a link,
 //! as `install-drafts` does, and a link entry in the commit's tree is refused.
 
-use crate::common::agent_work;
+use crate::common::{agent_work, worktree_pin};
 use crate::install_drafts::{lead_tree, open_target, replace};
 use crate::nofollow::Dir;
 use crate::pinned::Pinned;
 use crate::remove_path::{remove, shape};
+use crate::worker_merge::read;
+use std::io::Read;
 use std::path::Path;
 use std::process::exit;
 
@@ -82,8 +84,45 @@ fn plan(store: &Pinned, id: &str, path: &str) -> Result<Plan, String> {
     }
 }
 
-/// The paths the last merge for `worker` left, with its commit id, from the record it keeps.
-fn record(work: &Path, worker: &str) -> Result<(String, Vec<String>), String> {
+/// Refuse a path whose file in the worktree is neither what the worker's branch held before the
+/// merge (`head`'s blob) nor what this install writes: the worker's side of a clean merge may
+/// carry a hunk the lead never read, which the install would write outside the sandbox.
+fn guard(
+    store: &Pinned,
+    head: &str,
+    path: &str,
+    found: Option<std::fs::File>,
+    planned: &Plan,
+) -> Result<(), String> {
+    let mut current = None;
+    if let Some(mut file) = found {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|error| format!("{path}: {error}"))?;
+        current = Some(bytes);
+    }
+    let held = store
+        .command()
+        .args(["cat-file", "blob", &format!("{head}:{path}")])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| out.stdout);
+    let written = match planned {
+        Plan::Install(_, bytes) => Some(bytes),
+        Plan::Gone => None,
+    };
+    if current == held || current.as_ref() == written {
+        return Ok(());
+    }
+    Err(format!(
+        "{path} in the worktree is neither the worker's branch head's version nor the merge's: read it, then install it with install-drafts"
+    ))
+}
+
+/// The commit id and the worker's head before the merge, and the paths the last merge for
+/// `worker` left, from the record it keeps.
+fn record(work: &Path, worker: &str) -> Result<(String, String, Vec<String>), String> {
     let file = work.join(format!("merge-left.{worker}"));
     let text = std::fs::read_to_string(&file).map_err(|error| {
         format!(
@@ -92,14 +131,26 @@ fn record(work: &Path, worker: &str) -> Result<(String, Vec<String>), String> {
         )
     })?;
     let mut lines = text.lines();
-    let id = lines.next().unwrap_or_default().to_owned();
-    if id.len() != 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let first = lines.next().unwrap_or_default();
+    let ids: Vec<&str> = first.split(' ').collect();
+    let hex = |id: &&str| id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit());
+    let [id, head] = ids[..] else {
         return Err(format!(
-            "{} does not start with a commit id",
+            "{} does not start with two commit ids",
+            file.display()
+        ));
+    };
+    if !hex(&id) || !hex(&head) {
+        return Err(format!(
+            "{} does not start with two commit ids",
             file.display()
         ));
     }
-    Ok((id, lines.map(str::to_owned).collect()))
+    Ok((
+        id.to_owned(),
+        head.to_owned(),
+        lines.map(str::to_owned).collect(),
+    ))
 }
 
 pub fn run(worker: &str) {
@@ -107,7 +158,15 @@ pub fn run(worker: &str) {
     let work = agent_work(&main)
         .and_then(|work| std::path::absolute(work).ok())
         .unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
-    let (id, paths) = record(&work, worker).unwrap_or_else(|reason| refuse(&reason));
+    let (id, head, paths) = record(&work, worker).unwrap_or_else(|reason| refuse(&reason));
+    // The worker has taken the merge: its branch is at the commit the files come from.
+    let env = worktree_pin(&main, &tree).unwrap_or_else(|reason| refuse(&reason));
+    let at = read(&tree, &env, &["rev-parse", "--verify", "HEAD"]).unwrap_or_default();
+    if at != id {
+        refuse(&format!(
+            "the worktree's HEAD is {at:?}, not the merge {id}: install after the worker takes its command"
+        ))
+    }
     if paths.is_empty() {
         println!("nothing left under .claude/ by the last merge");
         return;
@@ -126,9 +185,10 @@ pub fn run(worker: &str) {
     let mut plans = Vec::new();
     for path in &paths {
         let planned = plan(&store, &id, path).unwrap_or_else(|reason| refuse(&reason));
-        if let Plan::Install(..) = planned {
-            open_target(&root, Path::new(path), false).unwrap_or_else(|reason| refuse(&reason));
-        }
+        let found = open_target(&root, Path::new(path), false)
+            .unwrap_or_else(|reason| refuse(&reason))
+            .and_then(|target| target.current);
+        guard(&store, &head, path, found, &planned).unwrap_or_else(|reason| refuse(&reason));
         plans.push((path, planned));
     }
     for (path, planned) in plans {
@@ -144,7 +204,7 @@ pub fn run(worker: &str) {
                     refuse(&format!("{path} could not be made"))
                 };
                 let mode = if executable { 0o755 } else { 0o644 };
-                replace(&root, &target, mode, &bytes)
+                replace(&root, &target, mode, true, &bytes)
                     .unwrap_or_else(|error| refuse(&format!("{path}: {error}")));
                 println!("installed {path}");
             }

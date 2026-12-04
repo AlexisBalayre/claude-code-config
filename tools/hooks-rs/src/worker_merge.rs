@@ -50,7 +50,7 @@ pub(crate) fn worktree_of(main: &Path, key: &str) -> Result<PathBuf, String> {
 }
 
 /// The stdout of a git call that reads the worktree's refs.
-fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> Result<String, String> {
+pub(crate) fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> Result<String, String> {
     let mut command = pinned::git();
     command.arg("-C").arg(tree);
     command.envs(env.iter().map(|(key, value)| (key, value)));
@@ -457,7 +457,7 @@ pub fn run(args: &[String]) {
                  delete from the store once you have read them: {}\n",
                 harness.join(" ")
             );
-            let record = format!("{id}\n{}\n", harness.join("\n"));
+            let record = format!("{id} {head}\n{}\n", harness.join("\n"));
             std::fs::write(&left, record)
                 .map_err(|error| format!("{}: {error}", left.display()))?;
         }

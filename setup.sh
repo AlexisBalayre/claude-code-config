@@ -101,7 +101,7 @@ if [ "$SHORTCUTS" -eq 1 ]; then
   functions >"$FILE.new"
   mv "$FILE.new" "$FILE"
   case "$(basename "${SHELL:-}")" in
-    zsh) RC="$HOME/.zshrc" ;;
+    zsh) RC="${ZDOTDIR:-$HOME}/.zshrc" ;;
     bash) RC="$HOME/.bashrc" ;;
     *) RC= ;;
   esac
