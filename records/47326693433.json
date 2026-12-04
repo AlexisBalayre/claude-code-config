@@ -1,0 +1,73 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T11:38:28.856Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47326693433",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47326693433",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6fcda296ff692ebe716a0dee6a8d45a251a28f6a",
+  "source": "pr",
+  "pr_number": 253,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "e9ab229e383448f7695e82abbc54c1b0681589cb",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "155",
+      "status": "resolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6935409000000001,
+  "duration_ms": 58723,
+  "num_turns": 9,
+  "tokens": {
+    "input": 16,
+    "output": 4292,
+    "cache_read": 338624,
+    "cache_creation": 53201,
+    "total": 396133
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 16,
+      "output": 4292,
+      "cache_read": 338624,
+      "cache_creation": 53201,
+      "cost_usd": 0.5792368000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3373,
+      "cache_read": 99256,
+      "cache_creation": 28245,
+      "cost_usd": 0.11430409999999999
+    }
+  ],
+  "permission_denials": []
+}
