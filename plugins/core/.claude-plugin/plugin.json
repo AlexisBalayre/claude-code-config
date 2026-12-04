@@ -1,6 +1,6 @@
 {
   "name": "core",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "PR descriptions, merge conflicts, review comments, three proactive review agents, and an architecture explainer.",
   "author": { "name": "AlexisBalayre" },
   "repository": "https://github.com/AlexisBalayre/claude-code-config",
