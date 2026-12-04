@@ -153,19 +153,29 @@ fn a_path_component_named_for_a_tool_in_the_state_directory_or_the_project_is_no
     let project = scratch.path().join("vault");
     std::fs::create_dir_all(&project).expect("create the project");
     git(&project, &["init", "-q"]);
-    let project = project
-        .canonicalize()
-        .expect("resolve the project")
-        .display()
-        .to_string();
+    let project_path = project.canonicalize().expect("resolve the project");
+    let project = project_path.display().to_string();
     let work = "/home/u/.agent-work/security";
     let status = format!("echo \"STATUS $(date -u): #1 x\" >> {work}/handoffs/2026-01-31-w-1.md");
     assert_eq!(decision_in(&status, &project, work), "none");
     let merge = format!(
-        "! {{ find '{project}/.git/refs' -type l || echo 'find failed'; }} | grep . && test ! -L '{project}/tools'"
+        "! {{ find '{project}/.git/refs' -type l || echo 'find failed'; }} | grep . && test ! -L '{project}/tools' && echo ok > {project}/o"
     );
     assert_eq!(decision_in(&merge, &project, work), "none");
     // The call's own words still count, and a path elsewhere is not stripped.
     assert_eq!(decision_in("SECURITY help > o", &project, work), "deny");
     assert_eq!(decision_in("echo x > /srv/vault/o", &project, work), "deny");
+    // A launched worker runs in a linked worktree: the root is still the main checkout.
+    git(
+        &project_path,
+        &["commit", "-q", "--allow-empty", "-m", "init"],
+    );
+    git(
+        &project_path,
+        &["worktree", "add", "-q", "-b", "w", ".worktrees/w"],
+    );
+    let linked = format!("{project}/.worktrees/w");
+    assert_eq!(decision_in(&status, &linked, work), "none");
+    assert_eq!(decision_in(&merge, &linked, work), "none");
+    assert_eq!(decision_in("SECURITY help > o", &linked, work), "deny");
 }
