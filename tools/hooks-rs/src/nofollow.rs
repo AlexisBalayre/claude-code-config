@@ -289,6 +289,22 @@ mod tests {
     }
 
     #[test]
+    fn makes_nothing_through_a_link_planted_at_a_directory_name() {
+        let dir = scratch("enter");
+        let (tree, outside) = (dir.join("tree"), dir.join("outside"));
+        fs::create_dir_all(&tree).expect("create the tree");
+        fs::create_dir_all(&outside).expect("create the outside");
+        symlink(&outside, tree.join("d")).expect("plant the link");
+        let root = open(&tree);
+        assert!(root.enter("d", true).is_err());
+        assert!(root.is_link("d"));
+        assert_eq!(fs::read_dir(&outside).expect("list").count(), 0);
+        assert!(root.enter("fresh", true).is_ok_and(|made| made.is_some()));
+        assert!(root.enter("absent", false).is_ok_and(|made| made.is_none()));
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
+    #[test]
     fn lists_the_open_directory_after_a_link_took_its_path() {
         let dir = scratch("names");
         let (at, aside, other) = (dir.join("at"), dir.join("aside"), dir.join("other"));

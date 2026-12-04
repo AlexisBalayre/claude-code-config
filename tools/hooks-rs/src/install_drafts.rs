@@ -1,6 +1,7 @@
 //! The lead's install of approved protected-file drafts into a worker's worktree. It runs outside
-//! the worker's sandbox, so a link on a target's path would take a write anywhere. The checks hold
-//! for a worker that waits meanwhile: a live one can plant a link between a check and its write.
+//! the worker's sandbox, so a link on a target's path would take a write anywhere. Each target
+//! opens one component at a time without following a link, so a worker still running cannot
+//! redirect a write by planting one between a check and the write.
 
 use crate::common::{agent_work, anchor_here, in_worker, main_pin, pin};
 use crate::nofollow::Dir;
@@ -256,5 +257,32 @@ pub fn run(args: &[String]) {
             refuse(&format!("{} differs from the copy", to.display()))
         }
         println!("installed {}", to.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_target;
+    use crate::nofollow::Dir;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    /// The write pass opens with `make` set: a link standing on the path is refused there too, and
+    /// nothing is made through it.
+    #[test]
+    fn the_write_open_makes_nothing_through_a_link() {
+        let base = std::env::temp_dir().join(format!("open-target-{}", std::process::id()));
+        let (tree, outside) = (base.join("tree"), base.join("outside"));
+        fs::create_dir_all(&tree).expect("create the tree");
+        fs::create_dir_all(&outside).expect("create the outside");
+        symlink(&outside, tree.join("d")).expect("plant the link");
+        let root = Dir::root(&tree.display().to_string()).expect("open the tree");
+        for file in ["d/f", "d/sub/f"] {
+            let refused = open_target(&root, Path::new(file), true);
+            assert!(refused.is_err_and(|reason| reason.contains("is a link")));
+        }
+        assert_eq!(fs::read_dir(&outside).expect("list").count(), 0);
+        fs::remove_dir_all(&base).expect("remove the directory");
     }
 }
