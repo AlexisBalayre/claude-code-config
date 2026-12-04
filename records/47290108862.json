@@ -1,0 +1,161 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T07:40:27.415Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47290108862",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47290108862",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c07f2c8293b9dd2c58f8c085bf1a0e1afd3ec290",
+  "source": "pr",
+  "pr_number": 253,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "bd365f4abebdc7db034ac488016ca400a8ec6897",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "567-578",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "578",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "589-596",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "47-67, 81-95",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "578-591",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new `.filter(|_| !command.contains('#') && !flat.contains(\"$(\"))` throws away a parse that succeeded. It doesn't add the word scan on top of the parse, it replaces it. The word scan has no `secret_file` check, so any call holding `#` or `$(` that runs a script named for secrets used to be denied at bd365f4 and now gets no decision.",
+      "body": "**Concern.** The filter turns a parse that worked into `None`, so `runs_secret` never sees the call and only the word scan runs. The word scan checks `SECRET_TOOLS` and a runner next to a `secrets*` word. It never reaches the `secret_file` branches of `invokes_secret` (L517-L521): a program named for secrets, or an interpreter (`node`, `bash`, `python3`, ...) running a file named for secrets. The deny rules built from the table have no secret-file form either. For a sandboxed call that auto-allow runs, this hook is the only guard, so these calls now go through.\n\nThis is not the doc's declared gap \"a script file named for secrets\". At bd365f4 that gap applied only to calls the splitter could not read. The delta moves calls that split cleanly, and that the hook denied before, into the word scan. `#` (issue numbers in commit messages, trailing comments) and `\"$(...)\"` are ordinary agent output. Line 7 of `worker-secrets.md` still says the hook applies \"the same check `worker-permission` applies\".\n\n**Traces** (each denied at bd365f4, no decision at HEAD):\n- `node scripts/load-secrets.mjs  # print the env`. At bd365f4, the interpreter branch calls `secret_file(\"scripts/load-secrets.mjs\")` and denies. At HEAD, the `#` sends it to the word scan, whose words are `node scripts load-secrets mjs print the env`, so nothing matches.\n- `cd \"$(git rev-parse --show-toplevel)\" && ./scripts/secrets.sh`, routed by `$(`.\n- `git commit -m \"fix #244\" && python3 tools/load_secrets.py`, routed by the quoted `#`.\n- `echo \"started $(date)\"; bash scripts/rotate-secrets.sh`.\n\n**Fix.** Always run the parsed check, and run the word scan *as well* when the call can't be split or holds a `#` or `$(`. The union only adds denies. For example:\n```rust\nlet words = shell_words(&flat);\nlet plain = !command.contains('#')\n    && words.as_ref().is_some_and(|words| words.iter().all(|word| !word.contains(\"$(\")));\nlet parsed = words.and_then(split_commands);\nlet found = parsed.as_ref().and_then(|commands| {\n    commands\n        .iter()\n        .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())\n        .find(|words| runs_secret(words))\n        .map(|words| words.join(\" \"))\n});\nlet shown = match found {\n    Some(found) => Some(found),\n    None if parsed.is_some() && plain => None,\n    None => { /* the word scan, unchanged */ }\n};\n```\nIf you check `$(` on the words `shell_words` returns, instead of on `flat`, the same change also catches a `$(` split by a backslash-newline inside double quotes. Pin the fix with a row such as `node scripts/secrets.mjs # x` → deny.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/c07f2c8293b9dd2c58f8c085bf1a0e1afd3ec290/tools/hooks-rs/src/worker_permission.rs#L578-L591>\n<https://github.com/AlexisBalayre/claude-code-config/blob/c07f2c8293b9dd2c58f8c085bf1a0e1afd3ec290/tools/hooks-rs/src/worker_permission.rs#L486-L524>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "592-608",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The fallback joins a backslash-newline everywhere, but bash ends a comment at the first newline even after a backslash. A comment line ending in `\\` therefore glues the next line's command word onto the comment's last word, and the tool is missed. The new test `\"# see C:\\\\\\nSECURITY help\"` passes only because `:` splits `c:security`.",
+      "body": "**Concern.** Bash drops a comment up to the newline without removing a backslash-newline: `discard_until('\\n')` reads with `shell_getc(0)`, and POSIX says the same. So a `\\` at the end of a comment line is literal, and the next line runs as its own command. Every commented call now goes to the fallback, and the fallback's new loop (L596-L605) drops `\\`+newline whole with no notion of a comment.\n\n**Trace.** Input: `# Windows dir: C:\\Temp\\` + newline + `SECURITY find-generic-password -s x -w`.\n- The `#` sends the call to the fallback.\n- `lower` becomes `# windows dir: c:tempsecurity find-generic-password -s x -w`, so the words hold `tempsecurity` and not `security`. The hook gives no decision, and bash runs `SECURITY find-generic-password`.\n- Likewise `# x\\` + newline + `op read x` gives the word `xop`.\n\nThe new row `\"# see C:\\\\\\nSECURITY help\"` passes only because the split breaks at `:`. This is the comment-ending-in-backslash case of the prior round's comment finding, which still reaches a miss, now through the fallback's join. `worker-secrets.md` L11 says \"a backslash-newline whole\" and \"backslashes are dropped as the shell drops them\", which is false on a comment line.\n\n**Fix.** Failing closed means scanning both readings: the joined text, and the text where the newline still splits words. A false refusal is the cost you already accept. Add a row such as `\"# x\\\\\\nSECURITY help\"` → deny.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/c07f2c8293b9dd2c58f8c085bf1a0e1afd3ec290/tools/hooks-rs/src/worker_permission.rs#L592-L608>",
+      "suggestion": "            // The shell drops quotes and backslashes and joins the pieces (`sec''urity`).\n            // A backslash-newline goes whole, as in `flat`.\n            let mut lower = String::new();\n            let mut escaped = false;\n            for c in command.to_ascii_lowercase().chars() {\n                if escaped && c == '\\n' {\n                    escaped = false;\n                    continue;\n                }\n                escaped = c == '\\\\' && !escaped;\n                if !matches!(c, '\\'' | '\"' | '\\\\') {\n                    lower.push(c);\n                }\n            }\n            // A comment ends at its newline even after a backslash, so the unjoined words count too.\n            let unjoined: String = command\n                .to_ascii_lowercase()\n                .chars()\n                .filter(|c| !matches!(c, '\\'' | '\"' | '\\\\'))\n                .collect();\n            let words: Vec<&str> = [lower.as_str(), unjoined.as_str()]\n                .into_iter()\n                .flat_map(|text| {\n                    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))\n                })\n                .collect();"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "593-605",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: two mutants in the new loop survive. One removes `&& !escaped`, giving `escaped = c == '\\\\'`. The other removes `escaped = false` in the drop branch.",
+      "body": "No test pins the escape tracking in the fallback's new loop. This PR is a fix, so the gap blocks.\n\n- The only row with an escaped backslash, `echo \\\\\\\\\\nSECURITY help` in `a_backslash_newline_does_not_split_a_secrets_call`, has no redirect, `#` or `$(`. It takes the parsed path and never runs this loop.\n- The fallback rows with a continuation (`SEC\\\\\\nURITY help > o`, `o\\\\\\np read x > o`, `# see C:\\\\\\nSECURITY help`) each have a single backslash before the newline, so the real code and both mutants give the same result on them.\n\n**Mutant A, `escaped = c == '\\\\';`.** After `\\\\`, the newline counts as escaped and is dropped, which joins two separate commands.\n\n**Mutant B, deleting `escaped = false;` before `continue`.** The flag stays set after a dropped newline, so a second newline is dropped too.\n\nAdd these rows to `a_call_the_parser_refuses_that_names_no_secrets_tool_is_left_alone`. Each is `none` under the real code and `deny` under its mutant:\n```rust\n\"SEC\\\\\\\\\\nURITY help > o\", // an escaped backslash, then a real newline: sec and urity stay apart\n\"SEC\\\\\\n\\nURITY help > o\",   // only the first newline is dropped: the second still splits\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/c07f2c8293b9dd2c58f8c085bf1a0e1afd3ec290/tools/hooks-rs/src/worker_permission.rs#L593-L605>\n<https://github.com/AlexisBalayre/claude-code-config/blob/c07f2c8293b9dd2c58f8c085bf1a0e1afd3ec290/tools/hooks-rs/tests/worker_secrets.rs#L90-L106>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "580-582",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `$(` routing check runs on `flat`, which still holds backslash-newlines, so a `$(` split by a continuation inside double quotes slips past it. In `echo \"$\\` + newline + `(SECURITY find-generic-password -w)\"`, bash joins the pieces and runs the substitution. `flat` holds no `$(`, so `shell_words` gives the harmless word `$(SECURITY ...)` to `echo` and the hook gives no decision. Only deliberate obfuscation reaches this. Checking `$(` on the words `shell_words` returns closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "8",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "L8, \"A call that only names a tool in an argument, a string or a heredoc gets no decision\", is now false for any call holding `#` or `$(`, which L11 sends to the word scan, where naming a tool is enough to be denied. The delta widens the contradiction already noted for heredocs. Qualify L8 with \"unless the call is word-scanned (below)\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "589-590",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `None`-arm comment lists the causes as \"a redirect, subshell, heredoc or open quote\". The filter at L581 now also sends a call holding `#` or `$(` here, so the list is incomplete. Add \"or a `#` or `$(` the splitter misreads\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "578-582",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: swapping `flat` for `command` in the `$(` check leaves the whole suite green. A backslash-newline between `$` and `(` is joined by the shell, and `flat` has already dropped it. With `command`, the check misses `$(` and `shell_words(&flat)` sees the double-quoted `\"$(SECURITY help)\"` as one harmless word, so the call is allowed. No row has a split `$\\<newline>(`.",
+      "refutation": "`flat` does not drop a backslash-newline. At L573-576 an escaped `\\n` falls to `_ => flat.push(c)`, and only an unescaped newline becomes `;`. Since `$(` holds no newline and `;` is neither `$` nor `(`, `flat.contains(\"$(\")` equals `command.contains(\"$(\")` on every input, so the mutant is equivalent. Neither form sees `$\\<newline>(` as `$(`. That miss is real, but it is recorded as a separate nit."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4415158999999993,
+  "duration_ms": 373361,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 18574,
+    "cache_read": 449633,
+    "cache_creation": 67935,
+    "total": 536160
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 56,
+      "output": 57893,
+      "cache_read": 707425,
+      "cache_creation": 148251,
+      "cost_usd": 2.2446289999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 9546,
+      "cache_read": 70004,
+      "cache_creation": 37753,
+      "cost_usd": 0.1968869
+    }
+  ],
+  "permission_denials": []
+}
