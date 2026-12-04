@@ -98,10 +98,49 @@ impl Dir {
         names
     }
 
-    fn open(&self, name: &str, flags: libc::c_int) -> io::Result<File> {
+    pub fn open(&self, name: &str, flags: libc::c_int) -> io::Result<File> {
         match open_at(self.fd(), &c(name), flags) {
             fd if fd < 0 => Err(io::Error::last_os_error()),
             fd => Ok(unsafe { File::from_raw_fd(fd) }),
+        }
+    }
+
+    /// Whether `name` is a symbolic link, which the lookup does not follow.
+    pub fn is_link(&self, name: &str) -> bool {
+        let mut found: libc::stat = unsafe { std::mem::zeroed() };
+        let status = unsafe {
+            libc::fstatat(
+                self.fd(),
+                c(name).as_ptr(),
+                &mut found,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        status == 0 && found.st_mode & libc::S_IFMT == libc::S_IFLNK
+    }
+
+    /// The directory at `name`, made first when `make` and none is there; no link is followed.
+    /// None when nothing is there and `make` is not set.
+    pub fn enter(&self, name: &str, make: bool) -> io::Result<Option<Dir>> {
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY;
+        let mut opened = self.open(name, flags);
+        if make
+            && opened
+                .as_ref()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            match self.mkdir(name) {
+                Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
+                _ => opened = self.open(name, flags),
+            }
+        }
+        match opened {
+            Ok(file) => Ok(Some(Dir {
+                file,
+                path: self.path(name),
+            })),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
         }
     }
 

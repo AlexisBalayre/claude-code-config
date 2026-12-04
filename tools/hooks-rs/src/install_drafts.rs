@@ -3,9 +3,11 @@
 //! for a worker that waits meanwhile: a live one can plant a link between a check and its write.
 
 use crate::common::{agent_work, anchor_here, in_worker, main_pin, pin};
+use crate::nofollow::Dir;
 use crate::worker_merge::{is_link, worktree_of};
 use crate::worker_permission::issue_of;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::exit;
@@ -44,46 +46,87 @@ fn files_under(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Refuse the target `file` of the worktree `tree` when a component of its path is a link, or
-/// what stands there would stop the write halfway through the install.
-fn check_target(tree: &Path, file: &Path) {
-    let mut at = tree.to_path_buf();
-    let mut parts = file.components().peekable();
-    while let Some(part) = parts.next() {
-        at.push(part);
-        let found = match at.symlink_metadata() {
-            Ok(found) => found,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-            Err(error) => failed(&at, error),
-        };
-        if is_link(&found) {
-            refuse(&format!(
+/// The refusal for what stopped the open of `name` in `dir`, on the way to `file`.
+fn stopped(dir: &Dir, name: &str, at: &Path, file: &Path, error: std::io::Error) -> String {
+    match error.raw_os_error() {
+        Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::ENXIO) if dir.is_link(name) => {
+            format!(
                 "{} is a link, which the install would write through",
                 at.display()
-            ))
+            )
         }
-        let wanted = if parts.peek().is_some() {
-            found.is_dir()
-        } else {
-            found.is_file()
-        };
-        if !wanted {
-            refuse(&format!(
-                "{} is in the way of {}",
-                at.display(),
-                file.display()
-            ))
+        Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::ENXIO) => {
+            format!("{} is in the way of {}", at.display(), file.display())
         }
+        _ => format!("{}: {error}", at.display()),
     }
 }
 
-/// Add the execute bits of the draft `from` to the installed `to`, and clear none: a draft a file
-/// tool wrote has lost them.
-fn add_execute_bits(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Open the target `file` below `tree` one component at a time, following no link: a worker that
+/// is still running can swap one in at any moment, so no check stands in for the open itself.
+/// With `make`, a missing directory and file are made, and the flag says the file is new; without
+/// it, None when a part is missing and nothing is made. A file with a second hard link is refused.
+fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<(File, bool)>, String> {
+    let names: Vec<&str> = file
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect::<Option<_>>()
+        .ok_or_else(|| format!("{} is not UTF-8", file.display()))?;
+    let (last, dirs) = names.split_last().ok_or("an empty target path")?;
+    let mut at = PathBuf::from(&tree.path(""));
+    let mut held: Option<Dir> = None;
+    for name in dirs {
+        let parent = held.as_ref().unwrap_or(tree);
+        at.push(name);
+        match parent.enter(name, make) {
+            Ok(Some(next)) => held = Some(next),
+            Ok(None) => return Ok(None),
+            Err(error) => return Err(stopped(parent, name, &at, file, error)),
+        }
+    }
+    let parent = held.as_ref().unwrap_or(tree);
+    at.push(last);
+    let mut created = false;
+    let mut opened = parent.open(last, libc::O_RDWR);
+    if make
+        && opened
+            .as_ref()
+            .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    {
+        created = true;
+        opened = parent.open(last, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL);
+    }
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(stopped(parent, last, &at, file, error)),
+    };
+    let found = opened
+        .metadata()
+        .map_err(|e| format!("{}: {e}", at.display()))?;
+    if found.nlink() > 1 {
+        return Err(format!(
+            "{} is a link, which the install would write through",
+            at.display()
+        ));
+    }
+    if !found.is_file() {
+        return Err(format!(
+            "{} is in the way of {}",
+            at.display(),
+            file.display()
+        ));
+    }
+    Ok(Some((opened, created)))
+}
+
+/// Add the execute bits of the draft `from` to the open target `to`, and clear none: a draft a
+/// file tool wrote has lost them.
+fn add_execute_bits(from: &Path, to: &File) -> std::io::Result<()> {
     let wanted = fs::metadata(from)?.permissions().mode() & 0o111;
-    let mode = fs::metadata(to)?.permissions().mode();
+    let mode = to.metadata()?.permissions().mode();
     if mode & wanted != wanted {
-        fs::set_permissions(to, fs::Permissions::from_mode(mode | wanted))?;
+        to.set_permissions(fs::Permissions::from_mode(mode | wanted))?;
     }
     Ok(())
 }
@@ -157,6 +200,11 @@ pub fn run(args: &[String]) {
             work.display()
         ))
     }
+    let root = Dir::root(
+        tree.to_str()
+            .unwrap_or_else(|| refuse("the worktree path is not UTF-8")),
+    )
+    .unwrap_or_else(|error| failed(&tree, error));
     let mut files = Vec::new();
     files_under(&copy, &copy, &mut files);
     files.sort();
@@ -175,31 +223,36 @@ pub fn run(args: &[String]) {
                 file.display()
             ))
         }
-        check_target(&tree, &file);
         let from = copy.join(&file);
         let bytes = fs::read(&from).unwrap_or_else(|error| failed(&from, error));
-        let to = tree.join(&file);
-        if to.exists() {
-            let opened = fs::OpenOptions::new().write(true).open(&to);
-            opened.unwrap_or_else(|error| failed(&to, error));
-        }
+        open_target(&root, &file, false).unwrap_or_else(|reason| refuse(&reason));
         drafts.push((file, bytes));
     }
 
     for (file, bytes) in drafts {
         let (from, to) = (copy.join(&file), tree.join(&file));
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent).unwrap_or_else(|error| failed(parent, error));
-        }
+        let target = open_target(&root, &file, true).unwrap_or_else(|reason| refuse(&reason));
+        let Some((mut out, created)) = target else {
+            refuse(&format!("{} could not be made", to.display()))
+        };
         // An existing target keeps its mode and gains the draft's execute bits, a new one takes
         // the draft's mode.
-        let written = if to.exists() {
-            fs::write(&to, &bytes).and_then(|()| add_execute_bits(&from, &to))
+        let written = if created {
+            let mode = fs::metadata(&from).map(|found| found.permissions());
+            mode.and_then(|mode| out.set_permissions(mode))
+                .and_then(|()| out.write_all(&bytes))
         } else {
-            fs::copy(&from, &to).map(drop)
+            out.set_len(0)
+                .and_then(|()| out.write_all(&bytes))
+                .and_then(|()| add_execute_bits(&from, &out))
         };
         written.unwrap_or_else(|error| failed(&to, error));
-        if fs::read(&to).unwrap_or_else(|error| failed(&to, error)) != bytes {
+        let mut back = Vec::new();
+        let read = out
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| out.read_to_end(&mut back));
+        read.unwrap_or_else(|error| failed(&to, error));
+        if back != bytes {
             refuse(&format!("{} differs from the copy", to.display()))
         }
         println!("installed {}", to.display());

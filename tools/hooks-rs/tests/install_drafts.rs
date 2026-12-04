@@ -140,6 +140,28 @@ fn refuses_a_linked_directory_that_stays_inside_the_worktree() {
 }
 
 #[test]
+fn writes_nothing_through_a_linked_folder_to_a_file_already_outside() {
+    for (test, linked) in [
+        ("drafts-outside-mid", ".claude/skills"),
+        ("drafts-outside-deep", ".claude/skills/lead"),
+    ] {
+        let fixture = Fixture::new(test);
+        let mut at = fixture.outside.clone();
+        // The target already stands where a followed link would land.
+        at.extend(Path::new(SKILL).strip_prefix(linked));
+        write(&at, "kept\n");
+        let link = fixture.tree.join(linked);
+        fs::create_dir_all(link.parent().expect("a parent")).expect("create parents");
+        symlink(&fixture.outside, &link).expect("plant the link");
+        let out = fixture.install();
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert!(out.stderr.contains("is a link"), "{}", out.stderr);
+        assert_eq!(fs::read_to_string(&at).expect("read"), "kept\n");
+        assert_eq!(fixture.read(".claude/hooks/README.md"), "old readme\n");
+    }
+}
+
+#[test]
 fn refuses_a_target_that_is_a_link() {
     let dangling = Fixture::new("drafts-link-dangling");
     fs::create_dir_all(dangling.tree.join(".claude/skills/lead")).expect("create parents");
