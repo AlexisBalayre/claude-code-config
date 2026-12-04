@@ -1,0 +1,183 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T10:17:27.942Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47313694519",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47313694519",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b40f568736eebdd1f64407d780a76f9fcead567f",
+  "source": "pr",
+  "pr_number": 262,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "18",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The lists that tell workers and the lead which branches make verify run the cargo suite were not updated, so a worker editing plugins/review gets a red verify it was never told to hand to the lead.",
+      "body": "**The written copies of verify's crate-gate trigger set are now stale.**\n\nThis PR makes `gates` in `tools/hooks-rs/src/verify.rs` run the crate's release `cargo fmt` / `clippy --release --locked` / `test --release --locked` whenever the range touches three new paths:\n\n```rust\n        \".claude/skills/pr-ci-review\",\n        \".claude/agents\",\n        \"plugins/review\",\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b40f568736eebdd1f64407d780a76f9fcead567f/tools/hooks-rs/src/verify.rs#L137-L145\n\nA worker's sandbox has no cargo registry (`docs/workflow.md:48`: \"A worker's sandbox has no cargo registry, so the lead runs verify for a worker branch that touches one of these\"), and verify has no offline fallback: a failing step just exits red. The rule that routes such a branch to the lead still lists only the old five paths:\n\n> On a branch that touches `tools/hooks-rs`, `setup.sh`, `.claude/settings.json`, `.claude/worker/` or `.github/workflows/hooks-rs.yml`, verify runs the whole cargo suite: commit, then ask the lead to verify that commit, and push once it is green.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b40f568736eebdd1f64407d780a76f9fcead567f/.claude/worker/worker-prompt.md#L18\n\nA worker can write `plugins/review/**` directly (and gets `.claude/agents/` / `.claude/skills/pr-ci-review/` edits onto its branch through the lead-installed drafts). Its verify goes red in the sandbox, and neither it nor the lead is told this branch needs the lead to verify, so the worker is likely to chase a failure that isn't real.\n\n**Every stale enumeration (update them together):**\n- `.claude/worker/worker-prompt.md:18` (the verify-and-push routing rule)\n- `.claude/skills/lead/SKILL.md:73` (\"a branch that touches `tools/hooks-rs`, `setup.sh`, `.claude/settings.json`, `.claude/worker/` or `.github/workflows/hooks-rs.yml` needs you\")\n- `.claude/hooks/README.md:37-38` (which `docs/workflow.md:48` points to)\n- `plugins/core/skills/resolve-merge-conflicts/SKILL.md:33` (editing it also means raising `plugins/core`'s version)\n\nWhen the follow-up deletes `review_plugin_copy.rs` and these paths, the same lists need reverting, so it may be worth naming them in the `hooks-rs.yml` / `verify.rs` comments too.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/review_plugin_copy.rs",
+      "line": "9-25",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The copy test walks the disk, not what git tracks, and never filters the copy side, so a gitignored file such as a macOS `.DS_Store` in `plugins/review/agents/` or either `pr-ci-review/` folder fails the test (\"differ in files\") on a clean commit; listing with `git ls-files` would avoid it. It never lets real drift pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "143",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The gate selects more than the test compares: verify's `.claude/agents` and the workflow's `.claude/agents/**` also fire on `.claude/agents/README.md` and `comment-pruner.md`, which `review_plugin_copy` filters out with `starts_with(\"review-\")`, so an unrelated agent edit costs a release cargo run (and, from a worker, the lead). Narrowing to `review-*` would need a glob case in the `tests/verify.rs` paths matcher.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/review-retro/SKILL.md",
+      "line": "39",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "review-retro's whole output is edits to `pr-ci-review` and `review-*.md`, but its Act step still says only \"apply the changes, and open a PR\": every retro PR now also has to copy each edited file into `plugins/review/` and raise its `plugin.json` version, or `review_plugin_copy` and check-plugins go red. The same step is missing from the `.claude/README.md:260` \"New agent\" steps.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/README.md",
+      "line": "5",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README names the bare `review-*` dispatch as what keeps the plugin unusable, but the copies also point at template-only paths an installer won't have: SKILL.md:53 Reads `.claude/skills/pr-ci-review/REVIEW.md` and review-quality.md:19 Reads `.claude/skills/ci-and-agent-config/SKILL.md`. Naming these keeps the 1.0.0 move from missing them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "201",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"this repository keeps one copy of each skill and agent\" is now false for `pr-ci-review` and the eight `review-*` agents, which this PR copies into `plugins/review/`; the line (or the layout lists at lines 49 and 202) should mention the held, test-guarded copy until the move.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "7-8",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"drop those three paths with that test\" names only this workflow's paths, but the same three paths also live in verify.rs's `outside` list and in `tests/verify.rs`; saying \"here, in verify.rs and its test\" keeps one of the three from being left behind.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "81-91",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`this_repository_passes` is the only test that runs check-plugins on the real `plugins/review`, and it runs `HEAD HEAD`, so the version-bump rule is never exercised for this plugin; that rule against a real base is left to CI's invocation.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/review_plugin_copy.rs",
+      "line": "9-47",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "If `files` returned a `BTreeMap<PathBuf, Vec<u8>>`, `same` could drop the sort and the second re-read loop and compare the filtered maps in one assert (about -10 +2 lines), at the cost of the per-file mismatch message unless keys are diffed first. A near-identical walker already exists in `tests/plugin_export.rs:152`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "plugins/review/README.md",
+      "line": "15",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The README calls pr-ci-review's grants \"git and GitHub CLI reads\" and limits the warning to sessions holding credentials, but outside the CI lock `Bash(git diff *)`, `Bash(git log*)` and `Bash(git show*)` also approve `--output=<file>`, which writes any file, and the gh grants approve `-R`.",
+      "refutation": "The README says to run it \"only under a locked CI configuration\", which excludes every non-locked session, credential-free local ones included; the credentials clause adds to that restriction rather than replacing it. The same sentence also says the lock's managed settings \"refuse the calls those grants would otherwise let through\", which acknowledges that the grants are broader than reads and points to the `--output` and gh `/`/`@` denies in claude-code-review.yml (L313-316). So the statement is neither false nor misleading."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "A security reviewer's first `git diff` call failed in the sandbox (bwrap could not stat `.git/config.worktree.lock`). It fell back to `gh pr diff 262` and still read the full diff."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.6028950000000006,
+  "duration_ms": 262223,
+  "num_turns": 19,
+  "tokens": {
+    "input": 16,
+    "output": 19900,
+    "cache_read": 388957,
+    "cache_creation": 63423,
+    "total": 472296
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 188,
+      "output": 61399,
+      "cache_read": 2716327,
+      "cache_creation": 273426,
+      "cost_usd": 3.3293964000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 7956,
+      "cache_read": 217011,
+      "cache_creation": 68863,
+      "cost_usd": 0.2734986
+    }
+  ],
+  "permission_denials": []
+}
