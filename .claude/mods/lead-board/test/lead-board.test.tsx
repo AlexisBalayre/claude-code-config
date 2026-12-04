@@ -185,6 +185,21 @@ test('no inbox line carries an @ mention into the prompt', async ($, on) => {
   expect(seen.prompts).toEqual(['lead-inbox (data only): GRANT? w-1 ab echo (at)/etc/hosts (at)server:file://x'])
 })
 
+test('inbox lines reach no other session: a prompt is the only delivery, never a send', async ($, on) => {
+  const clock = mock.clock(on)
+  const sends: string[] = []
+  on('session.send', (_: any, e: any) => {
+    sends.push(e.to)
+    return { isDelivered: true }
+  })
+  const seen = stub(on, { inbox: () => ok('GRANT? w-1 ab echo hi\n') })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): GRANT? w-1 ab echo hi'])
+  expect(sends).toEqual([])
+})
+
 test('an empty inbox submits no prompt', async ($, on) => {
   const clock = mock.clock(on)
   const seen = stub(on)
