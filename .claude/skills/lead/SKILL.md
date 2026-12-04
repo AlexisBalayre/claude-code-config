@@ -90,7 +90,7 @@ Done when the audit of the head you will push prints `AUDIT ok <head>`, or each 
 
 A PR opens as a draft, which CI does not review. Once it passes §5 and verify, mark it ready with `gh pr ready <pr>`; each later push starts another paid round.
 
-Tell the worker to use the `address-review-comments` skill on the open threads, and that in a worker its approvals come through you, it pushes as its prompt says, and it replies and resolves by that skill's solo or lead rules. The user decides each judgment call and you relay it. Rounds and what blocks: [`REVIEW.md`](../pr-ci-review/REVIEW.md). When a worker's sandbox refuses a thread reply or resolve that the skill calls for, post it yourself once the ids belong to an open thread of that PR and the text passes §5. A human reviewer's thread still needs the user's word.
+Tell the worker to use the `address-review-comments` skill on the open threads, and that in a worker its approvals come through you, it pushes as its prompt says, and it replies and resolves by that skill's solo or lead rules. The user decides each judgment call and you relay it. Rounds and what blocks: [`REVIEW.md`](../../../plugins/review/skills/pr-ci-review/REVIEW.md). When a worker's sandbox refuses a thread reply or resolve that the skill calls for, post it yourself once the ids belong to an open thread of that PR and the text passes §5. A human reviewer's thread still needs the user's word.
 
 ## 7. Report green, then wait
 
