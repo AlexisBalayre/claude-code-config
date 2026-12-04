@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T18:03:25.459Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47392783008",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47392783008",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5a282bc3e28a9aad3fbf09ce934d86e8249ccc91",
+  "source": "pr",
+  "pr_number": 300,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "63, 117",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The worker prompt now says the worker merges the trunk only through a `worker-merge` command the lead sends \"when your branch conflicts with the trunk or to bring it to the trunk tip\". The lead skill still runs `worker-merge` only after a worker reports a merge that failed. On a conflict it only tells the worker, so a conflicting PR waits for a command nobody sends, and the conflict skill still has the worker merge by hand.",
+      "body": "**This PR changes the worker's half of the trunk-merge handoff but not the lead's half.**\n\nThe new worker prompt (`.claude/worker/worker-prompt.md` L14) says:\n\n> merge it only by running, unchanged in your worktree, a `worker-merge` command the lead sends you (it sends one when your branch conflicts with the trunk or to bring it to the trunk tip). Never run `git fetch origin` and `git merge origin/<trunk>` yourself\n\nNo lead-side text sends that command when a branch conflicts:\n\n- **`.claude/skills/lead/SKILL.md` L63 (§3):**\n  - The rule reads: \"**Trunk merge:** when the worker reports that it failed on a protected path and is waiting, or §4 step 1 calls for it, run `.claude/bin/claude-hooks worker-merge <name>`\".\n  - The first trigger only fires after a merge the worker ran itself, and the prompt now forbids that.\n  - The second trigger is §4's base check at verify time. It covers only some paths, and only when a new head is being verified.\n  - <https://github.com/AlexisBalayre/claude-code-config/blob/5a282bc3e28a9aad3fbf09ce934d86e8249ccc91/.claude/skills/lead/SKILL.md#L63-L63>\n- **`.claude/skills/lead/SKILL.md` L117 (§8 step 6):**\n  - The step reads: \"Check `board` for PRs the merge left conflicting, and tell their workers.\"\n  - The lead tells the worker and runs nothing. The worker then waits for a command, as its prompt now says, so the PR stalls.\n  - <https://github.com/AlexisBalayre/claude-code-config/blob/5a282bc3e28a9aad3fbf09ce934d86e8249ccc91/.claude/skills/lead/SKILL.md#L117-L117>\n- **`plugins/core/skills/resolve-merge-conflicts/SKILL.md` L3, L10-14:**\n  - The skill starts when \"a PR reports conflicts with its base\" (L3).\n  - It then says \"Commit your work, `git fetch origin`, then `git merge origin/<trunk>`\" (L12). That is the step the new prompt forbids, so the worker gets two opposite instructions for the same conflict.\n  - <https://github.com/AlexisBalayre/claude-code-config/blob/5a282bc3e28a9aad3fbf09ce934d86e8249ccc91/plugins/core/skills/resolve-merge-conflicts/SKILL.md#L10-L14>\n- **`docs/workflow.md` L94:**\n  - It reads: \"For a trunk merge the worker's sandbox stops, run `.claude/bin/claude-hooks worker-merge <handle>-<N>`\".\n  - It assumes the same thing: the lead acts only after the worker's own merge has failed.\n  - <https://github.com/AlexisBalayre/claude-code-config/blob/5a282bc3e28a9aad3fbf09ce934d86e8249ccc91/docs/workflow.md#L94-L94>\n\n**Fix:**\n\n- In lead §3 and §8 step 6, have the lead run `worker-merge <name>` when a branch conflicts and send the worker the printed command.\n- In `resolve-merge-conflicts` step 1, have a worker ask its lead for a `worker-merge` command instead of fetching and merging itself.\n- Update `docs/workflow.md` L94 to match.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1587-1591",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`Test adequacy:` the new test does not pin the staging and install rules that ticket #297 says \"stay as they are\". These are `stage none of them (no `git add -A`, no `git commit -a`)`, `ask the lead to install them`, `Delete nothing under `.git``, and the `warning: unable to unlink` rule in the \"The trunk\" bullet of `.claude/worker/worker-prompt.md`.",
+      "body": "**`Test adequacy:` the rules this PR carried over are not pinned by any test.**\n\nThis PR rewrites the whole **The trunk** bullet. Ticket #297 says its other rules (\"staging nothing under `.claude/`, asking the lead to install\") \"stay as they are for that case\".\n\nThe new test pins only these strings:\n\n- the new `worker-merge` sentence;\n- the \"Never run ... yourself\" ban;\n- the unchanged `git diff origin/<trunk>...HEAD` string.\n\nThe carried-over rules are not pinned anywhere in the crate. A Grep for `stage none of them`, `ask the lead to install`, `Delete nothing under` and `unable to unlink` finds no test. So a rewrite like this one could drop the sentence \"That command updates only the index under `.claude/` ... ask the lead to install them.\" and the suite would still pass.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/5a282bc3e28a9aad3fbf09ce934d86e8249ccc91/tools/hooks-rs/tests/worker_launch.rs#L1587-L1591>\n\nFix: add the kept rules to the `kept` list.",
+      "suggestion": "    for kept in [\n        \"merge it only by running, unchanged in your worktree, a `worker-merge` command the lead sends you\",\n        \"Never run `git fetch origin` and `git merge origin/<trunk>` yourself\",\n        \"`git diff origin/<trunk>...HEAD`\",\n        \"stage none of them (no `git add -A`, no `git commit -a`), and ask the lead to install them\",\n        \"Delete nothing under `.git`\",\n    ] {"
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "17",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Commit trailer bullet still says \"every commit, one that brings the trunk in included, ends with the line `Agent-Session: @WORKER@`\". Under the new rule the worker never makes a trunk-merge commit: `worker-merge` makes it in the lead's store and adds `Agent-Session: <handle>-<N>` itself (`.claude/hooks/commands/worker-merge.md`). The clause no longer describes anything the worker does, and it hints that the worker might bring the trunk in itself. It is harmless as written.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "14",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In \"The trunk\" bullet, \"That command updates only the index under `.claude/`\" now has no clear referent: the `worker-merge` command is named in the first sentence, and the parenthetical about a failed merge (`git restore .`, \"tell the lead\") now sits between them. Writing \"The `worker-merge` command updates only the index ...\" fixes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1590",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The third `kept` entry, \"`git diff origin/<trunk>...HEAD`\", pins text this PR did not change. The diff shows it only as context inside the rewritten local-review bullet, and it is not part of the new `worker-merge` behaviour. Drop that line. The other two `kept` strings already cover the intent: merge only through the lead's command, and never run fetch plus merge yourself. Delta: -1 +0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1584",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The negative pins are the exact old wordings (`\"committed, the trunk in\"`, `\"bring it in with\"`), so they catch a revert but not the old instruction returning in new wording. Pinning the Local review bullet's new clause `\"on the branch as it stands (the trunk is not merged in for it)\"` in `kept` would gate the review-on-branch-as-it-stands half of the fix, which is currently unpinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1584",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `for stale in [\"committed, the trunk in\", \"bring it in with\"]` loop asserts that removed phrases are absent. The positive asserts below it already pin the new wording, so the absence checks only guard against re-adding phrases nobody is adding. Delete the loop and the 2-line WHY comment above it (lines 1581-1582 of the new test), or keep one line of the comment. Delta: -6 +0 (the loop is -3, the comment -2, plus the stale-array line).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9739271999999999,
+  "duration_ms": 209556,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 15131,
+    "cache_read": 259182,
+    "cache_creation": 47931,
+    "total": 322256
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 48,
+      "output": 27063,
+      "cache_read": 729042,
+      "cache_creation": 126401,
+      "cost_usd": 1.4630584000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 10454,
+      "cache_read": 414308,
+      "cache_creation": 145924,
+      "cost_usd": 0.5108688
+    }
+  ],
+  "permission_denials": []
+}
