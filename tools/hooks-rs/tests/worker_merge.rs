@@ -297,6 +297,10 @@ fn the_worker_may_run_only_the_command_printed_for_it() {
     let merged = fixture.merged();
     assert!(merged.command.contains(".claude"), "{}", merged.command);
     assert_eq!(fixture.permitted("w-1", &merged.command), "allow");
+    // A worker takes a leading `!` for the prompt prefix and strips it.
+    assert!(!merged.command.starts_with('!'), "{}", merged.command);
+    let stored = std::fs::read_to_string(fixture.work().join("merge-command.w-1")).unwrap();
+    assert_eq!(stored, merged.command);
     let changed = merged.command.replacen("--quiet", "--quiet ", 1);
     assert_eq!(fixture.permitted("w-1", &changed), "deny");
     assert_eq!(
