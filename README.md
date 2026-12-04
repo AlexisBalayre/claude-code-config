@@ -105,7 +105,7 @@ the request, so `@claude review, thanks` is a plain review.
 
 | Comment | Review |
 | :------ | :----- |
-| `@claude review` | the changes since the last complete review; the whole PR when there is none, when it reviewed this same head, or after a rebase or a merge from the base |
+| `@claude review` | the changes since the last complete review; the whole PR when there is none, when it reviewed this same head, or after a rebase or a merge of anything but the base |
 | `@claude review full` | the whole PR diff |
 | `@claude review quick` | correctness, plus security when a trust boundary is touched, one instance each |
 | `@claude review deep` | every area, gate or not (`spec` still needs an issue the PR closes); one more instance of each size-scaled area (up to 3); maintainability on Opus; the orchestrator at high effort |

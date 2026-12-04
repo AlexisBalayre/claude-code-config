@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRebaseOnly, successVerdict } from "@src/rebase-only.utils";
+import { isRebaseOnly, replayOnTrunk, successVerdict } from "@src/rebase-only.utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const LINES = "abcdefghijklmnop".split("").join("\n") + "\n";
@@ -84,6 +84,64 @@ describe("a push on a PR", () => {
   it("is not rebase only when the patch is empty", () => {
     const head = git("rev-parse", "origin/main");
     expect(check(head, head)).toBe(false);
+  });
+});
+
+describe("replayOnTrunk", () => {
+  const edit = (from: string, to: string, message: string) =>
+    commit(readFileSync(join(repo, "f"), "utf8").replace(from, to), message);
+
+  function moveTrunk(from: string, to: string): void {
+    git("checkout", "-q", "main");
+    git("update-ref", "refs/remotes/origin/main", edit(from, to, "trunk moves"));
+  }
+
+  function replay(prior: string): string | null {
+    return replayOnTrunk({ cwd: repo, baseRef: "main", prior, mergeBase: git("merge-base", "HEAD", "origin/main") });
+  }
+
+  it("leaves out what a trunk merge brought in", () => {
+    git("checkout", "-q", "-b", "trunk-merge", "main");
+    const prior = edit("g\n", "G\n", "change g");
+    moveTrunk("b\n", "B\n");
+    git("checkout", "-q", "trunk-merge");
+    git("merge", "-q", "--no-edit", "origin/main");
+    edit("n\n", "N\n", "change n");
+    const base = replay(prior);
+    expect(base).not.toBeNull();
+    expect(git("diff", `${base}..HEAD`)).toBe(git("diff", "HEAD~1..HEAD"));
+  });
+
+  it("leaves out a merge commit of the trunk's own history", () => {
+    git("checkout", "-q", "-b", "side", "main");
+    edit("c\n", "C\n", "side change");
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--no-ff", "--no-edit", "side");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("checkout", "-q", "-b", "trunk-history", "HEAD~1");
+    const prior = edit("h\n", "H\n", "change h");
+    git("merge", "-q", "--no-edit", "origin/main");
+    expect(git("diff", `${replay(prior)}..HEAD`)).toBe("");
+  });
+
+  it("refuses a merge of a branch the trunk does not hold", () => {
+    git("checkout", "-q", "-b", "elsewhere", "main");
+    edit("e\n", "E\n", "unmerged change");
+    git("checkout", "-q", "-b", "merges-elsewhere", "main");
+    const prior = edit("i\n", "I\n", "change i");
+    git("merge", "-q", "--no-edit", "elsewhere");
+    expect(replay(prior)).toBeNull();
+  });
+
+  it("refuses a trunk merge whose replay conflicts", () => {
+    git("checkout", "-q", "-b", "conflict", "main");
+    const prior = edit("j\n", "J1\n", "change j");
+    moveTrunk("j\n", "J2\n");
+    git("checkout", "-q", "conflict");
+    expect(() => git("merge", "-q", "--no-edit", "origin/main")).toThrow();
+    writeFileSync(join(repo, "f"), readFileSync(join(repo, "f"), "utf8").replace(/<<<<<<<[\s\S]*>>>>>>> [^\n]*\n/, "J3\n"));
+    git("commit", "-qam", "resolve");
+    expect(replay(prior)).toBeNull();
   });
 });
 
