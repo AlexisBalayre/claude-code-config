@@ -320,3 +320,94 @@ fn removes_the_size_counter_an_earlier_setup_installed() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(!counter.exists(), "{}", out.text());
 }
+
+/// Run `setup.sh --shortcuts` in the fixture checkout with `shell` as the user's shell and the
+/// fixture's directory as the home.
+fn shortcuts(repo: &Repo, shell: &str) -> Output {
+    let mut command = repo.command("fail", "fail");
+    run(
+        command
+            .arg("--shortcuts")
+            .env("HOME", repo.0.path())
+            .env("SHELL", shell),
+        "",
+    )
+}
+
+#[test]
+fn shortcuts_write_the_functions_and_one_rc_line_once() {
+    let repo = Repo::new("setup-shortcuts", Some(0));
+    git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
+    let rc = repo.path(".zshrc");
+    write(&rc, "export A=1\n");
+    let file = repo.path("repo/.claude/bin/shortcuts.sh");
+    let first = shortcuts(&repo, "/bin/zsh");
+    assert_eq!(first.code, 0, "{}", first.text());
+    let (rc_first, file_first) = (fs::read(&rc).unwrap(), fs::read(&file).unwrap());
+    let text = String::from_utf8(rc_first.clone()).unwrap();
+    let sourced = text.lines().filter(|line| line.contains("shortcuts.sh"));
+    assert_eq!(sourced.count(), 1, "{text}");
+    assert!(text.starts_with("export A=1\n"), "{text}");
+    let functions = String::from_utf8(file_first.clone()).unwrap();
+    assert!(functions.contains("lead() {") && functions.contains("workers() {"));
+    let second = shortcuts(&repo, "/bin/zsh");
+    assert_eq!(second.code, 0, "{}", second.text());
+    assert_eq!(fs::read(&rc).unwrap(), rc_first);
+    assert_eq!(fs::read(&file).unwrap(), file_first);
+}
+
+#[test]
+fn shortcuts_go_to_the_startup_file_a_bash_login_shell_reads() {
+    let startups = [".bash_profile", ".bash_login", ".profile", ".bashrc"];
+    // (system, files the home holds, the file that gets the line)
+    let cases: [(&str, &[&str], &str); 7] = [
+        ("Darwin", &[], ".bash_profile"),
+        ("Darwin", &[".bash_login"], ".bash_login"),
+        ("Darwin", &[".profile"], ".profile"),
+        ("Darwin", &[".bash_profile", ".profile"], ".bash_profile"),
+        ("Darwin", &[".bashrc"], ".bash_profile"),
+        ("Linux", &[], ".bashrc"),
+        ("Linux", &[".bash_profile", ".profile"], ".bashrc"),
+    ];
+    for (n, (system, held, goal)) in cases.into_iter().enumerate() {
+        let repo = Repo::new(&format!("setup-shortcuts-bash-{n}"), Some(0));
+        git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
+        // The stub answers `uname -s` and leaves the rest to the host's.
+        let stub = format!(
+            "#!/bin/sh\n[ \"$1\" = -s ] && echo {system} && exit 0\nexec /usr/bin/uname \"$@\"\n"
+        );
+        executable(&repo.path("bin/uname"), &stub);
+        for file in held {
+            write(&repo.path(file), "export A=1\n");
+        }
+        let out = shortcuts(&repo, "/bin/bash");
+        assert_eq!(out.code, 0, "{system} {held:?}: {}", out.text());
+        for file in startups {
+            let text = fs::read_to_string(repo.path(file)).unwrap_or_default();
+            let wanted = file == goal;
+            assert_eq!(
+                text.contains("shortcuts.sh"),
+                wanted,
+                "{system} {held:?}: {file}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shortcuts_are_written_only_with_the_flag_and_only_for_a_known_shell() {
+    let repo = Repo::new("setup-shortcuts-optin", Some(0));
+    git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
+    let mut command = repo.command("fail", "fail");
+    let plain = run(
+        command.env("HOME", repo.0.path()).env("SHELL", "/bin/zsh"),
+        "",
+    );
+    assert_eq!(plain.code, 0, "{}", plain.text());
+    assert!(plain.stdout.contains("--shortcuts"), "{}", plain.text());
+    assert!(!repo.path(".zshrc").exists() && !repo.path(".bashrc").exists());
+    let other = shortcuts(&repo, "/usr/bin/fish");
+    assert_eq!(other.code, 0, "{}", other.text());
+    assert!(other.stdout.contains("shortcuts.sh"), "{}", other.text());
+    assert!(!repo.path(".zshrc").exists() && !repo.path(".bashrc").exists());
+}

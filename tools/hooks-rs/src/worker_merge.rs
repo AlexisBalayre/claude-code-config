@@ -13,7 +13,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
-const USAGE: &str = "usage: claude-hooks worker-merge <handle>-<N> [--resolved <dir>]";
+const USAGE: &str =
+    "usage: claude-hooks worker-merge <handle>-<N> [--resolved <dir> | --install-left]";
 
 /// The repository's settings that name a commit's author and sign it.
 const COMMIT_KEYS: &str = r"^(user\..*|gpg\..*|commit\.gpgsign)$";
@@ -49,7 +50,7 @@ pub(crate) fn worktree_of(main: &Path, key: &str) -> Result<PathBuf, String> {
 }
 
 /// The stdout of a git call that reads the worktree's refs.
-fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> Result<String, String> {
+pub(crate) fn read(tree: &Path, env: &GitEnv, args: &[&str]) -> Result<String, String> {
     let mut command = pinned::git();
     command.arg("-C").arg(tree);
     command.envs(env.iter().map(|(key, value)| (key, value)));
@@ -307,6 +308,11 @@ pub fn run(args: &[String]) {
     if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
         refuse("run it as the lead, not in a worker session")
     }
+    if let [worker, flag] = args {
+        if flag == "--install-left" {
+            return crate::install_left::run(worker);
+        }
+    }
     let (worker, resolved) = match args {
         [worker] => (worker, None),
         [worker, flag, dir] if flag == "--resolved" => (worker, Some(dir.as_str())),
@@ -365,7 +371,10 @@ pub fn run(args: &[String]) {
     let written = [admin.as_path(), &common.join("logs"), &common.join("refs")];
     // Origin's trunk into the branch's head: the exit code with its report, 0 for a commit the
     // worker can take or a branch that holds the trunk, 1 for a conflict.
+    let left = work.join(format!("merge-left.{worker}"));
     let merge = || -> Result<(i32, String), String> {
+        // A run that makes no merge leaves no record of an earlier one to install.
+        let _ = std::fs::remove_file(&left);
         let head = head.as_str();
         let tip = pinned
             .origin_tip(&trunk)?
@@ -448,6 +457,9 @@ pub fn run(args: &[String]) {
                  delete from the store once you have read them: {}\n",
                 harness.join(" ")
             );
+            let record = format!("{id} {head}\n{}\n", harness.join("\n"));
+            std::fs::write(&left, record)
+                .map_err(|error| format!("{}: {error}", left.display()))?;
         }
         let command = take(
             pinned.store(),

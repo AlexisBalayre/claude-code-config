@@ -129,6 +129,10 @@ impl Fixture {
             .expect("the log")
     }
 
+    fn install_left(&self) -> Output {
+        self.merge_with(&["w-1", "--install-left"])
+    }
+
     fn merged(&self) -> Merged {
         self.merged_with(&["w-1"])
     }
@@ -209,6 +213,14 @@ impl Fixture {
         }
         dir.display().to_string()
     }
+}
+
+/// Make `file` of the clone `dir` executable in its last commit, and push the trunk.
+fn chmod_in(dir: &Path, file: &str) {
+    fs::set_permissions(dir.join(file), fs::Permissions::from_mode(0o755)).expect("chmod");
+    git(dir, &["add", "-f", file]);
+    git(dir, &["commit", "-qm", "mode"]);
+    git(dir, &["push", "-q", "origin", "main"]);
 }
 
 fn commit(dir: &Path, file: &str, text: &str) {
@@ -777,6 +789,190 @@ fn names_the_files_under_claude_for_the_lead_to_install() {
         "{}",
         out.stdout
     );
+}
+
+#[test]
+fn installs_the_files_the_merge_left_and_reports_each() {
+    let fixture = Fixture::new("merge-install-left");
+    fixture.move_trunk(".claude/gone", "x\n");
+    fixture.merge_and_take();
+    git(&fixture.tree, &["checkout", "-q", "HEAD", "--", "."]);
+    git(&fixture.other, &["rm", "-q", ".claude/gone"]);
+    fixture.move_trunk(".claude/tool.sh", "#!/bin/sh\n");
+    fixture.move_trunk(".claude/sub/new", "y\n");
+    fixture.move_trunk(".claude/settings.json", "{\"a\": 1}\n");
+    chmod_in(&fixture.other, ".claude/tool.sh");
+    let merged = fixture.merged();
+    let out = fixture.take(&merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(fixture.tree.join(".claude/gone").exists());
+    let first = fixture.install_left();
+    assert_eq!(first.code, 0, "{}", first.text());
+    for line in [
+        "gone .claude/gone",
+        "installed .claude/settings.json",
+        "installed .claude/sub/new",
+        "installed .claude/tool.sh",
+    ] {
+        assert!(first.stdout.contains(line), "{line}: {}", first.stdout);
+    }
+    let tree = &fixture.tree;
+    assert!(!tree.join(".claude/gone").exists());
+    assert_eq!(
+        fs::read_to_string(tree.join(".claude/sub/new")).unwrap(),
+        "y\n"
+    );
+    let mode = fs::metadata(tree.join(".claude/tool.sh"))
+        .unwrap()
+        .permissions();
+    assert_eq!(mode.mode() & 0o111, 0o111);
+    assert_eq!(fixture.status(), "");
+    // A second run installs the same bytes and changes nothing.
+    let second = fixture.install_left();
+    assert_eq!(second.code, 0, "{}", second.text());
+    assert_eq!(second.stdout, first.stdout);
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn an_install_refuses_a_link_on_the_path_and_writes_nothing() {
+    let fixture = Fixture::new("merge-install-link");
+    fixture.move_trunk(".claude/a", "a\n");
+    fixture.move_trunk(".claude/dir/b", "b\n");
+    let merged = fixture.merged();
+    assert_eq!(fixture.take(&merged).code, 0);
+    let outside = fixture.tmp.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    symlink(&outside, fixture.tree.join(".claude/dir")).unwrap();
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("is a link"), "{}", out.stderr);
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    assert!(!fixture.tree.join(".claude/a").exists());
+}
+
+#[test]
+fn an_install_refuses_a_link_entry_in_the_merge_commit() {
+    let fixture = Fixture::new("merge-install-entry");
+    fixture.move_trunk(".claude/a", "a\n");
+    symlink("/etc/passwd", fixture.other.join(".claude/l")).unwrap();
+    git(&fixture.other, &["add", "-f", ".claude/l"]);
+    git(&fixture.other, &["commit", "-qm", "link"]);
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    let merged = fixture.merged();
+    assert_eq!(fixture.take(&merged).code, 0);
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("is a link"), "{}", out.stderr);
+    assert!(!fixture.tree.join(".claude/a").exists());
+}
+
+#[test]
+fn a_run_that_merges_nothing_drops_the_earlier_record() {
+    let fixture = Fixture::new("merge-install-stale");
+    fixture.move_trunk(".claude/a", "a\n");
+    let merged = fixture.merged();
+    assert_eq!(fixture.take(&merged).code, 0);
+    // The branch now holds the trunk: this run merges nothing.
+    assert_eq!(fixture.merge().code, 0);
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("merge-left.w-1"), "{}", out.stderr);
+    assert!(!fixture.tree.join(".claude/a").exists());
+}
+
+#[test]
+fn an_install_refuses_a_link_on_a_leading_folder_of_the_merge_commit() {
+    let fixture = Fixture::new("merge-install-parent-link");
+    let before = fixture.head();
+    fs::create_dir_all(fixture.other.join(".claude")).unwrap();
+    symlink("/etc", fixture.other.join(".claude/d")).unwrap();
+    git(&fixture.other, &["add", "-f", ".claude/d"]);
+    git(&fixture.other, &["commit", "-qm", "link"]);
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    let merged = fixture.merged();
+    assert_eq!(fixture.take(&merged).code, 0);
+    // A record that names a path below the link, as no merge's own would.
+    let record = format!("{} {before}\n.claude/d/b\n", merged.id);
+    write(&fixture.work().join("merge-left.w-1"), &record);
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("is a link"), "{}", out.stderr);
+}
+
+#[test]
+fn an_install_refuses_before_the_worker_takes_the_merge() {
+    let fixture = Fixture::new("merge-install-early");
+    fixture.move_trunk(".claude/a", "a\n");
+    fixture.merged();
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("not the merge"), "{}", out.stderr);
+    assert!(!fixture.tree.join(".claude/a").exists());
+}
+
+#[test]
+fn an_install_keeps_a_file_that_is_not_the_branch_s_own_version() {
+    let fixture = Fixture::new("merge-install-tampered");
+    fixture.move_trunk(".claude/a", "a\n");
+    let merged = fixture.merged();
+    assert_eq!(fixture.take(&merged).code, 0);
+    write(&fixture.tree.join(".claude/a"), "tampered\n");
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("neither"), "{}", out.stderr);
+    let text = fs::read_to_string(fixture.tree.join(".claude/a")).unwrap();
+    assert_eq!(text, "tampered\n");
+}
+
+#[test]
+fn an_install_guards_every_path_before_it_writes_the_first() {
+    let fixture = Fixture::new("merge-install-order");
+    fixture.move_trunk(".claude/a", "a\n");
+    fixture.move_trunk(".claude/b", "b\n");
+    let merged = fixture.merged();
+    assert_eq!(fixture.take(&merged).code, 0);
+    // The second path is the one that is guarded: the first must stay unwritten.
+    write(&fixture.tree.join(".claude/b"), "tampered\n");
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains(".claude/b"), "{}", out.stderr);
+    assert!(!fixture.tree.join(".claude/a").exists());
+    let text = fs::read_to_string(fixture.tree.join(".claude/b")).unwrap();
+    assert_eq!(text, "tampered\n");
+}
+
+#[test]
+fn an_install_clears_an_execute_bit_the_tree_dropped() {
+    let fixture = Fixture::new("merge-install-mode");
+    fixture.move_trunk(".claude/tool.sh", "#!/bin/sh\n");
+    chmod_in(&fixture.other, ".claude/tool.sh");
+    let first = fixture.merged();
+    assert_eq!(fixture.take(&first).code, 0);
+    assert_eq!(fixture.install_left().code, 0);
+    git(&fixture.tree, &["checkout", "-q", "HEAD", "--", "."]);
+    fs::set_permissions(
+        fixture.other.join(".claude/tool.sh"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    git(&fixture.other, &["add", "-f", ".claude/tool.sh"]);
+    git(&fixture.other, &["commit", "-qm", "plain"]);
+    git(&fixture.other, &["push", "-q", "origin", "main"]);
+    let second = fixture.merged();
+    assert_eq!(fixture.take(&second).code, 0);
+    let out = fixture.install_left();
+    assert_eq!(out.code, 0, "{}", out.text());
+    let mode = fs::metadata(fixture.tree.join(".claude/tool.sh")).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o111, 0);
+}
+
+#[test]
+fn an_install_needs_the_record_of_a_merge() {
+    let fixture = Fixture::new("merge-install-none");
+    let out = fixture.install_left();
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("merge-left.w-1"), "{}", out.stderr);
 }
 
 #[test]

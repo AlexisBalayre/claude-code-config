@@ -1,4 +1,4 @@
-# `worker-merge <handle>-<N> [--resolved <dir>]`
+# `worker-merge <handle>-<N> [--resolved <dir> | --install-left]`
 
 Event: run by the lead
 
@@ -23,5 +23,12 @@ On an added file of that kind the command does not stop first: it moves the bran
 The command reuses any object the repository already holds, so the worker's own tree is only as sound as the object store it writes.
 With `--resolved <dir>`, the files under `<dir>`, one per conflicting path and nothing else, replace the conflicts; `<dir>` is a directory of the state directory outside `handoffs/`, and a conflict that ends in a deletion, a link or a submodule cannot be given this way.
 They apply only to the head and trunk tip whose conflicts a run without it reported, kept in `merge-conflict.<handle>-<N>` in the state directory.
+A merge that changes paths under `.claude/` records them, with the merge commit's id and the branch's head before it, in `merge-left.<handle>-<N>` in the state directory; a run that makes no merge removes the last record.
+`worker-merge <handle>-<N> --install-left`, run after the worker takes its command, installs those paths into the worktree from that commit in the store, with no merge and no network: for each path it reads the tree entry of every leading folder and of the path, and refuses a link, a submodule or a folder there; a path the tree no longer holds is deleted from the worktree and reported `gone <path>`, any other is written, with exactly the tree's mode (100755 or 100644), and reported `installed <path>`.
+It refuses unless the worktree's `HEAD` is the recorded merge commit, so it runs after the worker takes its command, and once per merge before the next `worker-merge` run.
+It also refuses a path whose file in the worktree is neither the recorded head's version of it (or absent where the head has none) nor the version it writes: the worker's side of a clean merge may carry a `.claude/` hunk nobody read, and that file is then read and installed with `install-drafts`.
+The worktree's side opens one component at a time without following a link, as `install-drafts` does, so a link on any component of a path, or a file with a second hard link, is refused, and a write goes to a new name beside the target and is read back before it replaces it; a path that is not plain (letters, digits, `.`, `_`, `-`, `/`) is refused.
+Every path is read and every target opened before the first write, so a refusal installs nothing.
+It exits 2 with no record, and on any refusal above; run again, it installs the same files and changes nothing.
 It exits 0 on a printed command or on a branch that holds the trunk, and 1 on a conflict without `--resolved`, listing the paths, with no commit.
 It exits 2 when run in a worker session or from inside `.worktrees/`; on a name that is not `<handle>-<N>`; on no worktree or several for the issue; when `HEAD` is not on a `<WORKTREE_BRANCH_PREFIX>/issue-<N>` branch of that issue; when the branch's commit cannot be copied into the store; when origin cannot be read; on a `<dir>` it refuses, one that holds a link, misses a conflicting path or holds another file, or one given where nothing conflicts; on a copy for a conflict whose merged entry is a link or a submodule; on `--resolved` before a run without it reported those conflicts; on a changed path that holds a control character or is not UTF-8; and when the merge or its commit fails.

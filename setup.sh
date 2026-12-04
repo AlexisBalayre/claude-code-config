@@ -4,8 +4,17 @@
 # worktree-create copies the binary into each worktree).
 # Each git hook runs the binary of the checkout it fires in, and refuses the commit or push when
 # that checkout has none.
-# Run in the main checkout, it ends by printing the lead and workers shell functions.
+# Run in the main checkout, it ends by printing the lead and workers shell functions; with
+# --shortcuts it writes them to .claude/bin/shortcuts.sh and sources that file from your shell's
+# startup file, once.
 set -euo pipefail
+
+SHORTCUTS=0
+case "${1:-}" in
+  "") ;;
+  --shortcuts) SHORTCUTS=1 ;;
+  *) echo "usage: bash setup.sh [--shortcuts]" >&2; exit 2 ;;
+esac
 
 cd "$(git rev-parse --show-toplevel)"
 HOOKS="$(git rev-parse --git-common-dir)/hooks"
@@ -77,10 +86,50 @@ esac
 
 # The main checkout alone has a .git directory. Its binary finds the repository from the current
 # directory by path, so the functions never run a binary a worker can write.
-if [ -d .git ]; then
-  printf '\nTo start the lead (lead, lead --continue) and open the workers (workers) from any\n'
-  printf 'repository that uses this template, add to the startup file of your shell:\n'
+functions() {
   for command in lead workers; do
-    printf '  %s() { %q %s "$@"; }\n' "$command" "$PWD/$BIN" "$command"
+    printf '%s() { %q %s "$@"; }\n' "$command" "$PWD/$BIN" "$command"
   done
+}
+if [ "$SHORTCUTS" -eq 1 ] && [ ! -d .git ]; then
+  echo "Error: --shortcuts runs in the main checkout, not in a worktree." >&2
+  exit 1
+fi
+if [ "$SHORTCUTS" -eq 1 ]; then
+  FILE="$PWD/.claude/bin/shortcuts.sh"
+  mkdir -p .claude/bin
+  functions >"$FILE.new"
+  mv "$FILE.new" "$FILE"
+  case "$(basename "${SHELL:-}")" in
+    zsh) RC="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      # A macOS login shell reads the first of these that exists and never ~/.bashrc; creating
+      # ~/.bash_profile would hide an existing ~/.bash_login or ~/.profile.
+      RC="$HOME/.bashrc"
+      if [ "$(uname -s)" = Darwin ]; then
+        RC="$HOME/.bash_profile"
+        for startup in .bash_profile .bash_login .profile; do
+          if [ -e "$HOME/$startup" ]; then
+            RC="$HOME/$startup"
+            break
+          fi
+        done
+      fi
+      ;;
+    *) RC= ;;
+  esac
+  LINE="$(printf '[ -r %q ] && . %q' "$FILE" "$FILE")"
+  if [ -z "$RC" ]; then
+    printf 'Wrote %s. Add to the startup file of your shell:\n  %s\n' "$FILE" "$LINE"
+  elif grep -qxF -- "$LINE" "$RC" 2>/dev/null; then
+    echo "Shortcuts already sourced from $RC"
+  else
+    printf '\n# claude-code-config shortcuts\n%s\n' "$LINE" >>"$RC"
+    echo "Wrote $FILE and added one line to $RC"
+  fi
+elif [ -d .git ]; then
+  printf '\nTo start the lead (lead, lead --continue) and open the workers (workers) from any\n'
+  printf 'repository that uses this template, add to the startup file of your shell, or run\n'
+  printf 'bash setup.sh --shortcuts to have it done once:\n'
+  functions | sed 's/^/  /'
 fi

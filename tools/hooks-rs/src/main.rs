@@ -14,6 +14,7 @@ mod gate_lock;
 mod git_safety;
 mod grant;
 mod install_drafts;
+mod install_left;
 mod lead;
 mod lead_store;
 mod memory_lint;
