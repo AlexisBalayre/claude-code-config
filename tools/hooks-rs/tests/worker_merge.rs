@@ -740,8 +740,13 @@ fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name() 
 
 // The script the printed command runs on each untracked path, as `$1` under the worktree `$0`.
 fn stub_script(command: &str) -> String {
-    let rest = command.split("sh -c '").nth(1).expect("the stub script");
-    rest.split('\'').next().expect("its end").to_string()
+    command
+        .split("sh -c '")
+        .skip(1)
+        .filter_map(|rest| rest.split('\'').next())
+        .find(|script| script.starts_with("[ -c "))
+        .expect("the stub script")
+        .to_string()
 }
 
 fn stub_prints(script: &str, dir: &str, name: &str) -> String {
