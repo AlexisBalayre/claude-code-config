@@ -1,0 +1,110 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T14:01:53.043Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47349123918",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47349123918",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2fb870d6d0e754cec9823ec97df6d9d590880a73",
+  "source": "pr",
+  "pr_number": 280,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2118814f5622328ee5845542ed2e41473c64ef90",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "setup.sh",
+      "line": "103-115",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/install_left.rs",
+      "line": "185-193",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "105-108, 117",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "On Darwin the bash branch always picks `RC=\"$HOME/.bash_profile\"`, and the append `>>\"$RC\"` creates that file when it is missing. A bash login shell reads only the first of ~/.bash_profile, ~/.bash_login and ~/.profile that exists. So a user with only ~/.profile or ~/.bash_login loses that whole file from every new terminal.",
+      "body": "**On macOS, `--shortcuts` can create a `~/.bash_profile` that hides the user's `~/.profile`**\n\n```sh\n    bash)\n      # A macOS login shell reads ~/.bash_profile and never ~/.bashrc.\n      if [ \"$(uname -s)\" = Darwin ]; then RC=\"$HOME/.bash_profile\"; else RC=\"$HOME/.bashrc\"; fi\n      ;;\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2fb870d6d0e754cec9823ec97df6d9d590880a73/setup.sh#L105-L108\n\nOn Darwin, `RC` is always `~/.bash_profile`. Nothing checks whether that file exists. The `grep -qxF` check at L114 fails quietly on a missing file, and then L117 (`printf ... >>\"$RC\"`) creates the file.\n\nA bash login shell reads the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that exists, and only that one. Every new Terminal.app or iTerm window starts a login shell. So once this script creates `~/.bash_profile`, an existing `~/.profile` or `~/.bash_login` is never read again. Every PATH and environment setting in it is gone from new terminals, and nothing says why.\n\nThis layout is common. rustup's installer writes `. \"$HOME/.cargo/env\"` to `~/.profile`, and to `~/.bash_profile` only if that file already exists. This repo needs cargo. The previous round pointed out this risk: \"Creating it would make bash skip an existing `~/.profile`.\"\n\nThe new test `shortcuts_go_to_the_startup_file_a_bash_login_shell_reads` starts with no startup files at all, so it does not cover this case.\n\n**Fix:** on Darwin, write to the first of the three files that exists, which is the one bash reads. Create `~/.bash_profile` only when none of them exists.",
+      "suggestion": "    bash)\n      # A macOS login shell reads only the first of these that exists, and never ~/.bashrc.\n      RC=\"$HOME/.bashrc\"\n      if [ \"$(uname -s)\" = Darwin ]; then\n        RC=\"$HOME/.bash_profile\"\n        for f in \"$HOME/.bash_profile\" \"$HOME/.bash_login\" \"$HOME/.profile\"; do\n          if [ -e \"$f\" ]; then RC=\"$f\"; break; fi\n        done\n      fi\n      ;;"
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "360-373",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the Darwin branch in setup.sh L105-108 is never exercised on Linux CI. The mutant `bash) RC=\"$HOME/.bashrc\" ;;` (the pre-fix code, i.e. the revert) still passes shortcuts_go_to_the_startup_file_a_bash_login_shell_reads, because the test derives its expectation from the host's `uname -s`. On Linux it expects .bashrc, which is what the reverted code writes. No other test in setup.rs covers it either: shortcuts_write_the_functions_and_one_rc_line_once uses zsh, and shortcuts_are_written_only_with_the_flag... only asserts .zshrc and .bashrc do not exist without the flag.",
+      "body": "**On CI, the new test can't tell the fix from its revert**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2fb870d6d0e754cec9823ec97df6d9d590880a73/tools/hooks-rs/tests/setup.rs#L360-L373\n\n`.github/workflows/hooks-rs.yml` runs the cargo suite on `ubuntu-24.04` only. The test picks the file it expects from the host's `uname -s`, so on Linux it checks only the else arm. If `setup.sh` goes back to the pre-fix `bash) RC=\"$HOME/.bashrc\" ;;`, every assertion still holds, and the suite stays green. The Darwin arm is tested only when someone runs `verify` on a Mac. No other test mentions `bash_profile` or `Darwin`.\n\n**Fix:** pin the platform instead of reading the host's. Put a stub `uname` first on `PATH` that prints the fake OS for `-s` and passes any other flag to the real `uname`. Then run both cases on any host:\n- `Darwin`: expects `.bash_profile`, and `.bashrc` absent.\n- `Linux`: expects `.bashrc`, and `.bash_profile` absent.\n\nThe test would then also catch the `~/.profile` case once that fix lands.",
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "155-156",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The README still says `--shortcuts` adds the `source` line to `~/.zshrc` or `~/.bashrc`. For bash on macOS, `setup.sh` (L106-107) now writes it to `~/.bash_profile`, so a Mac user who looks in `~/.bashrc` finds nothing. Possible wording: \"to your zsh startup file, or for bash to `~/.bash_profile` on macOS and `~/.bashrc` elsewhere\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0279907000000001,
+  "duration_ms": 113966,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 9216,
+    "cache_read": 315838,
+    "cache_creation": 45282,
+    "total": 370350
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 24,
+      "output": 14028,
+      "cache_read": 356585,
+      "cache_creation": 73312,
+      "cost_usd": 0.8543790000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 5514,
+      "cache_read": 104762,
+      "cache_creation": 43179,
+      "cost_usd": 0.17361169999999998
+    }
+  ],
+  "permission_denials": []
+}
