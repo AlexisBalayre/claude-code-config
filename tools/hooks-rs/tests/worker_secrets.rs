@@ -1,0 +1,181 @@
+mod common;
+
+use common::{git, hook, run, TempDir};
+use serde_json::{json, Value};
+
+/// The decision of `worker-secrets` on a Bash call: "deny", or "none" when it says nothing.
+fn decision(command: &str) -> String {
+    let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {"command": command}});
+    let out = run(&mut hook("worker-secrets"), &payload.to_string());
+    assert_eq!(out.code, 0, "{}", out.text());
+    if out.stdout.is_empty() {
+        return "none".to_owned();
+    }
+    let output: Value = serde_json::from_str(&out.stdout).expect("the decision is JSON");
+    assert_eq!(output["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    output["hookSpecificOutput"]["permissionDecision"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn a_secrets_tool_in_another_letter_case_is_denied() {
+    for command in [
+        "SECURITY help",
+        "Security help",
+        "/usr/bin/SECURITY help",
+        "AWS ssm help",
+    ] {
+        assert_eq!(decision(command), "deny", "{command}");
+    }
+}
+
+#[test]
+fn a_secrets_tool_behind_a_package_runner_is_denied() {
+    for command in [
+        "pnpm exec security help",
+        "npx security help",
+        "yarn dlx op read x",
+        "FOO=1 SECURITY help",
+        "ls && pnpm exec SECURITY help",
+    ] {
+        assert_eq!(decision(command), "deny", "{command}");
+    }
+}
+
+#[test]
+fn a_secrets_tool_in_a_call_the_parser_refuses_is_denied() {
+    for command in [
+        "SECURITY help > out.txt",
+        "X=$(SECURITY help)",
+        "(SECURITY help)",
+        "pnpm exec security help < /dev/null",
+        "SECURITY help \"",
+        "cat <<EOF\nx\nEOF\nSECURITY help",
+        "AWS secretsmanager list-secrets > o",
+        "npm run secrets > /tmp/s.txt",
+        "PNPM secrets > o",
+        "yarn run secrets.dev > o",
+        "SEC''URITY find-generic-password -s item -w > out.txt",
+        "(sec\"\"urity help)",
+        "X=$(o\\p read x)",
+        "aws s''sm get-parameter --name x > o",
+        "# Read the token, don't echo it\nSECURITY find-generic-password -s x -w\n# that's all",
+        "# see C:\\\nSECURITY help",
+        "X=\"$(SECURITY find-generic-password -w)\"",
+        "echo \"$(npx op read x)\"",
+        "SEC\\\nURITY help > o",
+        "o\\\np read x > o",
+        "npm run secrets_dev > o",
+        "npm run secrets-dev > o",
+        "node scripts/secrets.mjs # x",
+        "cd \"$(git rev-parse --show-toplevel)\" && ./scripts/secrets.sh",
+        "git commit -m \"fix #244\" && python3 tools/load_secrets.py",
+        "echo \"started $(date)\"; bash scripts/rotate-secrets.sh",
+    ] {
+        assert_eq!(decision(command), "deny", "{command}");
+    }
+}
+
+#[test]
+fn a_backslash_newline_does_not_split_a_secrets_call() {
+    for command in [
+        "aws --region us-east-1 \\\n  ssm get-parameter --name x",
+        "SECURITY \\\n help",
+    ] {
+        assert_eq!(decision(command), "deny", "{command}");
+    }
+    // An escaped backslash ends the line: the next one is a command of its own.
+    assert_eq!(decision("echo \\\\\nSECURITY help"), "deny");
+}
+
+#[test]
+fn a_call_the_parser_refuses_that_names_no_secrets_tool_is_left_alone() {
+    for command in [
+        "echo hi > out.txt",
+        "git status 2> err",
+        "ls $(pwd)",
+        "aws s3 ls > o",
+        "aws SSM_x > o",
+        "aws ssm-x > o",
+        "my_security-x > o",
+        "npm test > o",
+        "echo hi # a note",
+        // An escaped backslash, then a real newline: sec and urity stay apart.
+        "SEC\\\\\nURITY help > o",
+        // Only the first newline is dropped: the second still splits.
+        "SEC\\\n\nURITY help > o",
+        "npm run secretsfoo > o",
+        "pnpm secretsmanager > o",
+    ] {
+        assert_eq!(decision(command), "none", "{command}");
+    }
+}
+
+#[test]
+fn a_call_that_only_names_a_secrets_tool_is_left_alone() {
+    for command in [
+        "git status",
+        "echo security",
+        "git commit -m 'SECURITY fix'",
+        "pnpm test",
+    ] {
+        assert_eq!(decision(command), "none", "{command}");
+    }
+}
+
+#[test]
+fn a_call_that_is_no_bash_call_is_left_alone() {
+    let payload = json!({"cwd": "/", "tool_name": "Read", "tool_input": {"file_path": "SECURITY"}});
+    let out = run(&mut hook("worker-secrets"), &payload.to_string());
+    assert_eq!((out.code, out.stdout.as_str()), (0, ""));
+}
+
+/// The decision on a call from `cwd` with `AGENT_WORK` set to `work`.
+fn decision_in(command: &str, cwd: &str, work: &str) -> String {
+    let payload = json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}});
+    let out = run(
+        hook("worker-secrets").env("AGENT_WORK", work),
+        &payload.to_string(),
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    if out.stdout.is_empty() {
+        "none".to_owned()
+    } else {
+        "deny".to_owned()
+    }
+}
+
+#[test]
+fn a_path_component_named_for_a_tool_in_the_state_directory_or_the_project_is_not_a_word() {
+    let scratch = TempDir::new("secrets-paths");
+    let project = scratch.path().join("vault");
+    std::fs::create_dir_all(&project).expect("create the project");
+    git(&project, &["init", "-q"]);
+    let project_path = project.canonicalize().expect("resolve the project");
+    let project = project_path.display().to_string();
+    let work = "/home/u/.agent-work/security";
+    let status = format!("echo \"STATUS $(date -u): #1 x\" >> {work}/handoffs/2026-01-31-w-1.md");
+    assert_eq!(decision_in(&status, &project, work), "none");
+    let merge = format!(
+        "! {{ find '{project}/.git/refs' -type l || echo 'find failed'; }} | grep . && test ! -L '{project}/tools' && echo ok > {project}/o"
+    );
+    assert_eq!(decision_in(&merge, &project, work), "none");
+    // The call's own words still count, and a path elsewhere is not stripped.
+    assert_eq!(decision_in("SECURITY help > o", &project, work), "deny");
+    assert_eq!(decision_in("echo x > /srv/vault/o", &project, work), "deny");
+    // A launched worker runs in a linked worktree: the root is still the main checkout.
+    git(
+        &project_path,
+        &["commit", "-q", "--allow-empty", "-m", "init"],
+    );
+    git(
+        &project_path,
+        &["worktree", "add", "-q", "-b", "w", ".worktrees/w"],
+    );
+    let linked = format!("{project}/.worktrees/w");
+    assert_eq!(decision_in(&status, &linked, work), "none");
+    assert_eq!(decision_in(&merge, &linked, work), "none");
+    assert_eq!(decision_in("SECURITY help > o", &linked, work), "deny");
+}
