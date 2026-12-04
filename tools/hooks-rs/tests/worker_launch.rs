@@ -1454,6 +1454,45 @@ fn an_origin_that_names_no_repository_refuses_before_any_tmux_call() {
     }
 }
 
+fn plugin_dirs(args: &[String]) -> Vec<&String> {
+    args.iter()
+        .enumerate()
+        .filter(|(_, arg)| *arg == "--plugin-dir")
+        .map(|(at, _)| &args[at + 1])
+        .collect()
+}
+
+#[test]
+fn a_worker_loads_the_main_checkouts_review_and_core_plugins() {
+    let fixture = Fixture::new("review-plugin");
+    for name in ["review", "core"] {
+        write(
+            &fixture
+                .repo
+                .join(format!("plugins/{name}/.claude-plugin/plugin.json")),
+            "{}",
+        );
+    }
+    fixture.worktree("issue-1");
+    fixture.settings(&["w5-1"]);
+    let args = fixture.claude_args();
+    assert_eq!(
+        plugin_dirs(&args),
+        [
+            &fixture.repo.join("plugins/review").display().to_string(),
+            &fixture.repo.join("plugins/core").display().to_string()
+        ]
+    );
+}
+
+#[test]
+fn a_worker_in_a_repository_without_the_plugins_loads_none() {
+    let fixture = Fixture::new("no-review-plugin");
+    fixture.worktree("issue-1");
+    fixture.settings(&["w5-1"]);
+    assert!(plugin_dirs(&fixture.claude_args()).is_empty());
+}
+
 #[test]
 fn a_worker_loads_no_mcp_server() {
     let fixture = Fixture::new("mcp");

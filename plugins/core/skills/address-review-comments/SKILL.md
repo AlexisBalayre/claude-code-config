@@ -8,7 +8,7 @@ argument-hint: "[PR number (defaults to the current branch's PR)]"
 
 Take the open review comments on a PR from "what is the reviewer really asking" through to an implemented resolution. You steer; the human decides every judgment call. Handles every open thread, human or bot. Closed and resolved threads are context only.
 
-`REVIEW.md` below is the project's `.claude/skills/pr-ci-review/REVIEW.md` when it has one, else the [copy shipped with this skill](REVIEW.md).
+`REVIEW.md` below is the [copy shipped with this skill](REVIEW.md), the one the `review` plugin's `pr-ci-review` reads.
 
 ## Process
 

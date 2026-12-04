@@ -14,7 +14,7 @@ You run the retrospective for the automated review setup (the learn stage of the
 
 > **Setup:** the `ci/review-metrics` branch is produced by
 > [`claude-code-review.yml`](../../../.github/workflows/claude-code-review.yml) (which runs
-> `/pr-ci-review` with a `--json-schema` from [`tools/review`](../../../tools/review/) and
+> `/review:pr-ci-review` with a `--json-schema` from [`tools/review`](../../../tools/review/) and
 > appends each run's record). Until that workflow is enabled and has history, the retro
 > degrades gracefully: it reports there is no history to mine and stops.
 
@@ -36,4 +36,4 @@ You are looking for patterns, not incidents; "recurring" is your call, with no n
 
 ## Act
 
-Walk the user through what the evidence shows and what you propose to change, and let them steer before you write any diff. For what survives the discussion: branch off the trunk with `.claude/bin/claude-hooks worktree-create review-retro-<date>`, apply the changes (while `plugins/review/` holds copies, make an edit to `pr-ci-review` or a `review-*` agent in its `plugins/review/` copy too and raise that plugin's version in `plugin.json`: `check-plugins` fails on a copy that differs), and open a PR (via the `pr-description` skill) with a title of the form `[review-retro] <short summary>`, whose description cites the evidence per change. Wait for the user's sign-off. If nothing recurring emerged, say so and stop: open no PR in that case.
+Walk the user through what the evidence shows and what you propose to change, and let them steer before you write any diff. For what survives the discussion: branch off the trunk with `.claude/bin/claude-hooks worktree-create review-retro-<date>`, apply the changes, and open a PR (via the `pr-description` skill) with a title of the form `[review-retro] <short summary>`, whose description cites the evidence per change. Wait for the user's sign-off. If nothing recurring emerged, say so and stop: open no PR in that case.

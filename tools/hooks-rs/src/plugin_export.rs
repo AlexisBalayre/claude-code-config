@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
 /// The plugin, and the file outside it that one of its links points at.
-const PATHS: [&str; 2] = ["plugins/core", ".claude/skills/pr-ci-review/REVIEW.md"];
+const PATHS: [&str; 2] = [
+    "plugins/core",
+    "plugins/review/skills/pr-ci-review/REVIEW.md",
+];
 
 pub fn run(args: &[String]) {
     if let Err(reason) = export(args) {

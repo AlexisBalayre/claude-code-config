@@ -56,15 +56,11 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 │
 ├── skills/                # Auto-discoverable knowledge + workflows (each is <name>/SKILL.md)
 │   ├── adapt-to-project/                                         # setup (run once per project)
-│   ├── pr-ci-review/   review-retro/                             # CI review
+│   ├── review-retro/                                             # CI review tuning (the review is plugins/review)
 │   ├── writing-for-agents/   ci-and-agent-config/                # agent config
 │   └── lead/                                                     # worker sessions
 │
 ├── agents/                # Custom subagents for specialized tasks
-│   ├── review-context.md          review-conventions.md          # dispatched by pr-ci-review
-│   ├── review-correctness.md      review-docs.md
-│   ├── review-maintainability.md  review-security.md
-│   ├── review-spec.md             review-validator.md
 │   └── comment-pruner.md          # dispatched by the comment-pruner Stop hook
 │
 ├── worker/                # Templates claude-hooks worker-launch and workers fill
@@ -147,7 +143,7 @@ Specialized AI workers that run in their own context window. Claude delegates to
 | `core:migration-reviewer` | Sonnet | Read, Glob, Grep | Schema change safety review |
 | `core:security-reviewer` | Opus | Read, Glob, Grep, Bash | Deep security analysis |
 | `core:architecture-explainer` | Sonnet | Read, Glob, Grep | Answer why/how architecture questions, grounded in `docs/` |
-| `review-*` (8 agents) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `pr-ci-review` skill |
+| `review:review-*` (8 agents, `review` plugin) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `review:pr-ci-review` skill |
 | `comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner` Stop hook |
 
 **Frontmatter options:**
@@ -198,7 +194,7 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 
 ### 6. Plugins
 
-`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent (bar the held copies of `pr-ci-review` and the `review-*` agents in `plugins/review/`, which `check-plugins` keeps byte-identical until they move there), so its own sessions install `core` as any project does:
+`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install `core` as any project does:
 
 ```bash
 claude plugin marketplace add AlexisBalayre/claude-code-config
@@ -215,7 +211,7 @@ test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <
 claude --plugin-dir <export>/plugins/core
 ```
 
-`plugin-export` takes the trunk's commit from the remote with `git ls-remote`, since a worker writes the shared refs, and reads git with replace refs, grafts, the commit-graph and the multi-pack-index off. It writes `git archive <sha>` of `plugins/core` and `.claude/skills/pr-ci-review/REVIEW.md` into `<export>`, then shows what `<sha>` changes in those paths since the trunk's commit. It shows the files as text, whatever attributes or your config say; it opens no pager, so pipe it into one to scroll. Since a terminal can hide or reorder a line, it shows each backslash as `\\`, each other character outside printable ASCII, tabs included, as `\uXXXX` (two of them for a character beyond U+FFFF), and each byte that is not UTF-8 as `\xNN`. The file names in its refusals and what `git` and `tar` write to stderr show the same way. `git archive` applies the `.gitattributes` of the commit it exports, which can substitute commit text into a file (`export-subst`) or run a filter driver on it, even under `--attr-source`, so the command refuses a `<sha>` whose tree differs from the trunk's in any `.gitattributes`; merge the trunk into a branch that is only behind it. A link could lead to a file that changes after you read the diff, so it also refuses one in those paths unless its target is leading `../` steps and then the path of a file the export holds. A disk could also write a path elsewhere than the diff names it, and macOS takes two names that differ only in case for one, so it refuses a path there unless each part is printable ASCII, not empty, `.` or `..`, not ending in a dot or a space and free of `\ : * ? " < > |`, the tree lists the folder it is in, and no other path equals it once lowercased. A branch that adds a file with a non-ASCII name to those paths is refused. It also refuses a ref name or short id for `<sha>`, an `<export>` that holds files or sits in the checkout, a run from a worktree and a `.git/commondir`. A `.gitattributes` the trunk already holds, `.git/info/attributes` and your own git config still apply to the export. The diff compares the two trees, so no merge base a worker steers can empty it. A worker also writes the object store, the shared refs and the shallow file, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
+`plugin-export` takes the trunk's commit from the remote with `git ls-remote`, since a worker writes the shared refs, and reads git with replace refs, grafts, the commit-graph and the multi-pack-index off. It writes `git archive <sha>` of `plugins/core` and `plugins/review/skills/pr-ci-review/REVIEW.md` into `<export>`, then shows what `<sha>` changes in those paths since the trunk's commit. It shows the files as text, whatever attributes or your config say; it opens no pager, so pipe it into one to scroll. Since a terminal can hide or reorder a line, it shows each backslash as `\\`, each other character outside printable ASCII, tabs included, as `\uXXXX` (two of them for a character beyond U+FFFF), and each byte that is not UTF-8 as `\xNN`. The file names in its refusals and what `git` and `tar` write to stderr show the same way. `git archive` applies the `.gitattributes` of the commit it exports, which can substitute commit text into a file (`export-subst`) or run a filter driver on it, even under `--attr-source`, so the command refuses a `<sha>` whose tree differs from the trunk's in any `.gitattributes`; merge the trunk into a branch that is only behind it. A link could lead to a file that changes after you read the diff, so it also refuses one in those paths unless its target is leading `../` steps and then the path of a file the export holds. A disk could also write a path elsewhere than the diff names it, and macOS takes two names that differ only in case for one, so it refuses a path there unless each part is printable ASCII, not empty, `.` or `..`, not ending in a dot or a space and free of `\ : * ? " < > |`, the tree lists the folder it is in, and no other path equals it once lowercased. A branch that adds a file with a non-ASCII name to those paths is refused. It also refuses a ref name or short id for `<sha>`, an `<export>` that holds files or sits in the checkout, a run from a worktree and a `.git/commondir`. A `.gitattributes` the trunk already holds, `.git/info/attributes` and your own git config still apply to the export. The diff compares the two trees, so no merge base a worker steers can empty it. A worker also writes the object store, the shared refs and the shallow file, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A repository without that file is not checked.
 
@@ -260,7 +256,6 @@ Shared project configuration. Contains:
 1. Create `.claude/agents/<name>.md` with `name`, `description`, and `tools`
 2. Choose `model` based on task complexity (haiku/sonnet/opus)
 3. Restrict `tools` to minimum needed
-4. For a `review-*` agent, add the same file under `plugins/review/agents/`, list it as `review/agents/<name>` in `.claude-plugin/shipped.txt` and raise the version in `plugin.json`, while both copies exist
 
 ### New hook
 1. Add its module under `tools/hooks-rs/src/` and its arm in `main.rs`

@@ -1,4 +1,4 @@
-# The CI review pipeline (.claude/skills/pr-ci-review):
+# The CI review pipeline (plugins/review/skills/pr-ci-review):
 # a deterministic preflight resolves the head/mode, the model reviews and emits
 # a structured record, and a poster script renders that record to the PR (the
 # model itself has no write channel). Each run's record is appended to the
@@ -129,6 +129,20 @@ jobs:
           # install (tsx caches under the system temp, the scripts write to
           # runner.temp), so a write that reaches the copy fails.
           chmod -R a-w "$REVIEW_TOOLING"
+
+      # The reviewers and the orchestrator are the review plugin, not files the
+      # action restores from the base: it restores `.claude/`, not `plugins/`,
+      # so a PR could rewrite the reviewers that judge it. Written out of the
+      # default branch (git archive, never a copy of the working tree: the
+      # checkout is the PR's merge ref on a pull_request event) into the
+      # runner's temp, which no later step writes, and loaded with
+      # --plugin-dir below.
+      - name: Set the review plugin aside
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git archive "origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
+          chmod -R a-w "$RUNNER_TEMP/plugins/review"
 
       # Land on the PR head, not the default refs/pull/N/merge ref that the
       # pull_request checkout leaves behind. Reviewers, inline-comment line
@@ -346,7 +360,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
-            /pr-ci-review
+            /review:pr-ci-review
 
             Pull request: #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }}
             ${{ steps.preflight.outputs.mode_line }}
@@ -382,6 +396,7 @@ jobs:
             --model "claude-opus-5-5"
             ${{ steps.preflight.outputs.depth == 'deep' && '--effort high' || '' }}
             --allowedTools "Glob,Grep"
+            --plugin-dir "${{ runner.temp }}/plugins/review"
             --json-schema '${{ steps.gen-schema.outputs.schema }}'
 
       # The review's only writer. Ahead of the metrics step because the record's

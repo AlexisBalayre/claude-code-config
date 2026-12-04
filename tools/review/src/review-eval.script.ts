@@ -29,8 +29,9 @@ import { type Finding, reviewSummarySchema } from "./review-metrics.schemas";
 
 const CASES_FILE = new URL("../eval/cases.json", import.meta.url);
 const WORKFLOW_FILE = ".github/workflows/claude-code-review.yml";
-// The workflow's config restore, narrowed to what this repo carries.
-const CONFIG_PATHS = [".claude", ".mcp.json", "CLAUDE.md", "AGENTS.md"];
+// The workflow's config restore, narrowed to what this repo carries, and the review
+// plugin, which the workflow loads from the base too.
+const CONFIG_PATHS = [".claude", ".mcp.json", "CLAUDE.md", "AGENTS.md", "plugins/review"];
 // The skill's own allowed-tools grant this locally, where no managed setting
 // makes the lock the only rules; CI drops it. It would put the PR's config back
 // over the base branch's.
@@ -209,7 +210,7 @@ function review(
   budget: number,
 ) {
   const prompt = [
-    "/pr-ci-review",
+    "/review:pr-ci-review",
     "",
     `Pull request: #${prNumber} in ${repo}`,
     "Mode: full",
@@ -233,6 +234,8 @@ function review(
       // The workflow loads no one's personal settings or MCP servers.
       "--setting-sources",
       "project",
+      "--plugin-dir",
+      join(dir, "plugins", "review"),
       "--strict-mcp-config",
       "--no-session-persistence",
       "--max-budget-usd",

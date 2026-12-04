@@ -1,1 +1,1 @@
-../../../../.claude/skills/pr-ci-review/REVIEW.md
+../../../review/skills/pr-ci-review/REVIEW.md
