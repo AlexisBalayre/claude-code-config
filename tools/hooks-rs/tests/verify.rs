@@ -490,9 +490,10 @@ fn runs_the_crate_gates_when_the_stamp_cannot_be_trusted() {
         &format!("{wrong_tree} 2026-01-01T00:00:00Z {stamped}\n"),
     );
     assert!(run(&repo), "a forged tree skips the gates");
-    // A commit that is not an ancestor of the head.
-    git(&repo.dir(), &["checkout", "-q", "-b", "side", "HEAD~2"]);
-    repo.commit(&[("side.txt", "x\n")]);
+    // A commit that is not an ancestor of the head, cut from the crate commit and differing from
+    // the head by .md files alone, so only the ancestor check refuses the skip.
+    git(&repo.dir(), &["checkout", "-q", "-b", "side", "HEAD~1"]);
+    repo.commit(&[("side.md", "x\n")]);
     let side = git_stdout(&repo.dir(), &["rev-parse", "HEAD"]);
     let side_tree = git_stdout(&repo.dir(), &["rev-parse", "HEAD^{tree}"]);
     git(&repo.dir(), &["checkout", "-q", "feature/x"]);
