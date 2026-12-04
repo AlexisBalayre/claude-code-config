@@ -1,0 +1,125 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T14:27:14.527Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47353232248",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47353232248",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e2a47d2b6b5b4c84e7b80dbb9178f538fe3c9aa8",
+  "source": "pr",
+  "pr_number": 282,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "44ebc714f2b8a6a08a8b2d8134ffd1a5221b05e0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "121-140, 235-237",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "218-232",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_queue.rs",
+      "line": "267-286",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "135-145",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The put-back leaves `runner` empty for a moment. A run that starts in that moment takes the lock, the put-back then fails, and the live holder keeps running with its lock moved to `stale.<pid>`, so two runners drain the same queue.",
+      "body": "**The put-back leaves a moment with no lock, so a third run can still end up with two runners.**\n\nThe put-back stops one runner from deleting another's live lock. It does not stop two runners at once. Between the rename at L138 and the put-back at L141, nothing exists at `runner`, and any run can install its lock there:\n\n```rust\nlet stale = dir.join(format!(\"stale.{}\", std::process::id()));\nif std::fs::rename(&held, &stale).is_ok() {\n    if holder(&stale) == pid {\n        let _ = std::fs::remove_dir_all(&stale);\n    } else if std::fs::rename(&stale, &held).is_err() {\n        let _ = std::fs::remove_dir_all(&mine);\n        refuse(\"lost a race for the lock; run again\")\n    }\n}\n```\n\n**How it happens:**\n1. Runner P was SIGKILLed and left a stale lock.\n2. A and B both read pid P.\n3. B takes the stale lock away and installs its own.\n4. A, still acting on P, renames **B's live lock** to `stale.A`. It sees `holder == B != P` and goes to put it back.\n5. Before A puts it back, run C's first `rename(&mine, &held)` at L122 succeeds, because `runner` is missing.\n6. A's put-back now hits C's non-empty directory, fails with ENOTEMPTY, and A refuses.\n\n**What follows:**\n- B and C are both live. `drain` (L184-241) never checks `held` again, so B never finds out it lost the lock. Both start `verify` for the same heads, which uses twice the `GATE_SLOTS` budget.\n- Whichever runner finishes a head first prints it and removes its queue file (L238-239). The other runner then treats that head as dropped. Either its poll SIGTERMs its verify (L190-193), or the new `!queue.join(&head).exists()` check (L227) throws the result away. So each verdict reaches only one runner's stdout. B's exit code can miss a red that C saw.\n- B's lock stays at `stale.A` and is never removed.\n\nWith only two runners the fix holds. The third run is what reaches this state. The root cause is that a lock made of a pid inside a directory cannot be taken over atomically, because Linux will not rename over a non-empty directory.\n\n**Fix:** use the crate's flock lock, `common::lock_within`, on a file in `verify-queue/`. The kernel releases it when the holder dies, which removes the stale-pid takeover, this window and the leftover `stale.*` directories. It would also lift the documented \"another user's process\" limit.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e2a47d2b6b5b4c84e7b80dbb9178f538fe3c9aa8/tools/hooks-rs/src/verify_queue.rs#L135-L145\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e2a47d2b6b5b4c84e7b80dbb9178f538fe3c9aa8/tools/hooks-rs/src/verify_queue.rs#L184-L244",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "138-145",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `if holder(&stale) == pid { remove_dir_all } else if rename(&stale, &held).is_err() { refuse(\"lost a race for the lock; run again\") }`. No test reaches the `else` branch.",
+      "body": "**The stale-lock race this commit fixes has no regression test.**\n\nThe only stale-lock test is `a_second_run_refuses_while_one_runs_and_a_stale_lock_is_taken` (`tests/verify_queue.rs:349-383`). It plants pid `2147483646` and starts a single `run`, so `holder(&stale) == pid` always holds and the put-back branch never runs. If the code is reverted to the old unconditional `let _ = std::fs::remove_dir_all(&stale);`, every test in `tests/verify_queue.rs` still passes.\n\n`docs/conventions/testing.md` asks that a bug fix land with a regression test that fails without the fix.\n\n**Options:**\n- A statistical test: plant a stale lock, start about six `run`s at once with `STUB_SLEEP=1` and one queued head, then assert one `start` line, at least one exit 0, and that every other run exits 2. Say in a comment that it catches a revert only sometimes.\n- A deterministic test: add a test-only pause between the pid read and the rename.\n\nThe refuse-after-failed-put-back branch (L141-144) cannot be reached without such a seam.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e2a47d2b6b5b4c84e7b80dbb9178f538fe3c9aa8/tools/hooks-rs/src/verify_queue.rs#L138-L145",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_queue.rs",
+      "line": "249-284",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `a_head_dropped_as_its_verify_ends_is_not_printed` can pass with `!queue.join(&head).exists()` reverted. The comment \"only the check before the print can see the drop\" is wrong.",
+      "body": "**The late-drop test usually passes without the fix it guards.**\n\nThe test SIGSTOPs the runner, drops the head, waits 3 s and sends SIGCONT. SIGSTOP freezes every thread of the runner, including the result thread inside `wait_with_output`. At that moment the main thread is almost always parked in `recv_timeout(200ms)` (`verify_queue.rs:224`).\n\nAfter SIGCONT:\n1. The 200 ms deadline has long passed, so `recv_timeout` normally returns `Timeout` before the result thread can finish `waitpid` and send.\n2. The loop then runs `read_queue` again (L189), finds the head missing, and does `dropped.insert(head)` (L191).\n3. The result then hits the old `dropped.remove(&head)` and is skipped.\n\nSo the new `|| !queue.join(&head).exists()` does not decide the outcome, and the test passes with it reverted. The comment at the `-STOP` signal says \"only the check before the print can see the drop\", which does not hold.\n\nThe fix needs a drop that lands after the last `read_queue` and before `recv`, while the result is already waiting. One way is to use the stub's unused `STUB_DROP` branch (line 16), so the stub removes the queue file just before it exits while the runner sits in `recv_timeout`. That window is still up to 200 ms, so a test-only seam would make it deterministic.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e2a47d2b6b5b4c84e7b80dbb9178f538fe3c9aa8/tools/hooks-rs/tests/verify_queue.rs#L249-L284",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_queue.rs",
+      "line": "16",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new stub line `if [ -n \"${STUB_DROP:-}\" ]; then rm -f \"$STUB_DROP/$(git rev-parse HEAD)\"; fi` is never reached. A Grep for `STUB_DROP` across `tools/hooks-rs` finds only this line. The new test `a_head_dropped_as_its_verify_ends_is_not_printed` sets only `STUB_SLEEP` and drops the head with SIGSTOP plus `queue drop` instead. Delete the branch. It fits the \"no unreachable defensiveness\" and \"inline by default\" clauses.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4662457000000002,
+  "duration_ms": 245056,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 12185,
+    "cache_read": 319965,
+    "cache_creation": 49529,
+    "total": 381693
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 25265,
+      "cache_read": 514122,
+      "cache_creation": 88382,
+      "cost_usd": 1.1987814
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 9961,
+      "cache_read": 160658,
+      "cache_creation": 60693,
+      "cost_usd": 0.2674643
+    }
+  ],
+  "permission_denials": []
+}
