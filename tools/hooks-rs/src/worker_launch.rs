@@ -918,6 +918,7 @@ pub fn run(args: &[String]) {
         "worker-launch",
         "worker-merge",
         "install-drafts",
+        "remove-path",
         "worker-tmux",
         "grant",
         "lead",
