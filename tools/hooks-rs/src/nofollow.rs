@@ -11,6 +11,14 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[derive(Debug, PartialEq)]
+pub enum Kind {
+    Link,
+    File,
+    Folder,
+    Other,
+}
+
 pub struct Dir {
     file: File,
     path: String,
@@ -105,18 +113,26 @@ impl Dir {
         }
     }
 
-    /// Whether `name` is a symbolic link, which the lookup does not follow.
-    pub fn is_link(&self, name: &str) -> bool {
+    /// What `name` is, found without following a link; None when nothing is there.
+    pub fn kind(&self, name: &str) -> io::Result<Option<Kind>> {
         let mut found: libc::stat = unsafe { std::mem::zeroed() };
-        let status = unsafe {
-            libc::fstatat(
-                self.fd(),
-                c(name).as_ptr(),
-                &mut found,
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        };
-        status == 0 && found.st_mode & libc::S_IFMT == libc::S_IFLNK
+        let at = c(name);
+        let flags = libc::AT_SYMLINK_NOFOLLOW;
+        match check(unsafe { libc::fstatat(self.fd(), at.as_ptr(), &mut found, flags) }) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
+            Ok(()) => Ok(Some(match found.st_mode & libc::S_IFMT {
+                libc::S_IFLNK => Kind::Link,
+                libc::S_IFREG => Kind::File,
+                libc::S_IFDIR => Kind::Folder,
+                _ => Kind::Other,
+            })),
+        }
+    }
+
+    /// Whether `name` is a symbolic link.
+    pub fn is_link(&self, name: &str) -> bool {
+        matches!(self.kind(name), Ok(Some(Kind::Link)))
     }
 
     /// The directory at `name`, made first when `make` and none is there; no link is followed.

@@ -1161,6 +1161,7 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
         "worker-launch",
         "worker-merge",
         "install-drafts",
+        "remove-path",
         "worker-tmux",
         "grant",
         "lead",
