@@ -65,9 +65,10 @@ fn stopped(dir: &Dir, name: &str, at: &Path, file: &Path, error: std::io::Error)
 
 /// Open the target `file` below `tree` one component at a time, following no link: a worker that
 /// is still running can swap one in at any moment, so no check stands in for the open itself.
-/// With `make`, a missing directory and file are made, and the flag says the file is new; without
-/// it, None when a part is missing and nothing is made. A file with a second hard link is refused.
-fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<(File, bool)>, String> {
+/// With `make`, a missing directory is made; without it, None when one is missing and nothing is
+/// made. The file itself is opened, not made: `current` holds it when it exists. A file with a
+/// second hard link is refused.
+fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<Target>, String> {
     let names: Vec<&str> = file
         .components()
         .map(|part| part.as_os_str().to_str())
@@ -81,25 +82,23 @@ fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<(File, bool
         at.push(name);
         match parent.enter(name, make) {
             Ok(Some(next)) => held = Some(next),
+            Ok(None) if make => return Err(format!("{} vanished", at.display())),
             Ok(None) => return Ok(None),
             Err(error) => return Err(stopped(parent, name, &at, file, error)),
         }
     }
     let parent = held.as_ref().unwrap_or(tree);
     at.push(last);
-    let mut created = false;
-    let mut opened = parent.open(last, libc::O_RDWR);
-    if make
-        && opened
-            .as_ref()
-            .is_err_and(|e| e.kind() == ErrorKind::NotFound)
-    {
-        created = true;
-        opened = parent.open(last, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL);
-    }
-    let opened = match opened {
+    let name = last.to_string();
+    let opened = match parent.open(last, libc::O_RDWR) {
         Ok(opened) => opened,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(Some(Target {
+                held,
+                name,
+                current: None,
+            }))
+        }
         Err(error) => return Err(stopped(parent, last, &at, file, error)),
     };
     let found = opened
@@ -118,18 +117,52 @@ fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<(File, bool
             file.display()
         ));
     }
-    Ok(Some((opened, created)))
+    Ok(Some(Target {
+        held,
+        name,
+        current: Some(opened),
+    }))
 }
 
-/// Add the execute bits of the draft `from` to the open target `to`, and clear none: a draft a
-/// file tool wrote has lost them.
-fn add_execute_bits(from: &Path, to: &File) -> std::io::Result<()> {
-    let wanted = fs::metadata(from)?.permissions().mode() & 0o111;
-    let mode = to.metadata()?.permissions().mode();
-    if mode & wanted != wanted {
-        to.set_permissions(fs::Permissions::from_mode(mode | wanted))?;
+/// A target found by `open_target`: the folder its name is in (None for the worktree root), and
+/// the file there if one exists.
+struct Target {
+    held: Option<Dir>,
+    name: String,
+    current: Option<File>,
+}
+
+/// Put `bytes` at the `target`, whole or not at all: they go to a new name beside it, with the
+/// target's mode plus the draft `from`'s execute bits (a draft a file tool wrote has lost them; a
+/// new target takes the draft's mode), are read back, and then `renameat` swaps them in, which
+/// replaces a link at the name and never follows it. A worker still running never reads the
+/// target empty or half written. A refusal removes the new name.
+fn replace(root: &Dir, target: &Target, from: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = target.held.as_ref().unwrap_or(root);
+    let draft = fs::metadata(from)?.permissions().mode();
+    let mode = match &target.current {
+        Some(current) => current.metadata()?.permissions().mode() | (draft & 0o111),
+        None => draft,
+    };
+    let temp = format!(".{}.install-{}", target.name, std::process::id());
+    let mut out = parent.open(&temp, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL)?;
+    let staged = (|| {
+        out.set_permissions(fs::Permissions::from_mode(mode & 0o7777))?;
+        out.write_all(bytes)?;
+        let mut back = Vec::new();
+        out.seek(SeekFrom::Start(0))?;
+        out.read_to_end(&mut back)?;
+        if back != bytes {
+            return Err(std::io::Error::other(
+                "the staged file differs from the copy",
+            ));
+        }
+        parent.rename(&temp, &target.name)
+    })();
+    if staged.is_err() {
+        drop(parent.remove(&temp));
     }
-    Ok(())
+    staged
 }
 
 /// Whether `dir`, a resolved path, is `holder` or lies under it, by identity: macOS folds case.
@@ -233,29 +266,10 @@ pub fn run(args: &[String]) {
     for (file, bytes) in drafts {
         let (from, to) = (copy.join(&file), tree.join(&file));
         let target = open_target(&root, &file, true).unwrap_or_else(|reason| refuse(&reason));
-        let Some((mut out, created)) = target else {
+        let Some(target) = target else {
             refuse(&format!("{} could not be made", to.display()))
         };
-        // An existing target keeps its mode and gains the draft's execute bits, a new one takes
-        // the draft's mode.
-        let written = if created {
-            let mode = fs::metadata(&from).map(|found| found.permissions());
-            mode.and_then(|mode| out.set_permissions(mode))
-                .and_then(|()| out.write_all(&bytes))
-        } else {
-            out.set_len(0)
-                .and_then(|()| out.write_all(&bytes))
-                .and_then(|()| add_execute_bits(&from, &out))
-        };
-        written.unwrap_or_else(|error| failed(&to, error));
-        let mut back = Vec::new();
-        let read = out
-            .seek(SeekFrom::Start(0))
-            .and_then(|_| out.read_to_end(&mut back));
-        read.unwrap_or_else(|error| failed(&to, error));
-        if back != bytes {
-            refuse(&format!("{} differs from the copy", to.display()))
-        }
+        replace(&root, &target, &from, &bytes).unwrap_or_else(|error| failed(&to, error));
         println!("installed {}", to.display());
     }
 }

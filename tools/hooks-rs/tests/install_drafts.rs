@@ -118,6 +118,52 @@ fn adds_the_copy_s_execute_bits_to_an_existing_target_and_clears_none() {
 }
 
 #[test]
+fn replaces_a_longer_existing_target_without_leaving_its_tail() {
+    let fixture = Fixture::new("drafts-shorter-draft");
+    let target = fixture.tree.join(".claude/hooks/README.md");
+    write(&target, "old readme that is much longer\n");
+    write(&fixture.copy.join(".claude/hooks/README.md"), "new\n");
+    let out = fixture.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read(".claude/hooks/README.md"), "new\n");
+}
+
+#[test]
+fn leaves_no_staged_file_behind() {
+    let clean = Fixture::new("drafts-no-stage-left");
+    let out = clean.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    for dir in [".claude", ".claude/hooks", ".claude/skills/lead"] {
+        let names: Vec<_> = fs::read_dir(clean.tree.join(dir))
+            .expect("list")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(
+            names.iter().all(|name| !name.contains(".install-")),
+            "{names:?}"
+        );
+    }
+}
+
+#[test]
+fn replaces_a_target_atomically_so_its_old_inode_is_left_alone() {
+    // The rename swaps the name: a reader holding the old file open still sees its old bytes.
+    let fixture = Fixture::new("drafts-atomic");
+    let target = fixture.tree.join(".claude/hooks/README.md");
+    let held = fs::File::open(&target).expect("open the old target");
+    let out = fixture.install();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.read(".claude/hooks/README.md"), "new readme\n");
+    assert_eq!(std::io::read_to_string(held).expect("read"), "old readme\n");
+}
+
+#[test]
 fn refuses_a_linked_directory_on_a_target_s_path() {
     for (test, linked) in [
         ("drafts-link-top", ".claude/skills"),

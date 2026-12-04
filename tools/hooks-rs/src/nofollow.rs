@@ -255,6 +255,13 @@ impl Dir {
         }
     }
 
+    /// Move `from` over `to`, both names in this directory: a link at `to` is replaced, not
+    /// followed.
+    pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        let (from, to) = (c(from), c(to));
+        check(unsafe { libc::renameat(self.fd(), from.as_ptr(), self.fd(), to.as_ptr()) })
+    }
+
     pub fn rmdir(&self, name: &str) -> io::Result<()> {
         check(unsafe { libc::unlinkat(self.fd(), c(name).as_ptr(), libc::AT_REMOVEDIR) })
     }
