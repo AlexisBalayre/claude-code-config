@@ -27,7 +27,13 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(meta) if meta.is_file() && meta.len() == 0 => match std::fs::remove_file(dir) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            // A winner may have made the folder first: unlinking a folder fails, not NotFound.
+            Err(error)
+                if error.kind() != std::io::ErrorKind::NotFound
+                    && !std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) =>
+            {
+                Err(error)
+            }
             _ => make(),
         },
         Ok(_) => Err(bad("a link or not a directory")),
