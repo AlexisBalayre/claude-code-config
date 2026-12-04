@@ -601,8 +601,9 @@ pub fn run_secrets() {
         .unwrap_or_default();
     // fish takes its code in any option cluster (`-ic'code'`, `-iC`) and any prefix of
     // `--command`, so a fish call with an option that may carry code is refused outright.
-    let fish_inline = words.as_ref().is_some_and(|words| {
-        words.iter().enumerate().any(|(at, word)| {
+    // A call the split cannot read fails closed: a `fish` word anywhere refuses it.
+    let fish_inline = match words.as_ref() {
+        Some(words) => words.iter().enumerate().any(|(at, word)| {
             basename(word).eq_ignore_ascii_case("fish")
                 && words[at + 1..].iter().any(|arg| {
                     arg.starts_with("--")
@@ -613,8 +614,11 @@ pub fn run_secrets() {
                                 .any(|c| matches!(c, 'c' | 'C'))
                         })
                 })
-        })
-    });
+        }),
+        None => command
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word.eq_ignore_ascii_case("fish")),
+    };
     if fish_inline {
         secrets_deny("fish with inline code, which no text match reads");
         return;
