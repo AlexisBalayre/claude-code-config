@@ -1,0 +1,138 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T09:47:18.874Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47309185709",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47309185709",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0035bdc6d8486f9591962f810146d7d68d2b73ed",
+  "source": "pr",
+  "pr_number": 261,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "922-924",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Claimed Done item: \"#195 items for #254's leftovers: ... deadline comment.\" The #254 note this item comes from (claude-review on #254, `gate_lock.rs:913`) said the old wording, \"or fail if the waiter is gone\", was wrong. A gone waiter never trips the deadline, because `create_dir` succeeds on the first try. The failure comes from `assert_eq!(waiter.finish(), 1)`. The note suggested: \"...so go on until the directory is made; the deadline stops a swap that keeps failing.\" The new comment says \"The deadline fails the test if the waiter is gone.\" That repeats the claim the note called inaccurate, so the item is reworded but not met.",
+      "body": "The PR claims this Done item: \"#195 items for #254's leftovers: ... deadline comment.\"\n\nThe #254 review note on this retry loop said the comment was wrong to claim the deadline fires when the waiter is gone. The waiter's `cleanup()` (`src/gate_lock.rs:128-137`) unlinks only its own entry and leaves the queue directory in place. Once the waiter exits, `fs::create_dir(&entry)` succeeds on the first try and the loop body, which holds the deadline assert, never runs. The failure then comes from `assert_eq!(waiter.finish(), 1, ...)` on line 934. The deadline only catches a `create_dir` failure that `remove_file` cannot clear. The note suggested this wording: \"...so go on until the directory is made; the deadline stops a swap that keeps failing.\"\n\nThe new comment says \"The deadline fails the test if the waiter is gone.\" That is the same wrong claim in new words, so the item is not met yet.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0035bdc6d8486f9591962f810146d7d68d2b73ed/tools/hooks-rs/tests/gate_lock.rs#L922-L924>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "305, 327",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test covers two of the three new `escape_debug` calls: the unreadable-folder name (the test folders `hidden/` and `x/hidden/` contain nothing to escape) and the submodule path. Reverting either leaves the suite green. A third unreadable folder named `f\\nhidden`, with asserts for `f\\\\nhidden/` present and no raw `\\nhidden/`, would pin the folder escape.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "454-458",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unreadable-folder test returns early as root and prints only a skip note. On a CI runner that runs as root, the new dedup count check and the launcher-binary half never run, and nothing flags it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "952-955",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In the folded `prints_no_clearing_notice_when_a_foreign_file_stops_it` loop, the second `if empty` branch only guards `backdate`. Backdating the dead-pid lock should be harmless (the foreign file still forces exit 1), so an unconditional `backdate` after the write would drop one branch (-3 lines). Keep the guard if the dead-pid case needs a fresh mtime.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "315, 329",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The `changed` (`diff-index --name-only`) and `untracked` (`ls-files --others`) listings depend on the user's `core.quotePath`, which is not pinned. With `core.quotePath=false`, a worker-chosen untracked name can carry raw UTF-8 bidi overrides or C1 controls into the refusal; the other three sources now escape these. Newlines and ESC are still escaped and the gate is unaffected. Adding `-c core.quotePath=true` to the compare command's args would close it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The reviewer's first Grep over the whole repo root was permission-denied. It re-ran the search scoped to `tools/hooks-rs` and `docs`, and it did not open `docs/adr/`."
+    },
+    {
+      "component": "simplicity",
+      "description": "The reviewer Read no file in `src` or `tests`, so the conventions docs were not injected into its context. It audited from the diff alone and cited no convention text."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.2310441,
+  "duration_ms": 164666,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 12878,
+    "cache_read": 311761,
+    "cache_creation": 52304,
+    "total": 376957
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 98,
+      "output": 37198,
+      "cache_read": 1228106,
+      "cache_creation": 159143,
+      "cost_usd": 1.9426002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 8866,
+      "cache_read": 200284,
+      "cache_creation": 71875,
+      "cost_usd": 0.2884439
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Grep",
+      "input": "{\"pattern\":\"cannot open it|geteuid|^libc|skipped: running as root\",\"path\":\"/home/runner/work/claude-code-config\",\"glob\":\"!target/**\",\"output_mode\":\"content\",\"head_limit\":30}"
+    }
+  ]
+}
