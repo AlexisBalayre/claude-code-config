@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T15:10:21.325Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47360707660",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47360707660",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d7329d5699906bd27113b87efe887ce08473d5f9",
+  "source": "pr",
+  "pr_number": 268,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d17cc7d07b8fa7a1d26d4491046f064907f0b137",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "604-621, 706-744",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "123-127",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "618-620",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "When the splitter cannot read a call, the new fallback looks for `fish` in the raw text. A quote, backslash or `$''` inside the name hides it, for example `fi''sh -ic'op read x' # don't`. The word scan misses the same call, because it splits off code only after a bare ` -c`, not after an option cluster like `-ic`. So the worker runs `op read x` with no refusal.",
+      "body": "**The new fallback reads the raw text, but the shell builds the `fish` name only after it removes quotes and backslashes.**\n\n```rust\nNone => command\n    .split(|c: char| !c.is_ascii_alphanumeric())\n    .any(|word| word.eq_ignore_ascii_case(\"fish\")),\n```\n\nBash joins `fi''sh`, `\"fi\"sh`, `f\\ish`, `fi\\<newline>sh`, `fi$'s'h` and `fi$\"s\"h` into the single word `fish`. Splitting the raw text on non-alphanumerics gives `fi`/`sh` or `f`/`ish` for each of them, so none matches.\n\n**Trace for `fi''sh -ic'op read x' # don't`** (confirmed by validation):\n1. `shell_words` reaches the open quote in `don't` and returns `None` (L232), so the `None` arm runs.\n2. The raw split gives `fi, sh, ic, op, read, x, don, t`. None of them is `fish`, so `fish_inline` is false.\n3. `unreadable` is false. The shell `-c` check (L633) is `words.as_ref().is_some_and(...)`, so it does not run here. The call goes to the word scan.\n4. The scan removes quotes, giving `fish -icop read x # dont`. `.replace(\" -c\", \" -c \")` (L711) does not match `-icop`, so the tokens are `fish, -icop, read, x, dont` and `op` is never a token. The hook gives no decision.\n5. fish reads `-icop read x` as `-i -c 'op read x'` and runs `op`.\n\nThe new test (`\"fish -ic'op read x' # don't\"`) uses a bare `fish`, so it passes. The call is the same one with the name quoted.\n\nThe doc sentence this round added (`.claude/hooks/commands/worker-secrets.md` L12), \"A call the splitter cannot read that holds a `fish` word (any case, any path) is refused too\", is not true once the shell's quote removal builds the word.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7329d5699906bd27113b87efe887ce08473d5f9/tools/hooks-rs/src/worker_permission.rs#L605-L621\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7329d5699906bd27113b87efe887ce08473d5f9/tools/hooks-rs/src/worker_permission.rs#L710-L714\n\n**Fix:** join the pieces the way the shell does before splitting: drop backslash-newlines, then quotes, backslashes and `$`. Removing characters only joins pieces, so it can over-refuse but never hides a `fish`, and the PR's Merge danger accepts over-refusal. A name decoded from `$'\\x66ish'` stays inside the doc's declared-open \"decoded `$'\\x6f\\x70'`\" limit. Pin the fix with a deny case such as `\"fi''sh -ic'op read x' # don't\"`, and say in the doc sentence that the word is read as the shell joins it.",
+      "suggestion": "        None => {\n            // The shell joins quoted and escaped pieces (`fi''sh`, `f\\ish`, `fi$'s'h`), so\n            // they are joined here before the words are read.\n            let bare = command\n                .replace(\"\\\\\\n\", \"\")\n                .replace(['\\'', '\"', '\\\\', '$'], \"\");\n            bare.split(|c: char| !c.is_ascii_alphanumeric())\n                .any(|word| word.eq_ignore_ascii_case(\"fish\"))\n        }"
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new sentence \"A call the splitter cannot read that holds a `fish` word … is refused too\" comes right after the doc's \"It cannot read: …\" list, which covers the wider `unreadable` set (`$`, backtick, `#`). The code refuses on a bare `fish` word only when `shell_words` returns None, for example on an open quote, so `echo fish $x` and `echo fish # note` are not refused. Naming the case (\"a call the splitter cannot split, such as an open quote\") would be accurate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "604, 618-620",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment and the doc say a `fish` \"word\" refuses the call, but the arm matches any alphanumeric run of the raw text. So `fish.txt`, `my-fish`, `/home/fish/x`, or a `fish` in a comment or string also refuse an unparseable call, and the deny reason \"fish with inline code\" is then wrong.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "123-124",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`\"FISH -c 'echo hi'\"` and `\"/usr/bin/fish --comm 'x'\"` sit in the unreadable-form deny list but parse, so they exercise the `Some` arm. The unreadable-shell `-c` check also denies `FISH -c`, so that case does not pin `fish_inline`'s case folding on its own. A `FISH -ic'x'` or `/usr/bin/fish -C'x'` case would.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "123",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the new `None =>` arm in `fish_inline` (`None => command.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.eq_ignore_ascii_case(\"fish\"))`) is not pinned. Setting the arm to `false` (`None => false`) passes the whole suite, because every new deny case also names `op read x`.",
+      "refutation": "`shell_words` returns None on both `\"fish -ic'op read x' # don't\"` and the heredoc case. With `None => false` the call goes to the word scan, which lowercases it to `fish -icop read x # dont`. `.replace(\" -c\", \" -c \")` (L711) misses `-icop`, so the tokens are `fish, -icop, read, x, dont`, with no `op` and no secrets file, and the call is allowed. Tests at worker_secrets.rs L125-126 would fail, so the arm is pinned."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "validator",
+      "description": "The opus validator's `gh pr view 268` was denied, so it took the PR's declared decisions (Merge danger, open limits) from the brief and the doc at HEAD rather than from the PR body."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0933042,
+  "duration_ms": 299628,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 13049,
+    "cache_read": 338923,
+    "cache_creation": 56179,
+    "total": 408165
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 64,
+      "output": 40932,
+      "cache_read": 749981,
+      "cache_creation": 148233,
+      "cost_usd": 1.8785942000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 7887,
+      "cache_read": 156000,
+      "cache_creation": 48072,
+      "cost_usd": 0.21471
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr view 268 --repo AlexisBalayre/claude-code-config"
+    }
+  ]
+}
