@@ -155,19 +155,18 @@ pub fn run() {
     println!("{first}");
 
     let size = count("/context_window/context_window_size");
-    let used = number("/context_window/used_percentage").unwrap_or_else(|| {
-        let tokens: u64 = [
-            "input_tokens",
-            "cache_creation_input_tokens",
-            "cache_read_input_tokens",
-        ]
-        .iter()
-        .map(|key| count(&format!("/context_window/current_usage/{key}")))
-        .sum();
-        match size {
-            0 => 0.0,
-            _ => (tokens as f64 / size as f64 * 100.0).round_ties_even(),
-        }
+    let tokens: u64 = [
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    ]
+    .iter()
+    .map(|key| count(&format!("/context_window/current_usage/{key}")))
+    .sum();
+    let reported = number("/context_window/used_percentage");
+    let used = reported.unwrap_or_else(|| match size {
+        0 => 0.0,
+        _ => (tokens as f64 / size as f64 * 100.0).round_ties_even(),
     });
     let percent = used as i64;
     let color = level(percent, 50, 75);
@@ -177,9 +176,28 @@ pub fn run() {
         paint(color, "━".repeat(filled)),
         paint(BAR_EMPTY, "─".repeat(BAR_WIDTH - filled))
     );
-    let size = match size {
+    // The reported percentage counts against the auto-compact window, which the payload does not
+    // name, so recover it from the token count; below 5% the rounding makes that guess too loose.
+    // The percentage is a whole number, so a model window that fits it is the window.
+    let window = match reported {
+        Some(used) if used < 5.0 => 0,
+        Some(used) if tokens > 0 => {
+            let (low, high) = (
+                tokens as f64 * 100.0 / (used + 0.5),
+                tokens as f64 * 100.0 / (used - 0.5),
+            );
+            if (low..=high).contains(&(size as f64)) {
+                size
+            } else {
+                let derived = (tokens as f64 * 100.0 / used / 10_000.0).round() as u64 * 10_000;
+                derived.min(size)
+            }
+        }
+        _ => size,
+    };
+    let of = match window {
         0 => String::new(),
-        _ => format!("{}k", size / 1000),
+        _ => format!(" {}", paint(LABEL, format!("of {}k", window / 1000))),
     };
 
     let now = SystemTime::now()
@@ -202,10 +220,9 @@ pub fn run() {
         }
     }
     println!(
-        " {} {bar} {} {}{limits}",
+        " {} {bar} {}{of}{limits}",
         paint(LABEL, "ctx"),
-        paint(color, format!("{BOLD}{percent}%")),
-        paint(LABEL, format!("of {size}"))
+        paint(color, format!("{BOLD}{percent}%"))
     );
 
     let input = count("/context_window/total_input_tokens");
