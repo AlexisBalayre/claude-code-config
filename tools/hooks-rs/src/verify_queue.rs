@@ -4,14 +4,17 @@
 //! `verify-queue/` of the state directory, which no worker can write. `run` keeps up to
 //! `GATE_SLOTS` verifies going.
 
-use crate::common::{ensure_dir, kill0};
+use crate::common::ensure_dir;
 use crate::gate_lock;
 use crate::lead_store::Lead;
 use crate::ready_check::sha7;
 use std::collections::{HashMap, HashSet};
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{exit, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
@@ -97,55 +100,40 @@ extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-fn holder(held: &Path) -> String {
-    std::fs::read_to_string(held.join("pid"))
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
-/// Take the runner lock, the directory `runner` holding the runner's pid. The directory is made
-/// whole under another name and renamed into place, which fails while a holder has it, so no
-/// runner ever sees a lock with no pid. A holder that is gone loses it.
-fn lock(dir: &Path) -> PathBuf {
-    let (held, mine) = (
-        dir.join("runner"),
-        dir.join(format!("runner.{}", std::process::id())),
-    );
-    let _ = std::fs::remove_dir_all(&mine);
-    let made = std::fs::create_dir(&mine)
-        .and_then(|()| std::fs::write(mine.join("pid"), std::process::id().to_string()));
-    if made.is_err() {
-        refuse(&format!("{}: cannot take the lock", mine.display()))
+/// Take the runner lock: an exclusive `flock` on `runner.lock`, held by the returned file for the
+/// whole run. The kernel drops it when the runner ends, however it ends, so no lock is stale.
+/// Rust opens the file close-on-exec, so no verify child keeps the lock past the runner.
+fn lock(dir: &Path) -> File {
+    let path = dir.join("runner.lock");
+    let opened = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path);
+    let Ok(mut file) = opened else {
+        refuse(&format!("{}: cannot open the lock", path.display()))
+    };
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if std::io::Error::last_os_error().kind() != ErrorKind::WouldBlock {
+            refuse(&format!("{}: cannot take the lock", path.display()))
+        }
+        let mut pid = String::new();
+        let _ = file.read_to_string(&mut pid);
+        let pid = pid.trim();
+        refuse(&format!(
+            "a run is already going (pid {})",
+            if pid.is_empty() { "unknown" } else { pid }
+        ))
     }
-    for _ in 0..2 {
-        if std::fs::rename(&mine, &held).is_ok() {
-            return held;
-        }
-        let pid = holder(&held);
-        // EPERM: a pid of another user is some process, maybe not the runner; a lock whose
-        // holder cannot be told is left for the lead to delete.
-        if matches!(kill0(&pid), 0 | libc::EPERM) {
-            let _ = std::fs::remove_dir_all(&mine);
-            refuse(&format!(
-                "a run is already going (pid {pid}); if it is not, delete {}",
-                held.display()
-            ))
-        }
-        // Take away what sits at `runner`, then remove it only if it is the holder whose pid was
-        // read: a runner that took the lock in between is put back.
-        let stale = dir.join(format!("stale.{}", std::process::id()));
-        if std::fs::rename(&held, &stale).is_ok() {
-            if holder(&stale) == pid {
-                let _ = std::fs::remove_dir_all(&stale);
-            } else if std::fs::rename(&stale, &held).is_err() {
-                let _ = std::fs::remove_dir_all(&mine);
-                refuse("lost a race for the lock; run again")
-            }
-        }
+    let written = file
+        .set_len(0)
+        .and_then(|()| file.write_all(std::process::id().to_string().as_bytes()));
+    if written.is_err() {
+        refuse(&format!("{}: cannot write the pid", path.display()))
     }
-    let _ = std::fs::remove_dir_all(&mine);
-    refuse(&format!("{}: cannot take the lock", held.display()))
+    file
 }
 
 /// The verdict line of one verify: the first `verify: ` line of stdout (green) or stderr (red).
@@ -166,7 +154,7 @@ fn kill_group(pid: i32) {
 
 /// Run the queue until nothing is left to start or running. Exit 1 when a head was red.
 fn drain(dir: &Path, queue: &Path, slots: usize) -> ! {
-    let held = lock(dir);
+    let _lock = lock(dir);
     unsafe {
         for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
             libc::signal(sig, on_signal as libc::sighandler_t);
@@ -239,8 +227,5 @@ fn drain(dir: &Path, queue: &Path, slots: usize) -> ! {
             let _ = std::fs::remove_file(queue.join(&head));
         }
     };
-    if holder(&held) == std::process::id().to_string() {
-        let _ = std::fs::remove_dir_all(&held);
-    }
     exit(code)
 }
