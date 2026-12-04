@@ -198,7 +198,7 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 
 ### 6. Plugins
 
-`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install `core` as any project does:
+`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent (bar the held copies of `pr-ci-review` and the `review-*` agents in `plugins/review/`, which `check-plugins` keeps byte-identical until they move there), so its own sessions install `core` as any project does:
 
 ```bash
 claude plugin marketplace add AlexisBalayre/claude-code-config
@@ -260,6 +260,7 @@ Shared project configuration. Contains:
 1. Create `.claude/agents/<name>.md` with `name`, `description`, and `tools`
 2. Choose `model` based on task complexity (haiku/sonnet/opus)
 3. Restrict `tools` to minimum needed
+4. For a `review-*` agent, add the same file under `plugins/review/agents/`, list it as `review/agents/<name>` in `.claude-plugin/shipped.txt` and raise the version in `plugin.json`, while both copies exist
 
 ### New hook
 1. Add its module under `tools/hooks-rs/src/` and its arm in `main.rs`
