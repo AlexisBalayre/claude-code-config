@@ -286,27 +286,38 @@ fn clone_then_swap(
     Ok(())
 }
 
+/// How long a gate waits for another run's lock before it refuses.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Lock a tree's git directory, `kind` being `LOCK_EX` for the run that changes the tree's folders
 /// and `LOCK_SH` for one that clones them. Held until the returned file drops. The lock is on the
 /// directory itself, so there is no lock file to plant.
 #[allow(unsafe_code)]
 fn lock(git_dir: &Path, kind: libc::c_int, wait: bool) -> Result<fs::File, String> {
-    let how = kind | if wait { 0 } else { libc::LOCK_NB };
     let held = fs::File::open(git_dir).and_then(|dir| {
-        let take = |how| match unsafe { libc::flock(dir.as_raw_fd(), how) } {
+        let take = || match unsafe { libc::flock(dir.as_raw_fd(), kind | libc::LOCK_NB) } {
             0 => Ok(()),
             _ => Err(io::Error::last_os_error()),
         };
-        take(how | libc::LOCK_NB).or_else(|error| {
+        take().or_else(|error| {
             if !wait || error.kind() != io::ErrorKind::WouldBlock {
                 return Err(error);
             }
-            // Anything that opens the folder can hold its lock, so a wait is never silent.
+            // Anything that opens the folder can hold its lock, so a wait is never silent and
+            // never endless: a sandboxed worker can hold the lock of main's git directory.
             eprintln!(
                 "waiting for the lock on {}, which another process holds",
                 git_dir.display()
             );
-            take(how)
+            let start = std::time::Instant::now();
+            while start.elapsed() < LOCK_WAIT {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                match take() {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    done => return done,
+                }
+            }
+            Err(error)
         })?;
         Ok(dir)
     });
@@ -367,9 +378,7 @@ fn as_committed(main: &Path, top: &Path, config: &Config, head: &str) -> Result<
     match store.changes(top, head, &list(config, KEYS[1])) {
         Some(files) if files.is_empty() => Ok(()),
         Some(files) => Err(format!("the tree differs from commit {head} in:\n{files}")),
-        None => Err(format!(
-            "git could not compare the tree with commit {head}: it needs `--attr-source`"
-        )),
+        None => Err(format!("git could not compare the tree with commit {head}")),
     }
 }
 
@@ -465,7 +474,11 @@ fn sync(
 
     let command = config.get(KEYS[2]);
     let mut differs = false;
-    if let Some((main, Some(_))) = anchor(top)? {
+    let place = anchor(top)?;
+    if matches!(mode, Mode::Install(Some(_))) && !matches!(place, Some((_, Some(_)))) {
+        return Err("a commit id is for a .worktrees tree, which this is not".into());
+    }
+    if let Some((main, Some(_))) = place {
         if let Mode::Install(head) = mode {
             let read = match head {
                 Some(head) => as_committed(&main, top, config, head),
@@ -480,10 +493,19 @@ fn sync(
                 }
             });
             // What the worker left in the folders is no commit's: the install starts from none.
+            // The old stamp must not stand over a half-cleared folder: every folder is checked
+            // and the `installing` stamp written before the first is removed.
             checked
+                .and_then(|()| dirs.iter().try_for_each(|dir| check_folder(top, dir)))
+                .and_then(|()| {
+                    if command.is_empty() {
+                        return Ok(());
+                    }
+                    write_stamp(&stamp, "installing\n")
+                        .map_err(|error| format!("{}: {error}", stamp.display()))
+                })
                 .and_then(|()| {
                     dirs.iter().try_for_each(|dir| {
-                        check_folder(top, dir)?;
                         clear(&top.join(dir)).map_err(|error| format!("{dir}: {error}"))
                     })
                 })

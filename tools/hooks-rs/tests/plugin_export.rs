@@ -467,6 +467,35 @@ fn a_name_outside_ascii_is_refused() {
 }
 
 #[test]
+fn a_name_a_disk_could_alias_is_refused() {
+    for (test, name) in [("dot-end", "x."), ("space-end", "x "), ("colon", "a:b.md")] {
+        let repo = Repo::new(test);
+        let sha = repo.commit_entry(&format!("plugins/core/agents/{name}"));
+
+        let reason = format!("could write plugins/core/agents/{name} elsewhere");
+        refuses_the_export(&repo, &sha, &reason);
+    }
+}
+
+#[test]
+fn a_grafts_file_does_not_change_the_export() {
+    let repo = Repo::new("grafts");
+    let sha = git_stdout(&repo.main(), &["rev-parse", "HEAD"]);
+    write(&repo.main().join("plugins/core/agents/a.md"), "swapped\n");
+    let other = repo.commit("other");
+    write(
+        &repo.main().join(".git/info/grafts"),
+        &format!("{other} {sha}\n"),
+    );
+
+    let out = repo.export(&other);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    // A graft would hide the diff's base; the export still shows the change.
+    assert!(out.stdout.contains("+swapped"), "{}", out.stdout);
+}
+
+#[test]
 fn a_folder_named_dot_is_refused() {
     let repo = Repo::new("dot");
     let file = repo.blob("file\n");
@@ -684,7 +713,7 @@ fn a_refusal_escapes_the_names_the_branch_chose() {
     write(&main.join("\u{1b}[8m\\/.gitattributes"), "*.md text\n");
     let attributes = repo.commit("attributes");
     git(&main, &["checkout", "-q", "-B", "feature", "main"]);
-    symlink("\u{1b}[2K\u{202e}\\", main.join("plugins/core/k\\")).expect("add the link");
+    symlink("\u{1b}[2K\u{202e}\\", main.join("plugins/core/k")).expect("add the link");
     let link = repo.commit("link");
 
     for (sha, shown) in [
@@ -692,7 +721,7 @@ fn a_refusal_escapes_the_names_the_branch_chose() {
         (
             link,
             concat!(
-                r"the link plugins/core/k\\ points at \u001b[2K",
+                r"the link plugins/core/k points at \u001b[2K",
                 "\\",
                 "u202e",
                 r"\\,"

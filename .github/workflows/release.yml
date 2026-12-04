@@ -76,6 +76,11 @@ jobs:
             fi
             next=$VERSION
           fi
+          # A counted bump can name a tag that exists, v2.0.0 after a breaking change.
+          if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+            echo "ERROR: the tag $next already exists." >&2
+            exit 1
+          fi
           echo "next=$next" >>"$GITHUB_OUTPUT"
 
   build:

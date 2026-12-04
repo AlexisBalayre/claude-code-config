@@ -497,6 +497,22 @@ fn send_exits_1_when_the_state_directory_cannot_be_locked() {
 }
 
 #[test]
+fn a_send_waits_for_a_state_directory_lock_and_sends_once_it_is_released() {
+    let fixture = Fixture::new("lock-released");
+    let held = std::fs::File::open(fixture.tmp.path()).expect("open the state directory");
+    assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        drop(held);
+    });
+    let begun = Instant::now();
+    let out = fixture.tmux(&["send", "w5-1", "hello"]);
+    releaser.join().expect("the releasing thread");
+    assert!(begun.elapsed() >= Duration::from_millis(900));
+    assert_eq!((out.code, fixture.pasted()), (0, "hello".to_owned()));
+}
+
+#[test]
 fn a_send_gives_up_on_a_state_directory_lock_still_held_after_the_wait() {
     let fixture = Fixture::new("lock-stuck");
     let work = fixture.tmp.path();

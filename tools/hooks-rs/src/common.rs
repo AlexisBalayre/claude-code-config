@@ -21,7 +21,16 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
             std::fs::create_dir(dir)
         }
         Ok(_) => Err(bad("a link or not a directory")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir),
+        // Two lead commands can make the folder at once: the loser finds a real one.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir)
+            .or_else(|error| {
+                let made = std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir());
+                if error.kind() == std::io::ErrorKind::AlreadyExists && made {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }),
         Err(error) => Err(error),
     }
 }
@@ -383,7 +392,8 @@ pub fn git(dir: impl AsRef<Path>, args: &[&str]) -> Option<String> {
 }
 
 /// Lock `file` exclusively until it is closed, retrying for `wait` while another process holds
-/// it: Ok(false) when one still does then, and Err when flock fails for another reason.
+/// it. Ok(true) once locked, Ok(false) when another process still holds it after `wait`, and
+/// Err when flock fails for another reason.
 // Never a blocking flock: a worker can open the lead's state, and one that held a lock there
 // would stall the lead for good.
 #[allow(unsafe_code)]

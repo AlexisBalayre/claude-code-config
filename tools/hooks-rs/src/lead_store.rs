@@ -156,7 +156,8 @@ pub fn audit(args: &[String]) {
     let diff = |prefix: &str, audit: &mut crate::audit::Audit, command: &[&str], tail: &[&str]| {
         let run = |extra: &[&str]| {
             let (config, rest) = flags.split_at(2);
-            read(&[config, command, rest, extra, tail].concat())
+            // A deleted file adds no line, and a deleted binary is no binary hit.
+            read(&[config, command, rest, &["--diff-filter=d"], extra, tail].concat())
         };
         let numstat = run(&["--numstat", "-z"]);
         audit.diff(prefix, &numstat, &run(&[]));
