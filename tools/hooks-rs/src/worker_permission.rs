@@ -622,9 +622,13 @@ pub fn run_secrets() {
                         | "rbash"
                         | "ash"
                         | "mksh"
-                ) && words[at + 1..]
-                    .iter()
-                    .any(|arg| inline_code("sh", arg) || arg.starts_with("--command"))
+                ) && words[at + 1..].iter().any(|arg| {
+                    // fish takes any prefix of `--command` and `-c'code'` or `-C`.
+                    inline_code("sh", arg)
+                        || arg.starts_with("--")
+                        || arg.starts_with("-c")
+                        || arg.strip_prefix('-').is_some_and(|f| f.contains('C'))
+                })
             })
         });
     let plain = !command.contains('#') && !unreadable && words.is_some();
@@ -679,6 +683,8 @@ pub fn run_secrets() {
                         lower.push(c);
                     }
                 }
+                // Code attached to `-c` (`fish -c'op x'`) is a word of its own.
+                let lower = lower.replace(" -c", " -c ");
                 let words: Vec<&str> = lower
                     .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
                     .collect();
