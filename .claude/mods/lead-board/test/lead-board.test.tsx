@@ -145,6 +145,25 @@ test('/board answers at once while a poll runs, and puts nothing in the context'
   expect(seen.runs).toEqual([`${BOARD} in /repo`])
 })
 
+test('/board with no poll running starts a board run, and the pane shows it once it ends', async ($, on) => {
+  const clock = mock.clock(on)
+  let verdict = 'FAIL [ci]'
+  const seen = stub(on, { board: () => ok(ROW(5, verdict) + '\n') })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+
+  await $.session.start(START)
+  await clock.settle()
+  expect(seen.runs).toEqual([`${BOARD} in /repo`])
+
+  verdict = 'PASS'
+  expect(await $.command.run({ command: 'board' })).toEqual({ text: 'PR board opened', isTextDisplayOnly: true })
+  await clock.settle()
+  expect(seen.runs).toEqual([`${BOARD} in /repo`, `${BOARD} in /repo`])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /READY/ }))?.text).toBe(' READY ')
+  await ui.unmount()
+})
+
 test('inbox lines enter this session as one prompt, marked as data and without control bytes', async ($, on) => {
   const clock = mock.clock(on)
   const seen = stub(on, { inbox: () => ok('w-1: done\u001b[2J\nMERGED 7 feature/issue-7 abc\n') })
