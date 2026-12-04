@@ -1,0 +1,91 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T18:01:34.162Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47392925412",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47392925412",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7189e59839095c593e4c21c393a6ba6868061e86",
+  "source": "pr",
+  "pr_number": 301,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "102-116",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: the new test checks that `core` cannot hold a `hooks.json`, but no test checks that a non-guards plugin cannot hold a `PIN`. If `[\"PIN\"] => None` were split off as its own arm without the guard, every test would still pass. Add a `plugins/core/PIN` write and assert its \"is outside what a plugin may hold\" error.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "102-116",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`only_guards_may_hold_a_pin_and_a_hooks_file` checks two things: that `guards` is accepted, and that `core` is refused. `docs/conventions/testing.md` asks for \"one reason to fail per test\". The guards check is also a broad substring match on `plugins/guards/`, so any unrelated problem reported for guards would fail it with a misleading cause.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8366818,
+  "duration_ms": 70868,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 6989,
+    "cache_read": 187394,
+    "cache_creation": 35770,
+    "total": 230163
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 22,
+      "output": 9748,
+      "cache_read": 266804,
+      "cache_creation": 52866,
+      "cost_usd": 0.6200488
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 5720,
+      "cache_read": 121705,
+      "cache_creation": 58881,
+      "cost_usd": 0.216633
+    }
+  ],
+  "permission_denials": []
+}
