@@ -1,0 +1,225 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T08:44:21.317Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47299453994",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47299453994",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0a1495f3eb05f79db7f5ad6cdfd53dd8b8482eaf",
+  "source": "pr",
+  "pr_number": 256,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/message_form.rs",
+      "line": "46, 66, 72",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "An unquoted value ends only at an ASCII space (`after.split_once(' ')`), while keys are checked with `char::is_whitespace`, so a tab stays inside a value: `w-1 GREEN head=abc<TAB>extra` is allowed with head=\"abc\\textra\" (contradicting \"a value holds no space unless quoted\") and `w-1 RED head=abc<TAB>check=lint` is denied as `RED needs check=`. Lines 66 and 72 also split sender and type on one ' ' only, so `w-1  GREEN head=x` is denied as `\"\" is not a type` and `w-1<TAB>GREEN` as a sender mismatch, pointing the worker at the wrong problem; splitting on `char::is_whitespace` in all three places fixes both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/message_form.rs",
+      "line": "44",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`quoted.split_once('\"')?` does not require whitespace or end of line after the closing quote, so `w-1 APPROVE user=\"yes\"q=\"ok?\"` parses as two pairs and is allowed; and a quoted value cannot contain `\"`, so an APPROVE whose user's own words hold a double quote is denied as malformed with no documented escape.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/message_form.rs",
+      "line": "61-63",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hook allows every payload whose `tool_input.message` is not a string, including a missing or null field, not only the structured-object replies it means to exempt; if a Claude Code version carries SendMessage text under another field, every message passes silently. Exempting only `message.is_object()` and denying other non-strings would fail closed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "10",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Q` and `INFO` must be a bare first line with the text on following lines (the test pins `w-1 Q why?` as denied), but only `message-form.md` says so; the worker prompt and the `FORM` string a refused worker sees do not, so `w-1 Q Should I split the PR?` gets \"a key=value pair is malformed\" without being told to move the text down a line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "10",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Some messages the worker prompt asks for have no type of their own: a withdrawn grant id (Refused calls, \"send the id as withdrawn\") fits only `GRANT id=` with free text, which reads as a grant request to a lead going by the type line, and the audit request and the protected-path merge-failure report can only be `Q`/`INFO`; naming the type for each (e.g. a withdrawal is `INFO` naming the id) removes the ambiguity.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "33",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The plan now travels as `PLAN path=<file under handoffs/>` instead of inline text, and a worker can rewrite `handoffs/`, but §1 does not have the lead snapshot the plan before taking it to the user (as §3 does for drafts); a plan file edited after approval is then read as the approved plan by the local-review briefs, a relaunch and a successor lead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/message_form.rs",
+      "line": "10",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "An unset `AGENT_WORKER` is never tested: `unwrap_or_default()` makes the sender `\"\"`, so a first line with a leading space (`\" GREEN head=x\"`) is allowed. Unreachable in launched workers (the launch always sets it), but a `sender.is_empty()` deny plus a test would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/message_form.rs",
+      "line": "1-81",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two paths of `run()` are untested: an unreadable stdin payload (which `deny(\"unreadable request\")` should refuse) and a SendMessage payload with no `message` key (which is silently allowed); only the structured-object exemption is covered.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/message_form.rs",
+      "line": "28-72",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Tab, double-space, CRLF, extra-key and duplicate-key inputs are not in either case list (e.g. `w-1\\tGREEN head=x`, `w-1  GREEN head=x`, `w-1 GREEN head=x\\r\\ntext`, `w-1 GREEN head=a head=b`), so the line-splitting behaviour is unpinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/message_form.rs",
+      "line": "5-17",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The type list is written twice in the same file, as the `TYPES` table and again inside the `FORM` literal; building the types part of `FORM` from `TYPES` removes drift between the two.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "31-34",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The ten types with their keys are listed in full in `lead/SKILL.md`, `worker-prompt.md` and `commands/message-form.md` (plus `FORM`); keeping the list in `message-form.md` and linking to it from the lead skill cuts copies that must stay in sync, since the deny reason already prints the form to the sender.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/message_form.rs",
+      "line": "19-29",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`deny` copies the `hookSpecificOutput` deny JSON of `worker_fence.rs:5-15`, differing only in prefix and the `Expected {FORM}` suffix; a shared `common::deny(prefix, reason)` would serve both (optional, since it touches `worker_fence`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/message_form.rs",
+      "line": "48-72",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The deny list overlaps: `w-2 GREEN` and `lead GREEN` hit the same sender-mismatch branch, and the two partial `APPROVE` cases the same missing-key loop; one case per branch could drop a few lines (keep the per-type missing-key cases if they are meant as the spec).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/message_form.rs",
+      "line": "57-58",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `//` WHY comment about structured messages being exempt sits above `run` rather than on the `as_str()` else branch (lines 61-63) where the exemption happens; moving it there puts the reason next to the code it explains.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "50-52",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The edited paragraph's line \"`worker-fence` and `message-form` into the session it starts, ...\" runs about 115 characters where the surrounding prose wraps at about 100; the re-wrap was not finished.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.7970089999999996,
+  "duration_ms": 235447,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 16525,
+    "cache_read": 331383,
+    "cache_creation": 59796,
+    "total": 407718
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 100,
+      "output": 50679,
+      "cache_read": 1664043,
+      "cache_creation": 197485,
+      "cost_usd": 2.5136016000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 8243,
+      "cache_read": 142419,
+      "cache_creation": 74667,
+      "cost_usd": 0.28340740000000003
+    }
+  ],
+  "permission_denials": []
+}
