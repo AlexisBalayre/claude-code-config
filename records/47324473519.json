@@ -1,0 +1,144 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T11:25:45.512Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47324473519",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47324473519",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8d09c96867ad09563368f6b22d72cec46715de1b",
+  "source": "pr",
+  "pr_number": 265,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "100-114",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `hidden()` and its use in `plain()`, `.filter(|c| !c.is_control() && !hidden(*c))`, have no test. Mutant: revert `plain()` to `.filter(|c| !c.is_control())` and delete `hidden`. The suite still passes.",
+      "body": "**Test adequacy:** no test covers the new title filter. If you revert `plain()` to `.filter(|c| !c.is_control())` and delete `hidden`, the whole suite still passes.\n\n```rust\nfn hidden(c: char) -> bool {\n    matches!(c, '\\u{200b}'..='\\u{200d}' | '\\u{202a}'..='\\u{202e}' | '\\u{2066}'..='\\u{2069}')\n}\n...\n.filter(|c| !c.is_control() && !hidden(*c)))\n```\n\nWhat the existing tree-line tests use:\n- `a_title_reaches_tmux_as_text_cut_to_60_characters` and `a_title_is_cut_before_its_marks_are_trimmed_or_doubled` in `tests/worker_tmux.rs` only use `\\u{1b}`, `#`, `;` and `é`.\n- The one `\\u{200b}` in `tests/worker_tmux.rs:698` is in a send-guard test that never reaches `plain()`.\n\n`docs/conventions/testing.md` says: \"A bug fix lands with a regression test that fails without the fix.\"\n\nA possible test, to sit beside the existing title tests in `tests/worker_tmux.rs` (it uses that file's `tree_line` helper):\n\n```rust\n#[test]\nfn a_title_loses_the_characters_that_hide_or_reorder_text() {\n    for (name, mark) in [(\"zwsp\", '\\u{200b}'), (\"zwj\", '\\u{200d}'), (\"rlo\", '\\u{202e}'), (\"pdi\", '\\u{2069}')] {\n        let line = tree_line(&format!(\"line-hidden-{name}\"), \"idle\", &format!(\"a{mark}b\"), None);\n        assert!(line.ends_with(\"  ab\"), \"{name}: {line}\");\n    }\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8d09c96867ad09563368f6b22d72cec46715de1b/tools/hooks-rs/src/worker_tree.rs#L100-L114",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "441-446",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the added `matches!(c, '\\u{2028}' | '\\u{2029}' | '\\u{202a}'..='\\u{202e}' | '\\u{2066}'..='\\u{2069}')` in `clean()` has no test. Mutant: revert to `.filter(|c| c == &'\\t' || !c.is_control())`. The suite still passes.",
+      "body": "**Test adequacy:** no test covers the characters `clean()` now drops. If you revert the filter to `.filter(|c| c == &'\\t' || !c.is_control())`, the whole suite still passes.\n\nWhat the existing tests use:\n- `strips_control_bytes_from_a_title` (`tests/ready_check.rs:465`) only uses `\\u{1b}`, `\\u{7}`, `\\u{9b}`, `\\t` and `\\n`, and `is_control()` already drops all of them.\n- `board.rs`'s `strips_control_bytes_from_a_branch_name` only uses `\\u{1b}`, `\\u{7}` and `\\n`.\n- The `\\u{202e}` and `\\u{2028}` fixtures in `tests/plugin_export.rs`, `tests/grant.rs` and `tests/worker_permission*.rs` go through other sanitisers, not `ready_check::clean`.\n\n`docs/conventions/testing.md` says: \"A bug fix lands with a regression test that fails without the fix.\"\n\nA possible test, after `strips_control_bytes_from_a_title`:\n\n```rust\n#[test]\nfn strips_line_separators_and_bidi_marks_from_a_title() {\n    let mut fixture = ReadyCheck::new(\"rc-bidi\");\n    fixture.pr[\"title\"] = json!(\"a\\u{2028}b\\u{2029}c\\u{202e}d\\u{2066}e\\u{2069}f\");\n    assert_eq!(\n        fixture.check().stdout.lines().next(),\n        Some(\"INFO pr: #1 OPEN abcdef1 feature/issue-1 abcdef\")\n    );\n}\n```\n\nCheck the expected `INFO pr:` line against the fixture's real output format.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8d09c96867ad09563368f6b22d72cec46715de1b/tools/hooks-rs/src/ready_check.rs#L441-L446",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "100-103",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `hidden()` set misses characters that match its own doc (\"draws nothing or reorders the text\"): it lacks U+200E/U+200F/U+061C (LRM/RLM/ALM), U+2060–U+2064 and U+FEFF, and `plain()` keeps U+2028/2029 inside a title. Only the tmux tree's display is affected. Widen the set or narrow the doc to the ranges it lists. `clean()` in ready_check.rs likewise lacks LRM/RLM/ALM.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "100-103",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`hidden()` has one caller (`plain()`). Under core.md §Altitude, inline its `matches!` into the filter and drop the helper and its doc comment. That is about -5/+1 lines with no behavior change.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "438-444",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`clean()`'s doc still names only the newline and control bytes, not the line separators and bidi controls it now drops. Its inline bidi list also differs from `hidden()` in worker_tree.rs: `clean()` keeps the zero-width U+200B–200D and `plain()` keeps U+2028/2029. Either align the two lists or say why they differ.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "111-116",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new fail-closed filter in `save()` also drops a PR whose `isCrossRepository` is `null`, but the test only removes the key. Add a second PR (e.g. `feature/issue-6`) with `json!(null)` and assert it is absent from `kept[\"prs\"]`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "366, 596-603",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The board's worktree matching (`pr_branches.push((branch, number))`, then `prs.iter().find(|(of, _)| *of == branch)`) has no fork filter. A fork PR with head `feature/issue-N` is taken as that worker's PR: it hides the \"no PR\" row and claims the worktree's files in overlap. Push only when `pr[\"isCrossRepository\"] == false`, as `merge_poll` and now `worker_tree::save` do.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1454562000000004,
+  "duration_ms": 184482,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 15238,
+    "cache_read": 359769,
+    "cache_creation": 52079,
+    "total": 427102
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 82,
+      "output": 32076,
+      "cache_read": 943540,
+      "cache_creation": 147058,
+      "cost_usd": 1.7220830000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 11974,
+      "cache_read": 380642,
+      "cache_creation": 106186,
+      "cost_usd": 0.4233731999999999
+    }
+  ],
+  "permission_denials": []
+}
