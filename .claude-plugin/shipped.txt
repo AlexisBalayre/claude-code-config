@@ -5,3 +5,13 @@ core/agents/security-reviewer
 core/skills/address-review-comments
 core/skills/pr-description
 core/skills/resolve-merge-conflicts
+review/agents/review-correctness
+review/agents/review-perf
+review/agents/review-qa
+review/agents/review-quality
+review/agents/review-requirements
+review/agents/review-security
+review/agents/review-simplicity
+review/agents/review-validator
+review/skills/pr-ci-review
+review/skills/review-retro
