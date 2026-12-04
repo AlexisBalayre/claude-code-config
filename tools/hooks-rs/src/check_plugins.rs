@@ -12,6 +12,8 @@ const MARKETPLACE: &str = ".claude-plugin/marketplace.json";
 /// Every skill and agent a plugin ships, one `<plugin>/<kind>/<name>` a line, so shipping one shows
 /// in a diff. Read from the checked revision, since the running binary may be older than the branch.
 /// A repository without it publishes no plugin this check knows: its `plugins/` may be anything.
+/// A line `held <plugin>` keeps a plugin out of the marketplace: its files are checked, and nobody
+/// can install it.
 const SHIPPED: &str = ".claude-plugin/shipped.txt";
 
 /// Skills private to one organization: refused even when the shipped list names them.
@@ -77,6 +79,10 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
     }
     let list = list.unwrap_or_default();
     let shipped: Vec<&str> = list.lines().map(str::trim).collect();
+    let held: Vec<&str> = shipped
+        .iter()
+        .filter_map(|line| line.strip_prefix("held "))
+        .collect();
 
     let mut found = Vec::new();
     // plugin to the files its symlinks point at
@@ -154,8 +160,13 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
 
     let listed = marketplace(head, &tree, &mut found);
     for plugin in plugins.keys() {
-        if !listed.iter().any(|name| name == plugin) {
-            found.push(format!("plugins/{plugin} is not listed in {MARKETPLACE}"));
+        let is_listed = listed.iter().any(|name| name == plugin);
+        if held.contains(plugin) == is_listed {
+            found.push(if is_listed {
+                format!("plugins/{plugin} is held in {SHIPPED} but listed in {MARKETPLACE}")
+            } else {
+                format!("plugins/{plugin} is not listed in {MARKETPLACE}")
+            });
         }
     }
     for name in &listed {

@@ -139,26 +139,30 @@ pub fn audit(args: &[String]) {
             .read(args)
             .unwrap_or_else(|| refuse("audit", "git could not read the range"))
     };
-    let range = format!("{base}...{head}");
-    let quote = ["-c", "core.quotePath=false"];
-    let diff = |extra: &[&str]| {
-        let mut args = [&quote[..], &["diff", "-U0", "--no-color", "--no-ext-diff"]].concat();
-        args.extend_from_slice(extra);
-        args.push(&range);
-        read(&args)
+    // No textconv, so a binary file stays binary whatever the lead's attributes, and no rename
+    // detection or submodule log, so the numstat and the patch list the same files.
+    let flags = [
+        "-c",
+        "core.quotePath=false",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--no-prefix",
+        "--submodule=short",
+    ];
+    // `command` is `diff` or `show`; `tail` names what it reads.
+    let diff = |prefix: &str, audit: &mut crate::audit::Audit, command: &[&str], tail: &[&str]| {
+        let run = |extra: &[&str]| {
+            let (config, rest) = flags.split_at(2);
+            read(&[config, command, rest, extra, tail].concat())
+        };
+        let numstat = run(&["--numstat", "-z"]);
+        audit.diff(prefix, &numstat, &run(&[]));
     };
-    // No textconv, so a binary file stays `Binary files ... differ` whatever the lead's attributes.
-    let patch = diff(&["--no-prefix", "--no-textconv"]);
-    let names = diff(&["--name-only", "-z"]);
-    // `-z` ends each message with a NUL, which a message cannot hold.
-    let log = read(&[
-        "log",
-        "--no-show-signature",
-        "--encoding=none",
-        "-z",
-        "--format=%h%n%an <%ae>%n%cn <%ce>%n%B",
-        &format!("{base}..{head}"),
-    ]);
+    let range = format!("{base}...{head}");
+    let ids = read(&["rev-list", "--reverse", &format!("{base}..{head}")]);
     // The lead's own identity is the one the repository's config names: a worker cannot write it.
     let own = {
         let settings = lead.pinned.repo_options(r"^user\.(name|email)$");
@@ -178,21 +182,20 @@ pub fn audit(args: &[String]) {
         }
     };
     let mut audit = crate::audit::Audit::new(&terms);
-    audit.diff(&patch);
-    audit.names(&names);
-    for message in log.split('\0').filter(|message| !message.is_empty()) {
-        let mut parts = message.splitn(4, '\n');
-        let (id, author, committer) = (
-            parts.next().unwrap_or(""),
-            parts.next().unwrap_or(""),
-            parts.next().unwrap_or(""),
-        );
-        for (role, who) in [("author", author), ("committer", committer)] {
-            if who != own {
-                audit.text(&format!("commit {id} {role}"), who);
-            }
-        }
-        audit.text(&format!("commit {id}"), parts.next().unwrap_or(""));
+    diff("", &mut audit, &["diff"], &[&range]);
+    // Each commit a push publishes, not only their net: a merge against its own re-merge.
+    for id in ids.lines() {
+        let place = &id[..7.min(id.len())];
+        // No signature check, whatever the lead's `log.showSignature`, and a root's own files.
+        let show = [
+            "show",
+            "--diff-merges=remerge",
+            "--no-show-signature",
+            "--root",
+            "--format=",
+        ];
+        diff(&format!("commit {place} "), &mut audit, &show, &[id]);
+        audit.commit(place, &read(&["cat-file", "commit", id]), &own);
     }
     for (file, text) in &texts {
         audit.text(file, text);

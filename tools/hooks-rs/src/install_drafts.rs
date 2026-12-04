@@ -1,11 +1,14 @@
 //! The lead's install of approved protected-file drafts into a worker's worktree. It runs outside
-//! the worker's sandbox, so a link on a target's path would take a write anywhere. The checks hold
-//! for a worker that waits meanwhile: a live one can plant a link between a check and its write.
+//! the worker's sandbox, so a link on a target's path would take a write anywhere. Each target
+//! opens one component at a time without following a link, so a worker still running cannot
+//! redirect a write by planting one between a check and the write.
 
 use crate::common::{agent_work, anchor_here, in_worker, main_pin, pin};
+use crate::nofollow::Dir;
 use crate::worker_merge::{is_link, worktree_of};
 use crate::worker_permission::issue_of;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::exit;
@@ -44,48 +47,122 @@ fn files_under(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Refuse the target `file` of the worktree `tree` when a component of its path is a link, or
-/// what stands there would stop the write halfway through the install.
-fn check_target(tree: &Path, file: &Path) {
-    let mut at = tree.to_path_buf();
-    let mut parts = file.components().peekable();
-    while let Some(part) = parts.next() {
-        at.push(part);
-        let found = match at.symlink_metadata() {
-            Ok(found) => found,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-            Err(error) => failed(&at, error),
-        };
-        if is_link(&found) {
-            refuse(&format!(
+/// The refusal for what stopped the open of `name` in `dir`, on the way to `file`.
+fn stopped(dir: &Dir, name: &str, at: &Path, file: &Path, error: std::io::Error) -> String {
+    match error.raw_os_error() {
+        Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::ENXIO) if dir.is_link(name) => {
+            format!(
                 "{} is a link, which the install would write through",
                 at.display()
-            ))
+            )
         }
-        let wanted = if parts.peek().is_some() {
-            found.is_dir()
-        } else {
-            found.is_file()
-        };
-        if !wanted {
-            refuse(&format!(
-                "{} is in the way of {}",
-                at.display(),
-                file.display()
-            ))
+        Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::ENXIO) => {
+            format!("{} is in the way of {}", at.display(), file.display())
         }
+        _ => format!("{}: {error}", at.display()),
     }
 }
 
-/// Add the execute bits of the draft `from` to the installed `to`, and clear none: a draft a file
-/// tool wrote has lost them.
-fn add_execute_bits(from: &Path, to: &Path) -> std::io::Result<()> {
-    let wanted = fs::metadata(from)?.permissions().mode() & 0o111;
-    let mode = fs::metadata(to)?.permissions().mode();
-    if mode & wanted != wanted {
-        fs::set_permissions(to, fs::Permissions::from_mode(mode | wanted))?;
+/// Open the target `file` below `tree` one component at a time, following no link: a worker that
+/// is still running can swap one in at any moment, so no check stands in for the open itself.
+/// With `make`, a missing directory is made; without it, None when one is missing and nothing is
+/// made. The file itself is opened, not made: `current` holds it when it exists. A file with a
+/// second hard link is refused.
+fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<Target>, String> {
+    let names: Vec<&str> = file
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect::<Option<_>>()
+        .ok_or_else(|| format!("{} is not UTF-8", file.display()))?;
+    let (last, dirs) = names.split_last().ok_or("an empty target path")?;
+    let mut at = PathBuf::from(&tree.path(""));
+    let mut held: Option<Dir> = None;
+    for name in dirs {
+        let parent = held.as_ref().unwrap_or(tree);
+        at.push(name);
+        match parent.enter(name, make) {
+            Ok(Some(next)) => held = Some(next),
+            Ok(None) if make => return Err(format!("{} vanished", at.display())),
+            Ok(None) => return Ok(None),
+            Err(error) => return Err(stopped(parent, name, &at, file, error)),
+        }
     }
-    Ok(())
+    let parent = held.as_ref().unwrap_or(tree);
+    at.push(last);
+    let name = last.to_string();
+    let opened = match parent.open(last, libc::O_RDWR) {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(Some(Target {
+                held,
+                name,
+                current: None,
+            }))
+        }
+        Err(error) => return Err(stopped(parent, last, &at, file, error)),
+    };
+    let found = opened
+        .metadata()
+        .map_err(|e| format!("{}: {e}", at.display()))?;
+    if found.nlink() > 1 {
+        return Err(format!(
+            "{} is a link, which the install would write through",
+            at.display()
+        ));
+    }
+    if !found.is_file() {
+        return Err(format!(
+            "{} is in the way of {}",
+            at.display(),
+            file.display()
+        ));
+    }
+    Ok(Some(Target {
+        held,
+        name,
+        current: Some(opened),
+    }))
+}
+
+/// A target found by `open_target`: the folder its name is in (None for the worktree root), and
+/// the file there if one exists.
+struct Target {
+    held: Option<Dir>,
+    name: String,
+    current: Option<File>,
+}
+
+/// Put `bytes` at the `target`, whole or not at all: they go to a new name beside it, with the
+/// target's mode plus the draft `from`'s execute bits (a draft a file tool wrote has lost them; a
+/// new target takes the draft's mode), are read back, and then `renameat` swaps them in, which
+/// replaces a link at the name and never follows it. A worker still running never reads the
+/// target empty or half written. A refusal removes the new name.
+fn replace(root: &Dir, target: &Target, from: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = target.held.as_ref().unwrap_or(root);
+    let draft = fs::metadata(from)?.permissions().mode();
+    let mode = match &target.current {
+        Some(current) => current.metadata()?.permissions().mode() | (draft & 0o111),
+        None => draft,
+    };
+    let temp = format!(".{}.install-{}", target.name, std::process::id());
+    let mut out = parent.open(&temp, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL)?;
+    let staged = (|| {
+        out.set_permissions(fs::Permissions::from_mode(mode & 0o7777))?;
+        out.write_all(bytes)?;
+        let mut back = Vec::new();
+        out.seek(SeekFrom::Start(0))?;
+        out.read_to_end(&mut back)?;
+        if back != bytes {
+            return Err(std::io::Error::other(
+                "the staged file differs from the copy",
+            ));
+        }
+        parent.rename(&temp, &target.name)
+    })();
+    if staged.is_err() {
+        drop(parent.remove(&temp));
+    }
+    staged
 }
 
 /// Whether `dir`, a resolved path, is `holder` or lies under it, by identity: macOS folds case.
@@ -157,6 +234,11 @@ pub fn run(args: &[String]) {
             work.display()
         ))
     }
+    let root = Dir::root(
+        tree.to_str()
+            .unwrap_or_else(|| refuse("the worktree path is not UTF-8")),
+    )
+    .unwrap_or_else(|error| failed(&tree, error));
     let mut files = Vec::new();
     files_under(&copy, &copy, &mut files);
     files.sort();
@@ -175,33 +257,70 @@ pub fn run(args: &[String]) {
                 file.display()
             ))
         }
-        check_target(&tree, &file);
         let from = copy.join(&file);
         let bytes = fs::read(&from).unwrap_or_else(|error| failed(&from, error));
-        let to = tree.join(&file);
-        if to.exists() {
-            let opened = fs::OpenOptions::new().write(true).open(&to);
-            opened.unwrap_or_else(|error| failed(&to, error));
-        }
+        open_target(&root, &file, false).unwrap_or_else(|reason| refuse(&reason));
         drafts.push((file, bytes));
     }
 
     for (file, bytes) in drafts {
         let (from, to) = (copy.join(&file), tree.join(&file));
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent).unwrap_or_else(|error| failed(parent, error));
-        }
-        // An existing target keeps its mode and gains the draft's execute bits, a new one takes
-        // the draft's mode.
-        let written = if to.exists() {
-            fs::write(&to, &bytes).and_then(|()| add_execute_bits(&from, &to))
-        } else {
-            fs::copy(&from, &to).map(drop)
+        let target = open_target(&root, &file, true).unwrap_or_else(|reason| refuse(&reason));
+        let Some(target) = target else {
+            refuse(&format!("{} could not be made", to.display()))
         };
-        written.unwrap_or_else(|error| failed(&to, error));
-        if fs::read(&to).unwrap_or_else(|error| failed(&to, error)) != bytes {
-            refuse(&format!("{} differs from the copy", to.display()))
-        }
+        replace(&root, &target, &from, &bytes).unwrap_or_else(|error| failed(&to, error));
         println!("installed {}", to.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{open_target, replace, Target};
+    use crate::nofollow::Dir;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    /// The write pass opens with `make` set: a link standing on the path is refused there too, and
+    /// nothing is made through it.
+    #[test]
+    fn the_write_open_makes_nothing_through_a_link() {
+        let base = std::env::temp_dir().join(format!("open-target-{}", std::process::id()));
+        let (tree, outside) = (base.join("tree"), base.join("outside"));
+        fs::create_dir_all(&tree).expect("create the tree");
+        fs::create_dir_all(&outside).expect("create the outside");
+        symlink(&outside, tree.join("d")).expect("plant the link");
+        let root = Dir::root(&tree.display().to_string()).expect("open the tree");
+        for file in ["d/f", "d/sub/f"] {
+            let refused = open_target(&root, Path::new(file), true);
+            assert!(refused.is_err_and(|reason| reason.contains("is a link")));
+        }
+        assert_eq!(fs::read_dir(&outside).expect("list").count(), 0);
+        fs::remove_dir_all(&base).expect("remove the directory");
+    }
+
+    /// A swap that fails after the staged file is written, here by a folder at the target name,
+    /// takes the staged name away again.
+    #[test]
+    fn a_failed_swap_removes_the_staged_file() {
+        let base = std::env::temp_dir().join(format!("replace-fail-{}", std::process::id()));
+        let tree = base.join("tree");
+        fs::create_dir_all(tree.join("f/kept")).expect("create a folder in the way");
+        let draft = base.join("draft");
+        fs::write(&draft, "new\n").expect("write the draft");
+        let root = Dir::root(&tree.display().to_string()).expect("open the tree");
+        let target = Target {
+            held: None,
+            name: "f".to_string(),
+            current: None,
+        };
+        assert!(replace(&root, &target, &draft, b"new\n").is_err());
+        let names: Vec<_> = fs::read_dir(&tree)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["f"]);
+        fs::remove_dir_all(&base).expect("remove the directory");
     }
 }

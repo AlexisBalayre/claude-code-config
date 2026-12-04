@@ -99,6 +99,42 @@ fn passes_a_new_plugin_and_a_change_outside_it() {
     repo.passes("a file outside the plugin");
 }
 
+/// A repository holding a second plugin, `other`, that the shipped list holds back.
+fn with_held_plugin(name: &str) -> Repo {
+    let repo = Repo::new(name);
+    repo.write(
+        "plugins/other/.claude-plugin/plugin.json",
+        r#"{"name": "other", "version": "0.1.0"}"#,
+    );
+    repo.write(SHIPPED, "core/skills/pr-description\nheld other\n");
+    repo
+}
+
+#[test]
+fn a_held_plugin_needs_no_marketplace_entry() {
+    with_held_plugin("plugins-held").passes("a held plugin");
+}
+
+#[test]
+fn a_held_plugin_may_not_be_listed() {
+    let repo = with_held_plugin("plugins-held-listed");
+    repo.write(
+        MARKETPLACE,
+        r#"{"plugins": [{"name": "core", "source": "./plugins/core"}, {"name": "other", "source": "./plugins/other"}]}"#,
+    );
+    repo.fails_with("plugins/other is held");
+}
+
+#[test]
+fn a_held_plugin_still_refuses_what_may_not_ship() {
+    let repo = with_held_plugin("plugins-held-never");
+    repo.write(
+        "plugins/other/skills/wiz/SKILL.md",
+        "---\nname: wiz\n---\nbody\n",
+    );
+    repo.fails_with("wiz must never ship");
+}
+
 #[test]
 fn a_changed_plugin_must_raise_its_version() {
     let stale = "plugins/core changed: raise its version above 1.2.0";
