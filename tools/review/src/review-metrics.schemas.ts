@@ -103,7 +103,7 @@ export const reviewSummarySchema = z.object({
   incremental_from_sha: z
     .string()
     .nullable()
-    .describe("The prior review's head SHA the delta ran from; null on a full review."),
+    .describe("The SHA the delta ran from, as the Mode line gives it: the prior review's head, or that head replayed onto the merge base after a merge of the base; null on a full review."),
   prior_importants: z
     .array(priorImportantSchema)
     .describe(

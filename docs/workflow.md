@@ -152,7 +152,7 @@ gh workflow run release.yml --ref main                     # the version counted
 gh workflow run release.yml --ref main -f version=v1.2.3   # this version instead
 ```
 
-The run tags the trunk commit it started on and publishes a GitHub release, marked latest, with generated notes and a `claude-hooks` binary per platform, built first so a release never lacks them. Without the `version` input, `claude-hooks next-version` reads the commit subjects since the last `vX.Y.Z` tag. The PR title is the squash commit's subject, so it decides the version:
+The run tags the trunk commit it started on and publishes a GitHub release, marked latest, with generated notes and a `claude-hooks` binary per platform, built first so a release never lacks them. Without the `version` input, `claude-hooks next-version` reads the commit subjects since the last `vX.Y.Z` tag, counting only commits that touch `tools/hooks-rs/` or `release.yml`, the binary's sources: a change to skills or docs alone releases nothing. The binary comes for Linux (x86_64, aarch64) and macOS (arm64, x86_64). The PR title is the squash commit's subject, so it decides the version:
 
 | Since the last tag | Next version |
 | :--- | :--- |

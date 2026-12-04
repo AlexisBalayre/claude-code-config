@@ -99,6 +99,7 @@ describe("decideMode", () => {
     forceFull: false,
     isAncestor: true,
     hasMerges: false,
+    trunkReplay: null,
   };
 
   it("resolves full when the PR has never been reviewed", () => {
@@ -132,8 +133,16 @@ describe("decideMode", () => {
     expect(decideMode({ ...base, prior: record(), isAncestor: false })).toEqual({ kind: "full" });
   });
 
-  it("falls back to full when the delta contains a merge from the base", () => {
+  it("falls back to full when a merge in the delta brings in more than the base", () => {
     expect(decideMode({ ...base, prior: record(), hasMerges: true })).toEqual({ kind: "full" });
+  });
+
+  it("reviews from the prior head replayed on the base when the delta's merges only bring the base in", () => {
+    expect(decideMode({ ...base, prior: record(), hasMerges: true, trunkReplay: "ccc" })).toEqual({
+      kind: "incremental",
+      fromSha: "ccc",
+      priorPath: "records/1.json",
+    });
   });
 });
 

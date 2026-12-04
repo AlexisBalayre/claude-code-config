@@ -35,6 +35,37 @@ export function isRebaseOnly(args: {
 }
 
 /**
+ * A commit holding `prior`'s patch replayed onto `mergeBase`, when every merge
+ * in `prior..HEAD` brings in only `origin/<baseRef>`: the diff from it to
+ * `HEAD` is the PR's own change since `prior`, without what the trunk brought.
+ * Null when a merge brings in anything else, the replay conflicts, or git fails.
+ */
+export function replayOnTrunk(args: {
+  cwd?: string;
+  baseRef: string;
+  prior: string;
+  mergeBase: string;
+}): string | null {
+  const { cwd, baseRef, prior, mergeBase } = args;
+  const git = (...gitArgs: string[]) => execFileSync("git", gitArgs, { encoding: "utf8", cwd }).trim();
+  try {
+    // The trunk's own merge commits are in the range too; their other parents
+    // are on the trunk, so they pass like the PR's merge of it.
+    for (const line of git("rev-list", "--merges", "--parents", `${prior}..HEAD`).split("\n").filter(Boolean)) {
+      for (const parent of line.split(" ").slice(2)) git("merge-base", "--is-ancestor", parent, `origin/${baseRef}`);
+    }
+    const tree = git("merge-tree", "--write-tree", prior, mergeBase).split("\n")[0];
+    // Never pushed, so never signed: a signing config must not stall the run.
+    return git(
+      "-c", "user.name=claude-review", "-c", "user.email=claude-review@localhost",
+      "commit-tree", "--no-gpg-sign", tree, "-p", prior, "-p", mergeBase, "-m", "prior head replayed on the trunk",
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The verdict a head's `claude-review` status carries, from the combined status
  * of `GET commits/<sha>/status`, or null unless that status is `success` with a
  * description: anything else is no verdict to copy.

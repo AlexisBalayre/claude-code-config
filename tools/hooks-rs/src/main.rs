@@ -18,6 +18,7 @@ mod lead;
 mod lead_store;
 mod memory_lint;
 mod merge_poll;
+mod message_form;
 mod next_version;
 mod nofollow;
 mod pinned;
@@ -106,6 +107,7 @@ fn main() {
         "push-gate" => push_gate::run(),
         "tool-result-size" => tool_result_size::run(),
         "validate-file-naming" => validate_file_naming::run(),
+        "message-form" => message_form::run(),
         "worker-fence" => worker_fence::run(),
         "worker-permission" => worker_permission::run(),
         "worker-launch" => worker_launch::run(rest),

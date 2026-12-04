@@ -28,6 +28,10 @@ Each needs the user's word for that one action, given in this session:
 
 A `/approve <head>` comment is never yours to post, even on their word: it is the user's own verdict on a head.
 
+### Messages
+
+The first line of each `SendMessage`, yours and a worker's, is `<sender> <TYPE> key=value ...`: `PLAN path=`, `DRAFTS dir=`, `VERIFY head=`, `GREEN head=`, `RED head= check=`, `PUSHED head= pr=`, `GRANT id=`, `APPROVE user="..." q="..."`, `Q` or `INFO`. A hook refuses a worker's message that does not parse, and checks none of yours. Name a file under `handoffs/` by its path instead of quoting it, and add free text below the line only for what the line and file do not say. An approval keeps the user's words and the question they answered in `user=` and `q=`.
+
 ## 1. Launch and brief
 
 1. The user starts the tmux session `workers` themselves, with `.claude/bin/claude-hooks workers` in a terminal of their own, outside any Claude session; with none, the launch prints a tmux command to hand them.

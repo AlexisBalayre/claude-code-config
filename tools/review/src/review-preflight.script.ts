@@ -14,7 +14,7 @@ import {
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
-import { isRebaseOnly, successVerdict } from "./rebase-only.utils";
+import { isRebaseOnly, replayOnTrunk, successVerdict } from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -251,6 +251,10 @@ async function main(): Promise<void> {
     forceFull: request.full,
     isAncestor: priorSha !== null && gitOk("merge-base", "--is-ancestor", priorSha, "HEAD"),
     hasMerges,
+    trunkReplay:
+      hasMerges && priorSha !== null
+        ? replayOnTrunk({ cwd: process.env.GITHUB_WORKSPACE, baseRef, prior: priorSha, mergeBase })
+        : null,
   });
 
   if (decision.kind === "skip-duplicate") {
