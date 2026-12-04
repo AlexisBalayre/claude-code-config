@@ -16,8 +16,17 @@ fn repo(name: &str, tag: &str, messages: &[&str]) -> TempDir {
     repo
 }
 
+/// A commit that touches the crate, so it counts toward the version.
 fn commit(repo: &Path, message: &str) {
-    git(repo, &["commit", "-q", "--allow-empty", "-m", message]);
+    commit_in(repo, "tools/hooks-rs/note", message);
+}
+
+fn commit_in(repo: &Path, file: &str, message: &str) {
+    let path = repo.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, message).unwrap();
+    git(repo, &["add", file]);
+    git(repo, &["commit", "-q", "-m", message]);
 }
 
 fn next_version(repo: &Path) -> Output {
@@ -55,6 +64,26 @@ fn the_highest_bump_since_the_last_tag_decides_the_version() {
         let repo = repo(&format!("next-{number}"), tag, messages);
         expect(repo.path(), want, case);
     }
+}
+
+#[test]
+fn only_commits_that_touch_the_binary_count() {
+    let repo = repo("next-scope", "v1.1.0", &[]);
+    let path = repo.path();
+    commit_in(path, "plugins/core/note", "feat: a plugin skill");
+    commit_in(path, "docs/note", "fix: a doc");
+    expect(path, "", "commits outside the crate release nothing");
+    commit_in(path, ".github/workflows/release.yml", "fix: a target");
+    expect(path, "v1.1.1", "the release workflow builds the binary");
+    commit_in(path, "tools/hooks-rs/Cargo.lock", "feat: bump a crate");
+    expect(path, "v1.2.0", "the crate's lockfile counts");
+    git(path, &["tag", "v1.2.0"]);
+    commit_in(path, "plugins/core/note", "feat!: a plugin change");
+    expect(
+        path,
+        "",
+        "a breaking commit outside the crate releases nothing",
+    );
 }
 
 #[test]
@@ -101,4 +130,17 @@ fn a_git_failure_is_an_error() {
     );
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(out.stdout, "");
+}
+
+#[test]
+fn the_binary_scope_does_not_depend_on_the_working_directory() {
+    let repo = repo("next-cwd", "v1.1.0", &["fix: a"]);
+    let path = repo.path();
+    commit_in(path, "plugins/core/note", "docs: a plugin note");
+    let out = run(
+        hook("next-version").current_dir(path.join("plugins/core")),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(out.stdout.trim_end(), "v1.1.1", "{}", out.text());
 }

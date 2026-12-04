@@ -4,9 +4,14 @@ use regex_lite::Regex;
 use std::process::exit;
 
 const RELEASE_TAGS: &str = "v[0-9]*.[0-9]*.[0-9]*";
+/// What the released binary is built from: a commit that touches none of it ships nothing new.
+const BINARY_PATHS: [&str; 2] = [
+    ":(top)tools/hooks-rs",
+    ":(top).github/workflows/release.yml",
+];
 
 /// Print the next release tag for HEAD, or nothing when no commit since the last release
-/// warrants one.
+/// warrants one: only commits that touch the binary's sources count.
 pub fn run() {
     match next() {
         Ok(Some(tag)) => println!("{tag}"),
@@ -32,7 +37,13 @@ fn next() -> Result<Option<String>, i32> {
     };
     let range = last.map_or_else(|| "HEAD".to_owned(), |tag| format!("{tag}..HEAD"));
     // %x1e ends each subject so a body line shaped like a subject cannot bump the version.
-    let log = git_loud(&["log", "--format=%s%x1e%n%b", &range])?;
+    let log = git_loud(
+        &[
+            &["log", "--format=%s%x1e%n%b", &range, "--"][..],
+            &BINARY_PATHS,
+        ]
+        .concat(),
+    )?;
 
     let pattern = |pattern| Regex::new(pattern).expect("a valid pattern");
     let bang = pattern(r"^[a-z]+(\([^)]*\))?!:");

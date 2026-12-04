@@ -147,12 +147,12 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
    it aside: the next step merges its content. The copy overwrites a `setup.sh` at its root, so
    rename that one first. Then install the git hooks and fetch the `claude-hooks` binary the hooks run, for
-   Linux on x86_64 or aarch64:
+   Linux on x86_64 or aarch64, or macOS on Apple silicon or Intel:
    ```bash
    cd ../your-repo && bash setup.sh
    ```
    It also prints the `lead` and `workers` shell functions, which start a lead session and open the
-   workers' tmux session. On macOS or another platform, or when no release matches the checkout's `tools/hooks-rs`, it
+   workers' tmux session. On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
    builds the binary with cargo, or prints the `cargo build` line when cargo is missing.
 2. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
    `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
