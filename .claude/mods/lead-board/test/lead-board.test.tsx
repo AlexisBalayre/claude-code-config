@@ -123,7 +123,7 @@ test('a failed board run keeps the ready set', async ($, on) => {
   expect(seen.toasts).toEqual([])
 })
 
-test('/board during a poll shares its run, and puts nothing in the context', async ($, on) => {
+test('/board answers at once while a poll runs, and puts nothing in the context', async ($, on) => {
   const clock = mock.clock(on)
   let release = () => {}
   const gate = new Promise<void>((done) => (release = done))
@@ -139,8 +139,10 @@ test('/board during a poll shares its run, and puts nothing in the context', asy
   await clock.settle()
   expect(opened).toEqual(['lead-board'])
   expect(seen.runs).toEqual([`${BOARD} in /repo`])
+  expect(await command).toEqual({ text: 'PR board opened', isTextDisplayOnly: true })
   release()
-  expect(await command).toEqual({})
+  await clock.settle()
+  expect(seen.runs).toEqual([`${BOARD} in /repo`])
 })
 
 test('inbox lines enter this session as one prompt, marked as data and without control bytes', async ($, on) => {
