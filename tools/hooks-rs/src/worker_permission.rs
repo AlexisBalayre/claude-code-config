@@ -602,8 +602,12 @@ pub fn run_secrets() {
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .any(|word| matches!(word, "function" | "eval"))
         || words.as_ref().is_some_and(|words| {
-            words.windows(2).any(|pair| {
-                matches!(basename(&pair[0]), "bash" | "sh" | "zsh") && inline_code("sh", &pair[1])
+            // Any option may stand before the `-c`, and macOS finds `BASH` as `bash`.
+            words.iter().enumerate().any(|(at, word)| {
+                matches!(
+                    basename(word).to_ascii_lowercase().as_str(),
+                    "bash" | "sh" | "zsh" | "dash" | "ksh" | "fish"
+                ) && words[at + 1..].iter().any(|arg| inline_code("sh", arg))
             })
         });
     let plain = !command.contains('#') && !unreadable && words.is_some();
@@ -676,10 +680,10 @@ pub fn run_secrets() {
                     .split(|c: char| !(c.is_ascii_alphanumeric() || "_-./".contains(c)))
                     .any(|token| {
                         let name = basename(token);
-                        (name.starts_with("secrets") || name.contains("_secrets"))
-                            && name.split_once('.').is_some_and(|(_, ext)| {
-                                ext.starts_with(|c: char| c.is_ascii_alphabetic())
-                            })
+                        let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+                        name.starts_with("secrets") && !ext.is_empty()
+                            || name.contains("_secrets")
+                                && matches!(ext, "sh" | "py" | "js" | "mjs" | "ts" | "rb")
                     });
                 tool || script || file
             });
