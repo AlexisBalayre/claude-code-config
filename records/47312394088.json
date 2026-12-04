@@ -1,0 +1,146 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T10:09:05.731Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47312394088",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47312394088",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e9ab229e383448f7695e82abbc54c1b0681589cb",
+  "source": "pr",
+  "pr_number": 253,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d7d03232b676015a157f6f4f39141c7fb1ccecba",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "580-584",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "593-626",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "424-436, 361-394, 497-515, 545-548",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "155",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `root` is taken from `--git-common-dir`'s parent (worker_permission.rs ~L605-609), but the test runs only from the main checkout (`git init` of `.../vault`). The worker's real cwd is a linked worktree. Mutant: swap `--git-common-dir` for `--show-toplevel`, or take the parent of `--git-dir`. In a main checkout all three give `.../vault`, so the suite still passes. In a worktree they diverge and the project root is no longer stripped. Quote: `git(&project, &[\"init\", \"-q\"]);`",
+      "body": "**Test adequacy: the linked-worktree case, which is the real worker case, is untested.**\n\nThe fix takes the project root as the parent of `git rev-parse --path-format=absolute --git-common-dir`, run in the payload `cwd` (`worker_permission.rs` L605-610). The new test passes `&project`, a main checkout made with `git init -q` (L153-160), as `cwd` to all four `decision_in` calls (L163-170). From there three choices give the same `<project>`:\n\n- `--git-common-dir`'s parent;\n- `--show-toplevel`;\n- the parent of `--git-dir`.\n\nSo a mutant that swaps in either of the other two passes the whole suite. No other test runs `worker-secrets` from a linked worktree; `tests/worker_launch.rs` only writes the hook into a settings fixture.\n\nA launched worker's cwd is `<root>/.worktrees/<name>`. From there:\n\n- `--show-toplevel` gives the worktree itself;\n- the parent of `--git-dir` gives `<root>/.git/worktrees`.\n\nWith either one, `<root>/.git/refs` and `<root>/tools` in the merge command are not stripped. A root named `vault` is then denied again, which is the regression this fix exists to prevent.\n\nSuggested test: make an initial commit in `project`, then `git worktree add -q -b w .worktrees/w`, then assert `decision_in(&merge, &format!(\"{project}/.worktrees/w\"), work) == \"none\"`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e9ab229e383448f7695e82abbc54c1b0681589cb/tools/hooks-rs/tests/worker_secrets.rs#L150-L171",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "165",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test's merge command is written by hand (`find '{project}/.git/refs' -type l ...`). The real one from `worker_merge.rs` `take` (~L251-281) is `find {written} \\( -type l -o -type f -links +1 \\) ...` followed by `test ! -L`/`test ! -e .git` for each added file's parent directory, so a change to the recorded command that the strip no longer covers would pass this test. Building the command through `worker_merge` would pin the real form.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "601-616",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The strip matches `AGENT_WORK` byte for byte. The worker's value is canonicalized by the launcher (`worker_launch.rs` L631-635), but the lead writes the merge command's `store.git` path from `std::path::absolute(agent_work(main))`, which is not canonicalized (`worker_merge.rs` L354-364, `pinned.rs` L138-139). If the lead's state path passes through a symlink, `<work>/store.git` is not stripped, and a checkout named `vault` or `op` is still denied.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "153",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No case covers a cwd outside git, where `root` is None and only `AGENT_WORK` is stripped. One more `decision_in(&status, <non-repo dir>, work) == \"none\"` line would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "135-148",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`decision_in` repeats the existing `decision` helper (L6-20) and differs only in `cwd` and the `AGENT_WORK` env, and it collapses the output to none/deny without checking the JSON. Extend `decision` to take a cwd and an env, or share an inner function (core.md §Altitude: no single-caller helper).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "605-612",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The project-root lookup (`rev-parse --path-format=absolute --git-common-dir`, then `.parent()`) nearly repeats the first half of `agent_work` in `common.rs` L470-474. A shared `main_checkout(dir)` helper would serve both. The `path.len() > 1` guard is reachable (a repo at `/`), but its reason isn't stated.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0112853,
+  "duration_ms": 250629,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 12147,
+    "cache_read": 360143,
+    "cache_creation": 60487,
+    "total": 432791
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 54,
+      "output": 34631,
+      "cache_read": 933763,
+      "cache_creation": 150896,
+      "cost_usd": 1.8155296000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 7093,
+      "cache_read": 155947,
+      "cache_creation": 43670,
+      "cost_usd": 0.1957557
+    }
+  ],
+  "permission_denials": []
+}
