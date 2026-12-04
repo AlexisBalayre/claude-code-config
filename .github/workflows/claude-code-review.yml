@@ -133,12 +133,15 @@ jobs:
       # The reviewers and the orchestrator are the review plugin, not files the
       # action restores from the base: it restores `.claude/`, not `plugins/`,
       # so a PR could rewrite the reviewers that judge it. Written out of the
-      # trigger's commit (git archive, never a copy of the working tree) into
-      # the runner's temp, which no later step writes, and loaded with
+      # default branch (git archive, never a copy of the working tree: the
+      # checkout is the PR's merge ref on a pull_request event) into the
+      # runner's temp, which no later step writes, and loaded with
       # --plugin-dir below.
       - name: Set the review plugin aside
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          git archive HEAD plugins/review | tar -x -C "$RUNNER_TEMP"
+          git archive "origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
           chmod -R a-w "$RUNNER_TEMP/plugins/review"
 
       # Land on the PR head, not the default refs/pull/N/merge ref that the

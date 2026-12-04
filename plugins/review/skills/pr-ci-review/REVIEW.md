@@ -1,6 +1,6 @@
 # Review rules
 
-What a review round asks of the author and when a PR is ready to merge. `pr-ci-review` reads this file to carry findings forward; `address-review-comments` reads it to answer them. CI restores this directory from the base branch, so a PR cannot rewrite the rules it is reviewed under.
+What a review round asks of the author and when a PR is ready to merge. `pr-ci-review` reads this file to carry findings forward; `address-review-comments` reads it to answer them. CI loads this plugin from the default branch, so a PR cannot rewrite the rules it is reviewed under.
 
 ## 1. Rounds
 
