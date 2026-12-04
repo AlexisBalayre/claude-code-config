@@ -16,7 +16,7 @@ fn refuse(message: &str) -> ! {
 }
 
 /// Why `path` is not a path below the worktree root, or None.
-fn shape(path: &str) -> Option<String> {
+pub(crate) fn shape(path: &str) -> Option<String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "._-/".contains(c);
     let bad = path.is_empty()
         || path.starts_with('/')
@@ -28,7 +28,7 @@ fn shape(path: &str) -> Option<String> {
 }
 
 /// Remove the file or link at `path` below `tree`; Ok(false) when it was already gone.
-fn remove(tree: &Dir, path: &str) -> Result<bool, String> {
+pub(crate) fn remove(tree: &Dir, path: &str) -> Result<bool, String> {
     let names: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     let (last, dirs) = names.split_last().ok_or("an empty path")?;
     let mut at = PathBuf::from(tree.path(""));

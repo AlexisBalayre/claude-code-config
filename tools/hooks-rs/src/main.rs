@@ -41,6 +41,7 @@ mod validate_file_naming;
 mod verify;
 mod worker_fence;
 mod worker_launch;
+mod install_left;
 mod worker_merge;
 mod worker_permission;
 mod worker_reads;

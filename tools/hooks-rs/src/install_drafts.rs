@@ -68,7 +68,7 @@ pub fn stopped(dir: &Dir, name: &str, at: &Path, file: &Path, error: std::io::Er
 /// With `make`, a missing directory is made; without it, None when one is missing and nothing is
 /// made. The file itself is opened, not made: `current` holds it when it exists. A file with a
 /// second hard link is refused.
-fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<Target>, String> {
+pub(crate) fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<Target>, String> {
     let names: Vec<&str> = file
         .components()
         .map(|part| part.as_os_str().to_str())
@@ -126,20 +126,24 @@ fn open_target(tree: &Dir, file: &Path, make: bool) -> Result<Option<Target>, St
 
 /// A target found by `open_target`: the folder its name is in (None for the worktree root), and
 /// the file there if one exists.
-struct Target {
+pub(crate) struct Target {
     held: Option<Dir>,
     name: String,
     current: Option<File>,
 }
 
 /// Put `bytes` at the `target`, whole or not at all: they go to a new name beside it, with the
-/// target's mode plus the draft `from`'s execute bits (a draft a file tool wrote has lost them; a
-/// new target takes the draft's mode), are read back, and then `renameat` swaps them in, which
-/// replaces a link at the name and never follows it. A worker still running never reads the
+/// target's mode plus the execute bits of the `draft` mode (a draft a file tool wrote has lost
+/// them; a new target takes the draft's mode), are read back, and then `renameat` swaps them in,
+/// which replaces a link at the name and never follows it. A worker still running never reads the
 /// target empty or half written. A refusal removes the new name.
-fn replace(root: &Dir, target: &Target, from: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace(
+    root: &Dir,
+    target: &Target,
+    draft: u32,
+    bytes: &[u8],
+) -> std::io::Result<()> {
     let parent = target.held.as_ref().unwrap_or(root);
-    let draft = fs::metadata(from)?.permissions().mode();
     let mode = match &target.current {
         Some(current) => current.metadata()?.permissions().mode() | (draft & 0o111),
         None => draft,
@@ -274,7 +278,9 @@ pub fn run(args: &[String]) {
         let Some(target) = target else {
             refuse(&format!("{} could not be made", to.display()))
         };
-        replace(&root, &target, &from, &bytes).unwrap_or_else(|error| failed(&to, error));
+        let draft = fs::metadata(&from).unwrap_or_else(|error| failed(&from, error));
+        replace(&root, &target, draft.permissions().mode(), &bytes)
+            .unwrap_or_else(|error| failed(&to, error));
         println!("installed {}", to.display());
     }
 }
@@ -320,7 +326,7 @@ mod tests {
             name: "f".to_string(),
             current: None,
         };
-        assert!(replace(&root, &target, &draft, b"new\n").is_err());
+        assert!(replace(&root, &target, 0o644, b"new\n").is_err());
         let names: Vec<_> = fs::read_dir(&tree)
             .expect("list")
             .map(|entry| entry.expect("entry").file_name())

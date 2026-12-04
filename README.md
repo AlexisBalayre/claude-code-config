@@ -152,7 +152,9 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    cd ../your-repo && bash setup.sh
    ```
    It also prints the `lead` and `workers` shell functions, which start a lead session and open the
-   workers' tmux session. On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
+   workers' tmux session. `bash setup.sh --shortcuts` writes them to `.claude/bin/shortcuts.sh` and
+   adds one `source` line for that file to your `~/.zshrc` or `~/.bashrc`, once; without the flag
+   no startup file is touched. On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
    builds the binary with cargo, or prints the `cargo build` line when cargo is missing.
 2. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
    `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
@@ -201,7 +203,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 ├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
 ├── plugins/core/              # the core plugin's skills and agents
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
-├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs)
+├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs; `--shortcuts` also installs the lead and workers shell functions)
 ├── .claude/
 │   ├── README.md              # architecture deep-dive (start here)
 │   ├── settings.json          # permissions + hook wiring
