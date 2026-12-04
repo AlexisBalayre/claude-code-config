@@ -731,6 +731,26 @@ fn takes_an_added_hidden_path_into_a_tracked_folder() {
 }
 
 #[test]
+fn takes_an_added_hidden_path_into_a_tracked_folder_whatever_its_case() {
+    let fixture = Fixture::new("merge-hidden-into-tracked-folder-case");
+    fixture.commit_in_tree("Credentials/a", "a\n");
+    fixture.move_trunk("Credentials/b", "b\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_visible_added_path() {
+    let fixture = Fixture::new("merge-visible-in-the-way");
+    fixture.move_trunk("notes.txt", "k\n");
+    let merged = fixture.merged();
+    write(&fixture.tree.join("notes.txt"), "mine\n");
+    let head = fixture.head();
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
 fn the_printed_command_stops_on_a_moved_head() {
     let fixture = Fixture::new("merge-take-moved");
     let merged = fixture.merged();

@@ -242,8 +242,8 @@ fn left_to_the_lead(path: &str) -> bool {
     .is_match(path)
 }
 
-/// What the take command runs on each untracked path under an added one, as `$1` under the
-/// worktree `$0`: it prints the path unless it is a character device and no link. A Linux
+/// What the take command runs on each untracked path under an added one left to the lead, as `$1`
+/// under the worktree `$0`: it prints the path unless it is a character device and no link. A Linux
 /// sandbox binds `/dev/null` over each denied path, so ls-files lists a stub there, whether the
 /// path is missing or a real file hides behind it. The script cannot tell the two apart: `run()`
 /// refuses an added path left to the lead that already exists in the worktree, as it sees the
@@ -300,8 +300,11 @@ fn take(
          && ! {diff} | grep -zivE {hidden} | xargs -0r {PINNED_GIT} -C {worktree} \
          --literal-pathspecs ls-files -z --modified -- | grep -zq . \
          && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -i -m {head} {id} \
-         && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
-         ls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} | grep ."
+         && ! {adds} | grep -zivE {lead} | xargs -0r {PINNED_GIT} -C {worktree} \
+         --literal-pathspecs ls-files -z --others -- | grep -zq . \
+         && ! {adds} | grep -ziE {lead} | xargs -0r {PINNED_GIT} -C {worktree} \
+         --literal-pathspecs ls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} \
+         | grep ."
     );
     // `restore` deletes a file or a link where it needs a directory, an ignored one too, and
     // writes into a nested repository, whose files ls-files does not list. A leading path the
