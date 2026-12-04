@@ -285,12 +285,14 @@ fn take(
     let lead = single(&format!(r"^\.claude(/|$)|{pattern}"));
     let stub = single(STUB);
     // The worker cannot read a hidden path, and a stat of one that exists in its tree fails: the
-    // checks below leave it out. `read-tree -i` ignores the worktree, which would also let
+    // checks below leave it out. The command opens with `true`, not `!`: a worker takes a leading
+    // `!` for the prompt prefix and strips it, which makes the call differ from the stored one.
+    // `read-tree -i` ignores the worktree, which would also let
     // through a changed file the worker cannot read that is not hidden: `ls-files --modified`
     // lists it, and grep -q stops the command without naming it. For an added path, ls-files looks for
     // any file git does not track, ignored ones included.
     let mut command = format!(
-        "! {{ find {written} \\( -type l -o -type f -links +1 \\) \
+        "true && ! {{ find {written} \\( -type l -o -type f -links +1 \\) \
          || echo 'find failed'; }} | grep . \
          && {PINNED_GIT} update-ref HEAD {head} {head} \
          && {PINNED_GIT} diff --quiet --cached {head} \
