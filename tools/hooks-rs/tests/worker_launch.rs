@@ -1238,9 +1238,13 @@ fn every_file_tool_goes_through_the_fence_by_the_binarys_own_path() {
     let fixture = Fixture::new("fence");
     fixture.worktree("issue-1");
     let command = format!("{} worker-fence", exe());
+    let form = format!("{} message-form", exe());
     assert_eq!(
         fixture.settings(&["w5-1"])["hooks"]["PreToolUse"],
-        json!([{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 30, "onFailure": "block"}]}])
+        json!([
+            {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 30, "onFailure": "block"}]},
+            {"matcher": "SendMessage", "hooks": [{"type": "command", "command": form, "timeout": 30, "onFailure": "block"}]}
+        ])
     );
 }
 
