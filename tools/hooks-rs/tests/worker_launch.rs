@@ -1588,6 +1588,8 @@ fn the_prompt_merges_the_trunk_only_through_a_worker_merge_command() {
         "merge it only by running, unchanged in your worktree, a `worker-merge` command the lead sends you",
         "Never run `git fetch origin` and `git merge origin/<trunk>` yourself",
         "`git diff origin/<trunk>...HEAD`",
+        "stage none of them (no `git add -A`, no `git commit -a`), and ask the lead to install them",
+        "Delete nothing under `.git`",
     ] {
         assert!(PROMPT.contains(kept), "no {kept:?} in {PROMPT}");
     }
