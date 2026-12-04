@@ -251,6 +251,19 @@ fn left_to_the_lead(path: &str) -> bool {
 /// real one.
 const STUB: &str = r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf "%s\n" "$1""#;
 
+/// What the take command runs on each changed path that is not left to the lead, as `$1` under
+/// the worktree `$0`, for a path the branch changes or deletes: it names the path when the
+/// worker cannot read it. The project's own denies are the list the lead leaves alone; a deny
+/// from another settings layer hides a name the list lacks, and the checks below would stop on it
+/// without a word. A path deleted in the worktree reads the same.
+const PROBE_CHANGED: &str = r#"[ -L "$0/$1" ] || [ -d "$0/$1" ] || 2>/dev/null : < "$0/$1" || printf "%s: the worker cannot read it: a Read deny worker-merge does not know hides it, or it is deleted in the worktree\n" "$1""#;
+
+/// The same for a path the branch adds: it names the path when a folder above it exists and the
+/// worker can neither list nor enter it, as a file left from before the branch moved could hide
+/// there. A sandbox that hides the folder from a stat too looks like a missing one: that is not
+/// seen.
+const PROBE_ADDED: &str = r#"d="$0/$1"; while d="${d%/*}"; [ "$d" != "$0" ]; do if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then printf "%s: a folder above it is hidden from the worker by a Read deny worker-merge does not know\n" "$1"; break; fi; done"#;
+
 /// Every git call of the take command, as `worker-merge` pins its own: `-c` outranks the config
 /// a worker can write for these two keys only. The user's global and system config stay in
 /// force, since a filter or `core.autocrlf` there decides what `restore` writes.
@@ -284,6 +297,7 @@ fn take(
     let hidden = single(&pattern);
     let lead = single(&format!(r"^\.claude(/|$)|{pattern}"));
     let stub = single(STUB);
+    let (probe_changed, probe_added) = (single(PROBE_CHANGED), single(PROBE_ADDED));
     // The worker cannot read a hidden path, and a stat of one that exists in its tree fails: the
     // checks below leave it out. `read-tree -i` ignores the worktree, which would also let
     // through a changed file the worker cannot read that is not hidden: `ls-files --modified`
@@ -296,6 +310,9 @@ fn take(
          && {PINNED_GIT} diff --quiet --cached {head} \
          && {PINNED_GIT} fetch --quiet --no-recurse-submodules --no-write-fetch-head \
          --no-auto-maintenance {store} refs/lead/{id} \
+         && ! {diff} --diff-filter=a | grep -zivE {lead} | xargs -0r -n1 sh -c {probe_changed} \
+         {worktree} | grep . \
+         && ! {adds} | grep -zivE {lead} | xargs -0r -n1 sh -c {probe_added} {worktree} | grep . \
          && {diff} | grep -zivE {hidden} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
          diff --quiet --ignore-submodules=dirty -- \
          && ! {diff} | grep -zivE {hidden} | xargs -0r {PINNED_GIT} -C {worktree} \
