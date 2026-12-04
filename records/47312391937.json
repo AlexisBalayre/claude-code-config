@@ -1,0 +1,116 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T10:10:10.462Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47312391937",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47312391937",
+  "actor": "AlexisBalayre",
+  "commit_sha": "273b551b259027c7af120e4ceedd601626d2af5d",
+  "source": "pr",
+  "pr_number": 248,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "0c034dbd850c21560da6285ce582bd9a3db9d286",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "245-251, 303-304",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "64",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "496-508",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "64",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Files left to install now has the lead stop the worker and then delete a hidden path outside .claude/ by hand. Stopping the worker does nothing against a link it planted before. The only link check (the Files `ls -ld` walk) sits under a rule that refuses any path not beginning .claude/, so nothing clearly tells the lead to run it here. Quote: \"For a path outside `.claude/` (the worker can write that folder and plant a link the install would follow), run `worker-tmux stop <name>` first (no process of it left, a background one included), install or delete, then relaunch it.\" ... \"a path it no longer lists, delete.\"",
+      "body": "**A by-hand delete of a hidden path follows a link the worker planted before it was stopped.**\n\nStopping the worker does close the race for an install. `install-drafts` walks the target's path for links itself (`check_target`), and once no worker process is left, nothing can plant a link between that walk and the write. A deletion has no tool like that. The bullet says \"install or delete\" and \"a path it no longer lists, delete\", and the lead runs that delete outside any sandbox.\n\nExample:\n1. The trunk deletes `config/credentials`.\n2. While still running, the worker replaces `config/` with a link to `~/.aws`. It can write `config/`, which is outside `.claude/`.\n3. The lead stops the worker, as the bullet says.\n4. The lead deletes `<worktree>/config/credentials`, which removes `~/.aws/credentials`.\n\n`worker-merge` does not catch the link:\n- The `find {written}` check covers git directories only.\n- The `diff --quiet` and `ls-files --modified` checks skip hidden paths (`grep -zivE {hidden}`).\n- The `leading` `test ! -L` checks are built from added paths only.\n- The worker runs the take command itself, so it can plant the link afterwards anyway.\n\nThe one check that would catch this is in **Files**: \"Before any deletion, rename or link, run `ls -ld` on each part of every path it names ... and refuse on any link\". The same paragraph also says \"Refuse a path that does not begin `.claude/`\". So for `config/credentials*` the lead either refuses the delete this bullet asks for, or deletes without the walk. Neither \"install each as under **Files**\" nor the new sentence says the walk applies here. `docs/workflow.md` L108 has the same gap: \"(or delete it); for a path outside `.claude/`, stop the worker first ...\".\n\n**Fix:** in both docs, require the walk before deleting a listed path: run `ls -ld` on each part from the worktree root down, refuse on any link, then `rm --` the single-quoted path. Also say that the `.claude/` prefix rule of **Files** does not apply to a path this run lists. The sturdier fix is for `install-drafts` (or `worker-merge`) to make the deletions itself, with the same component walk as `check_target`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/273b551b259027c7af120e4ceedd601626d2af5d/.claude/skills/lead/SKILL.md#L64-L64\nhttps://github.com/AlexisBalayre/claude-code-config/blob/273b551b259027c7af120e4ceedd601626d2af5d/docs/workflow.md#L108-L108",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "742-750",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_visible_added_path` does not fail if the fix is reverted. The mutant is the pre-fix tail `&& ! {adds} | xargs -0r git ... ls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} | grep .`, which applies the stub pass to every added path. The test's untracked `notes.txt` is a regular file, not a character device. The old stub script prints it, `grep .` matches, `!` fails the command, and the test's non-zero exit and unchanged HEAD still hold. Quote: `write(&fixture.tree.join(\"notes.txt\"), \"mine\\n\");` / `assert_ne!(fixture.take(&merged).code, 0);`. The case the fix targets is a visible added path whose untracked blocker is a `/dev/null` stub. No test covers that, so reverting the split passes the whole suite.",
+      "body": "**Test adequacy: the new visible-path test still passes when the fix is reverted.**\n\n`STUB` is `[ -c \"$0/$1\" ] && [ ! -L \"$0/$1\" ] || printf \"%s\\n\" \"$1\"`. It skips a non-link character device and prints anything else. The test's blocker, `notes.txt`, is a regular file, so the stub prints it before the fix and after, and the command stops either way. The fix matters only when the stub would skip the blocker, a `/dev/null` stub on a visible added path. No test covers that case.\n\nThe only other test that touches the stub, `the_stub_script_passes_over_a_device_and_prints_a_link_or_a_file`, runs the script on its own and never runs the take command.\n\nPlanting a device node needs root. The test can instead neutralise the stub so it skips every entry:\n- On the fixed code, the visible branch (`grep -zivE {lead} | ... ls-files -z --others -- | grep -zq .`) still stops.\n- On the reverted code, nothing stops, and the take exits 0.\n\n```rust\n#[test]\nfn the_printed_command_stops_on_a_visible_added_path_even_if_its_blocker_looks_like_a_stub() {\n    let fixture = Fixture::new(\"merge-visible-stub-blocker\");\n    fixture.move_trunk(\"notes.txt\", \"k\\n\");\n    let merged = fixture.merged();\n    let script = stub_script(&merged.command);\n    let skipping = Merged {\n        id: merged.id.clone(),\n        command: merged.command.replace(&script, \"exit 0\"),\n    };\n    write(&fixture.tree.join(\"notes.txt\"), \"mine\\n\");\n    let head = fixture.head();\n    assert_ne!(fixture.take(&skipping).code, 0);\n    assert_eq!(fixture.head(), head);\n}\n```\n\nThe `stub_script` helper (L681) pulls out exactly the quoted script. In the fixed command the first `sh -c '` is the lead-left stub pass, so the replacement leaves the visible branch alone.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/273b551b259027c7af120e4ceedd601626d2af5d/tools/hooks-rs/tests/worker_merge.rs#L742-L750",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "303-304",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When an untracked file is in the way of a visible added path, the take command now stops without naming the file. The check ends in `grep -zq .`, which prints nothing. At the merge base it ended in `ls-files --others -- | grep .`, which printed the path, and at 0c034db the STUB `printf` printed it. Dropping `-z` from that `ls-files` and ending with `| grep .` brings the name back.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5830853000000005,
+  "duration_ms": 305426,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 13722,
+    "cache_read": 362751,
+    "cache_creation": 63518,
+    "total": 440005
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 70,
+      "output": 46834,
+      "cache_read": 1076457,
+      "cache_creation": 194883,
+      "cost_usd": 2.3172203999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 9770,
+      "cache_read": 168684,
+      "cache_creation": 60493,
+      "cost_usd": 0.2658649
+    }
+  ],
+  "permission_denials": []
+}
