@@ -297,8 +297,7 @@ fn the_worker_may_run_only_the_command_printed_for_it() {
     let merged = fixture.merged();
     assert!(merged.command.contains(".claude"), "{}", merged.command);
     assert_eq!(fixture.permitted("w-1", &merged.command), "allow");
-    // A worker takes a leading `!` for the prompt prefix and strips it.
-    assert!(!merged.command.starts_with('!'), "{}", merged.command);
+    assert!(merged.command.starts_with("true && "), "{}", merged.command);
     let stored = std::fs::read_to_string(fixture.work().join("merge-command.w-1")).unwrap();
     assert_eq!(stored, merged.command);
     let changed = merged.command.replacen("--quiet", "--quiet ", 1);
@@ -585,6 +584,28 @@ fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
     assert_eq!(fixture.head(), head);
 }
 
+/// Skipped as root, which reads through every mode.
+#[test]
+fn the_printed_command_names_a_changed_file_the_worker_cannot_open() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fixture = Fixture::new("merge-take-unopenable");
+    fixture.move_trunk("x", "one\n");
+    fixture.merge_and_take();
+    fixture.move_trunk("x", "two\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    let file = fixture.tree.join("x");
+    let mode = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).expect("chmod");
+    mode(0o000);
+    let out = fixture.take(&merged);
+    mode(0o644);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.text().contains("x: "), "{}", out.text());
+    assert_eq!(fixture.head(), head);
+}
+
 /// Take, with its directory unreadable, a merge that adds, changes or deletes a hidden name.
 fn takes_a_hidden_name(test: &str, path: &str, before: Option<&str>, after: Option<&str>) {
     let fixture = Fixture::new(test);
@@ -779,9 +800,12 @@ fn the_stub_script_passes_over_a_device_and_prints_a_link_or_a_file() {
     assert_eq!(stub_prints(&script, &dir, "plain"), "plain\n");
 }
 
-/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
+/// Skipped as root, which reads through every mode.
 #[test]
 fn the_probes_name_a_device_or_an_unreadable_path_and_pass_a_link_or_a_file() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fixture = Fixture::new("merge-probes");
     fixture.move_trunk(".env.test", "k\n");
     let command = fixture.merged().command;
@@ -803,22 +827,24 @@ fn the_probes_name_a_device_or_an_unreadable_path_and_pass_a_link_or_a_file() {
     // A file the worker cannot open, in a folder it can read: the open must fail and name it.
     write(&fixture.tree.join("secret"), "x\n");
     chmod("secret", 0o000);
-    assert!(stub_prints(&changed, &dir, "secret").starts_with("secret: "));
+    let secret = stub_prints(&changed, &dir, "secret");
     chmod("secret", 0o644);
+    assert!(secret.starts_with("secret: "), "{secret}");
     // A folder above an added path that cannot be listed or cannot be entered, at any depth.
     fs::create_dir_all(fixture.tree.join("private/sub")).expect("folders");
+    let mut printed = Vec::new();
     for (mode, path) in [
         (0o444, "private/key"),
         (0o111, "private/key"),
         (0o000, "private/sub/key"),
     ] {
         chmod("private", mode);
-        assert!(
-            stub_prints(&added, &dir, path).starts_with(path),
-            "{mode:o} {path}"
-        );
+        printed.push((mode, path, stub_prints(&added, &dir, path)));
     }
     chmod("private", 0o755);
+    for (mode, path, out) in printed {
+        assert!(out.starts_with(path), "{mode:o} {path}");
+    }
 }
 
 #[test]
