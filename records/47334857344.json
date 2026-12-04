@@ -1,0 +1,78 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T12:32:18.210Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47334857344",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47334857344",
+  "actor": "AlexisBalayre",
+  "commit_sha": "19273db530f86af14156ef630e58f51f04809b7a",
+  "source": "pr",
+  "pr_number": 274,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/README.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"template-only paths that the plugin does not hold: `.claude/skills/pr-ci-review/REVIEW.md`\" is imprecise: the plugin does hold a copy at `plugins/review/skills/pr-ci-review/REVIEW.md` (required by check_plugins.rs), but the copied SKILL.md (line 53) reads the `.claude/` path. Wording such as \"reads `.claude/skills/pr-ci-review/REVIEW.md` rather than its own copy\" would stop the 1.0.0 mover from concluding the file is missing from the plugin.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5050657000000001,
+  "duration_ms": 48191,
+  "num_turns": 9,
+  "tokens": {
+    "input": 10,
+    "output": 4162,
+    "cache_read": 186678,
+    "cache_creation": 31372,
+    "total": 222222
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 4162,
+      "cache_read": 186678,
+      "cache_creation": 31372,
+      "cost_usd": 0.3715916
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 4058,
+      "cache_read": 121566,
+      "cache_creation": 32279,
+      "cost_usd": 0.1334741
+    }
+  ],
+  "permission_denials": []
+}
