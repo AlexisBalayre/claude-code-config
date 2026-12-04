@@ -1,6 +1,6 @@
 {
   "name": "review",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The multi-agent PR review of the claude-code-config template: an orchestrator skill, seven reviewers and a validator.",
   "author": { "name": "AlexisBalayre" },
   "repository": "https://github.com/AlexisBalayre/claude-code-config",
