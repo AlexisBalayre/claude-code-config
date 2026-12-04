@@ -3,7 +3,7 @@ mod common;
 use common::{executable, git, git_stdout, hook, run, write, Output, TempDir};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"\"\nLINT_CMD=\"\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"stub test\"\n";
@@ -13,6 +13,7 @@ id=$(git rev-parse --short HEAD)
 echo \"start $id\" >>\"$STUB_CALLS\"
 sleep \"${STUB_SLEEP:-0.3}\"
 echo \"end $id\" >>\"$STUB_CALLS\"
+if [ -n \"${STUB_DROP:-}\" ]; then rm -f \"$STUB_DROP/$(git rev-parse HEAD)\"; fi
 ";
 
 struct Fixture {
@@ -96,10 +97,13 @@ impl Fixture {
         peak
     }
 
+    /// Queue each head in a call of its own, a moment apart, so their order is the file order.
     fn add_all(&self) {
-        let heads: Vec<&str> = self.heads.iter().map(String::as_str).collect();
-        let out = run(&mut self.queue("add", &heads), "");
-        assert_eq!(out.code, 0, "{}", out.stderr);
+        for head in &self.heads {
+            let out = run(&mut self.queue("add", &[head]), "");
+            assert_eq!(out.code, 0, "{}", out.stderr);
+            std::thread::sleep(Duration::from_millis(30));
+        }
     }
 }
 
@@ -211,7 +215,9 @@ fn runs_up_to_gate_slots_verifies_at_once() {
 fn a_head_added_again_after_its_verdict_runs_again() {
     let fixture = Fixture::new("vq-readd", "1");
     let (a, b) = (fixture.heads[0].clone(), fixture.heads[1].clone());
-    assert_eq!(run(&mut fixture.queue("add", &[&a, &b]), "").code, 0);
+    assert_eq!(run(&mut fixture.queue("add", &[&a]), "").code, 0);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(run(&mut fixture.queue("add", &[&b]), "").code, 0);
     let out = std::thread::scope(|scope| {
         let runner = scope.spawn(|| {
             let mut command = fixture.queue("run", &[]);
@@ -237,6 +243,44 @@ fn a_head_added_again_after_its_verdict_runs_again() {
         .filter(|c| c.starts_with("start"))
         .count();
     assert_eq!(starts, 3, "{:?}", fixture.calls());
+}
+
+#[test]
+fn a_head_dropped_as_its_verify_ends_is_not_printed() {
+    let fixture = Fixture::new("vq-drop-late", "1");
+    let head = &fixture.heads[0];
+    assert_eq!(run(&mut fixture.queue("add", &[head]), "").code, 0);
+    let mut command = fixture.queue("run", &[]);
+    let runner = command
+        .env("STUB_SLEEP", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the run");
+    let signal = |name: &str| {
+        let status = Command::new("kill")
+            .arg(name)
+            .arg(runner.id().to_string())
+            .status();
+        assert!(status.is_ok_and(|status| status.success()));
+    };
+    let started = Instant::now();
+    while !fixture.calls().iter().any(|call| call.starts_with("start")) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "no verify began"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The runner stops before it has the verdict, and the head is dropped while it waits, so
+    // only the check before the print can see the drop.
+    signal("-STOP");
+    assert_eq!(run(&mut fixture.queue("drop", &[head]), "").code, 0);
+    std::thread::sleep(Duration::from_secs(3));
+    signal("-CONT");
+    let out = runner.wait_with_output().expect("the run");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }
 
 #[test]

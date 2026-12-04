@@ -132,10 +132,16 @@ fn lock(dir: &Path) -> PathBuf {
                 held.display()
             ))
         }
-        // One winner: the rename takes the stale lock away from every other runner.
+        // Take away what sits at `runner`, then remove it only if it is the holder whose pid was
+        // read: a runner that took the lock in between is put back.
         let stale = dir.join(format!("stale.{}", std::process::id()));
         if std::fs::rename(&held, &stale).is_ok() {
-            let _ = std::fs::remove_dir_all(&stale);
+            if holder(&stale) == pid {
+                let _ = std::fs::remove_dir_all(&stale);
+            } else if std::fs::rename(&stale, &held).is_err() {
+                let _ = std::fs::remove_dir_all(&mine);
+                refuse("lost a race for the lock; run again")
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&mine);
@@ -217,7 +223,8 @@ fn drain(dir: &Path, queue: &Path, slots: usize) -> ! {
         }
         if let Ok((head, output)) = receiver.recv_timeout(Duration::from_millis(200)) {
             running.remove(&head);
-            if dropped.remove(&head) {
+            // A drop since the last poll counts too: its file is gone.
+            if dropped.remove(&head) || !queue.join(&head).exists() {
                 continue;
             }
             let (green, line) = match output {
