@@ -1,0 +1,93 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T09:09:54.401Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47303615102",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47303615102",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dc071454ba8c7f5d71a20401cf3066ba5c855319",
+  "source": "pr",
+  "pr_number": 257,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "c398ee71d3f9c47bcc8713becfe95989b87759ea",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "79",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "79",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In the Hits bullet, \"The commit for `commit <id>:<line>`;\" is a fragment with no verb. Say that it is line `<line>` of that commit's message, counted after the blank line in `cat-file commit <id>` (audit.rs:159). The bullet also never mentions `filename:0`, where the audit puts lines of a name git still quotes, and the \"nth entry\" rule cannot read that place.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "79",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The per-commit command in the Hits bullet leaves out `--root` and `--format=`, which the audit passes (lead_store.rs:190-197). Without `--root` a root commit lists no files. Without `--format=` the commit text prints before the numstat entries and throws off the nth-entry count. Add both flags so the command numbers files the way the audit does.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.43468299999999993,
+  "duration_ms": 45312,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 3083,
+    "cache_read": 195112,
+    "cache_creation": 33068,
+    "total": 231273
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 3083,
+      "cache_read": 195112,
+      "cache_creation": 33068,
+      "cost_usd": 0.3652664
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 8,
+      "output": 2060,
+      "cache_read": 39481,
+      "cache_creation": 17941,
+      "cost_usd": 0.0694166
+    }
+  ],
+  "permission_denials": []
+}
