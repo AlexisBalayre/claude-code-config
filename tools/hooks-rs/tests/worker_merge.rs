@@ -719,7 +719,7 @@ fn refuses_an_untracked_file_in_the_way_of_an_added_hidden_path() {
     let fixture = Fixture::new("merge-hidden-in-the-way");
     fixture.move_trunk(".env.test", "k\n");
     write(&fixture.tree.join(".env.test"), "mine\n");
-    fixture.assert_refused("in the way of .env.test");
+    fixture.assert_refused("in the way of .env.test, a path the worker's sandbox leaves to you");
 }
 
 #[test]
@@ -727,7 +727,10 @@ fn refuses_an_untracked_file_in_a_folder_an_added_hidden_path_needs() {
     let fixture = Fixture::new("merge-hidden-folder-in-the-way");
     fixture.move_trunk("config/credentials/x", "k\n");
     write(&fixture.tree.join("config/credentials/y"), "mine\n");
-    fixture.assert_refused("config/credentials is in the worktree and not in the branch");
+    fixture.assert_refused(
+        "config/credentials is in the worktree and not in the branch, in the way of \
+         config/credentials/x, a path the worker's sandbox leaves to you",
+    );
 }
 
 #[test]
@@ -735,7 +738,7 @@ fn refuses_an_untracked_file_in_the_way_of_an_added_claude_path() {
     let fixture = Fixture::new("merge-claude-in-the-way");
     fixture.move_trunk(".claude/new", "k\n");
     write(&fixture.tree.join(".claude/new"), "mine\n");
-    fixture.assert_refused("in the way of .claude/new");
+    fixture.assert_refused("in the way of .claude/new, a path the worker's sandbox leaves to you");
 }
 
 #[test]
@@ -752,7 +755,24 @@ fn refuses_an_untracked_file_in_the_way_of_a_visible_added_path() {
     let fixture = Fixture::new("merge-visible-in-the-way-lead-side");
     fixture.move_trunk("notes.txt", "k\n");
     write(&fixture.tree.join("notes.txt"), "mine\n");
-    fixture.assert_refused("notes.txt is in the worktree and not in the branch");
+    fixture.assert_refused("in the way of notes.txt: move it away");
+}
+
+#[test]
+fn refuses_an_empty_untracked_file_in_the_way_of_a_visible_added_path() {
+    let fixture = Fixture::new("merge-visible-empty-in-the-way");
+    fixture.move_trunk("notes.txt", "k\n");
+    write(&fixture.tree.join("notes.txt"), "");
+    fixture.assert_refused("in the way of notes.txt: move it away");
+}
+
+#[test]
+fn takes_a_visible_added_path_beside_an_untracked_file_in_its_folder() {
+    let fixture = Fixture::new("merge-visible-beside-untracked");
+    fixture.move_trunk("docs2/a.txt", "k\n");
+    write(&fixture.tree.join("docs2/y"), "mine\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]
@@ -761,7 +781,10 @@ fn refuses_a_hidden_folder_whose_tracked_neighbour_only_shares_its_prefix() {
     fixture.commit_in_tree(".env.d2/z", "z\n");
     fixture.move_trunk(".env.d/x", "k\n");
     write(&fixture.tree.join(".env.d/y"), "mine\n");
-    fixture.assert_refused(".env.d is in the worktree and not in the branch");
+    fixture.assert_refused(
+        ".env.d is in the worktree and not in the branch, in the way of .env.d/x, a path the \
+         worker's sandbox leaves to you",
+    );
 }
 
 #[test]
