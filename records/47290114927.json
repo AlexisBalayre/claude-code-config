@@ -1,0 +1,95 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T07:35:37.222Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47290114927",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47290114927",
+  "actor": "AlexisBalayre",
+  "commit_sha": "acb7d1b7e27124c6995cf1617a1ca86371020c5c",
+  "source": "pr",
+  "pr_number": 254,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "3625acd5f76e6f16a40e76b9edbf41cc1e471969",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "243-247",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "243",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The PR body's 'What changed' row says: \"The two `remove(\"pid\")` calls in `clear_stale` are one guarded call; the guard stays so the empty case never unlinks a pid written after `inspect`\". The delta removed the guard. Line 243 is now an unconditional `lock.dir.remove(\"pid\")?;` inside the non-empty branch, and there is no `if lock.pid.is_some()` left. The empty case is protected because the call sits outside the empty branch, not because of a guard. A reviewer who trusts the body will look for a guard that does not exist.",
+      "body": "**The PR body no longer matches the code after this push.**\n\nThe \"What changed\" table still says the two `remove(\"pid\")` calls became \"one guarded call; the guard stays so the empty case never unlinks a pid written after `inspect`\". This push deleted that guard. `lock.dir.remove(\"pid\")?;` now runs unconditionally inside the non-empty `else` branch, so structure protects the empty case, not a guard:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/acb7d1b7e27124c6995cf1617a1ca86371020c5c/tools/hooks-rs/src/gate_lock.rs#L241-L243\n\nThe same edit made the \"Left for PR D\" line stale too. It still lists \"the guard's comment wording, and moving the `pid` removal back into the `else` branch\" as deferred, but this PR now does both: the removal is back in the `else` branch, and the comment was moved and rewritten.\n\nSuggested fix: reword the table row to say something like \"The two `remove(\"pid\")` calls in `clear_stale` are one call in the non-empty branch, so the empty case never unlinks a pid written after `inspect`\". Then drop those two items from \"Left for PR D\".",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "913",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new comment says the loop goes on \"until the directory is made, or fail if the waiter is gone\", but a gone waiter never trips the deadline assert. The waiter's `cleanup()` unlinks only its entry (src/gate_lock.rs:133-136) and nothing ever rmdirs `gate-lock.queue` (the only `rmdir` is the slot's, line 247). So once the waiter is gone, `fs::create_dir(&entry)` succeeds on the first try, the loop exits, and the failure comes from `assert_eq!(waiter.finish(), 1, ...)` at line 923 (which prints the waiter's stderr, a better message anyway). The deadline only catches a `create_dir` failure that `remove_file` cannot clear, such as something at the entry path that is not a removable file, or an I/O error. Suggested wording: \"...so go on until the directory is made; the deadline stops a swap that keeps failing.\" Wording only, no behavior impact.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.9840382000000001,
+  "duration_ms": 89740,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 7187,
+    "cache_read": 189070,
+    "cache_creation": 55180,
+    "total": 251447
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 22,
+      "output": 10851,
+      "cache_read": 240604,
+      "cache_creation": 78027,
+      "cost_usd": 0.8209038
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 4689,
+      "cache_read": 100624,
+      "cache_creation": 42452,
+      "cost_usd": 0.1631344
+    }
+  ],
+  "permission_denials": []
+}
