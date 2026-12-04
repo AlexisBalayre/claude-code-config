@@ -81,11 +81,17 @@ fn reads_only_the_state_directory_of_its_own_checkout() {
     let mine = read(&fixture.repo);
     assert_eq!(mine.code, 0, "{}", mine.stderr);
     assert_eq!(mine.stdout, "GRANT? w-1 aaa this checkout\n");
+    // The first read moved only its own checkout's mark.
+    assert!(home.join(".agent-work/repo/lead-inbox.read").exists());
+    assert!(!home.join(".agent-work/other/lead-inbox.read").exists());
     let theirs = read(&other);
     assert_eq!(theirs.code, 0, "{}", theirs.stderr);
     assert_eq!(theirs.stdout, "GRANT? w-9 zzz the other checkout\n");
-    // Each read moved only its own checkout's mark.
-    assert!(home.join(".agent-work/repo/lead-inbox.read").exists());
-    assert!(home.join(".agent-work/other/lead-inbox.read").exists());
-    assert_eq!(read(&fixture.repo).stdout, "");
+    let again = read(&fixture.repo);
+    assert_eq!(
+        (again.code, again.stdout.as_str()),
+        (0, ""),
+        "{}",
+        again.stderr
+    );
 }
