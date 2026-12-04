@@ -570,9 +570,8 @@ fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
 }
 
 /// Take, with its directory unreadable, a merge that adds, changes or deletes a hidden name.
-fn takes_a_hidden_name(test: &str, before: Option<&str>, after: Option<&str>) {
+fn takes_a_hidden_name(test: &str, path: &str, before: Option<&str>, after: Option<&str>) {
     let fixture = Fixture::new(test);
-    let path = "credentials/key";
     if let Some(text) = before {
         fixture.move_trunk(path, text);
         fixture.merge_and_take();
@@ -588,7 +587,9 @@ fn takes_a_hidden_name(test: &str, before: Option<&str>, after: Option<&str>) {
         }
     }
     let merged = fixture.merged();
-    let dir = fixture.tree.join("credentials");
+    let dir = fixture
+        .tree
+        .join(Path::new(path).parent().expect("a folder"));
     let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
     if dir.exists() {
         mode(0o000);
@@ -610,9 +611,12 @@ fn takes_a_hidden_name(test: &str, before: Option<&str>, after: Option<&str>) {
 /// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
 #[test]
 fn the_printed_command_takes_a_hidden_name_added_changed_or_deleted() {
-    takes_a_hidden_name("merge-hidden-add", None, Some("one\n"));
-    takes_a_hidden_name("merge-hidden-change", Some("one\n"), Some("two\n"));
-    takes_a_hidden_name("merge-hidden-delete", Some("one\n"), None);
+    for (case, path) in [("", "credentials/key"), ("-case", "Credentials/key")] {
+        let name = |kind: &str| format!("merge-hidden-{kind}{case}");
+        takes_a_hidden_name(&name("add"), path, None, Some("one\n"));
+        takes_a_hidden_name(&name("change"), path, Some("one\n"), Some("two\n"));
+        takes_a_hidden_name(&name("delete"), path, Some("one\n"), None);
+    }
 }
 
 #[test]
@@ -637,6 +641,7 @@ fn names_a_hidden_name_for_the_lead_to_install() {
         "xenv.txt",
         "secretsXenv.bak",
         "secrets.prodXenv",
+        "secrets.prod.env.bak",
     ];
     for path in hidden.iter().chain(&shown) {
         fixture.move_trunk(path, "k\n");
@@ -738,6 +743,33 @@ fn takes_an_added_hidden_path_over_an_empty_file_a_sandbox_left() {
     let fixture = Fixture::new("merge-hidden-over-empty-file");
     fixture.move_trunk(".env.test", "k\n");
     write(&fixture.tree.join(".env.test"), "");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn refuses_an_untracked_file_in_the_way_of_a_visible_added_path() {
+    let fixture = Fixture::new("merge-visible-in-the-way-lead-side");
+    fixture.move_trunk("notes.txt", "k\n");
+    write(&fixture.tree.join("notes.txt"), "mine\n");
+    fixture.assert_refused("notes.txt is in the worktree and not in the branch");
+}
+
+#[test]
+fn refuses_a_hidden_folder_whose_tracked_neighbour_only_shares_its_prefix() {
+    let fixture = Fixture::new("merge-hidden-prefix-neighbour");
+    fixture.commit_in_tree(".env.d2/z", "z\n");
+    fixture.move_trunk(".env.d/x", "k\n");
+    write(&fixture.tree.join(".env.d/y"), "mine\n");
+    fixture.assert_refused(".env.d is in the worktree and not in the branch");
+}
+
+#[test]
+fn takes_a_hidden_path_into_a_tracked_folder_whose_tracked_name_has_upper_case() {
+    let fixture = Fixture::new("merge-hidden-tracked-upper");
+    fixture.commit_in_tree("Credentials/a", "a\n");
+    fixture.move_trunk("credentials/b", "b\n");
+    write(&fixture.tree.join("credentials/y"), "mine\n");
     let out = fixture.merge();
     assert_eq!(out.code, 0, "{}", out.text());
 }

@@ -509,11 +509,16 @@ pub fn run(args: &[String]) {
                         .is_some_and(|l| l.starts_with('/'))
             })
         };
-        for path in added.iter().filter(|path| left_to_the_lead(path)) {
+        for &path in &added {
+            // A visible path stops only on itself: `read-tree -i` no longer finds, as macOS
+            // folds case, an untracked `README.md` where the commit adds `readme.md`.
+            let lead = left_to_the_lead(path);
             let in_the_way = Path::new(path)
                 .ancestors()
                 .filter_map(Path::to_str)
-                .filter(|above| !above.is_empty() && left_to_the_lead(above))
+                .filter(|above| {
+                    !above.is_empty() && (lead && left_to_the_lead(above) || *above == path)
+                })
                 .find(|above| {
                     // A sandbox that binds over a missing denied path leaves an empty file: it
                     // holds nothing, and the lead installs over it.
@@ -522,14 +527,18 @@ pub fn run(args: &[String]) {
                         .symlink_metadata()
                         .is_ok_and(|meta| meta.is_file() && meta.len() == 0);
                     tree.join(above).symlink_metadata().is_ok()
-                        && !left_behind
+                        && !(lead && left_behind)
                         && !is_tracked(above)
                 });
             if let Some(above) = in_the_way {
+                let whose = if lead {
+                    ", a path the worker's sandbox leaves to you: move it away or install the \
+                     merge by hand"
+                } else {
+                    ": move it away"
+                };
                 return Err(format!(
-                    "{above} is in the worktree and not in the branch, in the way of {path}, a \
-                     path the worker's sandbox leaves to you: move it away or install the merge \
-                     by hand"
+                    "{above} is in the worktree and not in the branch, in the way of {path}{whose}"
                 ));
             }
         }
