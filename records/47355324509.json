@@ -1,0 +1,141 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T14:39:59.026Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47355324509",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47355324509",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d17cc7d07b8fa7a1d26d4491046f064907f0b137",
+  "source": "pr",
+  "pr_number": 268,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "c1565bb9fea24ee8f30b37e01b1ecf6dc8a0648f",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "625-631, 687",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "604-621, 706-744",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "fish_inline only runs when shell_words parsed the call (`words.as_ref().is_some_and(...)`). When it returns None, for example on an apostrophe in a trailing comment, the call goes to the word scan, which still misses `-ic'op …'`, `-iC'op …'` and tab-separated `-c'op …'`. `fish -ic'op read x' # don't` is allowed.",
+      "body": "**The new fish refusal only sees calls that `shell_words` could parse.**\n\n```rust\nlet fish_inline = words.as_ref().is_some_and(|words| {\n```\n\n`shell_words` returns `None` on any unbalanced quote, and it knows no comments, heredocs or `$'..\\'..'`. So bash-valid calls return `None` too: an apostrophe in a trailing comment (`… # don't`), a heredoc body holding an apostrophe, or `$'it\\'s'`. In that case `fish_inline` is false. The shell clause of `unreadable` is false as well, since it is also built on `words`. The call goes to the word scan, and the scan's only handling of attached code is a space-led `-c`:\n\n```rust\nlet lower = lower.replace(\" -c\", \" -c \");\n```\n\n**Trace for `fish -ic'op read x' # don't`** (confirmed by validation):\n1. `shell_words` reaches the `'` in `don't`, finds no closing quote, and returns `None` (L232).\n2. The scan's `lower` is `fish -icop read x # dont`. The replace finds no ` -c`, so the tokens are `fish`, `-icop`, `read`, `x`, `dont`, and `op` is never a word.\n3. `tool`, `script` and `file` are all false, so the hook gives no decision and fish runs `op read x`.\n\n`fish -iC'op read x' # don't` lowercases to the same `-icop`. `fish<TAB>-c'op read x' # don't` gives `-cop`, because the replace needs a space. These are the three forms this delta set out to close. The new tests cover them only on the parseable path.\n\nThe PR's doc (`.claude/hooks/commands/worker-secrets.md`) says such a fish call \"is refused outright, not scanned\". That is not true on this path.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d17cc7d07b8fa7a1d26d4491046f064907f0b137/tools/hooks-rs/src/worker_permission.rs#L604-L621\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d17cc7d07b8fa7a1d26d4491046f064907f0b137/tools/hooks-rs/src/worker_permission.rs#L706-L744\n\n**Fix:** apply the same fish rule to the word scan's tokens. They are already lowercased (`C` becomes `c`) and split on `/` and whitespace, so `/usr/bin/fish`, `FISH` and a tab-led cluster are covered. The suggestion replaces L744. Any extra refusals fall within the PR's accepted merge danger. Pin it with a deny case such as `\"fish -ic'op read x' # it's\"`.",
+      "suggestion": "                // With no split, fish's attached code (`-ic'op x'`) shows only as one cluster word.\n                let fish = words.contains(&\"fish\")\n                    && words.iter().any(|word| {\n                        word.starts_with(\"--\")\n                            || word.strip_prefix('-').is_some_and(|flags| {\n                                flags.chars().take_while(char::is_ascii_alphabetic).any(|c| c == 'c')\n                            })\n                    });\n                tool || script || file || fish"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "123-127",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `eq_ignore_ascii_case(\"fish\")` and `basename` handling in `fish_inline` is not pinned. Mutating L606 to `word == \"fish\"` passes the suite, because every new deny case uses a lowercase bare `fish` and the old path only denies `FISH -c 'echo hi'` / `/usr/bin/fish --comm 'x'` when a secrets word is present.",
+      "body": "**Test adequacy: nothing pins the case folding or the path stripping of the new fish check.**\n\nThe check is `basename(word).eq_ignore_ascii_case(\"fish\")`. Every new deny case uses a lowercase bare `fish`. If the check became `word == \"fish\"`, `FISH -c 'echo hi'` and `/usr/bin/fish --comm 'x'` would no longer be refused outright. Both are still marked unreadable, but the word scan denies them only when a secrets word is present, so their decision becomes `none`. The suite still passes with that mutant: validation found no `FISH` or path-prefixed fish anywhere in `tools/hooks-rs/tests`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d17cc7d07b8fa7a1d26d4491046f064907f0b137/tools/hooks-rs/src/worker_permission.rs#L604-L617\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d17cc7d07b8fa7a1d26d4491046f064907f0b137/tools/hooks-rs/tests/worker_secrets.rs#L123-L127\n\n**Fix:** add two cases to the deny list of `a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied`:\n\n```rust\n\"FISH -c 'echo hi'\",\n\"/usr/bin/fish --comm 'x'\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "148-152",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins the `take_while(char::is_ascii_alphabetic)` bound in `fish_inline`: dropping it still passes the suite. It only adds false refusals for invalid fish clusters such as `-1c`, so a case like `fish -d3c script.fish` would document the intent.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "148-152",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The fish predicate refuses any call where a `--…` or `-c…` word follows a word named `fish`, even as a plain argument (`grep fish -c file`, `git log --grep fish --oneline`). No test documents that this over-refusal is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc says \"Any `fish` call with an option that may carry code … is refused outright, not scanned: `fish script.fish` still runs\". The code refuses any `fish` word anywhere that has a later `--…` word, so `git log fish --stat`, `fish script.fish --verbose` and `fish -- script.fish` are refused too. It also skips the check when the call cannot be split. \"A `fish` word followed by …\" would be accurate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "529-568, 622-654",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Brace expansion and globs in the command word get no decision: `{op,item} get x` runs `op item get x`, and `/usr/local/bin/o[p] read x` runs op. Neither `{` nor a glob character is listed as unreadable, so the call counts as plain and `runs_secret` sees the literal words `{op,item}` and `o[p]`, which match no tool. The same gap reaches fish (`{fish,-icop\\ read\\ x}`). The doc's declared open limits name neither form, and the raw-text deny rules miss them too.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read docs/conventions/core.md or testing.md before auditing, so its nit is not checked against §Comments."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9223027,
+  "duration_ms": 260785,
+  "num_turns": 15,
+  "tokens": {
+    "input": 16,
+    "output": 12130,
+    "cache_read": 344489,
+    "cache_creation": 53401,
+    "total": 410036
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 58,
+      "output": 36422,
+      "cache_read": 668033,
+      "cache_creation": 134544,
+      "cost_usd": 1.6952015999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 9418,
+      "cache_read": 168201,
+      "cache_creation": 46418,
+      "cost_usd": 0.22710110000000003
+    }
+  ],
+  "permission_denials": []
+}
