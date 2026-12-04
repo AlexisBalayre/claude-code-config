@@ -129,7 +129,7 @@ fn replaces_a_longer_existing_target_without_leaving_its_tail() {
 }
 
 #[test]
-fn leaves_no_staged_file_behind() {
+fn leaves_no_staged_file_after_an_install() {
     let clean = Fixture::new("drafts-no-stage-left");
     let out = clean.install();
     assert_eq!(out.code, 0, "{}", out.text());

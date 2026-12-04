@@ -276,7 +276,7 @@ pub fn run(args: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::open_target;
+    use super::{open_target, replace, Target};
     use crate::nofollow::Dir;
     use std::fs;
     use std::os::unix::fs::symlink;
@@ -297,6 +297,30 @@ mod tests {
             assert!(refused.is_err_and(|reason| reason.contains("is a link")));
         }
         assert_eq!(fs::read_dir(&outside).expect("list").count(), 0);
+        fs::remove_dir_all(&base).expect("remove the directory");
+    }
+
+    /// A swap that fails after the staged file is written, here by a folder at the target name,
+    /// takes the staged name away again.
+    #[test]
+    fn a_failed_swap_removes_the_staged_file() {
+        let base = std::env::temp_dir().join(format!("replace-fail-{}", std::process::id()));
+        let tree = base.join("tree");
+        fs::create_dir_all(tree.join("f/kept")).expect("create a folder in the way");
+        let draft = base.join("draft");
+        fs::write(&draft, "new\n").expect("write the draft");
+        let root = Dir::root(&tree.display().to_string()).expect("open the tree");
+        let target = Target {
+            held: None,
+            name: "f".to_string(),
+            current: None,
+        };
+        assert!(replace(&root, &target, &draft, b"new\n").is_err());
+        let names: Vec<_> = fs::read_dir(&tree)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["f"]);
         fs::remove_dir_all(&base).expect("remove the directory");
     }
 }
