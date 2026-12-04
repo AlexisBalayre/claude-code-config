@@ -79,6 +79,56 @@ fn a_secrets_tool_in_a_call_the_parser_refuses_is_denied() {
 }
 
 #[test]
+fn a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied() {
+    for command in [
+        "$x SECURITY help",
+        "$HOME/bin/x read",
+        "echo $HOME; SECURITY help",
+        "function f { op read x; }; f",
+        "f() { op read x; }; f",
+        "find . -exec op read {} \\;",
+        "find . -execdir security help \\;",
+        "echo `op read x`",
+        "sh -c 'op read x'",
+        "bash -lc 'SECURITY help'",
+        "eval 'op read x'",
+        "cat x # a note \\\nop read x",
+        "# a note \\\nnpm --prefix x run secrets",
+        "echo $'x'; ./secrets.sh",
+        "./scripts/load_secrets.py > o",
+        "npm --prefix x run secrets",
+        "pnpm --filter app run secrets:dev",
+        "pnpm exec --filter app op read x",
+        "env -P dir op read x",
+        "xargs -J % op read %",
+        "sudo -E security help",
+        "echo hi\rSECURITY help",
+        "${ op read x; }",
+    ] {
+        assert_eq!(decision(command), "deny", "{command:?}");
+    }
+}
+
+#[test]
+fn a_benign_call_near_an_unreadable_form_is_left_alone() {
+    for command in [
+        "echo $HOME",
+        "find . -name x -exec ls {} \\;",
+        "bash -c 'ls'",
+        "function f { ls; }; f",
+        "npm --prefix x run build",
+        "pnpm exec --filter app vitest",
+        "env -P dir ls",
+        "xargs -J % echo %",
+        "cat secrets.md",
+        "echo `date`",
+        "echo \"STATUS 1: #1 refuse secrets forms\" > o",
+    ] {
+        assert_eq!(decision(command), "none", "{command:?}");
+    }
+}
+
+#[test]
 fn a_backslash_newline_does_not_split_a_secrets_call() {
     for command in [
         "aws --region us-east-1 \\\n  ssm get-parameter --name x",

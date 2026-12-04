@@ -528,6 +528,7 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
 /// names and commit subjects name the word all the time.
 fn runs_secret(command: &[&str]) -> bool {
     let mut value_options: &[&str] = &[];
+    let mut wrapped = false;
     let mut at = 0;
     while let Some(word) = command.get(at) {
         // macOS finds `SECURITY` as `security`.
@@ -539,7 +540,8 @@ fn runs_secret(command: &[&str]) -> bool {
         let number = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
         let duration = number.starts_with(|c: char| c.is_ascii_digit())
             && number.bytes().all(|c| c.is_ascii_digit() || c == b'.');
-        if let Some((_, options)) = RUN_NEXT.iter().find(|(prefix, _)| *prefix == name) {
+        if let Some((prefix, options)) = RUN_NEXT.iter().find(|(prefix, _)| *prefix == name) {
+            wrapped |= !options.is_empty() || matches!(*prefix, "exec");
             value_options = options;
             at += 1;
         } else if value_options.contains(word) {
@@ -547,7 +549,18 @@ fn runs_secret(command: &[&str]) -> bool {
         } else if word.starts_with('-') || assignment || duration {
             at += 1;
         } else {
-            return invokes_secret(name, &command[at + 1..]);
+            let rest = &command[at + 1..];
+            // The options a wrapper takes a value for are too many to list: a secrets tool
+            // named anywhere after a wrapper or a package runner counts.
+            let runner =
+                wrapped || matches!(name.as_str(), "npx" | "bunx" | "pnpm" | "npm" | "yarn");
+            return invokes_secret(name, rest)
+                || runner
+                    && rest.iter().enumerate().any(|(i, later)| {
+                        let tool = basename(later).to_ascii_lowercase();
+                        SECRET_TOOLS.iter().any(|(t, _)| *t == tool)
+                            && invokes_secret(&tool, &rest[i + 1..])
+                    });
         }
     }
     false
@@ -571,23 +584,33 @@ pub fn run_secrets() {
     for c in command.chars() {
         match c {
             '\n' if !escaped => flat.push(';'),
+            '\r' => flat.push(';'),
             _ => flat.push(c),
         }
         escaped = c == '\\' && !escaped;
     }
     // `shell_words` knows no comment and no `$(` inside double quotes, so a call with either
-    // also goes to the word scan: the denies of both checks count.
+    // also goes to the word scan: the denies of both checks count. So does a call with a
+    // construct the split cannot read (an expansion, a backtick, a function body, `-exec`,
+    // `eval`, a shell's `-c`): a tool named anywhere in it is refused.
     let words = shell_words(&flat);
-    let plain = !command.contains('#')
-        && words
-            .as_ref()
-            .is_some_and(|words| words.iter().all(|word| !word.contains("$(")));
+    let lowered = command.to_ascii_lowercase();
+    let unreadable = ["`", "$", "function", "eval", "-exec"]
+        .iter()
+        .any(|text| lowered.contains(text))
+        || words.as_ref().is_some_and(|words| {
+            words.windows(2).any(|pair| {
+                matches!(basename(&pair[0]), "bash" | "sh" | "zsh") && inline_code("sh", &pair[1])
+            })
+        });
+    let plain = !command.contains('#') && !unreadable && words.is_some();
     let parsed = words.and_then(split_commands);
     let found = parsed.as_ref().and_then(|commands| {
         commands
             .iter()
             .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())
-            .find(|words| runs_secret(words))
+            // A command named by an expansion is unreadable.
+            .find(|words| runs_secret(words) || words.first().is_some_and(|w| w.starts_with('$')))
             .map(|words| words.join(" "))
     });
     let shown = match found {
@@ -614,31 +637,50 @@ pub fn run_secrets() {
                     bare = bare.replace(&path, " ");
                 }
             }
-            let mut lower = String::new();
-            let mut escaped = false;
-            for c in bare.to_ascii_lowercase().chars() {
-                if escaped && c == '\n' {
-                    escaped = false;
-                    continue;
+            // A comment ends at a backslash-newline, so the lines also count apart.
+            let seen = [true, false].into_iter().any(|join| {
+                let mut lower = String::new();
+                let mut escaped = false;
+                for c in bare.to_ascii_lowercase().chars() {
+                    if escaped && c == '\n' {
+                        escaped = false;
+                        if !join {
+                            lower.push(' ');
+                        }
+                        continue;
+                    }
+                    escaped = c == '\\' && !escaped;
+                    if !matches!(c, '\'' | '"' | '\\') {
+                        lower.push(c);
+                    }
                 }
-                escaped = c == '\\' && !escaped;
-                if !matches!(c, '\'' | '"' | '\\') {
-                    lower.push(c);
-                }
-            }
-            let words: Vec<&str> = lower
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-                .collect();
-            let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
-                words.contains(tool)
-                    && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
-            });
-            let script = SCRIPT_RUNNERS.iter().any(|runner| words.contains(runner))
-                && words.iter().any(|word| {
-                    word.strip_prefix("secrets")
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '-']))
+                let words: Vec<&str> = lower
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                    .collect();
+                let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
+                    words.contains(tool)
+                        && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
                 });
-            (tool || script).then(|| command.to_owned())
+                // A script named for secrets, run by any word the call hides it behind.
+                let script = SCRIPT_RUNNERS.iter().any(|runner| words.contains(runner))
+                    && words.iter().any(|word| {
+                        word.strip_prefix("secrets")
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '-']))
+                    });
+                // A script file named for secrets (`secrets.sh`, `load_secrets.py`) behind a
+                // call the split cannot read; a status line that says `secrets` is no file.
+                let file = lower
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || "_-./".contains(c)))
+                    .any(|token| {
+                        let name = basename(token);
+                        (name.starts_with("secrets") || name.contains("_secrets"))
+                            && name.split_once('.').is_some_and(|(_, ext)| {
+                                ext.starts_with(|c: char| c.is_ascii_alphabetic())
+                            })
+                    });
+                tool || script || file
+            });
+            seen.then(|| command.to_owned())
         }
     };
     let Some(shown) = shown else { return };
