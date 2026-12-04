@@ -1,0 +1,261 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T13:22:40.804Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47340267368",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47340267368",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ea54517ceafbc67c5d256bf5035fbc01df121525",
+  "source": "pr",
+  "pr_number": 248,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "302-304",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Switching the dry-run checkout from `-m -u` to `-i -m` removes the only check that caught an untracked visible file differing from an added path only in case. On a case-insensitive filesystem (macOS), the command now goes on and `restore --worktree` overwrites that untracked file, so its content is lost.",
+      "body": "**Concern.** The commit adds a visible path such as `docs/readme.md`, and the worker's macOS worktree holds an untracked or ignored `docs/README.md`. Before this PR the take command stopped on it. Now it overwrites it.\n\n```\n&& {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -i -m {head} {id} \\\n&& ! {adds} | grep -zivE {lead} | xargs -0r {PINNED_GIT} -C {worktree} \\\n--literal-pathspecs ls-files -z --others -- | grep -zq . \\\n```\n\n- **What used to catch it:** `read-tree --dry-run -m -u` ran `verify_absent` on each added path. On a case-folding filesystem its `lstat(\"readme.md\")` finds `README.md`, which has no index entry, so read-tree refused with \"untracked working tree file would be overwritten\".\n- **What `-i` changes:** it sets index-only mode, and `verify_absent` returns at once.\n- **Why the `ls-files --others` check misses it:** under `--literal-pathspecs`, pathspec matching is case-sensitive unless a pathspec carries `:(icase)`, and `core.ignorecase` does not change that. So `README.md` is not listed.\n- **Why `run()` misses it:** its case-folded in-the-way check (L512-535) runs only over `added.iter().filter(|path| left_to_the_lead(path))`. Visible added paths never reach it.\n- **What follows:** the command reaches `reset --soft`, and then `restore --staged --worktree` force-checks-out the visible paths (L330-340). That unlinks the user's `README.md` and writes the merge's blob.\n\nThe PR's declared merge danger covers hidden names only, not this visible case.\n\n**Possible fix.** `-u` cannot come back, since it stats hidden paths, and `--icase-pathspecs` cannot be combined with `--literal-pathspecs`. Extend `run()`'s in-the-way loop, which runs outside the sandbox, to every added path: refuse when `tree.join(path).symlink_metadata().is_ok() && !is_tracked(path)`, using the existing case-folded `is_tracked`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea54517ceafbc67c5d256bf5035fbc01df121525/tools/hooks-rs/src/worker_merge.rs#L302-L304",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "133-137",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`HIDDEN_NAMES` is a hard-coded copy of four `Read` denies from this repo's `.claude/settings.json`. The worker's sandbox, though, hides whatever the merged `Read` denies of every settings layer name. The PR also deleted the documented way to recover when a hidden path falls outside the list.",
+      "body": "**Concern.** worker-merge decides what is \"hidden\" from a fixed list:\n\n```rust\npub(crate) const HIDDEN_NAMES: [&str; 4] =\n    [\".env*\", \"secrets.env*\", \"secrets.*.env\", \"**/credentials*\"];\n```\n\nThe worker is launched with `--settings <file>` (worker_launch.rs:1027-1028) and no `--setting-sources`, so the user, project, local and managed layers all still merge. Claude Code turns every `Read(...)` deny of those layers into a sandbox read deny. Two realistic setups fall outside the list:\n\n- A user-level `Read(**/.env*)`. It hides `frontend/.env.example`, which `names_a_hidden_name_for_the_lead_to_install` pins as *shown*.\n- An adopter's project deny such as `Read(**/*.pem)`. Adopters run the release binary, so the doc comment's \"a deny added there must be added here too\" does not reach them.\n\nFor such a path the ticket's failure modes come back:\n\n- **Change or delete:** the command stops before the branch moves, at `diff --quiet` or silently at `ls-files --modified`.\n- **Add:** nothing stops it before `reset --soft`, and then `restore --staged --worktree` fails on `unable to stat just-written file` with HEAD already moved.\n\nThe PR also removed the recovery. The user-run block in `docs/workflow.md` and the SKILL's **Hidden path** bullet are gone. SKILL.md:64 now says \"no one runs it elsewhere\", and docs/workflow.md:110 and worker-merge.md:14 say to run the command in the worker's sandbox only. Before this PR, every hidden path had a documented route. Now a path outside the list has none.\n\nSites that rely on the fixed set: `hidden_pattern()`/`left_to_the_lead()` (worker_merge.rs:216-243), the take's `{hidden}`/`{lead}` filters (worker_merge.rs:282-309), and the restore split (worker_merge.rs:330-340).\n\n**Fix options.** Build the hidden set at worker-merge time from the `Read(...)` deny rules of the settings files the worker loads (at least the worktree's `.claude/settings.json` at `<head>` and `~/.claude/settings.json`). Otherwise, keep a documented fallback for a path outside the list and say in worker-merge.md that only these four are covered.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea54517ceafbc67c5d256bf5035fbc01df121525/tools/hooks-rs/src/worker_launch.rs#L133-L137",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "618-670",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the take command's `grep -ziE`/`-zivE` filters (restore) and `grep -zivE` (diff steps) can lose `-i` and `names_a_hidden_name_for_the_lead_to_install` still passes. `.ENV.local` and `Sub/Credentials.json` are in the hidden list, but after the take the test asserts only that `credentials/x` is absent, so a case-sensitive mutant that writes those two into the worktree goes unnoticed. The report assertion does not help: it comes from `left_to_the_lead`'s `(?i)`, not from the command's grep.",
+      "body": "**Narrowed by validation.** The restore filters on the shared `lead` string are already pinned: `the_printed_command_writes_nothing_under_claude_but_the_index` asserts `D .CLAUDE/upper` (L987). The gap is in the diff-step and add-step filters, `grep -zivE {hidden}` at src/worker_merge.rs:298 and 300 and the `{adds} ... {lead}` filters at 303 and 305.\n\nOnly the sandbox makes these filters matter, because they keep the command from stat-ing a path it cannot read. The single take with an unreadable directory, `takes_a_hidden_name` (L573), uses the lower-case `credentials/key`. `names_a_hidden_name_for_the_lead_to_install` takes with every path readable, so a case-variant such as `.ENV.local` that slips past a case-sensitive `{hidden}` reaches `diff --quiet`, which finds nothing to object to.\n\n**Missing test.** Add a case-variant to the unreadable-directory take, for example a `Credentials/key` that is added, changed and deleted under a `chmod 000` directory, and assert exit 0 and the new head. Dropping `-i` from any of those four greps then makes git stat the unreadable path and stop.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea54517ceafbc67c5d256bf5035fbc01df121525/tools/hooks-rs/tests/worker_merge.rs#L618-L670",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "618-670",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no `shown` path ends a hidden name with extra characters, so dropping the `(/|$)` suffix of `hidden_pattern()` passes. `secrets.prodXenv` is not distinguishing, because the escaped `\\.` before `env` already rejects it. Without the suffix, `secrets.prod.env.bak` (and `secrets.prod.envx`) would be read as hidden by the report and by every grep filter; `secrets.*.env` is anchored at the end, so it is not hidden.",
+      "body": "**Mutant.** `format!(\"{any}{name}\")` with no `(/|$)` in `hidden_pattern()` (src/worker_merge.rs:219-232). The `.env*`, `secrets.env*` and `**/credentials*` patterns all end in `[^/]*`, so the suffix does nothing for them. Only `secrets.*.env`, which becomes `^secrets\\.[^/]*\\.env(/|$)`, depends on it. Every current `hidden` and `shown` entry classifies the same under the mutant, so the suite stays green.\n\n**Missing case.** Add `secrets.prod.env.bak` to `shown`. The visible-file check after the take then asserts it is written, and the report list check asserts it is not named.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea54517ceafbc67c5d256bf5035fbc01df121525/tools/hooks-rs/tests/worker_merge.rs#L630-L640",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "745-762",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `is_tracked` has two mutants that pass. (a) Dropping `.to_lowercase()` of `tracked` passes, because the case test tracks a lower-case `credentials/a` and adds `Credentials/b`, so only the `above` fold is exercised. (b) Dropping the `starts_with('/')` check passes, because no test tracks a sibling that shares the prefix; the untracked in-the-way file would then be treated as tracked and the refusal lost. Both lead to a silent skip of the in-the-way refusal, or to a false refusal on case-folding systems.",
+      "body": "`is_tracked` in `run()` (src/worker_merge.rs:499-510) folds the tracked names with `.to_lowercase()` and requires a `/` after a prefix match. No test exercises either:\n\n- **(a)** Every tracked name in the fixtures is already lower-case.\n- **(b)** No `above` that a refusal test uses is a bare string prefix of a tracked name.\n\n**Missing tests.**\n\n```rust\n#[test]\nfn refuses_a_hidden_folder_whose_tracked_neighbour_only_shares_its_prefix() {\n    let fixture = Fixture::new(\"merge-hidden-prefix-neighbour\");\n    fixture.commit_in_tree(\".env.d2/z\", \"z\\n\");\n    fixture.move_trunk(\".env.d/x\", \"k\\n\");\n    write(&fixture.tree.join(\".env.d/y\"), \"mine\\n\");\n    fixture.assert_refused(\".env.d is in the worktree and not in the branch\");\n}\n\n#[test]\nfn takes_a_hidden_path_into_a_tracked_folder_whose_tracked_name_has_upper_case() {\n    let fixture = Fixture::new(\"merge-hidden-tracked-upper\");\n    fixture.commit_in_tree(\"Credentials/a\", \"a\\n\");\n    fixture.move_trunk(\"credentials/b\", \"b\\n\");\n    write(&fixture.tree.join(\"credentials/y\"), \"mine\\n\");\n    let out = fixture.merge();\n    assert_eq!(out.code, 0, \"{}\", out.text());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea54517ceafbc67c5d256bf5035fbc01df121525/tools/hooks-rs/tests/worker_merge.rs#L745-L762",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "312-326, 517-527",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`run()` accepts an empty file at a hidden folder name an added path needs (`left_behind` walks every ancestor), but the take command's leading-path test `{ test -d {path} || test ! -e {path}; }` still runs on ancestors of lead-only paths; in a sandbox that binds `/dev/null` there both tests fail, so e.g. adding `credentials/key` over an empty `credentials` stub makes `run()` succeed and the printed command exit non-zero with no message, before `reset --soft`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "298",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With `pipefail` on in the worker's shell (Claude Code's Bash snapshot carries the user's `set -o` options), a merge whose changed paths are all hidden (e.g. the trunk only edits `.env.example`) stops silently: `{diff} | grep -zivE {hidden} | xargs -0r ... diff --quiet` has grep exit 1 on empty output, failing the `&&` chain. A `{ grep -zivE {hidden} || [ $? -eq 1 ]; }` stage, or skipping the step in Rust when every changed path is left to the lead, avoids it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "300-305",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `ls-files --modified` stop and the visible added-path `ls-files --others` stop both end in `grep -zq .`, so they exit 1 with no output and the worker cannot tell which file to move; the base's `| grep .` printed the path. Piping the NUL-separated names through `tr '\\0' '\\n' | grep .` keeps the stop and names the file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "499-527",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The in-the-way check in `run()` lowercases the head's tracked names on every OS, not only where the filesystem folds case: on Linux, a head tracking `.ENV` makes an untracked, non-empty `.env` in the way of an added `.env` count as tracked, so it is not refused and the lead's install silently replaces it (install-drafts still refuses links and hard links). Folding only when the worktree's `core.ignorecase` is true would match the filesystem.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "245-251",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `STUB` doc comment is stale after ea54517: it says \"`run()` refuses an added path left to the lead that already exists in the worktree\", but `run()` now passes over an empty regular file (`left_behind`) and a tracked path (`is_tracked`); it should say `run()` refuses an untracked non-empty file, link or folder in the way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "94",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "docs/workflow.md:94 lists the hidden names as \"(`.env*`, `credentials*`)\" and the lead SKILL's **Files left to install** as \"(`.env*` at the root, any `credentials*`)\", both omitting `secrets.env*` and `secrets.*.env` from `HIDDEN_NAMES`, which worker-merge.md lists in full; a lead would not expect `secrets.env.local` to get the index-only treatment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "289",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment line \"lists it, and grep -q stops the command without naming it. For an added path, ls-files looks for\" in `take()` runs well past the ~100-column width of the surrounding comments.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "765-774",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_visible_added_path` is subsumed by the next test, `..._even_if_its_blocker_looks_like_a_stub`, which runs the same setup with the stub script replaced by `exit 0`, so its stop can only come from the visible-path branch; delete the first (-10).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "742-749",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`takes_an_added_hidden_path_into_a_tracked_folder` reaches the same `is_tracked` branch as `..._whatever_its_case`, which also pins the case fold; anything that breaks the exact-case test breaks the case test too, so delete the exact-case one (-8).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "729-735",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`refuses_an_untracked_file_in_the_way_of_an_added_claude_path` runs the same in-the-way loop in `run()` as `refuses_an_untracked_file_in_the_way_of_an_added_hidden_path`, differing only in the `left_to_the_lead` alternative; fold the `.claude/new` case into one parameterized test or drop it (-7).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_merge.rs",
+      "line": "520-530",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`symlink_metadata` is called twice on `tree.join(above)` in the in-the-way closure; one call, `.symlink_metadata().is_ok_and(|m| !(m.is_file() && m.len() == 0)) && !is_tracked(above)`, drops the `left_behind` binding (-5 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "64",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "\"Plain `verify` refuses that tree … until they are installed\" does not hold for hidden paths, which the PR now routes here: on Linux the sandbox binds `/dev/null` over every tracked root `.env*`, so `git status` shows ` M .env.example` and `verify`'s clean check stays false even after install; on macOS a hidden file's lstat fails and `git status` skips it, so verify can stamp before the install. The user-run route ended in the same tree.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "737-743",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `takes_an_added_hidden_path_over_an_empty_file_a_sandbox_left` runs only `fixture.merge()` and never the printed take. The take command's stub script prints a regular empty file, so `grep .` succeeds and the take command stops (the `!` on that pipeline), even though `run()` said the lead may install over it. No test runs the printed command over a leftover empty file, so the contract between `run()` and the command for that case (outside the sandbox the leftover is a regular file) is unpinned in either direction. Decide the intended behaviour and pin it: take after the merge and assert the exit code and head.",
+      "refutation": "ea54517 changed only `run()` (the `left_behind` skip), and reverting it makes this test fail with exit 2, so the test pins the change. The stub contract is pinned on its own by `the_stub_script_passes_over_a_device_and_prints_a_link_or_a_file` (L699). Inside a Linux sandbox the leftover is bound as `/dev/null`, which STUB skips, so a take over a regular empty file outside the sandbox would only assert incidental behaviour, not the contract. The finding names no mutant of the change that passes."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 8.233581199999996,
+  "duration_ms": 1019761,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 27821,
+    "cache_read": 468952,
+    "cache_creation": 79345,
+    "total": 576134
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 184,
+      "output": 184760,
+      "cache_read": 5553923,
+      "cache_creation": 475667,
+      "cost_usd": 7.4230905999999965
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 74,
+      "output": 30176,
+      "cache_read": 771726,
+      "cache_creation": 172564,
+      "cost_usd": 0.8104905999999997
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Glob",
+      "input": "{\"pattern\":\"*\",\"path\":\"/home/runner/.claude/shell-snapshots\"}"
+    }
+  ]
+}
