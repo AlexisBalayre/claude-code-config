@@ -104,7 +104,7 @@ Otherwise the loop reads the inbox too:
 
 `while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --inbox; .claude/bin/claude-hooks board --changes; sleep 300; done 2>&1`
 
-`board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> needs <head>: <failing ready-check names>` once that head's own review round has finished with findings, `#<n> red <head> failed: <count>`, `#<n> threads ...`, `#<n> conflict paths: <count>`: counts and ready-check's own check names, never a worker's name or a path) and nothing else, so the loop wakes you only on its output: an error, a new inbox line it reads, a merged PR, or such an action. While it runs, it alone calls its commands.
+`board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> needs <head>: <failing ready-check names>` once that head's review verdict counts findings, `#<n> red <head> failed: <count>`, `#<n> threads ...`, `#<n> conflict paths: <count>`: counts and ready-check's own check names, never a worker's name or a path) and nothing else, so the loop wakes you only on its output: an error, a new inbox line it reads, a merged PR, or such an action. While it runs, it alone calls its commands.
 
 ## 8. After the merge
 
