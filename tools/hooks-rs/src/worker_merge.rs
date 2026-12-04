@@ -286,7 +286,7 @@ fn take(
     // The worker cannot read a hidden path, and a stat of one that exists in its tree fails: the
     // checks below leave it out. `read-tree -i` ignores the worktree, which would also let
     // through a changed file the worker cannot read that is not hidden: `ls-files --modified`
-    // lists it, and grep prints it and stops the command. For an added path, ls-files looks for
+    // lists it, and grep -q stops the command without naming it. For an added path, ls-files looks for
     // any file git does not track, ignored ones included.
     let mut command = format!(
         "! {{ find {written} \\( -type l -o -type f -links +1 \\) \
@@ -514,7 +514,17 @@ pub fn run(args: &[String]) {
                 .ancestors()
                 .filter_map(Path::to_str)
                 .filter(|above| !above.is_empty() && left_to_the_lead(above))
-                .find(|above| tree.join(above).symlink_metadata().is_ok() && !is_tracked(above));
+                .find(|above| {
+                    // A sandbox that binds over a missing denied path leaves an empty file: it
+                    // holds nothing, and the lead installs over it.
+                    let left_behind = tree
+                        .join(above)
+                        .symlink_metadata()
+                        .is_ok_and(|meta| meta.is_file() && meta.len() == 0);
+                    tree.join(above).symlink_metadata().is_ok()
+                        && !left_behind
+                        && !is_tracked(above)
+                });
             if let Some(above) = in_the_way {
                 return Err(format!(
                     "{above} is in the worktree and not in the branch, in the way of {path}, a \

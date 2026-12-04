@@ -633,6 +633,10 @@ fn names_a_hidden_name_for_the_lead_to_install() {
         "env",
         "plain.txt",
         "a/.envs/x",
+        "notcredentials.txt",
+        "xenv.txt",
+        "secretsXenv.bak",
+        "secrets.prodXenv",
     ];
     for path in hidden.iter().chain(&shown) {
         fixture.move_trunk(path, "k\n");
@@ -722,6 +726,23 @@ fn refuses_an_untracked_file_in_a_folder_an_added_hidden_path_needs() {
 }
 
 #[test]
+fn refuses_an_untracked_file_in_the_way_of_an_added_claude_path() {
+    let fixture = Fixture::new("merge-claude-in-the-way");
+    fixture.move_trunk(".claude/new", "k\n");
+    write(&fixture.tree.join(".claude/new"), "mine\n");
+    fixture.assert_refused("in the way of .claude/new");
+}
+
+#[test]
+fn takes_an_added_hidden_path_over_an_empty_file_a_sandbox_left() {
+    let fixture = Fixture::new("merge-hidden-over-empty-file");
+    fixture.move_trunk(".env.test", "k\n");
+    write(&fixture.tree.join(".env.test"), "");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
 fn takes_an_added_hidden_path_into_a_tracked_folder() {
     let fixture = Fixture::new("merge-hidden-into-tracked-folder");
     fixture.commit_in_tree("credentials/a", "a\n");
@@ -733,8 +754,9 @@ fn takes_an_added_hidden_path_into_a_tracked_folder() {
 #[test]
 fn takes_an_added_hidden_path_into_a_tracked_folder_whatever_its_case() {
     let fixture = Fixture::new("merge-hidden-into-tracked-folder-case");
-    fixture.commit_in_tree("Credentials/a", "a\n");
+    fixture.commit_in_tree("credentials/a", "a\n");
     fixture.move_trunk("Credentials/b", "b\n");
+    write(&fixture.tree.join("Credentials/y"), "mine\n");
     let out = fixture.merge();
     assert_eq!(out.code, 0, "{}", out.text());
 }
