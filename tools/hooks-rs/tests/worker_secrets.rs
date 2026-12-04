@@ -124,6 +124,9 @@ fn a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied() {
         "/usr/bin/fish --comm 'x'",
         "fish -ic'op read x' # don't",
         "fi''sh -ic'op read x' # don't",
+        "fi$'s'h -ic'op read x'",
+        "fi$\"s\"h -ic'op read x'",
+        "echo # '\nfish -ic\"op read x\" #'",
         "echo it's",
         "fish -ic'op read x' <<EOF\nit's\nEOF",
         "fish -ic$'op read x'",
@@ -170,6 +173,30 @@ fn a_benign_call_near_an_unreadable_form_is_left_alone() {
         "echo \"STATUS 1: #1 refuse secrets forms\" > o",
     ] {
         assert_eq!(decision(command), "none", "{command:?}");
+    }
+}
+
+/// The reason text of the deny on a Bash call.
+fn reason(command: &str) -> String {
+    let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {"command": command}});
+    let out = run(&mut hook("worker-secrets"), &payload.to_string());
+    let output: Value = serde_json::from_str(&out.stdout).expect("the decision is JSON");
+    output["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn each_deny_carries_its_own_advice() {
+    let own = "is the user's own to run";
+    // A call the splitter cannot read is the worker's to rewrite, not the user's to run.
+    let unread = reason("echo it's");
+    assert!(unread.contains("rewrite it"), "{unread}");
+    assert!(!unread.contains(own), "{unread}");
+    for command in ["fish -ic'op read x'", "SECURITY help", "fi$'s'h -c 'x'"] {
+        let text = reason(command);
+        assert!(text.contains(own), "{command}: {text}");
     }
 }
 

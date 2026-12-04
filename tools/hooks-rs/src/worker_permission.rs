@@ -605,7 +605,7 @@ pub fn run_secrets() {
     // `f\ish`, so no text match of the raw call can be trusted.
     let Some(split) = words.as_ref() else {
         secrets_deny(
-            "a call the splitter cannot read (an unbalanced quote, a heredoc, `$'..'`): rewrite it without them",
+            "a call the splitter cannot read (an unbalanced quote or a trailing backslash): rewrite it without them",
             false,
         );
         return;
@@ -694,6 +694,7 @@ pub fn run_secrets() {
                 }
             }
             // A comment ends at a backslash-newline, so the lines also count apart.
+            let fish_hit = std::cell::Cell::new(false);
             let seen = [true, false].into_iter().any(|join| {
                 let mut lower = String::new();
                 let mut escaped = false;
@@ -715,6 +716,21 @@ pub fn run_secrets() {
                 let words: Vec<&str> = lower
                     .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
                     .collect();
+                // The scan decodes `fi$'s'h` to `fish`: a later `--` word or a short cluster
+                // holding `c` (`C` is lowered) may carry its code.
+                let fish = words.iter().enumerate().any(|(at, word)| {
+                    *word == "fish"
+                        && words[at + 1..].iter().any(|arg| {
+                            arg.starts_with("--")
+                                || arg.strip_prefix('-').is_some_and(|flags| {
+                                    flags
+                                        .chars()
+                                        .take_while(char::is_ascii_alphabetic)
+                                        .any(|c| c == 'c')
+                                })
+                        })
+                });
+                fish_hit.set(fish_hit.get() || fish);
                 let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
                     words.contains(tool)
                         && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
@@ -748,8 +764,12 @@ pub fn run_secrets() {
                                         | "mts"
                                 )
                     });
-                tool || script || file
+                tool || script || file || fish
             });
+            if fish_hit.get() {
+                secrets_deny("fish with inline code, which no text match reads", true);
+                return;
+            }
             seen.then(|| command.to_owned())
         }
     };
