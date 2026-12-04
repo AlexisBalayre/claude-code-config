@@ -322,7 +322,21 @@ impl Board {
             pr["headRefName"].as_str().unwrap_or_default(),
             self.statuses.owner(&format!(r"#{number}\b")),
         );
-        let found = actions(head, &word, &report.red, report.threads, &merge);
+        let needs = needs(
+            report.newest.as_ref(),
+            head,
+            pr["isDraft"] == true,
+            report.importants,
+            &failing,
+        );
+        let found = actions(
+            head,
+            &word,
+            &report.red,
+            report.threads,
+            &merge,
+            needs.as_deref(),
+        );
         (row, word, notices, found)
     }
 
@@ -438,6 +452,20 @@ fn inbox(work: &Path) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", mark.display()))
 }
 
+/// The failing checks of a head whose own review round finished with findings. Only that round
+/// counts: a round on an older commit, or none yet, leaves the head unreported, so a past
+/// round's findings never show on a new head.
+fn needs(
+    newest: Option<&(String, String)>,
+    head: &str,
+    draft: bool,
+    importants: Option<u64>,
+    failing: &[&str],
+) -> Option<String> {
+    let own_round = newest.is_some_and(|(_, oid)| oid == head);
+    (own_round && !draft && importants > Some(0)).then(|| failing.join(","))
+}
+
 /// One thing on a PR that needs the lead: a kind and a detail that changes with the thing.
 type Action = (&'static str, String);
 
@@ -450,12 +478,16 @@ fn actions(
     red: &[String],
     threads: (usize, u64),
     merge: &str,
+    needs: Option<&str>,
 ) -> Vec<Action> {
     let mut found = Vec::new();
     // The head is in the line, so a new head that is ready or red again is new.
     let head = sha7(head);
     if word == "ready" {
         found.push(("ready", head.to_owned()));
+    }
+    if let Some(fails) = needs {
+        found.push(("needs", format!("{head}: {fails}")));
     }
     if word == "CI failed" {
         found.push(("red", format!("{head} failed: {}", red.len())));
@@ -641,27 +673,73 @@ pub fn run(args: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{actions, changed};
+    use super::{actions, changed, needs};
     use std::path::{Path, PathBuf};
 
     #[test]
     fn a_quiet_pr_has_no_action() {
-        assert!(actions("abcdef0123", "CI pending", &[], (0, 2), "clean").is_empty());
+        assert!(actions("abcdef0123", "CI pending", &[], (0, 2), "clean", None).is_empty());
     }
 
     #[test]
     fn reads_ready_red_threads_and_conflicts() {
         let red = ["build=FAILURE".to_owned()];
         assert_eq!(
-            actions("abcdef0123", "CI failed", &red, (1, 3), "conflicts: a b"),
+            actions(
+                "abcdef0123",
+                "CI failed",
+                &red,
+                (1, 3),
+                "conflicts: a b",
+                None
+            ),
             [
                 ("red", "abcdef0 failed: 1".to_owned()),
                 ("threads", "open, 3 in all".to_owned()),
                 ("conflict", "paths: 2".to_owned())
             ]
         );
-        let ready = actions("abcdef0123", "ready", &[], (0, 0), "clean");
+        let ready = actions("abcdef0123", "ready", &[], (0, 0), "clean", None);
         assert_eq!(ready, [("ready", "abcdef0".to_owned())]);
+    }
+
+    #[test]
+    fn needs_prints_once_per_head_and_again_on_a_new_one() {
+        let work = state("needs");
+        let on = |head: &str| {
+            let found = actions(
+                head,
+                "1 important",
+                &[],
+                (0, 0),
+                "clean",
+                Some("importants,review"),
+            );
+            lines(&work, &[(7, found)]).unwrap()
+        };
+        assert_eq!(on("abcdef0123"), "#7 needs abcdef0: importants,review\n");
+        assert_eq!(on("abcdef0123"), "");
+        assert_eq!(on("1234567abc"), "#7 needs 1234567: importants,review\n");
+    }
+
+    #[test]
+    fn needs_only_on_the_head_s_own_finished_round() {
+        let round = |oid: &str| ("2026-12-04T10:00:00Z".to_owned(), oid.to_owned());
+        let (own, old) = (round("abc"), round("old"));
+        let fails = ["review", "importants"];
+        let with = |newest: Option<&(String, String)>, draft, importants| {
+            needs(newest, "abc", draft, importants, &fails)
+        };
+        assert_eq!(
+            with(Some(&own), false, Some(2)).as_deref(),
+            Some("review,importants")
+        );
+        // A past round's findings on a new head, no round yet, no verdict, no findings, a draft.
+        assert_eq!(with(Some(&old), false, Some(2)), None);
+        assert_eq!(with(None, false, Some(2)), None);
+        assert_eq!(with(Some(&own), false, None), None);
+        assert_eq!(with(Some(&own), false, Some(0)), None);
+        assert_eq!(with(Some(&own), true, Some(2)), None);
     }
 
     fn state(name: &str) -> PathBuf {
@@ -681,7 +759,7 @@ mod tests {
         let checks = vec!["a=FAILURE".to_owned(); count];
         vec![(
             7,
-            actions("abcdef0123", "CI failed", &checks, (0, 0), "clean"),
+            actions("abcdef0123", "CI failed", &checks, (0, 0), "clean", None),
         )]
     }
 
@@ -717,6 +795,7 @@ mod tests {
                     &["a=FAILURE".to_owned()],
                     (0, 0),
                     "clean",
+                    None,
                 ),
             )]
         };
