@@ -79,6 +79,131 @@ fn a_secrets_tool_in_a_call_the_parser_refuses_is_denied() {
 }
 
 #[test]
+fn a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied() {
+    for command in [
+        "$x SECURITY help",
+        "$HOME/bin/x read",
+        "echo $HOME; SECURITY help",
+        "function f { op read x; }; f",
+        "f() { op read x; }; f",
+        "find . -exec op read {} \\;",
+        "find . -execdir security help \\;",
+        "echo `op read x`",
+        "sh -c 'op read x'",
+        "bash -lc 'SECURITY help'",
+        "eval 'op read x'",
+        "bash -l -c 'op read x'",
+        "BASH -o pipefail -c 'SECURITY help'",
+        "ksh -c 'op read x'",
+        "cat x # a note \\\nop read x",
+        "# a note \\\nnpm --prefix x run secrets",
+        "echo $'x'; ./secrets.sh",
+        "./scripts/load_secrets.py > o",
+        "./scripts/rotate-secrets.sh > o",
+        "(./get_secret.py)",
+        "npm --prefix x run secrets",
+        "pnpm --filter app run secrets:dev",
+        "pnpm exec --filter app op read x",
+        "env -P dir op read x",
+        "xargs -J % op read %",
+        "sudo -E security help",
+        "exec -a x op read x",
+        "echo $X op read",
+        "echo hi\rSECURITY help",
+        "aws --cli-read-timeout 5\r ssm get-parameter --name x",
+        "ev''al 'op read x'",
+        "e\\val 'op read x'",
+        "find . -ex''ec op read x {} +",
+        "o$'p' item list",
+        "s$'ecurity' find-generic-password -s foo -w",
+        "o$\"p\" item list",
+        "tcsh -c 'op item list'",
+        "fish --command 'op item list'",
+        "fish -c'op item list'",
+        "FISH -c 'echo hi'",
+        "/usr/bin/fish --comm 'x'",
+        "fish -ic'op read x' # don't",
+        "fi''sh -ic'op read x' # don't",
+        "fi$'s'h -ic'op read x'",
+        "fi$\"s\"h -ic'op read x'",
+        "fi$'s'h --command 'x'",
+        "echo # '\nfish -ic\"op read x\" #'",
+        "echo it's",
+        "fish -ic'op read x' <<EOF\nit's\nEOF",
+        "fish -ic$'op read x'",
+        "fish -ic'op read x'",
+        "fish -iC'op read x'",
+        "fish\t-c'op read x'",
+        "fish --comm 'x'",
+        "fish -c 'echo hi'",
+        "fish --c 'op read x'",
+        "fish -C 'op read x'",
+        "csh -c 'op item list'",
+        "rbash -c 'op item list'",
+        "ash -c 'op item list'",
+        "mksh -c 'op item list'",
+        "cat x #note\\\nop read x",
+        "#note\\\nnpm --prefix x run secrets",
+        "npx --registry https://r op read x",
+        "bunx --bun security help",
+        "pnpm exec --filter app SECURITY help",
+        "${ op read x; }",
+    ] {
+        assert_eq!(decision(command), "deny", "{command:?}");
+    }
+}
+
+#[test]
+fn a_benign_call_near_an_unreadable_form_is_left_alone() {
+    for command in [
+        "echo $HOME",
+        "find . -name x -exec ls {} \\;",
+        "bash -c 'ls'",
+        "fish script.fish",
+        "fish -l script.fish",
+        "echo $HOME fish script.fish",
+        "echo $HOME; fi$'s'h script.fish",
+        "function f { ls; }; f",
+        "npm --prefix x run build",
+        "pnpm exec --filter app vitest",
+        "env -P dir ls",
+        "xargs -J % echo %",
+        "cat secrets.md",
+        "echo `date`",
+        "git diff -- tools/hooks-rs/tests/worker_secrets.rs > o",
+        "git commit -m \"evaluate the vault design\"",
+        "echo retrieval security",
+        "echo \"STATUS 1: #1 refuse secrets forms\" > o",
+    ] {
+        assert_eq!(decision(command), "none", "{command:?}");
+    }
+}
+
+/// The reason text of the deny on a Bash call.
+fn reason(command: &str) -> String {
+    let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {"command": command}});
+    let out = run(&mut hook("worker-secrets"), &payload.to_string());
+    let output: Value = serde_json::from_str(&out.stdout).expect("the decision is JSON");
+    output["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn each_deny_carries_its_own_advice() {
+    let own = "is the user's own to run";
+    // A call the splitter cannot read is the worker's to rewrite, not the user's to run.
+    let unread = reason("echo it's");
+    assert!(unread.contains("rewrite it"), "{unread}");
+    assert!(!unread.contains(own), "{unread}");
+    for command in ["fish -ic'op read x'", "SECURITY help", "fi$'s'h -c 'x'"] {
+        let text = reason(command);
+        assert!(text.contains(own), "{command}: {text}");
+    }
+}
+
+#[test]
 fn a_backslash_newline_does_not_split_a_secrets_call() {
     for command in [
         "aws --region us-east-1 \\\n  ssm get-parameter --name x",

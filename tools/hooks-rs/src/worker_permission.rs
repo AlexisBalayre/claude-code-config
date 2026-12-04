@@ -528,6 +528,7 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
 /// names and commit subjects name the word all the time.
 fn runs_secret(command: &[&str]) -> bool {
     let mut value_options: &[&str] = &[];
+    let mut wrapped = false;
     let mut at = 0;
     while let Some(word) = command.get(at) {
         // macOS finds `SECURITY` as `security`.
@@ -540,6 +541,7 @@ fn runs_secret(command: &[&str]) -> bool {
         let duration = number.starts_with(|c: char| c.is_ascii_digit())
             && number.bytes().all(|c| c.is_ascii_digit() || c == b'.');
         if let Some((_, options)) = RUN_NEXT.iter().find(|(prefix, _)| *prefix == name) {
+            wrapped |= !options.is_empty();
             value_options = options;
             at += 1;
         } else if value_options.contains(word) {
@@ -547,7 +549,19 @@ fn runs_secret(command: &[&str]) -> bool {
         } else if word.starts_with('-') || assignment || duration {
             at += 1;
         } else {
-            return invokes_secret(name, &command[at + 1..]);
+            let rest = &command[at + 1..];
+            // The options a wrapper takes a value for are too many to list: a secrets tool
+            // named anywhere after a wrapper or a package runner counts.
+            let runner = wrapped
+                || matches!(name.as_str(), "npx" | "bunx")
+                || SCRIPT_RUNNERS.contains(&name.as_str());
+            return invokes_secret(name, rest)
+                || runner
+                    && rest.iter().enumerate().any(|(i, later)| {
+                        let tool = basename(later).to_ascii_lowercase();
+                        SECRET_TOOLS.iter().any(|(t, _)| *t == tool)
+                            && invokes_secret(&tool, &rest[i + 1..])
+                    });
         }
     }
     false
@@ -576,18 +590,82 @@ pub fn run_secrets() {
         escaped = c == '\\' && !escaped;
     }
     // `shell_words` knows no comment and no `$(` inside double quotes, so a call with either
-    // also goes to the word scan: the denies of both checks count.
+    // also goes to the word scan: the denies of both checks count. So does a call with a
+    // construct the split cannot read (an expansion, a backtick, a function body, `-exec`,
+    // `eval`, a shell's `-c`): a tool named anywhere in it is refused.
     let words = shell_words(&flat);
-    let plain = !command.contains('#')
-        && words
-            .as_ref()
-            .is_some_and(|words| words.iter().all(|word| !word.contains("$(")));
+    // The words are read as the shell reads them, quotes and backslashes gone (`ev''al`).
+    let decoded = words
+        .as_ref()
+        .map(|words| words.join(" "))
+        .unwrap_or_default();
+    // fish takes its code in any option cluster (`-ic'code'`, `-iC`) and any prefix of
+    // `--command`, so a fish call with an option that may carry code is refused outright.
+    // A call the split cannot read is refused whatever it holds: bash joins `fi''sh` and
+    // `f\ish`, so no text match of the raw call can be trusted.
+    let Some(split) = words.as_ref() else {
+        secrets_deny(
+            "a call the splitter cannot read (an unbalanced quote or a trailing backslash): rewrite it without them",
+            false,
+        );
+        return;
+    };
+    let fish_inline = split.iter().enumerate().any(|(at, word)| {
+        basename(word).eq_ignore_ascii_case("fish")
+            && split[at + 1..].iter().any(|arg| {
+                arg.starts_with("--")
+                    || arg.strip_prefix('-').is_some_and(|flags| {
+                        flags
+                            .chars()
+                            .take_while(char::is_ascii_alphabetic)
+                            .any(|c| matches!(c, 'c' | 'C'))
+                    })
+            })
+    });
+    if fish_inline {
+        secrets_deny("fish with inline code, which no text match reads", true);
+        return;
+    }
+    let unreadable = ["`", "$", "-exec", "\r"]
+        .iter()
+        .any(|text| command.contains(text) || decoded.contains(text))
+        || [command, decoded.as_str()].iter().any(|text| {
+            text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .any(|word| matches!(word, "function" | "eval"))
+        })
+        || words.as_ref().is_some_and(|words| {
+            // Any option may stand before the `-c`, and macOS finds `BASH` as `bash`.
+            words.iter().enumerate().any(|(at, word)| {
+                matches!(
+                    basename(word).to_ascii_lowercase().as_str(),
+                    "bash"
+                        | "sh"
+                        | "zsh"
+                        | "dash"
+                        | "ksh"
+                        | "fish"
+                        | "csh"
+                        | "tcsh"
+                        | "rbash"
+                        | "ash"
+                        | "mksh"
+                ) && words[at + 1..].iter().any(|arg| {
+                    // fish takes any prefix of `--command` and `-c'code'` or `-C`.
+                    inline_code("sh", arg)
+                        || arg.starts_with("--")
+                        || arg.starts_with("-c")
+                        || arg.strip_prefix('-').is_some_and(|f| f.contains('C'))
+                })
+            })
+        });
+    let plain = !command.contains('#') && !unreadable && words.is_some();
     let parsed = words.and_then(split_commands);
     let found = parsed.as_ref().and_then(|commands| {
         commands
             .iter()
             .map(|words| words.iter().map(String::as_str).collect::<Vec<_>>())
-            .find(|words| runs_secret(words))
+            // A command named by an expansion is unreadable.
+            .find(|words| runs_secret(words) || words.first().is_some_and(|w| w.starts_with('$')))
             .map(|words| words.join(" "))
     });
     let shown = match found {
@@ -601,7 +679,8 @@ pub fn run_secrets() {
             // The state directory and the project root are the launcher's paths, not the
             // call's words: a component named `vault` or `op` in one would refuse every
             // status append and recorded merge command.
-            let mut bare = command.to_owned();
+            // A `$` that opens a quote is dropped with it (`o$'p'` is `op`).
+            let mut bare = command.replace("$'", "'").replace("$\"", "\"");
             let cwd = payload["cwd"].as_str().unwrap_or(".");
             let root = git(
                 cwd,
@@ -614,41 +693,102 @@ pub fn run_secrets() {
                     bare = bare.replace(&path, " ");
                 }
             }
-            let mut lower = String::new();
-            let mut escaped = false;
-            for c in bare.to_ascii_lowercase().chars() {
-                if escaped && c == '\n' {
-                    escaped = false;
-                    continue;
+            // A comment ends at a backslash-newline, so the lines also count apart.
+            let fish_hit = std::cell::Cell::new(false);
+            let seen = [true, false].into_iter().any(|join| {
+                let mut lower = String::new();
+                let mut escaped = false;
+                for c in bare.to_ascii_lowercase().chars() {
+                    if escaped && c == '\n' {
+                        escaped = false;
+                        if !join {
+                            lower.push(' ');
+                        }
+                        continue;
+                    }
+                    escaped = c == '\\' && !escaped;
+                    if !matches!(c, '\'' | '"' | '\\') {
+                        lower.push(c);
+                    }
                 }
-                escaped = c == '\\' && !escaped;
-                if !matches!(c, '\'' | '"' | '\\') {
-                    lower.push(c);
-                }
-            }
-            let words: Vec<&str> = lower
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-                .collect();
-            let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
-                words.contains(tool)
-                    && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
-            });
-            let script = SCRIPT_RUNNERS.iter().any(|runner| words.contains(runner))
-                && words.iter().any(|word| {
-                    word.strip_prefix("secrets")
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '-']))
+                // Code attached to `-c` (`fish -c'op x'`) is a word of its own.
+                let lower = lower.replace(" -c", " -c ");
+                let words: Vec<&str> = lower
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                    .collect();
+                // The scan decodes `fi$'s'h` to `fish`: a later `--` word or a short cluster
+                // holding `c` (`C` is lowered) may carry its code.
+                let fish = words.iter().enumerate().any(|(at, word)| {
+                    *word == "fish"
+                        && words[at + 1..].iter().any(|arg| {
+                            arg.starts_with("--")
+                                || arg.strip_prefix('-').is_some_and(|flags| {
+                                    flags
+                                        .chars()
+                                        .take_while(char::is_ascii_alphabetic)
+                                        .any(|c| c == 'c')
+                                })
+                        })
                 });
-            (tool || script).then(|| command.to_owned())
+                fish_hit.set(fish_hit.get() || fish);
+                let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
+                    words.contains(tool)
+                        && (needs.is_empty() || needs.iter().any(|word| words.contains(word)))
+                });
+                // A script named for secrets, run by any word the call hides it behind.
+                let script = SCRIPT_RUNNERS.iter().any(|runner| words.contains(runner))
+                    && words.iter().any(|word| {
+                        word.strip_prefix("secrets")
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '-']))
+                    });
+                // A script file named for secrets (`secrets.sh`, `load_secrets.py`) behind a
+                // call the split cannot read; a status line that says `secrets` is no file.
+                let file = lower
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || "_-./".contains(c)))
+                    .any(|token| {
+                        let name = basename(token);
+                        let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+                        name.starts_with("secrets") && !ext.is_empty()
+                            || name.contains("secret")
+                                && matches!(
+                                    ext,
+                                    "sh" | "bash"
+                                        | "zsh"
+                                        | "py"
+                                        | "pl"
+                                        | "rb"
+                                        | "js"
+                                        | "mjs"
+                                        | "cjs"
+                                        | "ts"
+                                        | "mts"
+                                )
+                    });
+                tool || script || file || fish
+            });
+            if fish_hit.get() {
+                secrets_deny("fish with inline code, which no text match reads", true);
+                return;
+            }
+            seen.then(|| command.to_owned())
         }
     };
     let Some(shown) = shown else { return };
-    let shown = named("a secrets tool", &shown);
+    secrets_deny(&named("a secrets tool", &shown), true);
+}
+
+fn secrets_deny(shown: &str, own: bool) {
+    let advice = if own {
+        " A secrets tool is the user's own to run: give the lead the exact command for the user."
+    } else {
+        ""
+    };
     println!(
         "{}",
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": format!("worker-secrets: {shown}. A secrets tool is the user's own to run: give the lead the exact command for the user."),
+            "permissionDecisionReason": format!("worker-secrets: {shown}.{advice}"),
         }})
     );
 }
