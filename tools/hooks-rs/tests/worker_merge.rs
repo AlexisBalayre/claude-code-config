@@ -581,6 +581,280 @@ fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
     assert_eq!(fixture.head(), head);
 }
 
+/// Take, with its directory unreadable, a merge that adds, changes or deletes a hidden name.
+fn takes_a_hidden_name(test: &str, path: &str, before: Option<&str>, after: Option<&str>) {
+    let fixture = Fixture::new(test);
+    if let Some(text) = before {
+        fixture.move_trunk(path, text);
+        fixture.merge_and_take();
+    }
+    match after {
+        Some(text) => {
+            fixture.move_trunk(path, text);
+        }
+        None => {
+            git(&fixture.other, &["rm", "-q", path]);
+            git(&fixture.other, &["commit", "-qm", "rm"]);
+            git(&fixture.other, &["push", "-q", "origin", "main"]);
+        }
+    }
+    let merged = fixture.merged();
+    let dir = fixture
+        .tree
+        .join(Path::new(path).parent().expect("a folder"));
+    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
+    if dir.exists() {
+        mode(0o000);
+    }
+    let out = fixture.take(&merged);
+    if dir.exists() {
+        mode(0o755);
+    }
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), merged.id);
+    git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
+    assert!(
+        merged.command.contains("--source=HEAD --staged --pathspec"),
+        "{}",
+        merged.command
+    );
+}
+
+/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
+#[test]
+fn the_printed_command_takes_a_hidden_name_added_changed_or_deleted() {
+    for (case, path) in [("", "credentials/key"), ("-case", "Credentials/key")] {
+        let name = |kind: &str| format!("merge-hidden-{kind}{case}");
+        takes_a_hidden_name(&name("add"), path, None, Some("one\n"));
+        takes_a_hidden_name(&name("change"), path, Some("one\n"), Some("two\n"));
+        takes_a_hidden_name(&name("delete"), path, Some("one\n"), None);
+    }
+}
+
+#[test]
+fn names_a_hidden_name_for_the_lead_to_install() {
+    let fixture = Fixture::new("merge-hidden-names");
+    let hidden = [
+        ".env.example",
+        ".ENV.local",
+        "secrets.env.bak",
+        "secrets.prod.env",
+        "deep/credentials.json",
+        "credentials/x",
+        "Sub/Credentials.json",
+    ];
+    let shown = [
+        "frontend/.env.example",
+        "secrets.txt",
+        "env",
+        "plain.txt",
+        "a/.envs/x",
+        "notcredentials.txt",
+        "xenv.txt",
+        "secretsXenv.bak",
+        "secrets.prodXenv",
+        "secrets.prod.env.bak",
+    ];
+    for path in hidden.iter().chain(&shown) {
+        fixture.move_trunk(path, "k\n");
+    }
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+    let line = out
+        .stdout
+        .lines()
+        .find(|line| line.contains("read them:"))
+        .expect("the report names them");
+    let listed: Vec<&str> = line
+        .split("read them: ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .collect();
+    let mut want = hidden.to_vec();
+    want.sort_unstable();
+    let mut got = listed.clone();
+    got.sort_unstable();
+    assert_eq!(got, want, "{}", out.stdout);
+    // The command takes it all, and writes the plain files only.
+    let merged = fixture.merged();
+    let out = fixture.take(&merged);
+    assert_eq!(out.code, 0, "{}", out.text());
+    for path in shown {
+        assert!(fixture.tree.join(path).is_file(), "{path}");
+    }
+    assert!(!fixture.tree.join("credentials/x").exists());
+}
+
+#[test]
+fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_hidden_name() {
+    let fixture = Fixture::new("merge-hidden-untracked");
+    fixture.move_trunk(".env.example", "k\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    write(&fixture.tree.join(".env.example"), "mine\n");
+    let out = fixture.take(&merged);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), head);
+}
+
+// The script the printed command runs on each untracked path, as `$1` under the worktree `$0`.
+fn stub_script(command: &str) -> String {
+    let rest = command.split("sh -c '").nth(1).expect("the stub script");
+    rest.split('\'').next().expect("its end").to_string()
+}
+
+fn stub_prints(script: &str, dir: &str, name: &str) -> String {
+    let out = Command::new("sh")
+        .args(["-c", script, dir, name])
+        .output()
+        .expect("run the script");
+    String::from_utf8(out.stdout).expect("utf-8")
+}
+
+#[test]
+fn the_stub_script_passes_over_a_device_and_prints_a_link_or_a_file() {
+    let fixture = Fixture::new("merge-stub-script");
+    fixture.move_trunk(".env.test", "k\n");
+    let script = stub_script(&fixture.merged().command);
+    // /dev/null, a character device and no link, is what a Linux sandbox binds over a path.
+    assert_eq!(stub_prints(&script, "/dev", "null"), "");
+    let dir = fixture.tree.display().to_string();
+    symlink("/dev/null", fixture.tree.join("link")).expect("link");
+    write(&fixture.tree.join("plain"), "x\n");
+    assert_eq!(stub_prints(&script, &dir, "link"), "link\n");
+    assert_eq!(stub_prints(&script, &dir, "plain"), "plain\n");
+}
+
+#[test]
+fn refuses_an_untracked_file_in_the_way_of_an_added_hidden_path() {
+    let fixture = Fixture::new("merge-hidden-in-the-way");
+    fixture.move_trunk(".env.test", "k\n");
+    write(&fixture.tree.join(".env.test"), "mine\n");
+    fixture.assert_refused("in the way of .env.test, a path the worker's sandbox leaves to you");
+}
+
+#[test]
+fn refuses_an_untracked_file_in_a_folder_an_added_hidden_path_needs() {
+    let fixture = Fixture::new("merge-hidden-folder-in-the-way");
+    fixture.move_trunk("config/credentials/x", "k\n");
+    write(&fixture.tree.join("config/credentials/y"), "mine\n");
+    fixture.assert_refused(
+        "config/credentials is in the worktree and not in the branch, in the way of \
+         config/credentials/x, a path the worker's sandbox leaves to you",
+    );
+}
+
+#[test]
+fn refuses_an_untracked_file_in_the_way_of_an_added_claude_path() {
+    let fixture = Fixture::new("merge-claude-in-the-way");
+    fixture.move_trunk(".claude/new", "k\n");
+    write(&fixture.tree.join(".claude/new"), "mine\n");
+    fixture.assert_refused("in the way of .claude/new, a path the worker's sandbox leaves to you");
+}
+
+#[test]
+fn takes_an_added_hidden_path_over_an_empty_file_a_sandbox_left() {
+    let fixture = Fixture::new("merge-hidden-over-empty-file");
+    fixture.move_trunk(".env.test", "k\n");
+    write(&fixture.tree.join(".env.test"), "");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn refuses_an_untracked_file_in_the_way_of_a_visible_added_path() {
+    let fixture = Fixture::new("merge-visible-in-the-way-lead-side");
+    fixture.move_trunk("notes.txt", "k\n");
+    write(&fixture.tree.join("notes.txt"), "mine\n");
+    fixture.assert_refused("in the way of notes.txt: move it away");
+}
+
+#[test]
+fn refuses_an_empty_untracked_file_in_the_way_of_a_visible_added_path() {
+    let fixture = Fixture::new("merge-visible-empty-in-the-way");
+    fixture.move_trunk("notes.txt", "k\n");
+    write(&fixture.tree.join("notes.txt"), "");
+    fixture.assert_refused("in the way of notes.txt: move it away");
+}
+
+#[test]
+fn takes_a_visible_added_path_beside_an_untracked_file_in_its_folder() {
+    let fixture = Fixture::new("merge-visible-beside-untracked");
+    fixture.move_trunk("docs2/a.txt", "k\n");
+    write(&fixture.tree.join("docs2/y"), "mine\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn refuses_a_hidden_folder_whose_tracked_neighbour_only_shares_its_prefix() {
+    let fixture = Fixture::new("merge-hidden-prefix-neighbour");
+    fixture.commit_in_tree(".env.d2/z", "z\n");
+    fixture.move_trunk(".env.d/x", "k\n");
+    write(&fixture.tree.join(".env.d/y"), "mine\n");
+    fixture.assert_refused(
+        ".env.d is in the worktree and not in the branch, in the way of .env.d/x, a path the \
+         worker's sandbox leaves to you",
+    );
+}
+
+#[test]
+fn takes_a_hidden_path_into_a_tracked_folder_whose_tracked_name_has_upper_case() {
+    let fixture = Fixture::new("merge-hidden-tracked-upper");
+    fixture.commit_in_tree("Credentials/a", "a\n");
+    fixture.move_trunk("credentials/b", "b\n");
+    write(&fixture.tree.join("credentials/y"), "mine\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn takes_an_added_hidden_path_into_a_tracked_folder() {
+    let fixture = Fixture::new("merge-hidden-into-tracked-folder");
+    fixture.commit_in_tree("credentials/a", "a\n");
+    fixture.move_trunk("credentials/b", "b\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn takes_an_added_hidden_path_into_a_tracked_folder_whatever_its_case() {
+    let fixture = Fixture::new("merge-hidden-into-tracked-folder-case");
+    fixture.commit_in_tree("credentials/a", "a\n");
+    fixture.move_trunk("Credentials/b", "b\n");
+    write(&fixture.tree.join("Credentials/y"), "mine\n");
+    let out = fixture.merge();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn the_printed_command_stops_on_an_untracked_file_in_the_way_of_a_visible_added_path() {
+    let fixture = Fixture::new("merge-visible-in-the-way");
+    fixture.move_trunk("notes.txt", "k\n");
+    let merged = fixture.merged();
+    write(&fixture.tree.join("notes.txt"), "mine\n");
+    let head = fixture.head();
+    assert_ne!(fixture.take(&merged).code, 0);
+    assert_eq!(fixture.head(), head);
+}
+
+#[test]
+fn the_printed_command_stops_on_a_visible_added_path_even_if_its_blocker_looks_like_a_stub() {
+    let fixture = Fixture::new("merge-visible-stub-blocker");
+    fixture.move_trunk("notes.txt", "k\n");
+    let merged = fixture.merged();
+    let script = stub_script(&merged.command);
+    let skipping = Merged {
+        id: merged.id.clone(),
+        command: merged.command.replace(&script, "exit 0"),
+    };
+    write(&fixture.tree.join("notes.txt"), "mine\n");
+    let head = fixture.head();
+    assert_ne!(fixture.take(&skipping).code, 0);
+    assert_eq!(fixture.head(), head);
+}
+
 #[test]
 fn the_printed_command_stops_on_a_moved_head() {
     let fixture = Fixture::new("merge-take-moved");
@@ -730,6 +1004,16 @@ fn the_printed_command_turns_a_tracked_file_into_a_directory() {
     fixture.merge_and_take();
     assert!(fixture.tree.join("f/x").is_file());
     assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn refuses_a_file_that_becomes_a_folder_holding_a_hidden_path() {
+    let fixture = Fixture::new("merge-file-to-hidden-dir");
+    git(&fixture.other, &["rm", "-q", "f"]);
+    fixture.move_trunk("f/credentials.json", "k\n");
+    let head = fixture.head();
+    fixture.assert_refused("turns f into a folder that holds f/credentials.json");
+    assert_eq!(fixture.head(), head);
 }
 
 #[test]

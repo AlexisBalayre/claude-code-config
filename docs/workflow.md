@@ -105,20 +105,9 @@ test ! -e .git/commondir &&
   git -C "$wt" -c core.fsmonitor= -c core.hooksPath=/dev/null status --ignore-submodules=all
 ```
 
-A command `worker-merge` printed stops, before the branch moves, on a change or deletion of a file the worker's sandbox hides from reads (`unable to stat` on macOS; `unsupported file type` or `cannot hash` on Linux). You then run it yourself, outside any sandbox, so stop every worker session first: each can write the refs and reflogs the command writes to (this one its admin directory too), and the command looks for planted links only once. Stop each name `.claude/bin/claude-hooks worker-tmux list` prints with `worker-tmux stop <name>`, start none (`worker-launch`, `launch-tick`) until your run has ended, and relaunch them after it. The run is safe only with no worker process left running, one a session left in the background included, so check that none is. Then, from your own terminal and once the checks above pass, run it naming the repository the same way:
+A path the worker's sandbox hides from reads (`.env*`, `credentials*`) is taken like one under `.claude/`: whether the commit adds, changes or deletes it, the command updates the index alone for it, and the report names it. Install it as a protected file, from the store as above (or delete it); for a path outside `.claude/`, stop the worker first (`worker-tmux stop`, no process of it left, a background one included, since the worker can write that folder and plant a link the install would follow), then relaunch it (a link the worker planted before it was stopped is still followed by a by-hand delete: #259 tracks it); until then it shows as modified, untracked or deleted. The command still stops before the branch moves on uncommitted work and on an untracked file in the way, ignored ones included.
 
-```sh
-( test ! -e .git/commondir &&
-  export GIT_DIR="$admin" GIT_COMMON_DIR="$PWD/.git" GIT_WORK_TREE="$wt" \
-    GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0= \
-    GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null &&
-  cd "$wt" &&
-  <the printed command> )
-```
-
-A `filter.<name>.clean` or `smudge` command in your own config still runs on the files the worker's `.gitattributes` selects for it, and a merge driver likewise. Keep `extensions.worktreeConfig` off, and do not run such a command in a nested repository of the worktree: its config is the worker's.
-
-Each `git` in the printed command is itself pinned with `-c core.fsmonitor= -c core.hooksPath=/dev/null`, so a planted monitor or hooks-path script runs nothing even without the wrapper. That covers those two keys only: a hook defined in the config (`hook.<name>.command`, git 2.54 or later), a URL rewrite and a filter still run. Run the command in the worker's sandbox; outside it, only as above.
+Each `git` in the printed command is itself pinned with `-c core.fsmonitor= -c core.hooksPath=/dev/null`, so a planted monitor or hooks-path script runs nothing. That covers those two keys only: a hook defined in the config (`hook.<name>.command`, git 2.54 or later), a URL rewrite and a filter still run. Run the command in the worker's sandbox only.
 After a merge lands, run `.claude/bin/claude-hooks trunk-update` from the main checkout, on the trunk: it fast-forwards the checkout, the trunk's ref and the index to origin's tip with the files taken from the lead's store, so an object a worker planted in the shared repository is not checked out. It refuses, moving nothing, off the trunk, on a local change or an untracked file, on a file the tip would overwrite and when the trunk is not behind the tip; take a refusal to the user.
 
 ## The quality check

@@ -877,7 +877,11 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 25] = [
+const CREDENTIALS: [&str; 29] = [
+    ".env*",
+    "secrets.env*",
+    "secrets.*.env",
+    "**/credentials*",
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",

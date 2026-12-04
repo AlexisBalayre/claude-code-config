@@ -5,13 +5,15 @@
 use crate::common::{agent_work, anchor_here, main_pin, pin, worktree_pin, Config, GitEnv};
 use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::sha7;
-use crate::worker_launch::belongs_to;
+use crate::worker_launch::{belongs_to, HIDDEN_NAMES};
 use crate::worker_permission::issue_of;
+use regex_lite::Regex;
 use std::collections::BTreeSet;
 use std::fs::Metadata;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
+use std::sync::OnceLock;
 
 const USAGE: &str =
     "usage: claude-hooks worker-merge <handle>-<N> [--resolved <dir> | --install-left]";
@@ -212,11 +214,42 @@ fn commit(
     Ok(id)
 }
 
-/// Whether the harness reads `path` as its own: macOS folds the case of the directory's name.
-fn of_the_harness(path: &str) -> bool {
-    let top = path.split('/').next().unwrap_or_default();
-    top.eq_ignore_ascii_case(".claude")
+/// The paths a worker's sandbox hides, as one regular expression over a whole path: a pattern
+/// without `**/` names the worktree's first component, one with it any component, and the
+/// path below a hidden directory is hidden too.
+fn hidden_pattern() -> String {
+    let names: Vec<String> = HIDDEN_NAMES
+        .iter()
+        .map(|name| {
+            let (any, name) = match name.strip_prefix("**/") {
+                Some(rest) => ("(^|/)", rest),
+                None => ("^", *name),
+            };
+            let name = name.replace('.', r"\.").replace('*', "[^/]*");
+            format!("{any}{name}(/|$)")
+        })
+        .collect();
+    format!("({})", names.join("|"))
 }
+
+/// Whether the command updates the index alone for `path`, and the lead installs it: the harness
+/// reads `.claude/` as its own, and a worker's sandbox hides a path from `HIDDEN_NAMES`. Both
+/// fold case, as macOS does.
+fn left_to_the_lead(path: &str) -> bool {
+    static LEAD: OnceLock<Regex> = OnceLock::new();
+    LEAD.get_or_init(|| {
+        Regex::new(&format!(r"(?i)^\.claude(/|$)|{}", hidden_pattern())).expect("a pattern")
+    })
+    .is_match(path)
+}
+
+/// What the take command runs on each untracked path under an added one left to the lead, as `$1`
+/// under the worktree `$0`: it prints the path unless it is a character device and no link. A Linux
+/// sandbox binds `/dev/null` over each denied path, so ls-files lists a stub there, whether the
+/// path is missing or a real file hides behind it. The script cannot tell the two apart: `run()`
+/// refuses an added path left to the lead that already exists in the worktree, as it sees the
+/// real one.
+const STUB: &str = r#"[ -c "$0/$1" ] && [ ! -L "$0/$1" ] || printf "%s\n" "$1""#;
 
 /// Every git call of the take command, as `worker-merge` pins its own: `-c` outranks the config
 /// a worker can write for these two keys only. The user's global and system config stay in
@@ -226,10 +259,10 @@ const PINNED_GIT: &str = "git -c core.fsmonitor= -c core.hooksPath=/dev/null";
 /// What the worker runs in its worktree to move its branch from `head` to `id`. It stops, before
 /// the branch moves, on a link git would write through, on a branch that moved since, on a staged
 /// change, on an unstaged change to a file the commit changes and on an untracked file in the way
-/// of one it adds. Under `.claude/` it updates the index alone: the lead installs those files.
-/// The user runs it too, outside the sandbox: no step enters a nested repository, whose config
-/// names commands. No command substitution: a worker's permission rules would send the call to
-/// the lead.
+/// of one it adds. Under `.claude/`, and for a path the sandbox hides, it updates the index
+/// alone: the lead installs those files. No step enters a nested repository, whose config names
+/// commands. No command substitution: a worker's permission rules would send the call to the
+/// lead.
 /// Only the changed paths are read and written: a sandbox hides some files from reads.
 /// `written` holds the directories git writes under: the worktree's admin dir, the reflogs and
 /// the refs.
@@ -247,8 +280,15 @@ fn take(
     let written = written.map(quoted).join(" ");
     let diff = format!("{PINNED_GIT} diff-tree -r -z --name-only {head} {id}");
     let adds = format!("{PINNED_GIT} diff-tree -r -z --name-only --diff-filter=A {head} {id}");
-    // read-tree takes an ignored file for one it may overwrite, so ls-files looks for any file
-    // git does not track where the commit adds one, and grep prints it and stops the command.
+    let pattern = hidden_pattern();
+    let hidden = single(&pattern);
+    let lead = single(&format!(r"^\.claude(/|$)|{pattern}"));
+    let stub = single(STUB);
+    // The worker cannot read a hidden path, and a stat of one that exists in its tree fails: the
+    // checks below leave it out. `read-tree -i` ignores the worktree, which would also let
+    // through a changed file the worker cannot read that is not hidden: `ls-files --modified`
+    // lists it, and grep -q stops the command without naming it. For an added path, ls-files looks for
+    // any file git does not track, ignored ones included.
     let mut command = format!(
         "! {{ find {written} \\( -type l -o -type f -links +1 \\) \
          || echo 'find failed'; }} | grep . \
@@ -256,10 +296,15 @@ fn take(
          && {PINNED_GIT} diff --quiet --cached {head} \
          && {PINNED_GIT} fetch --quiet --no-recurse-submodules --no-write-fetch-head \
          --no-auto-maintenance {store} refs/lead/{id} \
-         && {diff} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
+         && {diff} | grep -zivE {hidden} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs \
          diff --quiet --ignore-submodules=dirty -- \
-         && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -m -u {head} {id} \
-         && ! {adds} | xargs -0r {PINNED_GIT} -C {worktree} --literal-pathspecs ls-files --others -- \
+         && ! {diff} | grep -zivE {hidden} | xargs -0r {PINNED_GIT} -C {worktree} \
+         --literal-pathspecs ls-files -z --modified -- | grep -zq . \
+         && {PINNED_GIT} read-tree --no-recurse-submodules --dry-run -i -m {head} {id} \
+         && ! {adds} | grep -zivE {lead} | xargs -0r {PINNED_GIT} -C {worktree} \
+         --literal-pathspecs ls-files -z --others -- | grep -zq . \
+         && ! {adds} | grep -ziE {lead} | xargs -0r {PINNED_GIT} -C {worktree} \
+         --literal-pathspecs ls-files -z --others -- | xargs -0r -n1 sh -c {stub} {worktree} \
          | grep ."
     );
     // `restore` deletes a file or a link where it needs a directory, an ignored one too, and
@@ -283,19 +328,14 @@ fn take(
     command.push_str(&format!(" && {PINNED_GIT} reset --quiet --soft {id}"));
     // The paths start at the worktree's root, wherever the worker runs the command. `restore`
     // takes no empty list, and the index goes first: the worktree's step can fail on a file.
-    let harness = changed.iter().filter(|path| of_the_harness(path));
-    let harness = harness.count();
-    for (needed, magic, to) in [
-        (harness > 0, "top,icase", "--staged"),
-        (
-            harness < changed.len(),
-            "top,icase,exclude",
-            "--staged --worktree",
-        ),
+    let left = changed.iter().filter(|path| left_to_the_lead(path)).count();
+    for (needed, filter, to) in [
+        (left > 0, "-ziE", "--staged"),
+        (left < changed.len(), "-zivE", "--staged --worktree"),
     ] {
         if needed {
             command.push_str(&format!(
-                " && {diff} -- ':({magic}).claude' | {PINNED_GIT} -C {worktree} --literal-pathspecs \
+                " && {diff} | grep {filter} {lead} | {PINNED_GIT} -C {worktree} --literal-pathspecs \
                  restore --no-recurse-submodules \
                  --source=HEAD {to} --pathspec-from-file=- --pathspec-file-nul"
             ));
@@ -445,11 +485,77 @@ pub fn run(args: &[String]) {
                 "the commit changes a path the command cannot carry: {path:?}"
             ));
         }
+        // The restore of a visible path takes a literal pathspec, which covers a folder whole. A
+        // file the commit turns into a folder with a path left to the lead below it would write
+        // that path into the worktree.
+        for path in changed.iter().filter(|path| left_to_the_lead(path)) {
+            if let Some(above) = Path::new(path)
+                .ancestors()
+                .skip(1)
+                .filter_map(Path::to_str)
+                .find(|above| changed.contains(above) && !left_to_the_lead(above))
+            {
+                return Err(format!(
+                    "the commit turns {above} into a folder that holds {path}, a path the \
+                     worker's sandbox leaves to you: install the merge by hand"
+                ));
+            }
+        }
+        // The command skips a stub, so it cannot see an untracked file that the sandbox hides: it
+        // is here, outside the sandbox, that one in the way of a path left to the lead stops.
+        // macOS folds case: a path that differs from a tracked one in case only is that file,
+        // so the tracked names are compared folded.
+        let tracked = pinned
+            .read(&["ls-tree", "-r", "-z", "--name-only", head])
+            .unwrap_or_default()
+            .to_lowercase();
+        let is_tracked = |above: &str| {
+            let above = above.to_lowercase();
+            paths(&tracked).any(|name| {
+                name == above
+                    || name
+                        .strip_prefix(&above)
+                        .is_some_and(|l| l.starts_with('/'))
+            })
+        };
+        for &path in &added {
+            // A visible path stops only on itself: `read-tree -i` no longer finds, as macOS
+            // folds case, an untracked `README.md` where the commit adds `readme.md`.
+            let lead = left_to_the_lead(path);
+            let in_the_way = Path::new(path)
+                .ancestors()
+                .filter_map(Path::to_str)
+                .filter(|above| {
+                    !above.is_empty() && (lead && left_to_the_lead(above) || *above == path)
+                })
+                .find(|above| {
+                    // A sandbox that binds over a missing denied path leaves an empty file: it
+                    // holds nothing, and the lead installs over it.
+                    let left_behind = tree
+                        .join(above)
+                        .symlink_metadata()
+                        .is_ok_and(|meta| meta.is_file() && meta.len() == 0);
+                    tree.join(above).symlink_metadata().is_ok()
+                        && !(lead && left_behind)
+                        && !is_tracked(above)
+                });
+            if let Some(above) = in_the_way {
+                let whose = if lead {
+                    ", a path the worker's sandbox leaves to you: move it away or install the \
+                     merge by hand"
+                } else {
+                    ": move it away"
+                };
+                return Err(format!(
+                    "{above} is in the worktree and not in the branch, in the way of {path}{whose}"
+                ));
+            }
+        }
         let mut report = format!("merged {at} into {branch}: {id}\n");
         let harness: Vec<&str> = changed
             .iter()
             .copied()
-            .filter(|path| of_the_harness(path))
+            .filter(|path| left_to_the_lead(path))
             .collect();
         if !harness.is_empty() {
             report += &format!(
