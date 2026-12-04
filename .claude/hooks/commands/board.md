@@ -1,4 +1,4 @@
-`claude-hooks board [--notify <sent-file> | --inbox]` is the lead's command, not a hook: one screen of what every open PR and worktree waits on.
+`claude-hooks board [--notify <sent-file> | --inbox | --changes]` is the lead's command, not a hook: one screen of what every open PR and worktree waits on.
 It reads the trunk's tip with `ls-remote`, fetching it if missing, then prints one row per open PR (head, branch, CI, review round and important count, the ready-check verdict, whether the head merges cleanly into origin's trunk, and the owner from the newest `STATUS` line of the handoffs in `$AGENT_WORK/handoffs`), and one `wt:` row per worktree with no PR.
 A row gains `REVIEW UNSEEN` when CI posted a review after its owner's last `STATUS` line on that PR.
 With `--notify`, it then prints a `<worker><TAB><message>` line for each such worker, once per reviewed commit: the keys already sent are kept in `<sent-file>`.
@@ -16,6 +16,12 @@ The file `lead-inbox.read` beside it holds the byte offset already printed, move
 A line with no newline yet waits for the next run.
 When that offset no longer ends a line (the inbox was cut or replaced), the whole inbox is printed.
 In a lead with the `lead-board` mod (see [`lead`](lead.md)), the mod is the one that runs it: a second reader would take lines the mod then never delivers.
+
+`claude-hooks board --changes` reads the open PRs as the screen does but prints no screen, only a line for each action on a PR that is new since its last run, and nothing when none is: `#<n> ready <head>`; `#<n> red <head> failed: <count>`, the number of failing CI runs, where `<head>` is the first 7 characters of the head, so a new head that is ready or red again prints again; `#<n> threads open, <total> in all`, which prints again when a thread is added, not when one resolves; and `#<n> conflict paths: <count>`, the number of files the head's merge into the trunk conflicts in.
+The lines hold counts and a head, never a check name or a path, which a worker wrote: the lead reads the board for those.
+`board-seen.txt` in the state directory holds the lines of the last run: an action that clears and comes back prints again.
+The file, like `logs`, is the lead's alone: it is opened without following a link and refused with another hard link, and a failed write exits 2.
+A PR whose state `gh` could not read has no action that run, so its actions print again at the next good read.
 
 Each run that prints the screen also leaves the open PRs' states in `board-prs.json` in the state directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `.../issue-<N>-<slug>`, a fork's PR left out.
 A failed write warns and changes nothing else.

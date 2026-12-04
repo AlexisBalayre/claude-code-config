@@ -421,23 +421,71 @@ fn a_worktree_install_refuses_a_package_that_ignores_itself() {
 }
 
 #[test]
-fn a_worktree_install_passes_a_cache_that_ignores_itself() {
-    let fixture = Fixture::new("deps-cache");
-    // A manifest outside the cache's folder.
-    write(&fixture.wt.join("package.json"), "{}\n");
-    git(&fixture.wt, &["add", "package.json"]);
+fn a_worktree_install_refuses_an_ignored_file_outside_the_dependency_folders() {
+    let fixture = Fixture::new("deps-ignored");
+    write(
+        &fixture.wt.join(".gitignore"),
+        "node_modules/\n.worktrees/\n.npmrc\n.ruff_cache/\n",
+    );
     let read = commit_lock(&fixture.wt, "v2\n");
-    for file in [
-        ".ruff_cache/.gitignore",
-        ".pytest_cache/.gitignore",
-        "node_modules/dep/.gitignore",
-    ] {
-        write(&fixture.wt.join(file), "*\n");
-    }
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    write(&fixture.wt.join(".npmrc"), "x\n");
+    refused(&install(), ".npmrc");
+    fs::remove_file(fixture.wt.join(".npmrc")).expect("remove the file");
     write(&fixture.wt.join(".ruff_cache/0.1/entry"), "x\n");
-    write(&fixture.wt.join("node_modules/dep/package.json"), "{}\n");
+    refused(&install(), ".ruff_cache/0.1/entry");
+    assert_eq!(fixture.log(), "");
+    fs::remove_dir_all(fixture.wt.join(".ruff_cache")).expect("remove the cache");
+    write(&fixture.wt.join("node_modules/dep/.gitignore"), "*\n");
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_worktree_install_refuses_a_folder_it_cannot_read_and_passes_the_launchers_binary() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("deps-unreadable");
+    write(
+        &fixture.wt.join(".gitignore"),
+        "node_modules/\n.worktrees/\n.npmrc\n.claude/bin/\n",
+    );
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let install = || fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    let hidden = fixture.wt.join("hidden");
+    write(&hidden.join(".npmrc"), "x\n");
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o311)).expect("chmod");
+    let out = install();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    refused(&out, "hidden/");
+    assert_eq!(fixture.log(), "");
+    fs::remove_dir_all(&hidden).expect("remove the folder");
+    write(&fixture.wt.join(".claude/bin/claude-hooks"), "x\n");
+    let out = install();
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_worktree_install_removes_what_the_worker_left_in_the_dependency_folders() {
+    let fixture = Fixture::new("deps-cleared");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    write(&fixture.wt.join("node_modules/planted"), "x\n");
     let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
     assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!fixture.wt.join("node_modules/planted").exists());
+    assert_eq!(pkg(&fixture.wt), "installed\n");
+}
+
+#[test]
+fn a_worktree_install_refuses_a_dependency_folder_that_is_a_link() {
+    let fixture = Fixture::new("deps-linked");
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let outside = fixture.tmp.path().join("outside");
+    write(&outside.join("keep"), "x\n");
+    symlink(&outside, fixture.wt.join("node_modules")).expect("link");
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    refused(&out, "node_modules");
+    assert!(outside.join("keep").exists());
+    assert_eq!(fixture.log(), "");
 }
 
 #[test]

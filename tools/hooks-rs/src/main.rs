@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 mod added_lines;
+mod audit;
 mod board;
 mod check_agent_config;
 mod check_dashes;
@@ -17,6 +18,7 @@ mod lead;
 mod lead_store;
 mod memory_lint;
 mod merge_poll;
+mod message_form;
 mod next_version;
 mod nofollow;
 mod pinned;
@@ -72,6 +74,7 @@ fn main() {
     }
     match name {
         "added-lines" => added_lines::run(rest),
+        "audit" => lead_store::audit(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),
@@ -104,6 +107,7 @@ fn main() {
         "push-gate" => push_gate::run(),
         "tool-result-size" => tool_result_size::run(),
         "validate-file-naming" => validate_file_naming::run(),
+        "message-form" => message_form::run(),
         "worker-fence" => worker_fence::run(),
         "worker-secrets" => worker_permission::run_secrets(),
         "worker-permission" => worker_permission::run(),

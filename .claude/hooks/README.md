@@ -32,7 +32,7 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 **Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). The git hooks
 `setup.sh` installs run its `pre-commit` and `pre-push`, and it also serves `added-lines`,
 `check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`,
-`gate-lock`, `verify`, `store`, `trunk-update`, `plugin-export`, `memory-lint`, `next-version` and the status line (`statusline`). Its
+`gate-lock`, `verify`, `store`, `audit`, `trunk-update`, `plugin-export`, `memory-lint`, `next-version` and the status line (`statusline`). Its
 cases are `cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that
 touches the crate or a file its tests read: `setup.sh`, `.claude/settings.json`, `.claude/worker/`
 or `.github/workflows/hooks-rs.yml`.
@@ -48,13 +48,14 @@ By-hand git there is unsafe: see
 [docs/workflow.md](../../docs/workflow.md#commands-in-a-workers-worktree).
 
 The subcommands below serve worker sessions: `worker-launch` wires `worker-permission`,
-`worker-fence` and `worker-secrets` into the session it starts, the user runs `lead` and `workers`, any session runs
+`worker-fence`, `message-form` and `worker-secrets` into the session it starts, the user runs `lead` and `workers`, any session runs
 `verify` and `gate-lock`, and the lead runs the rest.
 
 Each subcommand has its own file under [`commands/`](commands/).
 
 - [`worker-permission`](commands/worker-permission.md): `PermissionRequest`
 - [`worker-fence`](commands/worker-fence.md): `PreToolUse`
+- [`message-form`](commands/message-form.md): `PreToolUse(SendMessage)`
 - [`worker-secrets`](commands/worker-secrets.md): `PreToolUse`
 - [`grant`](commands/grant.md): run by the lead
 - [`worker-launch`](commands/worker-launch.md): run by the lead
@@ -62,6 +63,7 @@ Each subcommand has its own file under [`commands/`](commands/).
 - [`worker-merge`](commands/worker-merge.md): run by the lead
 - [`install-drafts`](commands/install-drafts.md): run by the lead
 - [`store`](commands/store.md): run by the lead
+- [`audit`](commands/audit.md): run by the lead
 - [`trunk-update`](commands/trunk-update.md): run by the lead
 - [`verify`](commands/verify.md): run before a push
 - [`gate-lock`](commands/gate-lock.md): run around a heavy command

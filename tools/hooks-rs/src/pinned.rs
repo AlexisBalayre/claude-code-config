@@ -267,9 +267,9 @@ impl Pinned {
     }
 
     /// The files of the work tree `tree` that differ from the commit `id`, which the store holds,
-    /// untracked ones included, one per line, as is each ignored `.gitignore` outside the
-    /// folders `skip` that has a package manifest in its folder or below, and each submodule
-    /// path outside them that holds anything. The index and excludes are the store's or the
+    /// untracked ones included, one per line, as is each ignored file outside the folders
+    /// `skip` but `.claude/bin`, which the launcher fills and a worker cannot write, and each
+    /// submodule path outside them that holds anything, and each folder git cannot open. The index and excludes are the store's or the
     /// user's, so none a worker writes hides a file. The tree's attributes are off, since one
     /// can make a changed file compare equal: a file they or `core.autocrlf` convert differs.
     /// None when git fails, as one without `--attr-source` does.
@@ -279,6 +279,7 @@ impl Pinned {
             .join(format!("tree-index.{}", std::process::id()));
         let empty = self.read(&["hash-object", "-t", "tree", "/dev/null"])?;
         let attributes = format!("--attr-source={empty}");
+        let unreadable = std::cell::RefCell::new(String::new());
         let run = |args: &[&str]| -> Option<String> {
             let out = self
                 .command()
@@ -288,8 +289,21 @@ impl Pinned {
                 .args(args)
                 .env("GIT_WORK_TREE", tree)
                 .env("GIT_INDEX_FILE", &index)
+                // The warning below is matched in English.
+                .env("LC_ALL", "C")
+                .stderr(Stdio::piped())
                 .output()
                 .ok()?;
+            // A listing skips a folder it cannot open, warns and still succeeds: that is no
+            // empty folder, so it is listed as a change.
+            for line in String::from_utf8_lossy(&out.stderr).lines() {
+                if let Some(name) = line.split("could not open directory '").nth(1) {
+                    let name = name.split('\'').next().unwrap_or_default();
+                    unreadable
+                        .borrow_mut()
+                        .push_str(&format!("{name} (git cannot open it)\n"));
+                }
+            }
             out.status
                 .success()
                 .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -302,36 +316,6 @@ impl Pinned {
                 .iter()
                 .map(|dir| format!(":(exclude,literal){dir}"))
                 .collect();
-            // Whatever the letter case, which a filesystem may not tell apart.
-            let listed = |flags: &[&str], names: &[&str]| -> Option<String> {
-                let specs: Vec<String> = names
-                    .iter()
-                    .map(|name| format!(":(glob,icase)**/{name}"))
-                    .collect();
-                let mut args = vec!["ls-files", "-z"];
-                args.extend(flags);
-                args.push("--");
-                args.extend(specs.iter().chain(&outside).map(String::as_str));
-                run(&args)
-            };
-            // An ignored `.gitignore` can ignore the folder that holds it, hiding from the
-            // listing above a package a workspace glob still installs. A tool's cache holds
-            // such a file too, and no manifest.
-            let ignored = listed(
-                &["--others", "--ignored", "--exclude-standard"],
-                &[".gitignore"],
-            )?;
-            let manifests = listed(&["--cached", "--others"], &MANIFESTS)?;
-            let hiding: Vec<String> = ignored
-                .split_terminator('\0')
-                .filter(|file| {
-                    let folder = Path::new(file).parent().unwrap_or(Path::new(""));
-                    manifests
-                        .split_terminator('\0')
-                        .any(|manifest| Path::new(manifest).starts_with(folder))
-                })
-                .map(|file| format!("{file}\n"))
-                .collect();
             // None of the listings looks inside a submodule's folder, so it must hold nothing.
             let mut args = vec!["ls-files", "-s", "-z", "--"];
             args.extend(outside.iter().map(String::as_str));
@@ -342,7 +326,23 @@ impl Pinned {
                 .map(|(_, path)| format!("{path}\n"))
                 .collect();
             let untracked = run(&["ls-files", "--others", "--exclude-standard"])?;
-            Some(changed + &untracked + &hiding.concat() + &filled.concat())
+            // Each ignored file too: the install may read an `.npmrc`, and an ignored
+            // `.gitignore` can hide a package a workspace glob still installs.
+            let mut args = vec![
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--",
+            ];
+            args.extend(outside.iter().map(String::as_str));
+            args.push(":(exclude,literal).claude/bin");
+            let ignored: Vec<String> = run(&args)?
+                .split_terminator('\0')
+                .map(|file| format!("{file}\n"))
+                .collect();
+            Some(changed + &untracked + &ignored.concat() + &filled.concat() + &unreadable.borrow())
         };
         let found = compare();
         let _ = std::fs::remove_file(&index);
