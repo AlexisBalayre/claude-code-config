@@ -513,6 +513,7 @@ pub fn ready_pr(number: u64, head: &str) -> serde_json::Value {
         "number": number,
         "state": "OPEN",
         "isDraft": false,
+        "isCrossRepository": false,
         "headRefName": format!("feature/issue-{number}"),
         "headRefOid": head,
         "mergeStateStatus": "CLEAN",

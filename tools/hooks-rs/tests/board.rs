@@ -108,6 +108,12 @@ fn keeps_each_issues_newest_pr_and_its_state_with_the_time() {
     };
     let mut fork = branch(9, "feature/issue-4");
     fork["isCrossRepository"] = json!(true);
+    // A reply that leaves the field out is not trusted as the repository's own.
+    let mut unmarked = branch(10, "feature/issue-5");
+    unmarked
+        .as_object_mut()
+        .expect("an object")
+        .remove("isCrossRepository");
     fixture.serve(
         &[
             // The newest between two older ones: neither the first nor the last listed wins.
@@ -118,6 +124,7 @@ fn keeps_each_issues_newest_pr_and_its_state_with_the_time() {
             branch(6, "feature/issue-3x"),
             branch(7, "topic"),
             fork,
+            unmarked,
         ],
         &clean_state(),
     );

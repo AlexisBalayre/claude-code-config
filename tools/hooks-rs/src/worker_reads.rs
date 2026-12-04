@@ -122,8 +122,8 @@ pub(crate) fn known_reads(
         .all(|command| {
             let words: Vec<&str> = command.iter().map(String::as_str).collect();
             if let ["cd", target] = words.as_slice() {
-                // bash searches CDPATH, and zsh cdpath, for a target that starts at neither
-                // the root nor `./`, and a shell can set either where this hook cannot see it.
+                // bash searches CDPATH, and zsh cdpath, for a target that starts with neither
+                // `/` nor `./`, and a shell can set either where this hook cannot see it.
                 let unsearched = target.starts_with('/') || target.starts_with("./");
                 // The shell drops a `..` from the text before it follows links, so a target
                 // with one could resolve here to another directory than it enters.

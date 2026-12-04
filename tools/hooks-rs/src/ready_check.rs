@@ -441,7 +441,7 @@ pub(crate) fn waived_branches() -> Vec<String> {
 pub(crate) fn clean(row: &str) -> String {
     row.chars()
         .map(|c| if c == '\n' { ' ' } else { c })
-        .filter(|c| c == &'\t' || !c.is_control())
+        .filter(|c| c == &'\t' || !(c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')))
         .collect()
 }
 

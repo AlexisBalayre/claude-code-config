@@ -470,3 +470,13 @@ fn strips_control_bytes_from_a_title() {
         Some("INFO pr: #1 OPEN abcdef1 feature/issue-1 x]0;t31m\ty VERDICT: FAIL")
     );
 }
+
+#[test]
+fn strips_line_separators_and_bidi_marks_from_a_title() {
+    let mut fixture = ReadyCheck::new("rc-bidi");
+    fixture.pr["title"] = json!("a\u{2028}b\u{2029}c\u{202e}d\u{2066}e\u{2069}f");
+    assert_eq!(
+        fixture.check().stdout.lines().next(),
+        Some("INFO pr: #1 OPEN abcdef1 feature/issue-1 abcdef")
+    );
+}

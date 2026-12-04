@@ -37,7 +37,7 @@ pub(crate) fn save<'a>(
     let mut newest: Map<String, Value> = Map::new();
     for (pr, state) in prs {
         // A fork names its branch as it likes, so it could pose as a worker's PR.
-        if pr["isCrossRepository"] == true {
+        if pr["isCrossRepository"] != false {
             continue;
         }
         let Some(issue) = pr["headRefName"]
@@ -97,11 +97,19 @@ fn pr_part(work: &Path, issue: &str) -> (u8, String) {
     (colour, text)
 }
 
+/// A format character that draws nothing or reorders the text around it.
+fn hidden(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200d}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// The title as text a format draws unchanged.
 fn plain(title: &str) -> String {
-    let cut: String = (title.trim().chars().filter(|c| !c.is_control()))
-        .take(TITLE_CHARS)
-        .collect();
+    let cut: String = (title
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control() && !hidden(*c)))
+    .take(TITLE_CHARS)
+    .collect();
     // tmux reads an argument's closing `;` as the end of its command.
     cut.trim_end_matches(';').replace('#', "##")
 }
