@@ -358,18 +358,40 @@ fn shortcuts_write_the_functions_and_one_rc_line_once() {
 
 #[test]
 fn shortcuts_go_to_the_startup_file_a_bash_login_shell_reads() {
-    let repo = Repo::new("setup-shortcuts-bash", Some(0));
-    git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
-    let out = shortcuts(&repo, "/bin/bash");
-    assert_eq!(out.code, 0, "{}", out.text());
-    let (read, other) = if uname("-s") == "Darwin" {
-        (".bash_profile", ".bashrc")
-    } else {
-        (".bashrc", ".bash_profile")
-    };
-    let text = fs::read_to_string(repo.path(read)).unwrap_or_default();
-    assert!(text.contains("shortcuts.sh"), "{text}");
-    assert!(!repo.path(other).exists());
+    let startups = [".bash_profile", ".bash_login", ".profile", ".bashrc"];
+    // (system, files the home holds, the file that gets the line)
+    let cases: [(&str, &[&str], &str); 7] = [
+        ("Darwin", &[], ".bash_profile"),
+        ("Darwin", &[".bash_login"], ".bash_login"),
+        ("Darwin", &[".profile"], ".profile"),
+        ("Darwin", &[".bash_profile", ".profile"], ".bash_profile"),
+        ("Darwin", &[".bashrc"], ".bash_profile"),
+        ("Linux", &[], ".bashrc"),
+        ("Linux", &[".bash_profile", ".profile"], ".bashrc"),
+    ];
+    for (n, (system, held, goal)) in cases.into_iter().enumerate() {
+        let repo = Repo::new(&format!("setup-shortcuts-bash-{n}"), Some(0));
+        git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
+        // The stub answers `uname -s` and leaves the rest to the host's.
+        let stub = format!(
+            "#!/bin/sh\n[ \"$1\" = -s ] && echo {system} && exit 0\nexec /usr/bin/uname \"$@\"\n"
+        );
+        executable(&repo.path("bin/uname"), &stub);
+        for file in held {
+            write(&repo.path(file), "export A=1\n");
+        }
+        let out = shortcuts(&repo, "/bin/bash");
+        assert_eq!(out.code, 0, "{system} {held:?}: {}", out.text());
+        for file in startups {
+            let text = fs::read_to_string(repo.path(file)).unwrap_or_default();
+            let wanted = file == goal;
+            assert_eq!(
+                text.contains("shortcuts.sh"),
+                wanted,
+                "{system} {held:?}: {file}: {text}"
+            );
+        }
+    }
 }
 
 #[test]

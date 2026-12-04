@@ -103,8 +103,18 @@ if [ "$SHORTCUTS" -eq 1 ]; then
   case "$(basename "${SHELL:-}")" in
     zsh) RC="${ZDOTDIR:-$HOME}/.zshrc" ;;
     bash)
-      # A macOS login shell reads ~/.bash_profile and never ~/.bashrc.
-      if [ "$(uname -s)" = Darwin ]; then RC="$HOME/.bash_profile"; else RC="$HOME/.bashrc"; fi
+      # A macOS login shell reads the first of these that exists and never ~/.bashrc; creating
+      # ~/.bash_profile would hide an existing ~/.bash_login or ~/.profile.
+      RC="$HOME/.bashrc"
+      if [ "$(uname -s)" = Darwin ]; then
+        RC="$HOME/.bash_profile"
+        for startup in .bash_profile .bash_login .profile; do
+          if [ -e "$HOME/$startup" ]; then
+            RC="$HOME/$startup"
+            break
+          fi
+        done
+      fi
       ;;
     *) RC= ;;
   esac
