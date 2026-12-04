@@ -2,7 +2,7 @@
 
 The multi-agent pull-request review of the claude-code-config template.
 
-> **Not usable yet.** This plugin is a copy kept byte-identical to `.claude/skills/pr-ci-review` and `.claude/agents/review-*.md` while the template's own CI and workers still read those. Its skill still dispatches the bare names `review-*`, which do not resolve from a plugin; the move that renames them to `review:review-*` raises this to 1.0.0.
+> **Not usable yet, and not in the marketplace.** This plugin is a copy kept byte-identical to `.claude/skills/pr-ci-review` and `.claude/agents/review-*.md` while the template's own CI and workers still read those. Its skill still dispatches the bare names `review-*`, which do not resolve from a plugin; the move that renames them to `review:review-*` raises this to 1.0.0.
 
 | Component | Use |
 | --- | --- |

@@ -7,11 +7,6 @@
       "name": "core",
       "source": "./plugins/core",
       "description": "PR descriptions, merge conflicts, review comments, and four proactive review agents."
-    },
-    {
-      "name": "review",
-      "source": "./plugins/review",
-      "description": "The multi-agent PR review: orchestrator skill, reviewers, and validator. Not usable until its 1.0.0."
     }
   ]
 }
