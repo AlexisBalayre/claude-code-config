@@ -4,8 +4,7 @@ name: Hooks
 # and the integration tests. Linux only: the code has no per-OS branch, and the
 # hosted macOS runners queue for capacity. The paths outside the crate are what
 # the tests read: they run setup.sh, read the settings and this workflow, and
-# compile in files of .claude/worker/, and review_plugin_copy compares plugins/review with its
-# .claude originals (drop those three paths with that test). claude-hooks verify lists the same.
+# compile in files of .claude/worker/. claude-hooks verify lists the same.
 on:
   pull_request:
     paths:
@@ -14,9 +13,6 @@ on:
       - .claude/settings.json
       - .claude/worker/**
       - .github/workflows/hooks-rs.yml
-      - .claude/skills/pr-ci-review/**
-      - .claude/agents/**
-      - plugins/review/**
 
 permissions:
   contents: read

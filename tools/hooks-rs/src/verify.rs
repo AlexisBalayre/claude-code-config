@@ -132,16 +132,12 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
     // release build. A diff that fails counts as a change.
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings and the Hooks
-    // workflow, compile in files of .claude/worker/, and compare plugins/review with its .claude
-    // originals. That workflow's paths list the same.
+    // workflow and compile in files of .claude/worker/. That workflow's paths list the same.
     let outside = [
         "setup.sh",
         ".claude/settings.json",
         ".claude/worker",
         ".github/workflows/hooks-rs.yml",
-        ".claude/skills/pr-ci-review",
-        ".claude/agents",
-        "plugins/review",
     ];
     let untouched = !Path::new(krate).join("Cargo.toml").is_file()
         || git_command()

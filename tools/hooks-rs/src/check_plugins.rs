@@ -66,6 +66,12 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         .filter_map(|entry| entry.split_once('\t'))
         .map(|(meta, path)| (path, meta.split(' ').next().unwrap_or("")))
         .collect();
+    // path to blob id, for the plugin files that copy a `.claude/` original
+    let oids: BTreeMap<&str, &str> = listing
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\t'))
+        .filter_map(|(meta, path)| Some((path, meta.split(' ').nth(2)?)))
+        .collect();
     let changed = git_loud(&["diff", "--name-only", "--no-renames", "-z", base, head])?;
     let changed: Vec<&str> = changed
         .split('\0')
@@ -133,6 +139,16 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
                 )),
             }
             continue;
+        }
+        // A copy of a file still kept under `.claude/` must match it byte for byte.
+        let original = format!(".claude/{file}");
+        if component.is_some()
+            && tree
+                .get(original.as_str())
+                .is_some_and(|mode| mode.starts_with("100"))
+            && oids.get(original.as_str()) != oids.get(path)
+        {
+            found.push(format!("{path} differs from its original {original}"));
         }
         let Some((kind, name, true)) = component else {
             continue;

@@ -332,9 +332,6 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".claude/settings.json",
         ".claude/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",
-        ".claude/skills/pr-ci-review/SKILL.md",
-        ".claude/agents/review-perf.md",
-        "plugins/review/README.md",
     ] {
         assert_crate_input("listed", path);
     }
