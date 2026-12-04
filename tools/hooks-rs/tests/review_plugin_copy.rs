@@ -45,14 +45,12 @@ fn same(original: &str, copy: &str, only: impl Fn(&Path) -> bool) {
 }
 
 #[test]
-fn the_skills_are_copied_byte_for_byte() {
-    for skill in ["pr-ci-review", "review-retro"] {
-        same(
-            &format!(".claude/skills/{skill}"),
-            &format!("plugins/review/skills/{skill}"),
-            |_| true,
-        );
-    }
+fn the_skill_is_copied_byte_for_byte() {
+    same(
+        ".claude/skills/pr-ci-review",
+        "plugins/review/skills/pr-ci-review",
+        |_| true,
+    );
 }
 
 #[test]

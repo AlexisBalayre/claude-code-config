@@ -140,7 +140,6 @@ pub fn gates(exe: &Path, config: &Config, base: &str, head: &str) -> Result<(), 
         ".claude/worker",
         ".github/workflows/hooks-rs.yml",
         ".claude/skills/pr-ci-review",
-        ".claude/skills/review-retro",
         ".claude/agents",
         "plugins/review",
     ];

@@ -333,7 +333,6 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".claude/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",
         ".claude/skills/pr-ci-review/SKILL.md",
-        ".claude/skills/review-retro/SKILL.md",
         ".claude/agents/review-perf.md",
         "plugins/review/README.md",
     ] {

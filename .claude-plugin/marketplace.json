@@ -11,7 +11,7 @@
     {
       "name": "review",
       "source": "./plugins/review",
-      "description": "The multi-agent PR review: orchestrator skill, reviewers, validator and retro. Not usable until its 1.0.0."
+      "description": "The multi-agent PR review: orchestrator skill, reviewers, and validator. Not usable until its 1.0.0."
     }
   ]
 }
