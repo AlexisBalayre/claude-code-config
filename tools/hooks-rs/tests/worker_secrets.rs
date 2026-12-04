@@ -1,6 +1,6 @@
 mod common;
 
-use common::{hook, run};
+use common::{git, hook, run, TempDir};
 use serde_json::{json, Value};
 
 /// The decision of `worker-secrets` on a Bash call: "deny", or "none" when it says nothing.
@@ -130,4 +130,42 @@ fn a_call_that_is_no_bash_call_is_left_alone() {
     let payload = json!({"cwd": "/", "tool_name": "Read", "tool_input": {"file_path": "SECURITY"}});
     let out = run(&mut hook("worker-secrets"), &payload.to_string());
     assert_eq!((out.code, out.stdout.as_str()), (0, ""));
+}
+
+/// The decision on a call from `cwd` with `AGENT_WORK` set to `work`.
+fn decision_in(command: &str, cwd: &str, work: &str) -> String {
+    let payload = json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}});
+    let out = run(
+        hook("worker-secrets").env("AGENT_WORK", work),
+        &payload.to_string(),
+    );
+    assert_eq!(out.code, 0, "{}", out.text());
+    if out.stdout.is_empty() {
+        "none".to_owned()
+    } else {
+        "deny".to_owned()
+    }
+}
+
+#[test]
+fn a_path_component_named_for_a_tool_in_the_state_directory_or_the_project_is_not_a_word() {
+    let scratch = TempDir::new("secrets-paths");
+    let project = scratch.path().join("vault");
+    std::fs::create_dir_all(&project).expect("create the project");
+    git(&project, &["init", "-q"]);
+    let project = project
+        .canonicalize()
+        .expect("resolve the project")
+        .display()
+        .to_string();
+    let work = "/home/u/.agent-work/security";
+    let status = format!("echo \"STATUS $(date -u): #1 x\" >> {work}/handoffs/2026-01-31-w-1.md");
+    assert_eq!(decision_in(&status, &project, work), "none");
+    let merge = format!(
+        "! {{ find '{project}/.git/refs' -type l || echo 'find failed'; }} | grep . && test ! -L '{project}/tools'"
+    );
+    assert_eq!(decision_in(&merge, &project, work), "none");
+    // The call's own words still count, and a path elsewhere is not stripped.
+    assert_eq!(decision_in("SECURITY help > o", &project, work), "deny");
+    assert_eq!(decision_in("echo x > /srv/vault/o", &project, work), "deny");
 }

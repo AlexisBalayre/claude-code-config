@@ -598,9 +598,25 @@ pub fn run_secrets() {
         None => {
             // The shell drops quotes and backslashes and joins the pieces (`sec''urity`).
             // A backslash-newline goes whole, as in `flat`.
+            // The state directory and the project root are the launcher's paths, not the
+            // call's words: a component named `vault` or `op` in one would refuse every
+            // status append and recorded merge command.
+            let mut bare = command.to_owned();
+            let cwd = payload["cwd"].as_str().unwrap_or(".");
+            let root = git(
+                cwd,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .and_then(|common| Path::new(&common).parent().map(|p| p.display().to_string()));
+            let work = agent_work(cwd).map(|work| work.display().to_string());
+            for path in [work, root].into_iter().flatten() {
+                if path.len() > 1 {
+                    bare = bare.replace(&path, " ");
+                }
+            }
             let mut lower = String::new();
             let mut escaped = false;
-            for c in command.to_ascii_lowercase().chars() {
+            for c in bare.to_ascii_lowercase().chars() {
                 if escaped && c == '\n' {
                     escaped = false;
                     continue;
