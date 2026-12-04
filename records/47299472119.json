@@ -1,0 +1,238 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T08:48:25.092Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47299472119",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47299472119",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c398ee71d3f9c47bcc8713becfe95989b87759ea",
+  "source": "pr",
+  "pr_number": 257,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "79",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The audit now prints `commit <id> filename:<n>[:<line>]`, `commit <id> header:<n>` and `octopus commit <id>`, and numbers files from a `--no-renames` listing. SKILL.md, the procedure the lead follows, still lists only the old places and kinds and still says \"the nth file of the diff\". A lead following it looks in the wrong file or at the wrong line, finds nothing, and may have the user \"rule it fine\".",
+      "body": "This PR changes what `audit` prints, but the lead's only procedure for reading a hit back is the §5 **Hits** bullet, and the PR leaves it unchanged. It still lists the kinds as `path`, `email`, `token`, `dash`, `binary` or `term <name>`, and still says to read `git --git-dir <store> show <head>:<file>` for `filename:<n>:<line>`, \"where `<file>` is the nth file of the diff\".\n\nWhat the code now prints that this bullet doesn't cover:\n\n- **Per-commit places** (`lead_store.rs` calls `diff(&format!(\"commit {place} \"), ...)`, and `Audit::diff` builds `{prefix}filename:{n}:{at}`). `commit <id> filename:<n>:<line>` points into commit `<id>`'s own diff, numbered from that commit's `show --diff-merges=remerge --no-renames --numstat`. This PR exists to catch a token added in one commit and removed in a later one. In that case the file line is gone at `<head>`, so the documented `show <head>:<file>` finds nothing.\n- **Net-diff numbering** now comes from `diff --numstat -z --no-renames`. A rename counts as two entries, so \"the nth file of the diff\" under git's default rename detection can be a different file.\n- **`commit <id> header:<n>`** (`Audit::commit`) is line n of `git cat-file commit <id>`. The bullet gives no way to read it, and `git show <id>` doesn't print extra headers.\n- **`octopus`** isn't in the list of kinds. Nothing tells the lead that its content was not read and has to be read by hand.\n\nA hit the lead can't find is likely to be ruled fine, so this stale procedure can let a real leak ship. The PR's `audit.md` documents the new places, but SKILL.md is what the lead follows.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/c398ee71d3f9c47bcc8713becfe95989b87759ea/.claude/skills/lead/SKILL.md#L79-L79",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/audit.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The kinds list in audit.md now reads \"`dash` (...) and `binary` (...) and `octopus` (...)\": put a comma after the `dash` entry so the list has a single \"and\" before `octopus`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "188",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`let place = &id[..7.min(id.len())];` always cuts commit ids to 7 characters, where the old `%h` grew until unique. In a store holding the whole trunk history, `git show <7 chars>` can be ambiguous, and two pushed commits sharing a prefix collapse into one hit in the set. The `min` guard is also unreachable, since rev-list prints full ids. Use `rev-parse --short` or the full id.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "141-157",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `own` exemption covers only the top-level `author`/`committer` lines. A `mergetag` header's ` tagger Name <email> ...` continuation line goes to the `header:<n>` check, so merging a signed tag the lead made gives a false `email` hit on the lead's own address. This is rare: git writes `mergetag` only for a signed tag.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "144-154",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`-U0` can be undone by the lead's `diff.interHunkContext` or by `GIT_DIFF_OPTS=--unified=N`. Merged hunks then hold context lines, and the parser advances `at` only on `+` lines, so later added lines in a hunk are reported at too low a line number. No hit is lost. The net diff already had this; the PR extends it to every per-commit `show`. Fix: add `--inter-hunk-context=0` and remove `GIT_DIFF_OPTS` from the environment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "144-160",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`flags.split_at(2)` exists only so the subcommand can sit after `-c core.quotePath=false`, which couples the code to the array's first two entries. Keep the `-c` pair out of `flags` and build `run` as `[&[\"-c\", \"core.quotePath=false\"][..], command, &flags, extra, tail].concat()`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "141-158",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The author/committer detection is 8 lines built from two `strip_prefix` calls plus `.map`/`.or_else`. A single `line.split_once(' ').filter(|(role, _)| matches!(*role, \"author\" | \"committer\"))` does the same in about 2.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`audits_the_name_of_an_added_empty_file` stages, commits and runs `rev-parse --short HEAD` by hand, which repeats the new `commit_all` helper. Use `let id = commit_all(&fixture, \"keep\");`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "142",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `octopus commit <id>` hit is covered only by a unit test with a hand-built object. No integration test runs a real octopus merge through the audit, so a change to how the real `show`/`cat-file` output reaches `commit()` would go uncaught.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The type-change and spaced-name numbering are pinned only by hand-built numstat and patch strings. No test checks that real git emits that shape (a symlink replaced by a file next to a binary, or a file named `a b`), so a mismatch with git's actual output would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test uses a name git still quotes (a tab, a quote or a newline), so the documented `filename:0:<line>` fallback (`unwrap_or(0)`) is untested. Changing it to `1` or dropping it passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "194",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test audits a range that contains a root commit (for example an unrelated-histories merge), so dropping `--root` from the per-commit `show` passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`reads_each_character_of_every_token_class` tests each shape at its minimum length but never at `len - 1`, so loosening a quantifier (for example `{36}` to `{35}`) still passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "130-159",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`commit()` scans the raw message bytes and ignores the `encoding` header. A worker can use an ASCII-safe stateful charset (ISO-2022-JP escapes, UTF-7) to split a token in the bytes the audit reads, while `git log` shows the whole token after iconv. The old `--encoding=none` read had the same gap. Fix: treat any non-UTF-8 `encoding` header as a hit of its own.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "144-154",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "Nothing in `flags` overrides the lead's `diff.ignoreSubmodules`. Set to `all`, it drops every gitlink from both the numstat and the patch, so a gitlink's path and commit id are never read for terms. Adding `--ignore-submodules=none` to `flags` closes this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "164",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "When the head shares no commit with the trunk, `base` falls back to the empty tree. The net `diff {base}...{head}` then probably fails on the symmetric range, so the audit refuses every orphan branch: it fails closed, where it should read every file as changed. Passing `base head` as two arguments works with a tree.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.232133900000001,
+  "duration_ms": 485633,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 19062,
+    "cache_read": 337074,
+    "cache_creation": 64154,
+    "total": 420304
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 116,
+      "output": 163869,
+      "cache_read": 1947678,
+      "cache_creation": 375279,
+      "cost_usd": 5.7362366
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 14713,
+      "cache_read": 416613,
+      "cache_creation": 122796,
+      "cost_usd": 0.49589730000000004
+    }
+  ],
+  "permission_denials": []
+}
