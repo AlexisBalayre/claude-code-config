@@ -137,6 +137,13 @@ fn a_shipped_line_needs_its_file() {
 }
 
 #[test]
+fn a_shipped_skill_line_needs_its_skill_file() {
+    let repo = Repo::new("plugins-shipped-skill");
+    repo.write(SHIPPED, "core/skills/pr-description\ncore/skills/ghost\n");
+    repo.fails_with("lists core/skills/ghost, which has no plugins/core/skills/ghost/SKILL.md");
+}
+
+#[test]
 fn a_file_added_to_a_copied_skill_must_be_copied() {
     let repo = Repo::new("plugins-copy-added");
     repo.write(".claude/skills/pr-description/SKILL.md", NAMED);
