@@ -107,6 +107,12 @@ fn a_known_read_is_allowed_with_no_request() {
         "git status --porcelain",
         "git --no-pager status -s",
         "git log --oneline -3",
+        "git ls-tree HEAD",
+        "git ls-files",
+        "git show HEAD",
+        "grep --count main src/a.rs",
+        "grep --exclude-dir=target main src/a.rs",
+        "grep --line-number --ignore-case main src/a.rs",
         "git -c core.pager=cat diff",
         "sort a",
         "sort -rnu -k2,2 -t : a",
@@ -575,6 +581,7 @@ fn a_single_quoted_string_followed_by_a_quote_takes_the_grant_route() {
     std::fs::create_dir_all(reads.repo.join("src")).expect("create the directory");
     std::fs::write(reads.repo.join("src/a.rs"), "x\n").expect("write the file");
     reads.assert_grant_route(&["cat 'src/a''.rs'", "cd './sr''c' && ls", "echo 'a''b'"]);
+    reads.assert_grant_route(&["echo ''''", "cat 'src/a.rs'''"]);
 }
 
 #[test]

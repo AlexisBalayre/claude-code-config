@@ -102,7 +102,12 @@ fn export(args: &[String]) -> Result<(), String> {
     .ok_or_else(|| format!("git archive of {sha} failed"))?;
     std::fs::create_dir_all(&target)
         .and_then(|()| unpack(&archive, &target))
-        .map_err(|error| format!("cannot write {}: {error}", target.display()))?;
+        .map_err(|error| {
+            format!(
+                "cannot write {}: {error}; it may hold part of the export, so remove it before a rerun",
+                target.display()
+            )
+        })?;
 
     println!(
         "exported {sha} to {target}\n\
@@ -193,7 +198,8 @@ fn check_tree(main: &Path, sha: &str) -> Result<(), String> {
         if !written_as_named(path, &folders) {
             return Err(format!(
                 "refused, since a disk could write {} elsewhere than it says: each part of a path \
-                 must be printable ASCII and not empty, . or .., under a folder the tree lists",
+                 must be printable ASCII, not empty, . or .., not ending in a dot or a space and \
+                 free of \\ : * ? \" < > |, under a folder the tree lists",
                 shown(path)
             ));
         }
@@ -233,7 +239,13 @@ fn check_tree(main: &Path, sha: &str) -> Result<(), String> {
 fn written_as_named(path: &[u8], folders: &HashSet<&[u8]>) -> bool {
     let slash = |&byte: &u8| byte == b'/';
     let plain = |part: &[u8]| {
-        !matches!(part, b"" | b"." | b"..") && part.iter().all(|byte| (b' '..=b'~').contains(byte))
+        // FAT, NTFS and SMB drop a trailing dot or space and refuse these characters, so a
+        // name with one can land under another.
+        !matches!(part, b"" | b"." | b"..")
+            && !matches!(part.last(), Some(b'.' | b' '))
+            && part
+                .iter()
+                .all(|byte| (b' '..=b'~').contains(byte) && !b"\\:*?\"<>|".contains(byte))
     };
     // A name that holds a slash makes a folder on disk with no entry of its own.
     path.split(slash).all(plain)

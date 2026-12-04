@@ -11,7 +11,7 @@ const LEAKS: [(&str, &str); 4] = [
     ("email", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+"),
     (
         "token",
-        r"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,}|[sr]k_live_[A-Za-z0-9]{24,}|(^|[^A-Za-z0-9]|\\[nrt]|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})sk-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+        r"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|[sr]k_live_[A-Za-z0-9]{24,}|(^|[^A-Za-z0-9]|\\[nrt]|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})(sk-[A-Za-z0-9_-]{10,}|(xox[abeprs]|xapp)-[A-Za-z0-9-]{20,})|-----BEGIN [A-Z ]*PRIVATE KEY",
     ),
     ("dash", "[\u{2014}\u{2013}]"),
 ];
@@ -255,6 +255,7 @@ mod tests {
             "network_live_statistics task_live_updates_enabled",
             "my_ghp_abcdefghijklmnop",
             "AKIA_ABCDEFGHIJKLMNOP",
+            "flexapp-component-library-version-2-final",
         ] {
             let mut audit = Audit::new(&[]);
             audit.text("m", text);

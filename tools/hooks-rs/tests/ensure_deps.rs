@@ -499,6 +499,65 @@ fn a_worktree_install_removes_what_the_worker_left_in_the_dependency_folders() {
 }
 
 #[test]
+fn a_worktree_install_checks_every_folder_before_it_clears_the_first() {
+    let fixture = Fixture::new("deps-two-folders");
+    let outside = fixture.tmp.path().join("outside");
+    write(&outside.join("keep"), "x\n");
+    write(
+        &fixture.wt.join(".gitignore"),
+        "node_modules/\n.cache\n.worktrees/\n",
+    );
+    let text = profile().replace("DEPS_DIRS=node_modules", "DEPS_DIRS=node_modules .cache");
+    write(&fixture.wt.join(".claude/project.env"), &text);
+    let read = commit_lock(&fixture.wt, "v2\n");
+    write(&fixture.wt.join("node_modules/planted"), "x\n");
+    symlink(&outside, fixture.wt.join(".cache")).expect("link");
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    refused(&out, ".cache");
+    // The first folder is whole, and no stamp says an install began.
+    assert!(fixture.wt.join("node_modules/planted").exists());
+    let stamp = fs::read_to_string(fixture.main.join(".git/worktrees/x/deps-stamp"));
+    assert_ne!(stamp.as_deref().unwrap_or(""), "installing\n");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_failed_clear_leaves_the_installing_stamp_over_the_half_cleared_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("deps-clear-fails");
+    write(
+        &fixture.wt.join(".gitignore"),
+        "node_modules/\n.cache\n.worktrees/\n",
+    );
+    let text = profile().replace("DEPS_DIRS=node_modules", "DEPS_DIRS=node_modules .cache");
+    write(&fixture.wt.join(".claude/project.env"), &text);
+    let read = commit_lock(&fixture.wt, "v2\n");
+    write(&fixture.wt.join("node_modules/planted"), "x\n");
+    // A folder git can list but whose content cannot be removed: the second clear fails.
+    let stuck = fixture.wt.join(".cache/sub");
+    write(&stuck.join("kept"), "x\n");
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o555)).expect("chmod");
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    refused(&out, ".cache");
+    assert!(!fixture.wt.join("node_modules/planted").exists());
+    let stamp = fs::read_to_string(fixture.main.join(".git/worktrees/x/deps-stamp"));
+    assert_eq!(stamp.as_deref().unwrap_or(""), "installing\n");
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_commit_id_is_refused_outside_a_worktree() {
+    let fixture = Fixture::new("deps-id-in-main");
+    let id = head(&fixture.main);
+    refused(
+        &fixture.call(&fixture.main, &["ensure-deps", "--install", &id]),
+        "a commit id is for a .worktrees tree",
+    );
+    assert_eq!(fixture.log(), "");
+}
+
+#[test]
 fn a_worktree_install_refuses_a_dependency_folder_that_is_a_link() {
     let fixture = Fixture::new("deps-linked");
     let read = commit_lock(&fixture.wt, "v2\n");
@@ -727,6 +786,15 @@ fn a_gate_waits_for_the_run_that_holds_the_tree() {
 fn a_gate_waits_for_the_main_checkouts_run_before_it_clones() {
     let fixture = Fixture::new("deps-wait-main");
     waits_for(&fixture, locked(&fixture, ".git", libc::LOCK_EX));
+}
+
+#[test]
+fn a_gate_refuses_once_the_lock_stays_held_past_the_wait() {
+    let fixture = Fixture::new("deps-wait-limit");
+    let lock = locked(&fixture, WORKTREE, libc::LOCK_EX);
+    let (ended, out) = while_held(&fixture, lock, "ensure-deps", 50);
+    assert!(ended, "{}", out.text());
+    refused(&out, "still held after 30 s");
 }
 
 #[test]
