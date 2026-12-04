@@ -9,11 +9,12 @@ use crate::gate_lock;
 use crate::lead_store::Lead;
 use crate::ready_check::sha7;
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 const USAGE: &str = "usage: claude-hooks verify-queue add <head>... | drop <head> | list | run";
@@ -23,59 +24,68 @@ fn refuse(message: &str) -> ! {
     exit(2)
 }
 
+fn is_head(name: &str) -> bool {
+    name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn full_id(head: &str) -> &str {
-    if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_head(head) {
         refuse("name each head by its full commit id")
     }
     head
 }
 
-fn read_queue(file: &Path) -> Vec<String> {
-    std::fs::read_to_string(file)
-        .unwrap_or_default()
-        .lines()
-        .map(String::from)
-        .collect()
-}
-
-/// Rewrite the queue through a temporary file, so a reader never sees half of it. Two writers at
-/// once can lose an update; the lead is one session.
-fn write_queue(file: &Path, heads: &[String]) {
-    let tmp = file.with_extension("tmp");
-    let text = heads.join("\n") + if heads.is_empty() { "" } else { "\n" };
-    if let Err(err) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file)) {
-        refuse(&format!("{}: {err}", file.display()))
-    }
+/// The queued heads, oldest first. The queue is a folder with one empty file a head, so `add`,
+/// `drop` and the runner each touch only their own head's file and no write can undo another.
+fn read_queue(queue: &Path) -> Vec<String> {
+    let mut found: Vec<_> = std::fs::read_dir(queue)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let modified = entry.metadata().and_then(|meta| meta.modified()).ok()?;
+            is_head(&name).then_some((modified, name))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, name)| name).collect()
 }
 
 pub fn run(args: &[String]) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let lead = Lead::new("verify-queue");
     let dir = lead.work.join("verify-queue");
-    if let Err(err) = ensure_dir(&dir) {
-        refuse(&format!("{}: {err}", dir.display()))
+    let queue = dir.join("queue");
+    if let Err(err) = ensure_dir(&dir).and_then(|()| ensure_dir(&queue)) {
+        refuse(&format!("{}: {err}", queue.display()))
     }
-    let file = dir.join("queue");
     match args.as_slice() {
         ["add", heads @ ..] if !heads.is_empty() => {
             let heads: Vec<&str> = heads.iter().map(|head| full_id(head)).collect();
-            let mut queue = read_queue(&file);
             for head in heads {
-                if !queue.iter().any(|queued| queued == head) {
-                    queue.push(head.to_owned());
+                let made = std::fs::File::options()
+                    .write(true)
+                    .create_new(true)
+                    .open(queue.join(head));
+                if made.is_err_and(|err| err.kind() != ErrorKind::AlreadyExists) {
+                    refuse(&format!("{}: cannot queue {head}", queue.display()))
                 }
             }
-            write_queue(&file, &queue);
         }
         ["drop", head] => {
-            let mut queue = read_queue(&file);
-            queue.retain(|queued| queued != full_id(head));
-            write_queue(&file, &queue);
+            if let Err(err) = std::fs::remove_file(queue.join(full_id(head))) {
+                if err.kind() != ErrorKind::NotFound {
+                    refuse(&format!("{}: cannot drop {head}", queue.display()))
+                }
+            }
         }
-        ["list"] => read_queue(&file).iter().for_each(|head| println!("{head}")),
+        ["list"] => read_queue(&queue)
+            .iter()
+            .for_each(|head| println!("{head}")),
         ["run"] => {
             let slots = gate_lock::slots(&lead.config).unwrap_or_else(|reason| refuse(&reason));
-            drain(&dir, &file, slots)
+            drain(&dir, &queue, slots)
         }
         _ => refuse(USAGE),
     }
@@ -87,42 +97,61 @@ extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Take the runner lock, a directory holding the runner's pid. A holder that is gone loses it.
+fn holder(held: &Path) -> String {
+    std::fs::read_to_string(held.join("pid"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// Take the runner lock, the directory `runner` holding the runner's pid. The directory is made
+/// whole under another name and renamed into place, which fails while a holder has it, so no
+/// runner ever sees a lock with no pid. A holder that is gone loses it.
 fn lock(dir: &Path) -> PathBuf {
-    let held = dir.join("runner");
+    let (held, mine) = (
+        dir.join("runner"),
+        dir.join(format!("runner.{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&mine);
+    let made = std::fs::create_dir(&mine)
+        .and_then(|()| std::fs::write(mine.join("pid"), std::process::id().to_string()));
+    if made.is_err() {
+        refuse(&format!("{}: cannot take the lock", mine.display()))
+    }
     for _ in 0..2 {
-        if std::fs::create_dir(&held).is_ok() {
-            if std::fs::write(held.join("pid"), std::process::id().to_string()).is_err() {
-                refuse(&format!("{}: cannot take the lock", held.display()))
-            }
+        if std::fs::rename(&mine, &held).is_ok() {
             return held;
         }
-        let pid = std::fs::read_to_string(held.join("pid")).unwrap_or_default();
-        if matches!(kill0(pid.trim()), 0 | libc::EPERM) {
-            refuse(&format!("a run is already going (pid {})", pid.trim()))
+        let pid = holder(&held);
+        // EPERM: a pid of another user is some process, maybe not the runner; a lock whose
+        // holder cannot be told is left for the lead to delete.
+        if matches!(kill0(&pid), 0 | libc::EPERM) {
+            let _ = std::fs::remove_dir_all(&mine);
+            refuse(&format!(
+                "a run is already going (pid {pid}); if it is not, delete {}",
+                held.display()
+            ))
         }
-        let _ = std::fs::remove_file(held.join("pid"));
-        let _ = std::fs::remove_dir(&held);
+        // One winner: the rename takes the stale lock away from every other runner.
+        let stale = dir.join(format!("stale.{}", std::process::id()));
+        if std::fs::rename(&held, &stale).is_ok() {
+            let _ = std::fs::remove_dir_all(&stale);
+        }
     }
+    let _ = std::fs::remove_dir_all(&mine);
     refuse(&format!("{}: cannot take the lock", held.display()))
 }
 
 /// The verdict line of one verify: the first `verify: ` line of stdout (green) or stderr (red).
 fn verdict(green: bool, stdout: &[u8], stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(if green { stdout } else { stderr });
-    text.lines()
-        .find(|line| line.starts_with("verify: "))
-        .map_or_else(
-            || {
-                if green {
-                    "verify: green"
-                } else {
-                    "verify: red"
-                }
-                .to_owned()
-            },
-            String::from,
-        )
+    let line = text.lines().find(|line| line.starts_with("verify: "));
+    line.unwrap_or(if green {
+        "verify: green"
+    } else {
+        "verify: red"
+    })
+    .to_owned()
 }
 
 fn kill_group(pid: i32) {
@@ -130,19 +159,20 @@ fn kill_group(pid: i32) {
 }
 
 /// Run the queue until nothing is left to start or running. Exit 1 when a head was red.
-fn drain(dir: &Path, file: &Path, slots: usize) -> ! {
+fn drain(dir: &Path, queue: &Path, slots: usize) -> ! {
     let held = lock(dir);
     unsafe {
-        libc::signal(libc::SIGINT, on_signal as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as libc::sighandler_t);
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::signal(sig, on_signal as libc::sighandler_t);
+        }
     }
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
     };
     let (sender, receiver) = channel();
-    // Group id of each running head's verify; `dropped` ones are told to stop and wait for it.
+    // The group id of each running head's verify. A `dropped` one has been told to stop, and
+    // holds its slot until its result comes in and is discarded.
     let mut running: HashMap<String, i32> = HashMap::new();
-    let mut started = HashSet::new();
     let mut dropped = HashSet::new();
     let mut red = false;
     let code = loop {
@@ -150,18 +180,18 @@ fn drain(dir: &Path, file: &Path, slots: usize) -> ! {
             running.values().for_each(|&pid| kill_group(pid));
             break 130;
         }
-        let queue = read_queue(file);
+        let queued = read_queue(queue);
         for (head, &pid) in &running {
-            if !queue.contains(head) && dropped.insert(head.clone()) {
+            if !queued.contains(head) && dropped.insert(head.clone()) {
                 kill_group(pid);
             }
         }
-        for head in &queue {
-            if started.contains(head) {
-                continue;
-            }
+        for head in &queued {
             if running.len() >= slots {
                 break;
+            }
+            if running.contains_key(head) {
+                continue;
             }
             let child = Command::new(&exe)
                 .args(["verify", head])
@@ -171,12 +201,11 @@ fn drain(dir: &Path, file: &Path, slots: usize) -> ! {
                 .process_group(0)
                 .spawn();
             let Ok(child) = child else {
-                eprintln!("{}: verify: red: could not start", sha7(head));
+                println!("{}: verify: red: could not start", sha7(head));
+                let _ = std::fs::remove_file(queue.join(head));
                 red = true;
-                started.insert(head.clone());
                 continue;
             };
-            started.insert(head.clone());
             running.insert(head.clone(), child.id() as i32);
             let (sender, head) = (sender.clone(), head.clone());
             std::thread::spawn(move || {
@@ -186,30 +215,25 @@ fn drain(dir: &Path, file: &Path, slots: usize) -> ! {
         if running.is_empty() {
             break i32::from(red);
         }
-        match receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok((head, output)) => {
-                running.remove(&head);
-                if dropped.contains(&head) {
-                    continue;
-                }
-                let (green, line) = match output {
-                    Ok(out) => (
-                        out.status.success(),
-                        verdict(out.status.success(), &out.stdout, &out.stderr),
-                    ),
-                    Err(_) => (false, "verify: red".to_owned()),
-                };
-                red |= !green;
-                println!("{}: {line}", sha7(&head));
-                let mut queue = read_queue(file);
-                queue.retain(|queued| *queued != head);
-                write_queue(file, &queue);
+        if let Ok((head, output)) = receiver.recv_timeout(Duration::from_millis(200)) {
+            running.remove(&head);
+            if dropped.remove(&head) {
+                continue;
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break 1,
+            let (green, line) = match output {
+                Ok(out) => (
+                    out.status.success(),
+                    verdict(out.status.success(), &out.stdout, &out.stderr),
+                ),
+                Err(_) => (false, "verify: red".to_owned()),
+            };
+            red |= !green;
+            println!("{}: {line}", sha7(&head));
+            let _ = std::fs::remove_file(queue.join(&head));
         }
     };
-    let _ = std::fs::remove_file(held.join("pid"));
-    let _ = std::fs::remove_dir(&held);
+    if holder(&held) == std::process::id().to_string() {
+        let _ = std::fs::remove_dir_all(&held);
+    }
     exit(code)
 }

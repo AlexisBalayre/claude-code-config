@@ -113,7 +113,11 @@ fn adds_lists_and_drops_heads() {
     let (a, b) = (&fixture.heads[0], &fixture.heads[1]);
     assert_eq!(run(&mut fixture.queue("add", &[a, b, a]), "").code, 0);
     let out = run(&mut fixture.queue("list", &[]), "");
-    assert_eq!(lines(&out), [a.as_str(), b.as_str()]);
+    let mut listed = lines(&out);
+    listed.sort();
+    let mut want = [a.as_str(), b.as_str()];
+    want.sort();
+    assert_eq!(listed, want);
     assert_eq!(run(&mut fixture.queue("drop", &[a]), "").code, 0);
     let out = run(&mut fixture.queue("list", &[]), "");
     assert_eq!(lines(&out), [b.as_str()]);
@@ -149,15 +153,97 @@ fn runs_one_verify_at_a_time_with_one_slot() {
     assert_eq!(out.stdout, "");
 }
 
+/// The entries of every `gate-lock.queue` folder under `dir`: the verifies waiting for a slot.
+fn waiters(dir: &std::path::Path, depth: usize) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir() && depth > 0)
+        .map(|entry| {
+            let path = entry.path();
+            if entry.file_name() == "gate-lock.queue" {
+                fs::read_dir(&path).map_or(0, |names| names.count())
+            } else {
+                waiters(&path, depth - 1)
+            }
+        })
+        .sum()
+}
+
 #[test]
 fn runs_up_to_gate_slots_verifies_at_once() {
     let fixture = Fixture::new("vq-two", "2");
     fixture.add_all();
-    let mut command = fixture.queue("run", &[]);
-    let out = run(command.env("STUB_SLEEP", "1"), "");
+    // The runner's own cap, seen in the gate lock: a third verify started too early would sit
+    // in its queue while two hold the slots, and the stub's log cannot show that.
+    let (out, waiting) = std::thread::scope(|scope| {
+        let runner = scope.spawn(|| {
+            let mut command = fixture.queue("run", &[]);
+            run(command.env("STUB_SLEEP", "3"), "")
+        });
+        let started = Instant::now();
+        while fixture
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("start"))
+            .count()
+            < 2
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "two verifies did not begin"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let waiting = waiters(&fixture.root().join("work"), 4);
+        (runner.join().expect("the run"), waiting)
+    });
     assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(waiting, 0);
     assert_eq!(fixture.peak(), 2, "{:?}", fixture.calls());
     assert_eq!(lines(&out).len(), 3, "{}", out.stdout);
+}
+
+#[test]
+fn a_head_added_again_after_its_verdict_runs_again() {
+    let fixture = Fixture::new("vq-readd", "1");
+    let (a, b) = (fixture.heads[0].clone(), fixture.heads[1].clone());
+    assert_eq!(run(&mut fixture.queue("add", &[&a, &b]), "").code, 0);
+    let out = std::thread::scope(|scope| {
+        let runner = scope.spawn(|| {
+            let mut command = fixture.queue("run", &[]);
+            run(command.env("STUB_SLEEP", "1.5"), "")
+        });
+        let started = Instant::now();
+        // Once the first head has its verdict, queue it again while the second still runs.
+        while !fixture.calls().iter().any(|call| call.starts_with("end")) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "no verify ended"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(run(&mut fixture.queue("add", &[&a]), "").code, 0);
+        runner.join().expect("the run")
+    });
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let starts = fixture
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("start"))
+        .count();
+    assert_eq!(starts, 3, "{:?}", fixture.calls());
+}
+
+#[test]
+fn an_empty_queue_runs_to_nothing() {
+    let fixture = Fixture::new("vq-empty", "1");
+    let out = run(&mut fixture.queue("run", &[]), "");
+    assert_eq!((out.code, out.stdout.as_str()), (0, ""), "{}", out.stderr);
 }
 
 #[test]
