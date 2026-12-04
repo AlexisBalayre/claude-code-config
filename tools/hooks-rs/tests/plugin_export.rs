@@ -488,6 +488,19 @@ fn a_name_a_disk_could_alias_is_refused() {
 }
 
 #[test]
+fn a_backslash_in_a_name_is_refused() {
+    let repo = Repo::new("backslash");
+    let sha = repo.commit_entry("plugins/core/agents/a\\b.md");
+
+    // The refusal shows each backslash doubled.
+    refuses_the_export(
+        &repo,
+        &sha,
+        "could write plugins/core/agents/a\\\\b.md elsewhere",
+    );
+}
+
+#[test]
 fn a_grafts_file_does_not_change_the_export() {
     let repo = Repo::new("grafts");
     write(&repo.main().join("plugins/core/agents/a.md"), "swapped\n");

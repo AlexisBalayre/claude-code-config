@@ -510,6 +510,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn ensure_dir_lets_the_loser_of_a_race_find_the_folder_the_winner_made() {
+        let root = std::env::temp_dir().join(format!("ensure-dir-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // Many callers meet one missing folder at once: each must end with it made.
+        for round in 0..200 {
+            let dir = root.join(round.to_string());
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let runs: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            ensure_dir(&dir)
+                        })
+                    })
+                    .collect();
+                for run in runs {
+                    assert!(run.join().unwrap().is_ok(), "round {round}");
+                }
+            });
+            assert!(dir.is_dir());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // A descriptor flock rejects: a socket's on macOS, a path-only one on Linux.
     #[cfg(target_os = "macos")]
     fn unlockable() -> File {
