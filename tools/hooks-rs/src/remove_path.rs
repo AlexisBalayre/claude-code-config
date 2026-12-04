@@ -20,7 +20,7 @@ fn shape(path: &str) -> Option<String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "._-/".contains(c);
     let bad = path.is_empty()
         || path.starts_with('/')
-        || path.split('/').any(|part| matches!(part, "." | ".."))
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
         || !path.chars().all(plain);
     bad.then(|| {
         format!("{path:?} is not a path below the worktree root: letters, digits, . _ - and / only, no empty, . or .. part")

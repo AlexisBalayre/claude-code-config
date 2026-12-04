@@ -123,6 +123,8 @@ fn refuses_a_bad_shape_and_removes_none_of_the_valid_paths_before_it() {
         "./keep.txt",
         "a b",
         "a;b",
+        "a//b",
+        "keep.txt/",
         "a//b/..",
     ] {
         f.refused(&["keep.txt", bad], "is not a path below the worktree root");
