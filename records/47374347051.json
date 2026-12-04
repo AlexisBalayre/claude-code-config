@@ -1,0 +1,146 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-04T16:24:02.112Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47374347051",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47374347051",
+  "actor": "AlexisBalayre",
+  "commit_sha": "abb07e6a5f4aaf21ac615d0c86508c241847cace",
+  "source": "pr",
+  "pr_number": 268,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "6b539d92f32114dcb43337e2cbba2dff7c3be69a",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "613-628, 713-721",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "7-20",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "721-732",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the scan's fish predicate bounds (the `--` arm and the later-code-option requirement, lines 721-732) are pinned by no test. A mutant that deletes `arg.starts_with(\"--\")` passes the suite. So does one that turns the predicate into `*word == \"fish\"` alone, which over-refuses any unreadable call containing the word fish.",
+      "body": "**Test adequacy: nothing pins the bounds of the word scan's new `fish` predicate.**\n\nThe predicate ([worker_permission.rs L721-L732](https://github.com/AlexisBalayre/claude-code-config/blob/abb07e6a5f4aaf21ac615d0c86508c241847cace/tools/hooks-rs/src/worker_permission.rs#L721-L732)):\n\n```rust\n*word == \"fish\"\n    && words[at + 1..].iter().any(|arg| {\n        arg.starts_with(\"--\")\n            || arg.strip_prefix('-').is_some_and(|flags| { ... .any(|c| c == 'c') })\n    })\n```\n\nValidation traced every case in `tools/hooks-rs/tests/worker_secrets.rs`, and both of these mutants pass the whole suite:\n\n- **(a) Drop the `arg.starts_with(\"--\") ||` arm.** Every `--` deny case (`fish --command 'op item list'`, `/usr/bin/fish --comm 'x'`, `fish --c 'op read x'`) can be split, so the earlier `fish_inline` check (L613-L628) refuses it before the scan runs. Every deny case that does reach the scan (`fi$'s'h -ic'op read x'`, `fi$\"s\"h …`, the `#`-comment form, `fi$'s'h -c 'x'`) uses a `-c` cluster. No case has a `$`-spelt fish whose only code option is a `--` word.\n- **(b) Replace `words[at + 1..].iter().any(...)` with `true`.** The only benign cases with `fish` are `fish script.fish` and `fish -l script.fish`. Both are plain, so neither reaches the scan. No benign case puts a `fish` word without a code option behind an unreadable construct.\n\nThe PR is a `fix`, so this gap blocks.\n\n**Fix:** in `a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied`, add the deny case\n\n```rust\n\"fi$'s'h --command 'x'\",\n```\n\nand in `a_benign_call_near_an_unreadable_form_is_left_alone`, add\n\n```rust\n\"echo $HOME fish script.fish\",\n\"echo $HOME; fi$'s'h script.fish\",\n```\n\n(the reviewer traced `echo $HOME fish script.fish` through the scan, and the hook gives it no decision today).",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "683-713",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The word scan treats `$'...'` as a plain single quote: `command.replace(\"$'\", \"'\")` and then drops `\\`. Bash decodes ANSI-C escapes inside `$'...'` (`\\160`, `\\x70`, `p`), so `o$'\\160'` runs `op` while the scan reads the word as `o160`. A secrets tool or `fish` spelt with an escape gets past both the tool match and the new fish refusal. This is one more case of the doc's declared open limit (\"Left open … a decoded `$'\\x6f\\x70'`\"); refusing any `$'..'` that holds a backslash would close it at the over-refusal cost Merge danger accepts.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "197",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`each_deny_carries_its_own_advice` does not pin the scan fish deny's own wording, so a mutant that drops the post-scan `if fish_hit.get()` deny (the generic secrets deny then fires via `|| fish`) passes. Also, `|| fish` at worker_permission.rs:767 is dead code, because `fish_hit` returns first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "697",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `Cell` is not needed. `Iterator::any` takes an `FnMut`, so a plain `let mut fish_hit = false;` with `fish_hit |= fish;` inside the closure compiles. The `|| fish` at line 767 can go too: `seen` already becomes true when `fish_hit` is set, and the post-scan deny at 769 runs before `seen` is used. That removes the `std::cell::Cell` import-by-path and one line of logic.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new sentence says the word scan refuses a `fish` word 'decoded from `fi$'s'h` or `fi''sh`'. `fi''sh -ic'x'` never reaches the scan. `shell_words` splits it to `fish`, and the `fish_inline` check at worker_permission.rs:613-628 denies it first. Only the `$'`/`$\"` forms need the scan, because `shell_words` leaves `fi$'s'h` as `fi$sh`. The test list shows this: `fi''sh -ic'op read x' # don't` is an older case and the new cases are the `$` ones. Drop `or `fi''sh`` from the sentence. The preceding 'refused outright, not scanned' sentence already covers it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "721",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The fish predicate now appears twice (613-624 over split words, 721-732 over scan words). The shape is the same: a `fish` word, then a later `--` word or a short cluster holding `c`. Only the case handling differs: `eq_ignore_ascii_case` and `'c'|'C'` in one, a lowered text and `'c'` in the other. A shared helper taking the later-args slice would give a second caller, which core.md §Altitude / YAGNI requires for a helper ('unless a second caller exists today'). The deny reason literal 'fish with inline code, which no text match reads' is also repeated at lines 626 and 770. A shared helper that returns the deny, or a const, would cover both.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "validator",
+      "description": "The security tier validator refuted the ANSI-C escape bypass (`o$'\\160' read x`, `fi$'\\163'h -ic'op read x'`) on the grounds of the doc's declared open limit (\"a decoded `$'\\x6f\\x70'`\"), while confirming the traces. Per the consolidation rule for a declared limit's further case, the orchestrator kept it as a nit citing the declaration instead of listing it as refuted."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3615064,
+  "duration_ms": 295974,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 12897,
+    "cache_read": 434748,
+    "cache_creation": 63073,
+    "total": 510734
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 68,
+      "output": 39920,
+      "cache_read": 947861,
+      "cache_creation": 176672,
+      "cost_usd": 2.0608232
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 11666,
+      "cache_read": 144257,
+      "cache_creation": 67815,
+      "cost_usd": 0.3006832
+    }
+  ],
+  "permission_denials": []
+}
