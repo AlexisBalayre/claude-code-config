@@ -319,6 +319,16 @@ fn workers_creates_the_session_with_the_templates_look_then_attaches() {
                     repo.display()
                 ),
                 format!("unset|unset|source-file {}", filled.display()),
+                "unset|unset|list-windows -t =workers -F #W".to_owned(),
+                format!(
+                    "unset|unset|new-window -d -t =workers: -n watch -c {} env AGENT_WORK={} {} watch",
+                    repo.display(),
+                    work.display(),
+                    Path::new(env!("CARGO_BIN_EXE_claude-hooks"))
+                        .canonicalize()
+                        .expect("the binary")
+                        .display()
+                ),
                 "unset|C.UTF-8|attach-session -t =workers".to_owned(),
             ]
         );
@@ -338,13 +348,15 @@ fn workers_only_attaches_to_a_session_that_is_open() {
     write(&fixture.root.join("session"), "");
     let out = fixture.run(&fixture.repo.join(".worktrees/issue-1"), &["workers"]);
     assert_eq!(out.code, 0, "{}", out.text());
-    assert_eq!(
-        fixture.tmux_calls(&fixture.work),
-        [
-            "unset|unset|has-session -t =workers",
-            "unset|C.UTF-8|attach-session -t =workers",
-        ]
+    let calls = fixture.tmux_calls(&fixture.work);
+    assert_eq!(calls[0], "unset|unset|has-session -t =workers");
+    assert_eq!(calls[1], "unset|unset|list-windows -t =workers -F #W");
+    assert!(
+        calls[2].contains("new-window -d -t =workers: -n watch"),
+        "{calls:?}"
     );
+    assert_eq!(calls[3], "unset|C.UTF-8|attach-session -t =workers");
+    assert_eq!(calls.len(), 4, "{calls:?}");
 }
 
 #[test]

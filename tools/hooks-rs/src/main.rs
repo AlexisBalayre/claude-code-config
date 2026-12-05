@@ -41,6 +41,7 @@ mod tool_result_size;
 mod validate_file_naming;
 mod verify;
 mod verify_queue;
+mod watch;
 mod worker_fence;
 mod worker_launch;
 mod worker_merge;
@@ -85,6 +86,7 @@ fn main() {
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "verify-queue" => verify_queue::run(rest),
+        "watch" => watch::run(rest),
         "store" => lead_store::store(rest),
         "trunk-update" => lead_store::trunk_update(rest),
         "pre-commit" => pre_commit::run(rest),

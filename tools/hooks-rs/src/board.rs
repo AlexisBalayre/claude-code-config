@@ -618,6 +618,10 @@ pub fn run(args: &[String]) {
     }
 
     println!("INFO trunk: origin/{trunk} {}", sha7(&board.trunk));
+    // On the screen only: the lines `--notify` prints go to workers as they are.
+    if sent_file.is_none() && !prs.is_empty() && crate::watch::down(&work) {
+        println!("WATCH down: run claude-hooks workers to restart its window");
+    }
     for (row, _, _, _) in &pr_rows {
         println!("{}", clean(row));
     }

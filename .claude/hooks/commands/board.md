@@ -23,5 +23,8 @@ The lines hold counts, a head and the fixed names of ready-check's rows, never a
 The file, like `logs`, is the lead's alone: it is opened without following a link and refused with another hard link, and a failed write exits 2.
 A PR whose state `gh` could not read has no action that run, so its actions print again at the next good read.
 
+The screen opens with `WATCH down: ...` after the trunk line when a PR is open and `watch.beat` in the state directory is missing or older than three cycles (3 x `WATCH_SECS`, 60 by default): see [`watch`](watch.md).
+`--changes` is called by that watch once a cycle; no other caller should, or the watch would miss the actions it takes.
+
 Each run that prints the screen also leaves the open PRs' states in `board-prs.json` in the state directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `.../issue-<N>-<slug>`, a fork's PR left out.
 A failed write warns and changes nothing else.

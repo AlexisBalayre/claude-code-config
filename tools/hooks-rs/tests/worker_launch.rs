@@ -249,6 +249,8 @@ impl Fixture {
             "deps-stamp.new",
             "logs",
             "board-seen.txt",
+            "watch.beat",
+            "watch.lock",
             "private",
             "merge-command.w5-1",
             "merge-conflict.w5-1",

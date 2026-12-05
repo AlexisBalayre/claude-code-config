@@ -155,6 +155,13 @@ fn runs_one_verify_at_a_time_with_one_slot() {
     }
     let out = run(&mut fixture.queue("list", &[]), "");
     assert_eq!(out.stdout, "");
+    // Each result is also a line of the lead's inbox, once.
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    assert_eq!(inbox.lines().count(), 3, "{inbox}");
+    for head in &fixture.heads {
+        let want = format!("VERIFY {} green verify: tree ", &head[..7]);
+        assert!(inbox.contains(&want), "{want}: {inbox}");
+    }
 }
 
 /// The entries of every `gate-lock.queue` folder under `dir`: the verifies waiting for a slot.
@@ -259,6 +266,8 @@ fn a_head_dropped_as_its_verify_ends_is_not_printed() {
     let mut command = fixture.queue("run", &[]);
     let out = run(command.env("STUB_DROP", &queue), "");
     assert_eq!((out.code, out.stdout.as_str()), (0, ""), "{}", out.stderr);
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    assert_eq!(inbox, "", "a dropped head writes no line");
 }
 
 #[test]
@@ -281,6 +290,9 @@ fn a_red_head_prints_its_verdict_and_fails_the_run() {
     let out = run(&mut fixture.queue("run", &[]), "");
     assert_eq!(out.code, 1, "{}", out.stderr);
     assert_eq!(lines(&out), [format!("{}: verify: red: false", &head[..7])]);
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    let want = format!("VERIFY {} red verify: red: false\n", &head[..7]);
+    assert_eq!(inbox, want);
 }
 
 #[test]
