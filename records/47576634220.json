@@ -1,0 +1,191 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T22:30:51.502Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47576634220",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47576634220",
+  "actor": "AlexisBalayre",
+  "commit_sha": "68e3576ac4a9424464b3363d954284da37c74243",
+  "source": "pr",
+  "pr_number": 324,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/stamp.rs",
+      "line": "35-39",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The worker templates are now hashed into the source stamp. The checkout's copy of a template always wins at runtime, so editing one never changes what the binary does. It does change the stamp, though, so `source-check` wrongly reports on every SessionStart that the binary \"may lag the checkout\". `setup.sh` then also rejects the matching release binary. Editing these files is something the project tells adopters to do (`.claude/project.env:83-86` says to add an `env` entry to `.claude/worker/worker-settings.json`).",
+      "body": "**Hashing the templates into the stamp makes `source-check` warn about edits that cannot change what the binary does.**\n\n`stamp()` now hashes the three `.claude/worker/` files as compile inputs:\n\n```rust\n    files.extend(\n        WORKER_TEMPLATES\n            .iter()\n            .map(|name| dir.join(\"../..\").join(name)),\n    );\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/68e3576ac4a9424464b3363d954284da37c74243/tools/hooks-rs/src/stamp.rs#L35-L39\n\nBut `template()` always reads the checkout's own copy first, per file, and uses the built-in copy only when the file is absent:\nhttps://github.com/AlexisBalayre/claude-code-config/blob/68e3576ac4a9424464b3363d954284da37c74243/tools/hooks-rs/src/worker_launch.rs#L311-L328\n\nWhen a file is absent, `stamp()` fails to read it anyway. So whenever the stamp sees a template that differs from the built-in copy, the built-in copy has no effect on behaviour. Editing a template now makes the stamp stale even though the guards cannot lag.\n\nWhere it shows up:\n- **`source_check.rs:6-12`:** any checkout that has `tools/hooks-rs` and an edited template prints the \"built from other sources ... run `bash setup.sh`\" warning on every SessionStart, in the main checkout and in every worker worktree. `.claude/project.env:83-86` tells users to add an `env` entry to `.claude/worker/worker-settings.json` for cargo workers, so following the docs triggers it. The README Quickstart copies `.claude` and, optionally, `tools`, so adopters can have both.\n- **`setup.sh:41-61`:** the fetched release binary fails `current`, so it is never accepted. Without cargo, the script stops at the line 85 warning, and running setup again cannot fix it. With cargo, it rebuilds just to embed a copy that the checkout's own file overrides.\n- **`docs:`/`chore:` commits that touch only `.claude/worker/`:** they cut no release, so after the merge the latest release no longer matches the trunk's stamp (see the `next_version.rs` finding).\n\nThe ticket's no-drift item (\"a test or check keeps the built-in copies equal to this repository's `.claude/worker/` files\") is already met by `include_str!` itself and by `the_built_in_templates_launch_what_this_repositorys_worker_files_launch`. The stamp entry adds nothing to that.\n\n**Fix options:**\n- Drop the templates from `stamp()`, together with the `build.rs` `rerun-if-changed` line and `a_changed_worker_template_fails_with_the_setup_line`. `include_str!` already makes cargo rebuild when a template changes.\n- Or keep the stamp entry, and document in `project.env:83-86` and `source-check.md` that editing a worker template needs a cargo rebuild to clear the warning.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/next_version.rs",
+      "line": "7-11",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`next-version` decides whether a release is due by looking only at commits that touch `tools/hooks-rs` or `release.yml`. The PR adds the three `.claude/worker/` templates to the binary's stamp. After a `fix:` or `feat:` commit that edits only a template, no release is cut, and the latest release's binary no longer passes `source-check` against the trunk.",
+      "body": "**The release counter's idea of \"what the binary is built from\" doesn't include the templates this PR compiles in.**\n\n```rust\n/// What the released binary is built from: a commit that touches none of it ships nothing new.\nconst BINARY_PATHS: [&str; 2] = [\n    \":(top)tools/hooks-rs\",\n    \":(top).github/workflows/release.yml\",\n];\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/68e3576ac4a9424464b3363d954284da37c74243/tools/hooks-rs/src/next_version.rs#L7-L11\n\nThis PR makes `.claude/worker/*` a compile input in two ways: `include_str!` in `worker_launch.rs`, and `WORKER_TEMPLATES` in `stamp.rs`. `verify.rs` and `.github/workflows/hooks-rs.yml` already list it. `BINARY_PATHS` doesn't.\n\nWhat happens after a `fix(worker):` or `feat(worker):` commit that edits only a template:\n- `git log ... -- BINARY_PATHS` (`next_version.rs:40-46`) doesn't see it. The Release workflow (`release.yml:62`) prints no version and cuts no release.\n- The latest release's `CLAUDE_HOOKS_STAMP` no longer matches the trunk. In `setup.sh:41-61`, `current` fails for the fetched binary, so setup falls through to cargo, or to the line 85 warning without cargo.\n- `source-check` (SessionStart) warns in every session until some later crate commit ships a release.\n- Plugin adopters, who run the release binary's built-in templates, never get the template fix.\n\nSome docs also become wrong:\n- `docs/workflow.md:155` (\"only commits that touch `tools/hooks-rs/` or `release.yml`, the binary's sources\")\n- the `setup.sh:2-3` header (\"after a pull that changes tools/hooks-rs\")\n\nThe line isn't in the diff, but this PR is what makes the gap reachable: before it, the binary didn't embed and the stamp didn't hash the templates.\n\nAdd `.claude/worker` to `BINARY_PATHS`. Also update `docs/workflow.md:155` to \"touch `tools/hooks-rs/`, `.claude/worker/` or `release.yml`\".",
+      "suggestion": "/// What the released binary is built from: a commit that touches none of it ships nothing new.\nconst BINARY_PATHS: [&str; 3] = [\n    \":(top)tools/hooks-rs\",\n    \":(top).claude/worker\",\n    \":(top).github/workflows/release.yml\",\n];"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "293-328",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`BUILT_IN` table, lookup and `ok_or_else` in `worker_launch.rs`: `template()` has three callers: `run` (twice, through `read`) and `bind`. Each passes a literal name, so the `ok_or_else` branch can only fire on a typo in the source. The name-to-text table exists only to be searched by those same literals. Pass the text in instead: `template(main, \"workers.tmux.conf\", include_str!(\"../../../.claude/worker/workers.tmux.conf\"))`.",
+      "body": "**The `BUILT_IN` name table and its `ok_or_else` miss branch are unreachable indirection.**\n\n```rust\nBUILT_IN\n    .iter()\n    .find(|(name, _)| *name == file)\n    .map(|(_, text)| (*text).to_owned())\n    .ok_or_else(|| format!(\"{file}: no built-in worker template\"))\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/68e3576ac4a9424464b3363d954284da37c74243/tools/hooks-rs/src/worker_launch.rs#L293-L328\n\nWhy the table and the miss branch can go:\n- `template()` has two call sites: `bind` (`\"workers.tmux.conf\"`) and the `read` closure in `run` (`\"worker-prompt.md\"`, `\"worker-settings.json\"`). All three names are literals.\n- `BUILT_IN` has no other reader, tests included. The table exists only to be searched by those same literals, so the miss branch fires only on a typo in the source.\n\n`docs/conventions/core.md` §Altitude / YAGNI: \"No unreachable defensiveness… if you cannot write the input that reaches the branch, delete it.\"\n\nThe fix: pass the built-in text in as a parameter, e.g. `fn template(main: &Path, file: &str, built_in: &str)`. The NotFound / dangling-link arm then returns `Ok(built_in.to_owned())`. The callers become:\n- `template(main, \"workers.tmux.conf\", include_str!(\"../../../.claude/worker/workers.tmux.conf\"))` in `bind`\n- a two-argument `read(file, include_str!(..))` in `run`\n\nWhat goes and what stays:\n- `BUILT_IN`, the `find`, the `map` and the `ok_or_else` go (about -14 +4).\n- Behaviour is identical, and the built-in copies still track the repository's files.\n- The `verify.rs` include scan still finds all three literal `include_str!` paths.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "316-318",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The dangling-link refusal in `template()` only covers a link at the template file itself: if `.claude/worker` (or `.claude`) is a dangling directory symlink, both `read_to_string` and `symlink_metadata` on the child return NotFound, so all three templates silently fall back to the built-ins, the \"broken copy hides\" case the comment says it prevents. Rare trigger; also lstat `main.join(\".claude/worker\")` before falling back.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new README line says without qualification that the templates are built into the binary and `worker-launch` works with no `.claude/worker/`, but `plugins/guards/PIN` is still `v1.21.0`, which predates this change; the README's own line 5 caveat (a new behaviour works only once a release ships it and `PIN` moves) should apply here too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"A template that exists but cannot be read is an error, not a fallback\" holds for `worker-prompt.md` and `worker-settings.json` (the launch refuses), but for `workers.tmux.conf` `bind()` only warns and the launch succeeds, as line 27 of the same doc says; qualify the sentence or leave the error handling to line 27.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/stamp.rs",
+      "line": "35-43",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stamp()` now fails with `?` when a `.claude/worker/` template is missing, so a checkout that keeps `tools/hooks-rs` but drops `.claude/worker/` gets the \"run `bash setup.sh`\" warning every session, setup.sh rejects every candidate binary, and its cargo build then fails on the missing include, ending in a misleading \"install cargo and re-run\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/source_check.rs",
+      "line": "90-102",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_changed_worker_template_fails_with_the_setup_line` edits only `worker-prompt.md`, so dropping `worker-settings.json` or `workers.tmux.conf` from `WORKER_TEMPLATES` in `stamp.rs` still passes it; loop the edit over all three names.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3323-3342",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_checkouts_own_worker_template_wins_over_the_built_in_one` overrides only the prompt and tmux conf; the fixture's `worker-settings.json` equals the built-in, so a settings read that ignored the checkout copy would pass. A marker key in a stub settings file would pin it, and no test mixes one present and one absent template in the same checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3283-3300, 3345-3353",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_template_that_exists_but_cannot_be_read_refuses_instead_of_falling_back` repeats the reworked `an_unreadable_template_refuses_and_names_the_file` (directory in place of a template, same code path), and `a_checkout_without_worker_templates_launches_from_the_built_in_ones` is subsumed by the built-in equality test; both can fold away (about -30 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/stamp.rs",
+      "line": "3-8, 35-39",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`WORKER_TEMPLATES` has one use, in `stamp()`, and is a third copy of the three template names; put the `../../.claude/worker/...` paths in the existing manifest array and drop the `files.extend(..)` block (about -6 +3).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "correctness",
+      "description": "The depth-lens instance's `git show HEAD:.claude/worker/worker-prompt.md` failed on a bwrap error (missing `.git/config.worktree.lock`); it read the in-tree copy instead, which this PR leaves unchanged."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.0321811,
+  "duration_ms": 393977,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 20373,
+    "cache_read": 343209,
+    "cache_creation": 68333,
+    "total": 431929
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 180,
+      "output": 67886,
+      "cache_read": 2950563,
+      "cache_creation": 289949,
+      "cost_usd": 3.6032965999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 11153,
+      "cache_read": 304665,
+      "cache_creation": 114720,
+      "cost_usd": 0.42888449999999995
+    }
+  ],
+  "permission_denials": []
+}
