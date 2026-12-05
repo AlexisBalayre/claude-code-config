@@ -236,7 +236,8 @@ fn a_changed_plugin_must_raise_its_version() {
 }
 
 // The post-merge job runs the check on a merged commit against its parent: an equal version fails
-// and names the plugin, a commit outside every plugin passes.
+// and names the plugin, a commit outside every plugin passes. Deliberately repeats the rows above:
+// it is the named proof of that job's contract.
 #[test]
 fn a_merged_commit_that_keeps_the_version_names_the_plugin() {
     let repo = Repo::new("plugins-merged-equal");
