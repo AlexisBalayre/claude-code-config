@@ -1,0 +1,91 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-05T23:51:57.906Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47584405365",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47584405365",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1bff77ea7c16d0a4ab6db720dccd7aca5f629a25",
+  "source": "pr",
+  "pr_number": 343,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/review-tooling.yml",
+      "line": "17",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The workflow-level `env: NODE_VERSION: \"22\"` (lines 17-19, plus a blank line) is read once, at line 78. Inline `node-version: \"22\"` and delete the block: -4 +0 and one `${{ env.* }}` indirection gone. Behavior is unchanged. The one other use of the pattern, `claude-code-review.yml` (line 22 definition, line 112 use), is also a single use, so a reviewer could call this a sibling-shared shape and leave it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-tooling.yml",
+      "line": "82",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Install, Typecheck and Test (lines 82-92) are three steps that each repeat the `if: steps.changed.outputs.run == 'true'` guard. One step with a multi-line `run:` (`pnpm install --dir tools/review --frozen-lockfile`, `pnpm --dir tools/review typecheck`, `pnpm --dir tools/review test`) keeps one guard and cuts about 11 lines to 5, so -6 net. The cost is that the check UI no longer shows each stage as its own step. GitHub Actions runs a multi-line `run:` under `bash -e`, so a failing stage still stops the run, and the pass/fail result is the same. Drop this if separate per-stage steps are wanted for the log view.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1166341,
+  "duration_ms": 117482,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 6174,
+    "cache_read": 188964,
+    "cache_creation": 36082,
+    "total": 231230
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 19788,
+      "cache_read": 438581,
+      "cache_creation": 77435,
+      "cost_usd": 0.9790572
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3816,
+      "cache_read": 104034,
+      "cache_creation": 35591,
+      "cost_usd": 0.1375769
+    }
+  ],
+  "permission_denials": []
+}
