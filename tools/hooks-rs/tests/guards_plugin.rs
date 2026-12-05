@@ -28,16 +28,45 @@ fn hooks_of(path: &str) -> Vec<(String, Option<String>, Value)> {
     found
 }
 
-/// Whether this tree is a copy of the template: a copy takes `.claude/`, `docs/` and `tools/`
-/// but not `plugins/`, so it has no plugin to check. A checkout that has the plugin is never a
-/// copy, whatever tags it holds: the lead's verify checkout has none.
+const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
+
+/// Three kinds of tree hold these tests:
+/// - a `cp -R` copy takes `.claude/`, `docs/` and `tools/` but not `plugins/`: it has no plugin
+///   to check, so both tests skip (no `plugins/guards/PIN`);
+/// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
+///   the settings hooks and it has no release tags, so both tests skip there too, which the
+///   `origin` remote tells;
+/// - the template itself, and the lead's verify checkout, run them. That checkout is a worktree
+///   of a bare store made by `git init`, fetched by URL with no `git remote add`, so it has no
+///   `origin` at all and no tags.
 fn is_a_copy() -> bool {
     !root().join("plugins/guards/PIN").is_file()
+}
+
+/// Whether `origin` names the template, in its https or ssh form, or does not exist.
+fn origin_is_the_template_or_absent() -> bool {
+    let out = Command::new("git")
+        .current_dir(root())
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .expect("run git");
+    if !out.status.success() {
+        return true;
+    }
+    let url = String::from_utf8_lossy(&out.stdout);
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    url.ends_with(&format!("github.com/{TEMPLATE}"))
+        || url.ends_with(&format!("github.com:{TEMPLATE}"))
 }
 
 #[test]
 fn the_plugin_runs_the_hooks_this_repository_wires() {
     if is_a_copy() {
+        return;
+    }
+    if !origin_is_the_template_or_absent() {
+        eprintln!("SKIPPED the hooks-match check: origin is not {TEMPLATE}, so this is a copy");
         return;
     }
     assert_eq!(
@@ -60,13 +89,14 @@ fn the_plugin_names_only_commands_the_pinned_release_ships() {
         .output()
         .expect("run git");
     if !shown.status.success() {
-        // CI fetches every tag; a local verify checkout (the lead's bare store) fetches none.
+        // The template's CI fetches every tag. A local verify checkout fetches none, and a copy's
+        // CI has none to fetch: both skip.
         let missing = format!(
             "the pinned tag {tag} is not in this checkout (fetch tags): {}",
             String::from_utf8_lossy(&shown.stderr)
         );
         assert!(
-            std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true"),
+            std::env::var("GITHUB_REPOSITORY").as_deref() != Ok(TEMPLATE),
             "{missing}"
         );
         eprintln!("SKIPPED the pinned-commands check: {missing}");
