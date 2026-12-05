@@ -1,12 +1,20 @@
 mod common;
 
-use common::{git, hook, run, TempDir};
+use common::{git, hook, merge_fixture, run, TempDir};
 use serde_json::{json, Value};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// The decision of `worker-secrets` on a Bash call: "deny", or "none" when it says nothing.
 fn decision(command: &str) -> String {
     let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {"command": command}});
-    let out = run(&mut hook("worker-secrets"), &payload.to_string());
+    decided(&mut hook("worker-secrets"), payload)
+}
+
+/// Run `hook` on `payload` and read its decision: "none" when it says nothing.
+fn decided(hook: &mut Command, payload: Value) -> String {
+    let out = run(hook, &payload.to_string());
     assert_eq!(out.code, 0, "{}", out.text());
     if out.stdout.is_empty() {
         return "none".to_owned();
@@ -303,4 +311,86 @@ fn a_path_component_named_for_a_tool_in_the_state_directory_or_the_project_is_no
     assert_eq!(decision_in(&status, &linked, work), "none");
     assert_eq!(decision_in(&merge, &linked, work), "none");
     assert_eq!(decision_in("SECURITY help > o", &linked, work), "deny");
+}
+
+/// The command `worker-merge` prints and stores for worker `w-1`, as it makes it: the one text
+/// that the stored-command check has to let through.
+fn stored_merge() -> &'static str {
+    static COMMAND: OnceLock<String> = OnceLock::new();
+    COMMAND.get_or_init(|| {
+        let tmp = TempDir::new("stored-merge-real");
+        let root = tmp.path().canonicalize().expect("resolve the temp dir");
+        let made = merge_fixture(&root, "feature/issue-1");
+        let work = root.join("work");
+        let out = run(
+            hook("worker-merge")
+                .arg("w-1")
+                .current_dir(&made.main)
+                .env("AGENT_WORK", &work),
+            "",
+        );
+        assert_eq!(out.code, 0, "{}", out.text());
+        std::fs::read_to_string(work.join("merge-command.w-1")).expect("the stored command")
+    })
+}
+
+/// The decision of `worker-secrets` for worker `w-1`, when `stored_by` has the real merge
+/// command stored. `leave_sandbox` is the call's `dangerouslyDisableSandbox`, left out of the
+/// input on `None`.
+fn decision_of_worker(stored_by: &str, command: &str, leave_sandbox: Option<bool>) -> String {
+    // A directory of its own for each call: the tests run in parallel in one process.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let state = TempDir::new(&format!("stored-merge-command-{call}"));
+    std::fs::write(
+        state.path().join(format!("merge-command.{stored_by}")),
+        stored_merge(),
+    )
+    .unwrap();
+    let mut input = json!({"command": command});
+    if let Some(flag) = leave_sandbox {
+        input["dangerouslyDisableSandbox"] = json!(flag);
+    }
+    let mut hook = hook("worker-secrets");
+    hook.env("AGENT_WORKER", "w-1")
+        .env("AGENT_WORK", state.path());
+    decided(
+        &mut hook,
+        json!({"cwd": "/", "tool_name": "Bash", "tool_input": input}),
+    )
+}
+
+/// The decision for worker `w-1`, whose own stored merge command is the real one.
+fn decision_for_stored(command: &str, leave_sandbox: Option<bool>) -> String {
+    decision_of_worker("w-1", command, leave_sandbox)
+}
+
+#[test]
+fn the_stored_merge_command_gets_no_deny() {
+    assert_eq!(decision(stored_merge()), "deny");
+    assert_eq!(decision_for_stored(stored_merge(), Some(false)), "none");
+}
+
+#[test]
+fn the_stored_merge_command_with_no_sandbox_flag_gets_no_deny() {
+    assert_eq!(decision_for_stored(stored_merge(), None), "none");
+}
+
+#[test]
+fn the_stored_merge_command_one_byte_off_is_denied() {
+    let changed = format!("{} ", stored_merge());
+    assert_eq!(decision_for_stored(&changed, Some(false)), "deny");
+}
+
+#[test]
+fn the_stored_merge_command_outside_the_sandbox_is_denied() {
+    assert_eq!(decision_for_stored(stored_merge(), Some(true)), "deny");
+}
+
+#[test]
+fn another_workers_stored_merge_command_is_denied() {
+    assert_eq!(
+        decision_of_worker("w-2", stored_merge(), Some(false)),
+        "deny"
+    );
 }

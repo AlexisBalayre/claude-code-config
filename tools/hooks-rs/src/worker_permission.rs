@@ -567,6 +567,31 @@ fn runs_secret(command: &[&str]) -> bool {
     false
 }
 
+/// Whether `command` is, byte for byte, the command `worker-merge` printed for `worker`, which
+/// the state directory holds and the worker's sandbox cannot write.
+fn is_stored_merge_command(worker: &str, command: &str) -> bool {
+    agent_work(project_dir())
+        .map(|dir| dir.join(format!("merge-command.{worker}")))
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .as_deref()
+        == Some(command)
+}
+
+/// The worker the launcher named in the session's environment, if there is one.
+fn worker_from_env() -> Option<String> {
+    std::env::var("AGENT_WORKER")
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
+/// Whether a call stays in the sandbox: one that asks to leave it takes the grant route.
+fn is_sandboxed(input: &Value) -> bool {
+    matches!(
+        input["dangerouslyDisableSandbox"],
+        Value::Null | Value::Bool(false)
+    )
+}
+
 /// The `PreToolUse` hook of a worker's launch settings: deny a Bash call that runs a secrets
 /// tool. A sandboxed call that auto-allow runs never reaches `run`, and a deny rule matches the
 /// call's raw text, which misses another letter case and a package runner.
@@ -578,6 +603,13 @@ pub fn run_secrets() {
     let command = payload["tool_input"]["command"]
         .as_str()
         .unwrap_or_default();
+    // The stored merge command names hidden files, which the word scan reads as a secrets tool.
+    // `run` allows it, so no deny may come first; one byte off meets the scan below.
+    if is_sandboxed(&payload["tool_input"])
+        && worker_from_env().is_some_and(|worker| is_stored_merge_command(&worker, command))
+    {
+        return;
+    }
     // A newline ends a command, but a backslash-newline is a continuation, which `shell_words`
     // drops only if it still sees it: a backslash that an earlier backslash escapes is none.
     let mut flat = String::new();
@@ -845,10 +877,7 @@ pub(crate) fn lone_push(command: &str) -> Option<(&str, &str)> {
 pub fn run() {
     // The hook can sit in settings every session reads. A session that is no worker gets no
     // decision from it, so its dialog opens as usual.
-    let Some(worker) = std::env::var("AGENT_WORKER")
-        .ok()
-        .filter(|name| !name.is_empty())
-    else {
+    let Some(worker) = worker_from_env() else {
         return;
     };
     let Some(issue) = issue_of(&worker) else {
@@ -868,10 +897,7 @@ pub fn run() {
 
     // A standing yes is for a call the sandbox holds. One that asks to leave it takes the grant
     // route, where the lead sees the flag in the input.
-    let sandboxed = matches!(
-        input["dangerouslyDisableSandbox"],
-        Value::Null | Value::Bool(false)
-    );
+    let sandboxed = is_sandboxed(input);
     // The launcher names the repository in the session's environment, which no call of the
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
@@ -881,16 +907,8 @@ pub fn run() {
 
     // The one command `worker-merge` printed for this worker, which the state directory holds
     // and the worker's sandbox cannot write. Any other byte goes through the rules below.
-    if sandboxed && tool == "Bash" {
-        let record =
-            agent_work(project_dir()).map(|dir| dir.join(format!("merge-command.{worker}")));
-        if record
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .as_deref()
-            == Some(command)
-        {
-            allow();
-        }
+    if sandboxed && tool == "Bash" && is_stored_merge_command(&worker, command) {
+        allow();
     }
 
     let flat = command.replace('\n', ";");

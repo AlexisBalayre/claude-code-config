@@ -1578,6 +1578,24 @@ fn the_prompt_has_the_worker_stamp_status_lines_in_utc() {
 }
 
 #[test]
+fn the_prompt_merges_the_trunk_only_through_a_worker_merge_command() {
+    // The trunk needs no up-to-date branch: a worker that merges it unasked fails on the paths
+    // the sandbox protects and the lead then makes a merge nobody needed.
+    for stale in ["committed, the trunk in", "bring it in with"] {
+        assert!(!PROMPT.contains(stale), "{stale:?} in {PROMPT}");
+    }
+    for kept in [
+        "merge it only by running, unchanged in your worktree, a `worker-merge` command the lead sends you",
+        "Never run `git fetch origin` and `git merge origin/<trunk>` yourself",
+        "`git diff origin/<trunk>...HEAD`",
+        "stage none of them (no `git add -A`, no `git commit -a`), and ask the lead to install them",
+        "Delete nothing under `.git`",
+    ] {
+        assert!(PROMPT.contains(kept), "no {kept:?} in {PROMPT}");
+    }
+}
+
+#[test]
 fn the_prompt_names_no_handoff_path_built_by_a_command_substitution() {
     // Claude Code cannot resolve a redirect target built with $(...), so even in the sandbox it
     // asks, and the worker's append would wait on a grant.
