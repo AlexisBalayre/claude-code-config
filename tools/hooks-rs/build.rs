@@ -7,6 +7,7 @@ fn main() {
         "Cargo.lock",
         "rust-toolchain.toml",
         "build.rs",
+        "../../.claude/worker",
     ] {
         println!("cargo:rerun-if-changed={input}");
     }

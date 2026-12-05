@@ -380,10 +380,16 @@ fn every_file_the_crate_includes_from_outside_it_runs_its_gates() {
     for dir in ["tools/hooks-rs/src", "tools/hooks-rs/tests"] {
         included_from_outside(Path::new(dir), &mut found);
     }
-    assert!(
-        found.contains(".claude/worker/workers.tmux.conf"),
-        "the scan misses a known include: {found:?}"
-    );
+    for known in [
+        ".claude/worker/worker-prompt.md",
+        ".claude/worker/worker-settings.json",
+        ".claude/worker/workers.tmux.conf",
+    ] {
+        assert!(
+            found.contains(known),
+            "the scan misses a known include {known}: {found:?}"
+        );
+    }
     for path in &found {
         assert_crate_input("included", path);
     }

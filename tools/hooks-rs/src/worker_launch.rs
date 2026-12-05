@@ -290,6 +290,37 @@ fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
         })
 }
 
+/// The worker templates the binary carries, for a checkout with no `.claude/worker/` of its own.
+const BUILT_IN: [(&str, &str); 3] = [
+    (
+        "worker-prompt.md",
+        include_str!("../../../.claude/worker/worker-prompt.md"),
+    ),
+    (
+        "worker-settings.json",
+        include_str!("../../../.claude/worker/worker-settings.json"),
+    ),
+    (
+        "workers.tmux.conf",
+        include_str!("../../../.claude/worker/workers.tmux.conf"),
+    ),
+];
+
+/// The worker template `file`: the main checkout's own copy, else the binary's. A file that is
+/// absent falls back, one that cannot be read is an error, so a broken copy never hides.
+fn template(main: &Path, file: &str) -> Result<String, String> {
+    let path = main.join(".claude/worker").join(file);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BUILT_IN
+            .iter()
+            .find(|(name, _)| *name == file)
+            .map(|(_, text)| (*text).to_owned())
+            .ok_or_else(|| format!("{file}: no built-in worker template")),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
 /// Fill the workers server's status line and keys, from the main checkout's template, with this
 /// binary and the state directory, and load the copy into the server.
 // The server runs outside any sandbox and a `#(...)` in the file runs a shell there, so the
@@ -301,9 +332,7 @@ pub fn bind(main: &Path, work: &str, exe: &str, mut tmux: Command) -> Result<(),
             "{path} holds a character tmux or a shell would rewrite"
         ));
     }
-    let template = main.join(".claude/worker/workers.tmux.conf");
-    let text = std::fs::read_to_string(&template)
-        .map_err(|error| format!("{}: {error}", template.display()))?;
+    let text = template(main, "workers.tmux.conf")?;
     let filled = Path::new(work).join("launch/workers.tmux.conf");
     let text = text
         .replace("@AGENT_WORK@", work)
@@ -691,15 +720,7 @@ pub fn run(args: &[String]) {
         refuse(&format!("a {name} window is already open"))
     }
 
-    let read = |file: &str| {
-        let path = main.join(".claude/worker").join(file);
-        std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            refuse(&format!(
-                "{}: {error}; the worker templates are read from the main checkout",
-                path.display()
-            ))
-        })
-    };
+    let read = |file: &str| template(&main, file).unwrap_or_else(|error| refuse(&error));
     let prompt = read("worker-prompt.md");
     let mut settings: Value = serde_json::from_str(&read("worker-settings.json"))
         .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));

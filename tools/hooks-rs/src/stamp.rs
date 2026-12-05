@@ -1,6 +1,14 @@
 // build.rs pulls this file in with include!, so it names everything by its full path.
 
-/// Hash the crate's compile inputs under `dir`: its manifests, build script and `src/**/*.rs`.
+/// The worker templates the binary embeds, as paths under the repository root.
+pub const WORKER_TEMPLATES: [&str; 3] = [
+    ".claude/worker/worker-prompt.md",
+    ".claude/worker/worker-settings.json",
+    ".claude/worker/workers.tmux.conf",
+];
+
+/// Hash the crate's compile inputs under `dir`: its manifests, build script, `src/**/*.rs` and the
+/// worker templates two directories up, which `worker_launch` includes as text.
 pub fn stamp(dir: &std::path::Path) -> std::io::Result<String> {
     use sha2::Digest;
     fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
@@ -24,10 +32,19 @@ pub fn stamp(dir: &std::path::Path) -> std::io::Result<String> {
     .map(|name| dir.join(name))
     .collect();
     rust_files(&dir.join("src"), &mut files)?;
+    files.extend(
+        WORKER_TEMPLATES
+            .iter()
+            .map(|name| dir.join("../..").join(name)),
+    );
     files.sort();
     let mut hash = sha2::Sha256::new();
     for file in files {
-        let bytes = std::fs::read(&file)?;
+        // A project that copied the crate without its templates hashes them as missing.
+        let bytes = std::fs::read(&file).or_else(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            _ => Err(error),
+        })?;
         let name = file.strip_prefix(dir).unwrap_or(&file);
         // The length keeps one file's end from reading as the next file's start.
         hash.update(name.to_string_lossy().as_bytes());
