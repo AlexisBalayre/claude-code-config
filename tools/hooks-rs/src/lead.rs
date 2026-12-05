@@ -2,7 +2,7 @@ use crate::common::{agent_work, anchor_here, main_pin, pin};
 use crate::worker_launch::bind;
 use crate::worker_tmux::Tmux;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
 /// Move to the main checkout above the current directory, and return it with its state
@@ -28,9 +28,33 @@ fn enter(command: &str) -> (PathBuf, PathBuf) {
     (main, work)
 }
 
+/// The lead session's name, which differs between checkouts with different folder names: a send
+/// by name reaches any session of the account with it. Made of what `AGENT_LEAD` accepts.
+fn lead_name(main: &Path) -> String {
+    let folder: String = main
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if folder.is_empty() {
+        "lead".to_owned()
+    } else {
+        format!("lead-{folder}")
+    }
+}
+
 /// Replace this process with claude as the lead, in the main checkout.
 pub fn lead(args: &[String]) {
     let (main, work) = enter("lead");
+    let name = lead_name(&main);
     let mut claude = Command::new("claude");
     // A flag, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
     let board = main.join(".claude/mods/lead-board");
@@ -39,6 +63,9 @@ pub fn lead(args: &[String]) {
     }
     match args.split_first() {
         Some((flag, rest)) if flag == "--continue" || flag == "-c" => {
+            eprintln!(
+                "claude-hooks lead: resuming the last session, which keeps its own name (a new lead is named {name})"
+            );
             claude.arg("--continue").args(rest);
         }
         _ => {
@@ -52,8 +79,9 @@ pub fn lead(args: &[String]) {
             } else {
                 "/lead".to_owned()
             };
+            eprintln!("claude-hooks lead: session {name} (workers reach it as AGENT_LEAD={name})");
             // The prompt first: after a variadic option it would be one more of its values.
-            claude.args(["--name", "lead", &prompt]).args(args);
+            claude.args(["--name", &name, &prompt]).args(args);
         }
     }
     let error = claude.exec();
