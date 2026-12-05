@@ -12,6 +12,11 @@
       "name": "review",
       "source": "./plugins/review",
       "description": "The multi-agent pull-request review: an orchestrator skill, seven reviewers and a validator, for a CI workflow to run."
+    },
+    {
+      "name": "guards",
+      "source": "./plugins/guards",
+      "description": "The session hooks: git and push guards, frozen and generated paths, quality checks and the comment pruner. Runs the claude-hooks binary."
     }
   ]
 }

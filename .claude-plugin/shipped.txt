@@ -5,6 +5,7 @@ core/agents/security-reviewer
 core/skills/address-review-comments
 core/skills/pr-description
 core/skills/resolve-merge-conflicts
+guards/agents/comment-pruner
 review/agents/review-correctness
 review/agents/review-perf
 review/agents/review-qa

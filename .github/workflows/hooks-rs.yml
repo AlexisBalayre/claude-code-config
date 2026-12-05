@@ -10,6 +10,7 @@ on:
     paths:
       - tools/hooks-rs/**
       - setup.sh
+      - plugins/guards/**
       - .claude/settings.json
       - .claude/worker/**
       - .github/workflows/hooks-rs.yml
@@ -32,6 +33,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A test reads the release tag the guards plugin pins, through git.
+          fetch-depth: 0
 
       # rustup installs the toolchain rust-toolchain.toml pins on the first call.
       - name: Format
