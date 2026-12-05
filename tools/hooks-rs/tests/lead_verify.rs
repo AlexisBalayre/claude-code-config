@@ -57,6 +57,8 @@ impl Fixture {
         write(&main.join(".claude/project.env"), ENV);
         write(&main.join("tools/hooks-rs/Cargo.toml"), "[package]\n");
         write(&main.join("tools/hooks-rs/src/a.rs"), "fn a() {}\n");
+        write(&main.join("tools/hooks-rs/build.rs"), "fn main() {}\n");
+        write(&main.join("tools/hooks-rs/tests/t.rs"), "fn t() {}\n");
         git(&main, &["add", "-A"]);
         git(&main, &["commit", "-qm", "a"]);
         git(&main, &["push", "-q", "origin", "main"]);
@@ -623,7 +625,7 @@ fn log_of(fixture: &Fixture, head: &str) -> String {
 fn skips_the_crate_gates_for_docs_alone_on_a_tree_the_lead_stamped_green() {
     let (fixture, out, head) = second_verify(
         "lead-docs-skip",
-        &[("docs/a.md", "text\n"), ("README.md", "text\n")],
+        &[("docs/a.md", "text\n"), ("docs/how-to/b.md", "text\n")],
     );
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(!fixture.ran_the_crate_tests(), "{:?}", fixture.calls());
@@ -664,12 +666,9 @@ fn runs_the_crate_gates_when_a_path_beyond_the_unread_docs_changed() {
         "src/b.rs",
         "tools/hooks-rs/NOTES.md",
         ".claude/worker/NOTES.md",
-        ".claude/hooks/README.md",
         "plugins/core/README.md",
-        "docs/a.md.rs",
         "docs/a.txt",
-        "sub/README.md",
-        "README.txt",
+        "README.md",
     ] {
         let (fixture, out, head) = second_verify(
             &format!("lead-docs-not-{}", path.replace('/', "-")),
@@ -731,6 +730,63 @@ fn runs_the_crate_gates_when_the_lead_holds_no_trusted_green_tree() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn runs_the_crate_gates_for_a_docs_page_a_file_of_the_crate_names() {
+    // One test opens docs/how-to/adopt.md by path; another names a page by its file name alone,
+    // beside a directory constant.
+    for (page, reader) in [
+        (
+            "docs/how-to/adopt.md",
+            "const P: &str = \"docs/how-to/adopt.md\";\n",
+        ),
+        (
+            "docs/how-to/move.md",
+            "const D: &str = \"docs/how-to/\";\nconst P: &str = \"move.md\";\n",
+        ),
+    ] {
+        let fixture = Fixture::new(&format!("lead-docs-named-{}", page.replace('/', "-")));
+        let first = commit_files(
+            &fixture,
+            &[("tools/hooks-rs/tests/r.rs", reader), (page, "a\n")],
+        );
+        let out = fixture.verify(&first, &[]);
+        assert_eq!(out.code, 0, "{page}: {}", out.text());
+        let _ = fs::remove_file(fixture.root().join("calls"));
+        let head = commit_files(&fixture, &[(page, "b\n")]);
+        let out = fixture.verify(&head, &[]);
+        assert_eq!(out.code, 0, "{page}: {}", out.text());
+        assert!(
+            fixture.ran_the_crate_tests(),
+            "{page}: {:?}",
+            fixture.calls()
+        );
+        assert!(
+            !log_of(&fixture, &head).contains("crate gates skipped"),
+            "{page}"
+        );
+    }
+}
+
+#[test]
+fn runs_the_crate_gates_when_the_green_tree_is_not_an_ancestor_of_the_head() {
+    let fixture = Fixture::new("lead-docs-not-ancestor");
+    let first = fixture.verify(&fixture.head, &[]);
+    assert_eq!(first.code, 0, "{}", first.text());
+    // The branch restarts from the base with the same files, a different commit with the green
+    // tree, and one docs page more: only docs differ from the green tree, but it is no ancestor.
+    git(&fixture.tree, &["reset", "-q", "--hard", &fixture.base]);
+    write(&fixture.tree.join("tools/hooks-rs/src/a.rs"), "fn b() {}\n");
+    write(&fixture.tree.join("a.ts"), "let a\n");
+    git(&fixture.tree, &["add", "-A"]);
+    git(&fixture.tree, &["commit", "-qm", "again"]);
+    let head = commit_files(&fixture, &[("docs/a.md", "text\n")]);
+    let _ = fs::remove_file(fixture.root().join("calls"));
+    let out = fixture.verify(&head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(fixture.ran_the_crate_tests(), "{:?}", fixture.calls());
+    assert!(!log_of(&fixture, &head).contains("crate gates skipped"));
 }
 
 fn set_mtime(path: &Path, seconds: u64) {

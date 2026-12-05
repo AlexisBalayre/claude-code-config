@@ -158,7 +158,7 @@ pub fn gates(
             .args(outside)
             .status()
             .is_ok_and(|status| status.success());
-    let untouched = untouched || (lead_stamps && docs_only_since_stamp(stamps, head));
+    let untouched = untouched || (lead_stamps && docs_only_since_stamp(stamps, head, krate));
     let mut steps: Vec<String> = if untouched {
         Vec::new()
     } else {
@@ -201,20 +201,60 @@ pub fn gates(
     Ok(())
 }
 
-/// Whether no gate reads a file: the top-level README, or a `.md` file under `docs/`. The set stays
-/// this narrow because the crate's tests read `plugins/`, `.claude/` and `setup.sh` of this
-/// repository; `tests/verify.rs` fails when a source or test of the crate names a path in it.
-pub fn unread_doc(file: &str) -> bool {
-    file == "README.md"
-        || file
-            .strip_prefix("docs/")
-            .is_some_and(|rest| rest.ends_with(".md"))
+/// Whether a file may be one no gate reads: a `.md` file under `docs/`. The set stays this narrow
+/// because the crate's tests read `plugins/`, `.claude/`, `setup.sh` and the top-level README of
+/// this repository. A page of it that the crate's own files name is still read: see
+/// `named_by_the_crate`.
+fn unread_doc(file: &str) -> bool {
+    file.strip_prefix("docs/")
+        .is_some_and(|rest| rest.ends_with(".md"))
 }
 
-/// Whether the lead's stamps file holds a green tree of an ancestor of `head`, and only unread
-/// docs differ since: then the crate gates cannot change. Any doubt says no.
-fn docs_only_since_stamp(stamps: &Path, head: &str) -> bool {
+/// Every `.rs` file of the crate in the current checkout (`src`, `tests`, `build.rs`, below any
+/// depth), joined; None when one cannot be read or is a link, so that the caller runs the gates.
+fn crate_text(krate: &str) -> Option<String> {
+    fn walk(dir: &Path, text: &mut String) -> Option<()> {
+        for entry in std::fs::read_dir(dir).ok()? {
+            let path = entry.ok()?.path();
+            let kind = std::fs::symlink_metadata(&path).ok()?.file_type();
+            if kind.is_symlink() {
+                return None;
+            }
+            if kind.is_dir() {
+                walk(&path, text)?;
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                text.push_str(&std::fs::read_to_string(&path).ok()?);
+                text.push('\n');
+            }
+        }
+        Some(())
+    }
+    let root = Path::new(krate);
+    let mut text = std::fs::read_to_string(root.join("build.rs")).ok()?;
+    for dir in ["src", "tests"] {
+        walk(&root.join(dir), &mut text)?;
+    }
+    Some(text)
+}
+
+/// Whether the crate's files name a docs page by its path or by its file name (a test that opens
+/// `docs/how-to/x.md` may name the directory in one constant and `x.md` in another). Such a page
+/// is read by a gate, so a change to it runs them.
+fn named_by_the_crate(text: &str, file: &str) -> bool {
+    text.contains(file)
+        || file
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| text.contains(name))
+}
+
+/// Whether the lead's stamps file holds a green tree of an ancestor of `head`, and only docs that
+/// no file of the crate names differ since: then the crate gates cannot change. Any doubt says no.
+fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str) -> bool {
     let Ok(text) = std::fs::read_to_string(stamps) else {
+        return false;
+    };
+    let Some(crate_files) = crate_text(krate) else {
         return false;
     };
     for line in text.lines().rev() {
@@ -241,7 +281,7 @@ fn docs_only_since_stamp(stamps: &Path, head: &str) -> bool {
             names
                 .split('\0')
                 .filter(|name| !name.is_empty())
-                .any(|name| !unread_doc(name))
+                .any(|name| !unread_doc(name) || named_by_the_crate(&crate_files, name))
         };
         if diff.is_some_and(|names| !read(&names)) {
             println!("crate gates skipped: only docs changed since green tree {tree}.");
@@ -278,19 +318,18 @@ pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::unread_doc;
-    use regex_lite::Regex;
+    use super::{named_by_the_crate, unread_doc};
 
     #[test]
-    fn the_unread_set_is_the_readme_and_markdown_under_docs() {
-        for file in ["README.md", "docs/a.md", "docs/conventions/core.md"] {
+    fn the_unread_set_is_markdown_under_docs() {
+        for file in ["docs/a.md", "docs/conventions/core.md"] {
             assert!(unread_doc(file), "{file}");
         }
         for file in [
-            "README",
+            "README.md",
             "docs/a.txt",
             "docs/a.md.rs",
-            "a/README.md",
+            "a/docs/a.md",
             "plugins/core/README.md",
             ".claude/hooks/README.md",
             ".claude/worker/worker-prompt.md",
@@ -301,60 +340,11 @@ mod tests {
         }
     }
 
-    /// A file the crate reads from the repository, by an include macro or from the manifest's
-    /// directory, is never in the unread set: the crate's gates would then be skipped for a run
-    /// that changes what a test opens. A statement that opens such a path names it in a string
-    /// literal.
     #[test]
-    fn no_source_or_test_of_the_crate_reads_a_file_of_the_unread_set() {
-        let markers = [
-            ["include_", "str!"].concat(),
-            ["include_", "bytes!"].concat(),
-            ["CARGO_", "MANIFEST_DIR"].concat(),
-        ];
-        let literal = Regex::new("\"([^\"]*)\"").expect("the literal pattern");
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files = vec![root.join("build.rs")];
-        for dir in ["src", "tests"] {
-            for entry in std::fs::read_dir(root.join(dir)).expect("list the crate") {
-                let path = entry.expect("read an entry").path();
-                if path.extension().is_some_and(|ext| ext == "rs") {
-                    files.push(path);
-                }
-            }
-        }
-        let mut statements = 0;
-        for file in files {
-            let text = std::fs::read_to_string(&file).expect("read a crate file");
-            let lines: Vec<&str> = text.lines().collect();
-            for (start, line) in lines.iter().enumerate() {
-                if !markers.iter().any(|marker| line.contains(marker.as_str())) {
-                    continue;
-                }
-                statements += 1;
-                // The statement runs to the first line that ends it, a few lines at most.
-                let end = (start..lines.len().min(start + 6))
-                    .find(|&i| lines[i].contains(';'))
-                    .unwrap_or(start);
-                for found in literal.captures_iter(&lines[start..=end].join("\n")) {
-                    let mut path = &found[1];
-                    while let Some(rest) =
-                        path.strip_prefix('/').or_else(|| path.strip_prefix("../"))
-                    {
-                        path = rest;
-                    }
-                    assert!(
-                        !unread_doc(path),
-                        "{}:{} reads {path}, which verify skips the crate gates for; take it out of unread_doc",
-                        file.display(),
-                        start + 1
-                    );
-                }
-            }
-        }
-        assert!(
-            statements > 0,
-            "the scan found no reader, so it checks nothing"
-        );
+    fn a_page_the_crate_names_by_path_or_by_file_name_is_read() {
+        let text = "const DIR: &str = \"docs/how-to/\";\nconst PAGE: &str = \"adopt.md\";";
+        assert!(named_by_the_crate(text, "docs/how-to/adopt.md"));
+        assert!(named_by_the_crate(text, "docs/other/adopt.md"));
+        assert!(!named_by_the_crate(text, "docs/how-to/other.md"));
     }
 }
