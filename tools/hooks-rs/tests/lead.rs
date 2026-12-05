@@ -146,6 +146,28 @@ fn lead_is_named_for_the_checkout_folder_and_prints_the_name() {
 }
 
 #[test]
+fn lead_keeps_dots_underscores_and_dashes_of_the_folder_name() {
+    let fixture = Fixture::in_folder("lead-name-keep", "my.repo_x-1");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &[]),
+        ["--name", "lead-my.repo_x-1", "/lead"]
+    );
+}
+
+#[test]
+fn lead_continue_prints_the_name_and_passes_none() {
+    let fixture = Fixture::new("lead-continue-print");
+    let out = fixture.run(&fixture.repo, &["lead", "--continue"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.record("claude.args"), ["--continue"]);
+    assert!(
+        out.text().contains("AGENT_LEAD=lead-repo"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
 fn lead_starts_from_the_handoff_of_the_state_directory() {
     let fixture = Fixture::new("lead-handoff");
     let handoff = fixture.work.join("lead-handoff.md");

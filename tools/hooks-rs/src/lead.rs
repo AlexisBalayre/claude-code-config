@@ -28,8 +28,8 @@ fn enter(command: &str) -> (PathBuf, PathBuf) {
     (main, work)
 }
 
-/// The lead session's name, unique to its checkout: a send by name reaches any session of the
-/// account with it, so two checkouts must not share one. Made of what `AGENT_LEAD` accepts.
+/// The lead session's name, which differs between checkouts with different folder names: a send
+/// by name reaches any session of the account with it. Made of what `AGENT_LEAD` accepts.
 fn lead_name(main: &Path) -> String {
     let folder: String = main
         .file_name()
