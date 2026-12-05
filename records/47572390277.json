@@ -1,0 +1,104 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T21:42:27.520Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47572390277",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47572390277",
+  "actor": "AlexisBalayre",
+  "commit_sha": "02faa3ccc6c965f43ed9d957b7bb4e68b30d9132",
+  "source": "pr",
+  "pr_number": 320,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "41",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "If plugins/guards/PIN names a tag that does not exist on origin (for example a PIN moved ahead of a release that has not been cut yet), the new step stops the whole job with `fatal: couldn't find remote ref refs/tags/<tag>`. Format, Clippy and Test then never run. Before this PR the checkout fetched everything, all steps ran, and only guards_plugin.rs failed, with its own message (tools/hooks-rs/tests/guards_plugin.rs:96-103: 'pick an existing one'). The job goes red in both cases, so this is a worse message, not a missed failure. In the template's CI that test's message can no longer appear for a missing tag. A possible fix is `|| echo \"::warning::...\"` on the fetch so the test still reports, or editing the test message to match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "85",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `///` doc comment on lines 78-79 now says what the inline comment on line 85 already says (`// A text match of each dispatch arm in main.rs at the tag, not a run of the binary.`). The doc comment also gives the WHY, so the inline comment can go (docs/conventions/core.md §Comments: \"A comment whose removal wouldn't confuse a future reader should not exist.\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "18-19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment on `made: MergeFixture` reads \"`other` is another clone of origin...\", but `other` is no longer a field of `Fixture`: it lives on `MergeFixture` and is reached through `Deref`. Describe `made` itself here (e.g. \"holds main, tree, origin and other, a second clone that moves origin's trunk without the main checkout knowing\"), or move the sentence onto `MergeFixture::other` in tests/common.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7022754000000002,
+  "duration_ms": 141331,
+  "num_turns": 14,
+  "tokens": {
+    "input": 10,
+    "output": 9997,
+    "cache_read": 200751,
+    "cache_creation": 43468,
+    "total": 254226
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 74,
+      "output": 25775,
+      "cache_read": 964926,
+      "cache_creation": 128379,
+      "cost_usd": 1.4810802
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 5675,
+      "cache_read": 162162,
+      "cache_creation": 59266,
+      "cost_usd": 0.22119520000000006
+    }
+  ],
+  "permission_denials": []
+}
