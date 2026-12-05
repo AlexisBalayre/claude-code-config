@@ -15,7 +15,7 @@ esac
 case $tag in *[!A-Za-z0-9._-]*) echo "claude-hooks-setup: odd characters in the tag: $tag" >&2; exit 1 ;; esac
 
 root=$(git rev-parse --show-toplevel)
-cd "$root"
+[ "$(pwd -P)" = "$root" ] || { echo "claude-hooks-setup: run it from the git root $root, where Claude Code must be started: the hooks look for .claude/bin there" >&2; exit 1; }
 for dir in .claude .claude/bin; do
   [ ! -L "$dir" ] || { echo "claude-hooks-setup: $dir is a symlink: refusing" >&2; exit 1; }
 done
@@ -43,6 +43,22 @@ fi
 
 marker='# Installed by claude-hooks-setup.'
 hooks=$(git rev-parse --git-path hooks)
+case $hooks in /*) ;; *) hooks=$PWD/$hooks ;; esac
+gitdir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+inside=
+case $hooks in
+  */../* | */..) ;;
+  "$gitdir"/*) [ -L "$hooks" ] || inside=1 ;;
+esac
+if [ -z "$inside" ]; then
+  {
+    echo "claude-hooks-setup: the binary is installed, but the git hooks path $hooks is not inside $gitdir: nothing was written there."
+    echo "Add these lines by hand to the pre-commit and pre-push hooks that path holds:"
+    echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-commit \"\$@\""
+    echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-push \"\$@\""
+  } >&2
+  exit 1
+fi
 mkdir -p "$hooks"
 for hook in pre-commit pre-push; do
   [ ! -L "$hooks/$hook" ] || { echo "claude-hooks-setup: $hooks/$hook is a symlink: refusing" >&2; exit 1; }
