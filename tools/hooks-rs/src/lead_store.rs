@@ -137,7 +137,7 @@ pub fn audit(args: &[String]) {
         }
     }
     let lead = Lead::new("audit");
-    let (.., verdict) = audit_branch("audit", &lead, branch, &terms, &texts);
+    let (.., verdict) = audit_branch("audit", &lead, branch, &terms, &texts, false);
     println!("{}", verdict.join("\n"));
     exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
 }
@@ -150,6 +150,7 @@ pub(crate) fn audit_branch(
     branch: &str,
     terms: &[String],
     texts: &[(&str, String)],
+    hide_terms: bool,
 ) -> (String, String, Vec<String>) {
     let head = lead.head(command, branch);
     let base = lead.base(command, &head);
@@ -201,7 +202,7 @@ pub(crate) fn audit_branch(
             _ => String::new(),
         }
     };
-    let mut audit = crate::audit::Audit::new(terms);
+    let mut audit = crate::audit::Audit::labelled(terms, hide_terms);
     diff("", &mut audit, &["diff"], &[&range]);
     // Each commit a push publishes, not only their net: a merge against its own re-merge.
     for id in ids.lines() {

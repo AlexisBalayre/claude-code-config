@@ -29,29 +29,30 @@ pub fn run(args: &[String]) {
         (file.as_str(), text)
     });
     let lead = Lead::new("audit-round");
-    // The terms stay in the lead's private directory: no flag, and no term is printed.
+    // The terms stay in the lead's private directory: no flag, and a hit names its term by its
+    // number in the file (`term #2`), never by the name. Only a missing file means no terms: any
+    // other failure to see it would pass a round the terms were never checked against.
     let list = lead.work.join("private/audit-terms.txt");
-    let terms: Vec<String> = if std::fs::symlink_metadata(&list).is_ok() {
-        let read = crate::common::read_nofollow(&list).unwrap_or_else(|| {
-            refuse(
-                "audit-round",
-                "the terms file cannot be read, or it is a link",
-            )
-        });
-        let lines = read.lines().map(str::trim);
-        lines
-            .filter(|term| !term.is_empty())
-            .map(str::to_owned)
-            .collect()
-    } else {
-        Vec::new()
+    let terms: Vec<String> = match std::fs::symlink_metadata(&list) {
+        Ok(_) => {
+            let read = crate::common::read_nofollow(&list).unwrap_or_else(|| {
+                refuse(
+                    "audit-round",
+                    "the terms file cannot be read, or it is a link",
+                )
+            });
+            let lines = read.lines().map(str::trim);
+            lines
+                .filter(|term| !term.is_empty())
+                .map(str::to_owned)
+                .collect()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => refuse("audit-round", &format!("the terms file: {error}")),
     };
     let branch = format!("feature/issue-{issue}");
-    let texts: Vec<(&str, String)> = body
-        .iter()
-        .map(|(file, text)| (*file, text.clone()))
-        .collect();
-    let (head, base, verdict) = audit_branch("audit-round", &lead, &branch, &terms, &texts);
+    let texts = body.as_slice();
+    let (head, base, verdict) = audit_branch("audit-round", &lead, &branch, &terms, texts, true);
     let read = |args: &[&str]| {
         lead.read(args)
             .unwrap_or_else(|| refuse("audit-round", "git could not read the range"))

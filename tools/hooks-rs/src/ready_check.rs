@@ -22,7 +22,6 @@ statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
 
-/// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
 /// What is wrong with a PR body's layout: a missing heading or Proof line, a "Generated with"
 /// footer. Empty when it is right.
 pub(crate) fn body_layout(body: &str) -> Vec<String> {
@@ -57,6 +56,7 @@ pub(crate) fn body_layout(body: &str) -> Vec<String> {
     wrong
 }
 
+/// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
 pub(crate) fn gh_json(args: &[&str]) -> Result<Value, String> {
     let out = Command::new("gh").args(args).output();
     parsed(args, out)

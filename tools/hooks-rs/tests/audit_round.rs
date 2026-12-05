@@ -120,18 +120,52 @@ fn an_audit_hit_fails_without_printing_the_term() {
     let fixture = Fixture::new("round-audit");
     write(
         &fixture.work.join("private/audit-terms.txt"),
-        "secretname\n",
+        "other\n\nsecretname\n",
     );
-    fixture.commit("c.txt", "Secretname was here\n", "Agent-Session: w-1");
+    fixture.commit("c.txt", "secretname was here\n", "Agent-Session: w-1");
     let out = fixture.round(&[]);
     assert_eq!(out.code, 1, "{}", out.text());
     assert_eq!(last(&out), "FAIL: audit");
+    assert!(out.stdout.contains("AUDIT hit term #2 "), "{}", out.stdout);
     assert!(
-        out.stdout.contains("AUDIT hit term secretname"),
+        !out.stdout.to_lowercase().contains("secretname"),
         "{}",
         out.stdout
     );
-    assert!(!out.stdout.contains("Secretname"), "{}", out.stdout);
+}
+
+#[test]
+fn another_workers_trailer_fails() {
+    let fixture = Fixture::new("round-other");
+    fixture.commit("c.txt", "more\n", "Agent-Session: w-2");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: trailer");
+    assert!(
+        out.stdout.contains("Agent-Session: MISSING change"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn the_body_is_audited_too() {
+    let fixture = Fixture::new("round-body-audit");
+    let body = fixture.body(&format!("{BODY}ask me@example.org\n"));
+    let out = fixture.round(&["--body", body.to_str().unwrap()]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: audit");
+}
+
+#[test]
+fn an_unreadable_terms_file_is_refused() {
+    let fixture = Fixture::new("round-terms-link");
+    let dir = fixture.work.join("private");
+    write(&dir.join("real.txt"), "x\n");
+    std::os::unix::fs::symlink(dir.join("real.txt"), dir.join("audit-terms.txt"))
+        .expect("plant the link");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 2, "{}", out.text());
 }
 
 #[test]
