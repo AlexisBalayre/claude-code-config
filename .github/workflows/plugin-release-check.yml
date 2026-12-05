@@ -1,0 +1,43 @@
+name: Plugin release
+
+# After a merge to main: a loud signal, not a gate. The PR check compares with the base tip it saw,
+# so two PRs can raise one plugin to the same version and the second reaches no adopter. This runs
+# check-plugins on the merged commit against its parent and fails, naming the plugin, so a
+# follow-up bump is made by hand. It writes nothing and reverts nothing.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - plugins/**
+      - .claude-plugin/**
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-release:
+    name: Plugin release
+    concurrency:
+      group: plugin-release-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Build claude-hooks
+        working-directory: tools/hooks-rs
+        run: cargo build --locked
+
+      # HEAD^ is the first parent: the trunk before this merge or squash.
+      - name: Plugin versions
+        run: |
+          if ! tools/hooks-rs/target/debug/claude-hooks check-plugins HEAD^ HEAD; then
+            echo "::error title=Plugin release missed::A plugin changed on main without a higher version, so adopters receive nothing. Raise the version named above in a follow-up PR."
+            exit 1
+          fi
+          echo "check-plugins: green."
