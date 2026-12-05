@@ -312,16 +312,22 @@ fn template(main: &Path, file: &str) -> Result<String, String> {
     let path = main.join(".claude/worker").join(file);
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BUILT_IN
-            .iter()
-            .find(|(name, _)| *name == file)
-            .map(|(_, text)| (*text).to_owned())
-            .ok_or_else(|| format!("{file}: no built-in worker template")),
+        // A dangling link also reads as NotFound, and is a broken copy, not an absent one.
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && std::fs::symlink_metadata(&path).is_err() =>
+        {
+            BUILT_IN
+                .iter()
+                .find(|(name, _)| *name == file)
+                .map(|(_, text)| (*text).to_owned())
+                .ok_or_else(|| format!("{file}: no built-in worker template"))
+        }
         Err(error) => Err(format!("{}: {error}", path.display())),
     }
 }
 
-/// Fill the workers server's status line and keys, from the main checkout's template, with this
+/// Fill the workers server's status line and keys, from the worker template (the main checkout's copy, else the built-in one), with this
 /// binary and the state directory, and load the copy into the server.
 // The server runs outside any sandbox and a `#(...)` in the file runs a shell there, so the
 // copy lands in launch/, which no worker writes.

@@ -2017,11 +2017,12 @@ fn a_checkout_with_no_worktree_yet_denies_only_the_guarded_paths() {
 }
 
 #[test]
-fn a_missing_template_refuses_and_names_the_file() {
+fn an_unreadable_template_refuses_and_names_the_file() {
     let fixture = Fixture::new("no-template");
     fixture.worktree("issue-1");
-    std::fs::remove_file(fixture.repo.join(".claude/worker/worker-settings.json"))
-        .expect("remove the template");
+    let path = fixture.repo.join(".claude/worker/worker-settings.json");
+    std::fs::remove_file(&path).expect("remove the template");
+    std::fs::create_dir(&path).expect("a directory in its place");
     let out = fixture.launch(&["w5-1"]);
     refused(&fixture, &out);
     assert!(
@@ -3308,7 +3309,7 @@ fn the_built_in_templates_launch_what_this_repositorys_worker_files_launch() {
     std::fs::remove_dir_all(without.repo.join(".claude/worker")).expect("remove the templates");
     with.settings(&["w5-1"]);
     without.settings(&["w5-1"]);
-    for file in ["w5-1.prompt.md", "workers.tmux.conf"] {
+    for file in ["w5-1.prompt.md", "w5-1.settings.json", "workers.tmux.conf"] {
         let (a, b) = (written(&with, file), written(&without, file));
         // The two fixtures differ only in their paths, so compare with those taken out.
         let plain = |text: String, fixture: &Fixture| {
@@ -3345,6 +3346,17 @@ fn a_template_that_exists_but_cannot_be_read_refuses_instead_of_falling_back() {
     let path = fixture.repo.join(".claude/worker/worker-prompt.md");
     std::fs::remove_file(&path).expect("remove the prompt");
     std::fs::create_dir(&path).expect("a directory in its place");
+    let out = fixture.launch(&["w5-1"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.started_in(), "", "claude started");
+}
+
+#[test]
+fn a_dangling_link_in_place_of_a_template_refuses_instead_of_falling_back() {
+    let fixture = Fixture::new("dangling-template");
+    let path = fixture.repo.join(".claude/worker/worker-prompt.md");
+    std::fs::remove_file(&path).expect("remove the prompt");
+    symlink("gone.md", &path).expect("plant the link");
     let out = fixture.launch(&["w5-1"]);
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.started_in(), "", "claude started");

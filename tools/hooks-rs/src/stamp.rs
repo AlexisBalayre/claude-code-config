@@ -40,11 +40,7 @@ pub fn stamp(dir: &std::path::Path) -> std::io::Result<String> {
     files.sort();
     let mut hash = sha2::Sha256::new();
     for file in files {
-        // A project that copied the crate without its templates hashes them as missing.
-        let bytes = std::fs::read(&file).or_else(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            _ => Err(error),
-        })?;
+        let bytes = std::fs::read(&file)?;
         let name = file.strip_prefix(dir).unwrap_or(&file);
         // The length keeps one file's end from reading as the next file's start.
         hash.update(name.to_string_lossy().as_bytes());
