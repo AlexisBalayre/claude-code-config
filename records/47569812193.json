@@ -1,0 +1,78 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T21:13:49.731Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47569812193",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47569812193",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f43b96a5502bc50a4411c254da209cfa58fe18a0",
+  "source": "pr",
+  "pr_number": 317,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "README.md",
+      "line": "174",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `guards` bullet says the hooks \"refuse blocked calls until that binary is there; its install step is coming\", but Step 1 of the same list runs `bash setup.sh`, which already fetches `.claude/bin/claude-hooks`. Readers who followed Step 1 have the binary. Only the plugin's own install step is missing, for projects that skipped Step 1. Suggested wording: \"a project that skipped Step 1's `setup.sh` has no binary, and the plugin has no install step of its own yet (#294)\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.4695468,
+  "duration_ms": 49778,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 3605,
+    "cache_read": 183616,
+    "cache_creation": 29990,
+    "total": 217221
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 3605,
+      "cache_read": 183616,
+      "cache_creation": 29990,
+      "cost_usd": 0.3487832
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 3452,
+      "cache_read": 110466,
+      "cache_creation": 30066,
+      "cost_usd": 0.1207636
+    }
+  ],
+  "permission_denials": []
+}
