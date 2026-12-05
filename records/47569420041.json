@@ -1,0 +1,81 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T21:09:53.630Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47569420041",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47569420041",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a42db0b9ec4358269e149fb8c6eab6c0bdbfbb88",
+  "source": "pr",
+  "pr_number": 316,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "120",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Neither a nested path (plugins/guards/bin/claude-hooks-setup/x) nor a case variant (bin/Claude-Hooks-Setup) is tested. The exact two-element match and the case-sensitive string comparison already refuse both today. The only way to break them is to widen the pattern to a slice like ['bin', 'claude-hooks-setup', ..], which the 'bin/other' assertion would not catch. A cheap guard is one extra write in the guards test: repo.write('plugins/guards/bin/claude-hooks-setup/x', '#!/bin/sh\\n'); repo.fails_with('plugins/guards/bin/claude-hooks-setup/x is outside what a plugin may hold'). Add it only if you want that pinned. I could not trace it to a defect.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8920285,
+  "duration_ms": 63179,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 6272,
+    "cache_read": 169872,
+    "cache_creation": 51197,
+    "total": 227351
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 8033,
+      "cache_read": 222038,
+      "cache_creation": 72582,
+      "cost_usd": 0.7216486
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 4011,
+      "cache_read": 88009,
+      "cache_creation": 48570,
+      "cost_usd": 0.1703799
+    }
+  ],
+  "permission_denials": []
+}
