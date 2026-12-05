@@ -87,7 +87,7 @@ fn backdate(path: &Path, secs: u64) {
         .expect("backdate the path");
 }
 
-/// Date a fake entry or pid file an hour ahead: the waiter counts anything touched within the
+/// Date a fake queue entry or an empty-pid lock directory an hour ahead: the waiter counts anything touched within the
 /// last minute as live, so a test that runs long must not see it go stale.
 fn keep_fresh(path: &Path) {
     let then = SystemTime::now() + Duration::from_secs(3600);
@@ -1072,7 +1072,7 @@ fn waits_on_a_fresh_empty_pid() {
     let repo = Repo::new("fresh-empty-pid");
     fs::create_dir(repo.lock()).expect("create the lock");
     fs::write(repo.lock().join("pid"), "").expect("write the pid");
-    keep_fresh(&repo.lock().join("pid"));
+    keep_fresh(&repo.lock());
     let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
     // Past a whole poll, which is when a refusal would come.
     repo.polled_twice(&waiter);
