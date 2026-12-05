@@ -1,0 +1,143 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T21:32:16.272Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47571283929",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47571283929",
+  "actor": "AlexisBalayre",
+  "commit_sha": "38b54ae99625c6201a45815ee51b432a3931efa2",
+  "source": "pr",
+  "pr_number": 319,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "58",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "On `--continue` / `-c`, `claude-hooks lead` prints `session lead-<folder> (workers reach it as AGENT_LEAD=lead-<folder>)`. It prints this even though the resumed session has a different name in the cases that matter: an old `lead` session after this merge (the declared merge danger), or a last session that `claude-hooks lead` never started.",
+      "body": "**The `--continue` path prints a session name that it never gives the session.**\n\n```rust\nlet name = lead_name(&main);\neprintln!(\"claude-hooks lead: session {name} (workers reach it as AGENT_LEAD={name})\");\n...\nSome((flag, rest)) if flag == \"--continue\" || flag == \"-c\" => {\n    claude.arg(\"--continue\").args(rest);\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/38b54ae99625c6201a45815ee51b432a3931efa2/tools/hooks-rs/src/lead.rs#L57-L68\n\nThe print runs before the branch. Only the new-session arm passes `--name` (L81). A resumed session keeps whatever name it had, so the line states as fact something the code cannot know.\n\n**When the line is wrong:**\n- **Just after this merges.** This is the PR's own declared merge danger: the running lead is still `lead`, and the user runs `claude-hooks lead --continue`.\n- **When the checkout's last session was not started by `claude-hooks lead`.**\n\n**What a wrong name breaks.** Suppose the lead takes the printed name and passes it to `worker-launch`:\n- `worker_launch.rs:579-587` accepts it, because it only checks the characters.\n- The name is written into the worker's `@LEAD@` and `AGENT_LEAD` (`worker_launch.rs:978`, `:1021`).\n- `.claude/worker/worker-prompt.md` makes `@LEAD@` the worker's only addressee and only source of approvals. The worker then waits for, and messages, a session that does not exist, and treats the real lead's relayed approvals as plain requests.\n\nThe caveats in `lead.md` and the lead skill (\"keeps the name it already has\") warn a reader who looks them up. The terminal line the user actually sees has no such hedge. The PR body also says \"`--continue` is unchanged\", which this line makes untrue.\n\n**Where it reaches:**\n- `tools/hooks-rs/src/lead.rs` L58: the print.\n- `tools/hooks-rs/tests/lead.rs` `lead_continue_prints_the_name_and_passes_none`: it pins `AGENT_LEAD=lead-repo` on `--continue`.\n- `.claude/hooks/commands/lead.md` L7: \"prints the name to stderr first (also with `--continue` ...)\".\n\n**Fix.**\n- Move the `AGENT_LEAD=` line into the new-session arm.\n- On resume, print something true, e.g. `claude-hooks lead: resuming the last session, which keeps its own name (a new lead is named {name})`.\n- Update the test to assert that `AGENT_LEAD=` is absent on `--continue`, and update the `lead.md` sentence to match.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "125",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A further case of the declared merge danger (a pre-merge lead keeps `lead`): workers launched before the merge keep `AGENT_LEAD=lead`/`@LEAD@=lead`. So after the first handoff to a new `lead-<folder>` lead, they still message `lead` and ignore the new lead's approvals. 'Taking over' could tell the lead to relaunch any worker whose AGENT_LEAD differs from its own name.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "38",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In step 2, the inserted name-rule sentences now sit between the `worker-launch` command and \"It creates the issue's worktree when there is none\", so \"It\" reads as `claude-hooks lead`. Move the name rule to the end of the step, or write \"`worker-launch` creates the issue's worktree\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "47-51",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `folder.is_empty()` → plain `lead` fallback is effectively unreachable: the map is one char to one char, and `file_name()` is `None` only for a checkout at `/`. No test reaches it. Per core.md §Altitude ('if you cannot write the input that reaches the branch, delete it'), use `format!(\"lead-{folder}\")` unconditionally and drop the clause from lead.md (about -5 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "150-157",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`lead_keeps_dots_underscores_and_dashes_of_the_folder_name` overlaps `lead_is_named_for_the_checkout_folder_and_prints_the_name`. One folder such as `my repo+x.y_z-1` → `lead-my-repo-x.y_z-1` covers both replaced and kept characters (-9 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "132-146",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test uses a non-ASCII folder name. A mutant that swaps `is_ascii_alphanumeric` for `is_alphanumeric` in `lead_name` passes every test and lets through characters such as `é`, which `AGENT_LEAD` rejects. A `répo` → `lead-r-po` case would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "132-146",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`lead_is_named_for_the_checkout_folder_and_prints_the_name` asserts both the `--name` argument and the stderr line, against testing.md's 'One reason to fail per test'. The `--continue` test already covers the print, so this test could drop its stderr assert.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.2842943000000004,
+  "duration_ms": 242340,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 12289,
+    "cache_read": 272071,
+    "cache_creation": 52136,
+    "total": 336508
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 84,
+      "output": 35764,
+      "cache_read": 1274789,
+      "cache_creation": 177108,
+      "cost_usd": 2.0125218
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 8132,
+      "cache_read": 255510,
+      "cache_creation": 65927,
+      "cost_usd": 0.2717724999999999
+    }
+  ],
+  "permission_denials": []
+}
