@@ -105,7 +105,11 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         let parts: Vec<&str> = file.split('/').collect();
         let component = match parts[..] {
             [".claude-plugin", "plugin.json"] | ["README.md"] | ["LICENSE"] => None,
-            ["PIN"] | ["hooks", "hooks.json"] if plugin == "guards" => None,
+            ["PIN"] | ["hooks", "hooks.json"] | ["bin", "claude-hooks-setup"]
+                if plugin == "guards" =>
+            {
+                None
+            }
             ["skills", name, _, ..] => Some(("skills", name, parts[2..] == ["SKILL.md"])),
             ["agents", file] if file.ends_with(".md") => {
                 Some(("agents", file.trim_end_matches(".md"), true))
