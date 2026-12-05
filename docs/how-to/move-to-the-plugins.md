@@ -1,0 +1,83 @@
+# Move a project from copied files to the plugins
+
+For a project that copied this template's skills, agents and hooks before the plugins existed. Once it installs the plugins it has both. A copy that shadows a plugin component leaves both descriptions in context, which costs tokens twice, and a hook wired in both places runs twice. This page lists what to delete and how to check that nothing is left.
+
+A project that has no copy yet starts from the plugins instead: see the plugin READMEs in `plugins/`.
+
+## 1. Install the plugins
+
+Install each plugin you want at project scope. The commands are in the READMEs: [core](../../plugins/core/README.md), [review](../../plugins/review/README.md) and [guards](../../plugins/guards/README.md). Install the `guards` binary first: its blocking hooks refuse every call until `.claude/bin/claude-hooks` exists.
+
+## 2. Delete the local copies
+
+Delete only what a plugin now ships. Your own skills and agents stay. Delete a directory with its files, and a `.md` file by itself. The list follows `.claude-plugin/shipped.txt`, and a test fails when this page and that file disagree.
+
+### core
+
+| Local path | Replaced by |
+| --- | --- |
+| `.claude/skills/address-review-comments/` | `core:address-review-comments` |
+| `.claude/skills/pr-description/` | `core:pr-description` |
+| `.claude/skills/resolve-merge-conflicts/` | `core:resolve-merge-conflicts` |
+| `.claude/agents/architecture-explainer.md` | `core:architecture-explainer` |
+| `.claude/agents/convention-checker.md` | `core:convention-checker` |
+| `.claude/agents/migration-reviewer.md` | `core:migration-reviewer` |
+| `.claude/agents/security-reviewer.md` | `core:security-reviewer` |
+
+### review
+
+| Local path | Replaced by |
+| --- | --- |
+| `.claude/skills/pr-ci-review/` | `review:pr-ci-review` |
+| `.claude/agents/review-correctness.md` | `review:review-correctness` |
+| `.claude/agents/review-perf.md` | `review:review-perf` |
+| `.claude/agents/review-qa.md` | `review:review-qa` |
+| `.claude/agents/review-quality.md` | `review:review-quality` |
+| `.claude/agents/review-requirements.md` | `review:review-requirements` |
+| `.claude/agents/review-security.md` | `review:review-security` |
+| `.claude/agents/review-simplicity.md` | `review:review-simplicity` |
+| `.claude/agents/review-validator.md` | `review:review-validator` |
+
+### guards
+
+| Local path | Replaced by |
+| --- | --- |
+| `.claude/agents/comment-pruner.md` | `guards:comment-pruner` |
+
+## 3. Drop the hook entries from the settings
+
+Remove these commands from the `hooks` object of `.claude/settings.json`, where each is written `"$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks <name>`. The `guards` plugin runs the same ones. Drop a matcher block that is left empty.
+
+| Event | Matcher | Hook to drop |
+| --- | --- | --- |
+| Stop | none | `quality-checks` |
+| Stop | none | `convention-spot-check` |
+| Stop | none | `comment-pruner` |
+| PreToolUse | `Bash` | `git-safety` |
+| PreToolUse | `Bash` | `push-gate` |
+| PreToolUse | `Edit\|Write\|NotebookEdit` | `frozen-paths` |
+| PreToolUse | `Edit\|Write` | `protect-generated` |
+| PreToolUse | `Write` | `validate-file-naming` |
+| PostToolUse | none | `tool-result-size` |
+| SessionStart | none | `source-check` |
+| SessionStart | `compact` | `post-compact-state` |
+
+Keep the rest. A plugin cannot carry the git `pre-commit` and `pre-push` hooks, `.github/workflows/`, permissions, the sandbox, `env`, `statusLine`, `.claude/project.env`, `docs/conventions/` and `.claude/rules/`. A hook of your own that is not in the table stays as well.
+
+## 4. Check that nothing runs twice
+
+1. `/plugin`: each plugin you installed shows as enabled, at project scope.
+2. `/hooks`: each hook in the table above is listed once, from the plugin, and none from `.claude/settings.json`.
+3. The skill and agent listing (`/skills`, `/agents`): each shipped name appears once, with its plugin prefix. A bare name beside a prefixed one is a copy you left behind.
+4. A search for leftovers, which prints nothing when the move is complete:
+
+   ```bash
+   ls .claude/skills .claude/agents
+   grep -n "claude-hooks" .claude/settings.json
+   ```
+
+   The first lists only your own skills and agents. The second shows no hook from the table.
+
+## 5. Record the move
+
+Paste the output of step 4, taken before the deletions and after, in the PR that makes the move, so a reviewer sees the listing shrink to your own components.
