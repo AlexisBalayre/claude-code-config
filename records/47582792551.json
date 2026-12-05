@@ -1,0 +1,113 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-05T23:34:42.765Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47582792551",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47582792551",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6a279e48a39b8c3048daf7e290bc31d805046abe",
+  "source": "pr",
+  "pr_number": 342,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/review-body.utils.ts",
+      "line": "129-132",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`outcomeDescription` wraps a one-line ternary that used to be inline in post-review.script.ts and has a single caller. Inline it again and drop its export, its import and the unit test \"words the status in the form ready-check parses\": the integration tests already assert the exact status strings (about -8 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/review-body-utils.test.ts",
+      "line": "365",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In \"is not listed once resolved\", the direct `openPriors(...)` assertion repeats the filter check that the `bodyLines` assertion beside it already covers. Drop that line (-1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/comment-requested-review.test.ts",
+      "line": "143-146",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Ticket #326's Done item, \"a test shows the entry carried into the next round's prior_importants\", is only half shown. The test checks that review-metrics.script.ts saves the entry into the record. The next round reading it back is model instruction in pr-ci-review SKILL.md §3/§9, and no test covers that step (probably the most this design can test).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.script.ts",
+      "line": "28",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test checks the bumped `SCHEMA_VERSION = 8`: putting it back to 7 passes the whole suite, yet the retro splits its trends on this number. Earlier bumps had no such test either.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5268360000000007,
+  "duration_ms": 188664,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 11497,
+    "cache_read": 265078,
+    "cache_creation": 71394,
+    "total": 347981
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 86,
+      "output": 31528,
+      "cache_read": 1704944,
+      "cache_creation": 194104,
+      "cost_usd": 2.1565948
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 8512,
+      "cache_read": 290577,
+      "cache_creation": 102395,
+      "cost_usd": 0.37024120000000005
+    }
+  ],
+  "permission_denials": []
+}
