@@ -27,7 +27,10 @@ done
 asset="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
 base=${HOOKS_RELEASE_URL:-https://github.com/AlexisBalayre/claude-code-config/releases/download}
 mkdir -p .claude/bin
-if curl -fsSL -o "$bin.part" "$base/$tag/$asset"; then
+# The default URL must stay on https through every redirect; only a test sets an override.
+set --
+[ -n "${HOOKS_RELEASE_URL:-}" ] || set -- --proto '=https' --tlsv1.2
+if curl -fsSL "$@" -o "$bin.part" "$base/$tag/$asset"; then
   chmod +x "$bin.part"
   mv "$bin.part" "$bin"
   printf '%s\n' "$tag" >"$bin.tag"
