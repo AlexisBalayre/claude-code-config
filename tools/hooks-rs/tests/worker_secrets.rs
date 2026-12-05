@@ -3,6 +3,7 @@ mod common;
 use common::{git, hook, merge_fixture, run, TempDir};
 use serde_json::{json, Value};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 /// The decision of `worker-secrets` on a Bash call: "deny", or "none" when it says nothing.
@@ -342,7 +343,10 @@ fn decision_of_worker(
     command: &str,
     leave_sandbox: Option<bool>,
 ) -> String {
-    let state = TempDir::new("stored-merge-command");
+    // A directory of its own for each call: the tests run in parallel in one process.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let state = TempDir::new(&format!("stored-merge-command-{call}"));
     std::fs::write(
         state.path().join(format!("merge-command.{stored_by}")),
         stored_merge(),
