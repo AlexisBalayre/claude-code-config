@@ -536,7 +536,6 @@ fn the_printed_command_moves_no_submodule_where_the_config_asks_for_it() {
     assert_eq!(git_stdout(&nested, &["rev-parse", "HEAD"]), before);
 }
 
-/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
 /// Sets a path's mode and puts another back when dropped, so that a panic in between still
 /// leaves a fixture whose temp directory can be removed.
 struct Hidden(PathBuf, u32);
@@ -572,6 +571,7 @@ fn take_while_hidden(test: &str, file: &str, hide: &str, hidden: u32, shown: u32
     out
 }
 
+/// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
 #[test]
 fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
     take_while_hidden("merge-take-hidden", "hidden/x", "hidden", 0o000, 0o755);
@@ -608,14 +608,10 @@ fn takes_a_hidden_name(test: &str, path: &str, before: Option<&str>, after: Opti
     let dir = fixture
         .tree
         .join(Path::new(path).parent().expect("a folder"));
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    if dir.exists() {
-        mode(0o000);
-    }
-    let out = fixture.take(&merged);
-    if dir.exists() {
-        mode(0o755);
-    }
+    let out = {
+        let _hidden = dir.exists().then(|| Hidden::new(&dir, 0o000, 0o755));
+        fixture.take(&merged)
+    };
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.head(), merged.id);
     git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
@@ -660,10 +656,10 @@ fn stops_on_an_unlisted_hidden_name(test: &str, before: Option<&str>, after: Opt
     let head = fixture.head();
     let dir = fixture.tree.join("private");
     fs::create_dir_all(&dir).expect("a folder");
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o000);
-    let out = fixture.take(&merged);
-    mode(0o755);
+    let out = {
+        let _hidden = Hidden::new(&dir, 0o000, 0o755);
+        fixture.take(&merged)
+    };
     assert_ne!(out.code, 0, "{}", out.text());
     assert!(out.text().contains("private/key:"), "{}", out.text());
     assert_eq!(fixture.head(), head);
@@ -975,10 +971,10 @@ fn a_file_the_worker_cannot_write_stays_modified_and_unstaged() {
     fixture.move_trunk("h", "again\n");
     let merged = fixture.merged();
     let dir = fixture.tree.join("ro");
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o555);
-    let out = fixture.take(&merged);
-    mode(0o755);
+    let out = {
+        let _hidden = Hidden::new(&dir, 0o555, 0o755);
+        fixture.take(&merged)
+    };
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.head(), merged.id);
     assert_eq!(fixture.status(), " M ro/x");

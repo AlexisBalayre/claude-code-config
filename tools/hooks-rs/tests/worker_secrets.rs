@@ -334,15 +334,10 @@ fn stored_merge() -> &'static str {
     })
 }
 
-/// The decision of `worker-secrets` for worker `worker`, when `stored_by` has `stored` as its
-/// merge command. `leave_sandbox` is the call's `dangerouslyDisableSandbox`, left out of the
+/// The decision of `worker-secrets` for worker `w-1`, when `stored_by` has the real merge
+/// command stored. `leave_sandbox` is the call's `dangerouslyDisableSandbox`, left out of the
 /// input on `None`.
-fn decision_of_worker(
-    worker: &str,
-    stored_by: &str,
-    command: &str,
-    leave_sandbox: Option<bool>,
-) -> String {
+fn decision_of_worker(stored_by: &str, command: &str, leave_sandbox: Option<bool>) -> String {
     // A directory of its own for each call: the tests run in parallel in one process.
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     let call = CALLS.fetch_add(1, Ordering::Relaxed);
@@ -357,7 +352,7 @@ fn decision_of_worker(
         input["dangerouslyDisableSandbox"] = json!(flag);
     }
     let mut hook = hook("worker-secrets");
-    hook.env("AGENT_WORKER", worker)
+    hook.env("AGENT_WORKER", "w-1")
         .env("AGENT_WORK", state.path());
     decided(
         &mut hook,
@@ -367,7 +362,7 @@ fn decision_of_worker(
 
 /// The decision for worker `w-1`, whose own stored merge command is the real one.
 fn decision_for_stored(command: &str, leave_sandbox: Option<bool>) -> String {
-    decision_of_worker("w-1", "w-1", command, leave_sandbox)
+    decision_of_worker("w-1", command, leave_sandbox)
 }
 
 #[test]
@@ -395,7 +390,7 @@ fn the_stored_merge_command_outside_the_sandbox_is_denied() {
 #[test]
 fn another_workers_stored_merge_command_is_denied() {
     assert_eq!(
-        decision_of_worker("w-1", "w-2", stored_merge(), Some(false)),
+        decision_of_worker("w-2", stored_merge(), Some(false)),
         "deny"
     );
 }
