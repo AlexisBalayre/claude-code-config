@@ -17,14 +17,15 @@ Creates: `.claude/settings.json` entries (`extraKnownMarketplaces`, `enabledPlug
 Copy `.claude/project.env` from this template and fill the keys for your stack. An empty value turns off the check that uses it, so the file runs harmlessly half filled. The minimum for `guards` is:
 
 ```bash
-SOURCE_EXTENSIONS="ts tsx js"      # files that trigger the Stop hooks
-LINT_CMD="npx eslint"              # run on the changed source files
-TYPECHECK_CMD="npx tsc -b"         # run by claude-hooks verify before a push
-TEST_CMD="pnpm test"               # run by claude-hooks verify before a push
-GIT_TRUNK=main                     # your default branch
+SOURCE_EXTENSIONS="ts tsx js"
+FORMAT_FIX_CMD="npx eslint --fix"
+LINT_CMD="npx eslint"
+GIT_TRUNK=main
 ```
 
-The values above are examples for a TypeScript project; use your own commands. `review` reads the same file, so what the reviewers enforce follows it. The comments in the template's file say what each other key does.
+`SOURCE_EXTENSIONS` lists the files that trigger the Stop hooks, `FORMAT_FIX_CMD` and `LINT_CMD` run on the changed source files, and `GIT_TRUNK` is your default branch. Add `TYPECHECK_CMD` and `TEST_CMD` for `claude-hooks verify`, which your own `pre-push` hook runs (step 7). The values are examples for a TypeScript project; use your own commands. Put no comment after a value: the binary keeps it in the value, so a comment on the same line breaks the key. `review` reads the same file, so what the reviewers enforce follows it. The comments in the template's file say what each other key does.
+
+`guards` runs `FORMAT_FIX_CMD` and `LINT_CMD`, and the config files they load, outside the sandbox, so deny writes to `.claude/project.env` as step 6 says.
 
 Creates: `.claude/project.env`, copied then edited.
 
@@ -34,7 +35,13 @@ The reviewers and the convention checks read your project's own rules: they take
 
 To change what a reviewer enforces, write it in the convention file. A project agent file does not override a plugin agent: the plugin's skill dispatches `review:review-security` by its namespaced name, and a file named `.claude/agents/review-security.md` is only a second agent that nothing calls.
 
-Creates: `docs/conventions/<area>.md` (written) and the `## Conventions` table in `AGENTS.md` (written).
+A reviewer gets a convention doc only when it reads a file in the doc's area, and the doc reaches it through a rule, so three more files are needed:
+
+- Start each convention doc with a `paths:` frontmatter that lists its globs.
+- Link `.claude/rules/<area>-conventions.md` to exactly `../../docs/conventions/<area>.md`, as this template's `.claude/rules/` does. Without the link, Claude Code never injects the doc.
+- Have a root `CLAUDE.md` that imports `AGENTS.md` (a line `@AGENTS.md`), so the `## Conventions` table is in context.
+
+Creates: `docs/conventions/<area>.md` (written), the `## Conventions` table in `AGENTS.md` (written), `.claude/rules/<area>-conventions.md` (a symbolic link, made with `ln -s`) and `CLAUDE.md` (written).
 
 ## 4. The review workflow
 
@@ -69,7 +76,7 @@ The action then loads it with `--plugin-dir`:
 
 The prompt of that step is `/review:pr-ci-review`, followed by the pull request number and the preflight's outputs. A pull request that edits the workflow cannot be reviewed until it merges (README, "The CI review pipeline").
 
-Creates: `.github/workflows/claude-code-review.yml` (copied, then edited) and `tools/review/` (copied).
+Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tools/review/` (copied) and `plugins/review/` (copied, kept in step with the release you pin).
 
 ## 5. Managed settings that lock the review
 
@@ -130,19 +137,24 @@ Creates: `/etc/claude-code/managed-settings.json` on the runner, written by the 
 
 ## 6. `guards`
 
-`guards` runs the project's `.claude/bin/claude-hooks` from the hooks it ships, outside the sandbox. Whoever can write that file controls what runs, so deny writes to it in `.claude/settings.json`:
+`guards` runs the project's `.claude/bin/claude-hooks` from the hooks it ships, and the commands in `.claude/project.env`, outside the sandbox. Whoever can write those files controls what runs, so deny writes to both twice: with a sandbox deny, for the commands a session runs, and with an `Edit` deny, since the Edit and Write tools ignore the sandbox. In `.claude/settings.json`:
 
 ```json
 {
   "permissions": {
-    "deny": ["Edit(/.claude/bin/**)"]
+    "deny": ["Edit(/.claude/bin/**)", "Edit(/.claude/project.env)"]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyWrite": ["./.claude/bin", "./.claude/project.env"]
+    }
   }
 }
 ```
 
-The Edit and Write tools ignore the sandbox, so this rule is needed in addition to a sandbox deny on `.claude/bin`. Install `guards` at project scope only, and keep the binary out of git (add `.claude/bin/` to `.gitignore`). Trust notes: the [`guards` README](../../plugins/guards/README.md).
+Install `guards` at project scope only, and keep the binary out of git (add `.claude/bin/` to `.gitignore`). Trust notes: the [`guards` README](../../plugins/guards/README.md).
 
-Creates: the `permissions.deny` entry in `.claude/settings.json` (written) and the `.gitignore` line (written).
+Creates: the `permissions.deny` and `sandbox.filesystem.denyWrite` entries in `.claude/settings.json` (written) and the `.gitignore` line (written).
 
 ### The binary
 
@@ -150,8 +162,8 @@ Creates: the `permissions.deny` entry in `.claude/settings.json` (written) and t
 
 ## 7. What stays with you
 
-These are never installed by a plugin; set them up yourself if you want them: the git `pre-commit` and `pre-push` hooks, other workflows, permissions, the sandbox, `env`, `statusLine` and `.claude/rules/`.
+These are never installed by a plugin; set them up yourself if you want them: the git `pre-commit` and `pre-push` hooks, other workflows, permissions, the sandbox, `env`, `statusLine` and the rest of `.claude/rules/`.
 
 ## Check the guide against the workflow
 
-The three marked blocks above are excerpts of `claude-code-review.yml`. The test `adopt_the_plugins` in `tools/hooks-rs/tests` fails when a marked block no longer matches the workflow line for line, so a change to the workflow updates this page in the same pull request.
+The three marked blocks above are excerpts of `claude-code-review.yml`. The test `adopt_the_plugins` in `tools/hooks-rs/tests` fails when a marked block is no longer a run of lines of the workflow (indentation and blank lines are ignored), so a change to the workflow updates this page in the same pull request.

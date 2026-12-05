@@ -333,6 +333,8 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".claude/settings.json",
         ".claude/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",
+        ".github/workflows/claude-code-review.yml",
+        "docs/how-to/adopt-the-plugins.md",
     ] {
         assert_crate_input("listed", path);
     }

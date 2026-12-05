@@ -14,6 +14,8 @@ on:
       - .claude/settings.json
       - .claude/worker/**
       - .github/workflows/hooks-rs.yml
+      - .github/workflows/claude-code-review.yml
+      - docs/how-to/adopt-the-plugins.md
 
 permissions:
   contents: read

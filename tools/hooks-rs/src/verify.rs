@@ -141,7 +141,7 @@ pub fn gates(
     // unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings, the guards
-    // plugin and the Hooks workflow and compile in files of .claude/worker/. That workflow's paths
+    // plugin, the Hooks and review workflows and the adopter guide, and compile in files of .claude/worker/. That workflow's paths
     // list the same.
     let outside = [
         "setup.sh",
@@ -149,6 +149,8 @@ pub fn gates(
         ".claude/settings.json",
         ".claude/worker",
         ".github/workflows/hooks-rs.yml",
+        ".github/workflows/claude-code-review.yml",
+        "docs/how-to/adopt-the-plugins.md",
     ];
     let untouched = !Path::new(krate).join("Cargo.toml").is_file()
         || git_command()
