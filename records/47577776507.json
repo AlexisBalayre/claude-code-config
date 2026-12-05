@@ -1,0 +1,134 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T22:39:09.441Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47577776507",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47577776507",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6e1b04e74cb1b07408743fb8dd020e7f5ddf63f3",
+  "source": "pr",
+  "pr_number": 322,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/plugin-release-check.yml",
+      "line": "40",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The one annotation is generic ('check-plugins failed on the merged commit; see the log above'): the plugin name (e.g. 'plugins/core changed: raise its version above 1.3.0') reaches only the step log via eprintln, so the run summary and failure email never name the plugin, although the header comment and ADR say the job 'fails, naming the plugin'. Capture stderr and emit each problem line as its own `::error::`, or put the problems in the annotation text.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "65-68",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "This PR made the comment stale: it still says 'A push to the base starts no run, ... #313 tracks a post-merge check for it', but plugin-release-check.yml now runs on every push to main touching a plugin and this PR closes #313; point the comment at the new workflow.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "248",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new test's comment says the post-merge job checks 'a merged commit against its parent', but the workflow compares against the push's `before` commit (the trunk before the push), which differs from the parent on a multi-commit rebase merge; say 'against the trunk before the push (here modelled by HEAD^1)'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "252",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "a_merged_commit_that_keeps_the_version_names_the_plugin runs `check-plugins HEAD^1 HEAD` over one commit, while the workflow passes a raw `$BEFORE` SHA that can span several commits of a rebase merge; no test covers a multi-commit range that ends at an unchanged version (an intermediate bump later reverted), so a binary that compared only the last commit would still pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "258-260",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The 'outside' half of the new test repeats passes_a_new_plugin_and_a_change_outside_it (lines 94-100) and is not asked for by #313's Done-when; delete the second Repo setup and its passes call, and that clause of the comment (-5 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/plugin-release-check.yml",
+      "line": "28, 44",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`fetch-depth: 1` is actions/checkout's default and the final `echo \"check-plugins: green.\"` only restates a zero exit; both lines can go (-2).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7167608999999997,
+  "duration_ms": 142291,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 9111,
+    "cache_read": 200446,
+    "cache_creation": 43702,
+    "total": 253269
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 54,
+      "output": 26632,
+      "cache_read": 605393,
+      "cache_creation": 132375,
+      "cost_usd": 1.4469156
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 7333,
+      "cache_read": 181888,
+      "cache_creation": 71305,
+      "cost_usd": 0.2698453
+    }
+  ],
+  "permission_denials": []
+}
