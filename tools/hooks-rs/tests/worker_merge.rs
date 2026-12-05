@@ -567,21 +567,44 @@ fn the_printed_command_moves_no_submodule_where_the_config_asks_for_it() {
 }
 
 /// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
-#[test]
-fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
-    let fixture = Fixture::new("merge-take-hidden");
-    fixture.move_trunk("hidden/x", "one\n");
+/// Sets a path's mode and puts another back when dropped, so that a panic in between still
+/// leaves a fixture whose temp directory can be removed.
+struct Hidden(PathBuf, u32);
+
+impl Hidden {
+    fn new(path: &Path, hidden: u32, shown: u32) -> Hidden {
+        fs::set_permissions(path, fs::Permissions::from_mode(hidden)).expect("chmod");
+        Hidden(path.to_path_buf(), shown)
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
+    }
+}
+
+/// Take a merge that changes `file` while `hide`, a path in the worktree, has the mode `hidden`:
+/// the command must fail and leave `HEAD` where it was. Returns what it printed.
+fn take_while_hidden(test: &str, file: &str, hide: &str, hidden: u32, shown: u32) -> Output {
+    let fixture = Fixture::new(test);
+    fixture.move_trunk(file, "one\n");
     fixture.merge_and_take();
-    fixture.move_trunk("hidden/x", "two\n");
+    fixture.move_trunk(file, "two\n");
     let merged = fixture.merged();
     let head = fixture.head();
-    let dir = fixture.tree.join("hidden");
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o000);
-    let out = fixture.take(&merged);
-    mode(0o755);
+    let out = {
+        let _hidden = Hidden::new(&fixture.tree.join(hide), hidden, shown);
+        fixture.take(&merged)
+    };
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.head(), head);
+    out
+}
+
+#[test]
+fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
+    take_while_hidden("merge-take-hidden", "hidden/x", "hidden", 0o000, 0o755);
 }
 
 /// Skipped as root, which reads through every mode.
@@ -590,20 +613,8 @@ fn the_printed_command_names_a_changed_file_the_worker_cannot_open() {
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
-    let fixture = Fixture::new("merge-take-unopenable");
-    fixture.move_trunk("x", "one\n");
-    fixture.merge_and_take();
-    fixture.move_trunk("x", "two\n");
-    let merged = fixture.merged();
-    let head = fixture.head();
-    let file = fixture.tree.join("x");
-    let mode = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o000);
-    let out = fixture.take(&merged);
-    mode(0o644);
-    assert_ne!(out.code, 0, "{}", out.text());
+    let out = take_while_hidden("merge-take-unopenable", "x", "x", 0o000, 0o644);
     assert!(out.text().contains("x: "), "{}", out.text());
-    assert_eq!(fixture.head(), head);
 }
 
 /// Take, with its directory unreadable, a merge that adds, changes or deletes a hidden name.
@@ -820,15 +831,12 @@ fn the_probes_name_a_device_or_an_unreadable_path_and_pass_a_link_or_a_file() {
         assert_eq!(stub_prints(script, &dir, "dangling"), "");
     }
     assert!(stub_prints(&changed, &dir, "gone").starts_with("gone: "));
-    let chmod = |path: &str, mode| {
-        fs::set_permissions(fixture.tree.join(path), fs::Permissions::from_mode(mode))
-            .expect("chmod")
-    };
     // A file the worker cannot open, in a folder it can read: the open must fail and name it.
     write(&fixture.tree.join("secret"), "x\n");
-    chmod("secret", 0o000);
-    let secret = stub_prints(&changed, &dir, "secret");
-    chmod("secret", 0o644);
+    let secret = {
+        let _hidden = Hidden::new(&fixture.tree.join("secret"), 0o000, 0o644);
+        stub_prints(&changed, &dir, "secret")
+    };
     assert!(secret.starts_with("secret: "), "{secret}");
     // A folder above an added path that cannot be listed or cannot be entered, at any depth.
     fs::create_dir_all(fixture.tree.join("private/sub")).expect("folders");
@@ -838,10 +846,9 @@ fn the_probes_name_a_device_or_an_unreadable_path_and_pass_a_link_or_a_file() {
         (0o111, "private/key"),
         (0o000, "private/sub/key"),
     ] {
-        chmod("private", mode);
+        let _hidden = Hidden::new(&fixture.tree.join("private"), mode, 0o755);
         printed.push((mode, path, stub_prints(&added, &dir, path)));
     }
-    chmod("private", 0o755);
     for (mode, path, out) in printed {
         assert!(out.starts_with(path), "{mode:o} {path}");
     }

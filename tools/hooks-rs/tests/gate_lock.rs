@@ -229,6 +229,29 @@ impl Repo {
             .any(|entry| entry.ends_with(&suffix))));
     }
 
+    /// Return once `waiter` has gone through two whole polls and is still queued. A poll touches
+    /// its entry before it decides, so the entry going fresh twice means the first decision is
+    /// done, whatever the load: no fixed sleep has to be long enough.
+    fn polled_twice(&self, waiter: &Bg) {
+        self.polled(waiter);
+        let suffix = format!("-{}", waiter.pid());
+        let entry = || {
+            let name = self
+                .entries()
+                .into_iter()
+                .find(|name| name.ends_with(&suffix));
+            name.map(|name| self.queue().join(name))
+        };
+        for _ in 0..2 {
+            let path = entry().expect("the waiter's entry");
+            backdate(&path, 3600);
+            assert!(wait_for(|| {
+                entry()
+                    .is_some_and(|path| age(&path).is_some_and(|age| age < Duration::from_secs(60)))
+            }));
+        }
+    }
+
     /// A directory outside `.git` holding an hour-old file of each name, as a planted link
     /// would point at.
     fn outside(&self, files: &[&str]) -> PathBuf {
@@ -348,7 +371,7 @@ fn keeps_the_place_of_a_fresh_entry_whose_pid_it_may_not_signal() {
     let repo = Repo::new("eperm-entry");
     repo.fake_entry("1000000000-1");
     let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
-    sleep(Duration::from_secs(3));
+    repo.polled_twice(&waiter);
     assert!(waiter.alive());
 }
 
@@ -404,8 +427,8 @@ fn leaves_a_dead_holder_lock_to_the_head_of_the_queue() {
     let dead = dead_pid();
     repo.fake_lock(&dead);
     repo.fake_entry("999999999-1");
-    let _waiter = repo.waiter(&mut repo.gl(&["true"]));
-    sleep(Duration::from_secs(3));
+    let waiter = repo.waiter(&mut repo.gl(&["true"]));
+    repo.polled_twice(&waiter);
     assert_eq!(repo.holder_pid(), dead);
 }
 
@@ -574,7 +597,7 @@ fn keeps_waiting_for_a_live_holder_it_may_not_signal() {
     let repo = Repo::new("eperm-holder");
     repo.fake_lock("1");
     let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
-    sleep(Duration::from_secs(3));
+    repo.polled_twice(&waiter);
     assert!(waiter.alive());
     assert_eq!(repo.holder_pid(), "1");
 }
@@ -1035,9 +1058,8 @@ fn waits_on_a_fresh_empty_pid() {
     fs::create_dir(repo.lock()).expect("create the lock");
     fs::write(repo.lock().join("pid"), "").expect("write the pid");
     let mut waiter = repo.waiter(&mut repo.gl(&["true"]));
-    repo.polled(&waiter);
-    // Past a poll, which is when a refusal would come.
-    sleep(Duration::from_secs(3));
+    // Past a whole poll, which is when a refusal would come.
+    repo.polled_twice(&waiter);
     assert!(waiter.alive(), "{}", repo.read("err"));
     assert!(repo.lock().join("pid").exists());
 }
