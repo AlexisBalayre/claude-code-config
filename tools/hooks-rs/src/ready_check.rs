@@ -23,6 +23,40 @@ statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
 
 /// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
+/// What is wrong with a PR body's layout: a missing heading or Proof line, a "Generated with"
+/// footer. Empty when it is right.
+pub(crate) fn body_layout(body: &str) -> Vec<String> {
+    let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
+        .iter()
+        .filter(|heading| !body.lines().any(|line| line.trim_end() == **heading))
+        .map(|heading| format!("no {heading} heading"))
+        .collect();
+    let lines: Vec<&str> = body.lines().collect();
+    // Directly under a ticked item the line would read as that item's evidence, so it counts
+    // only at the top or after a blank line.
+    let proven = lines.iter().enumerate().any(|(at, line)| {
+        (at == 0 || lines[at - 1].trim().is_empty())
+            && ["test", "check", "removal"].iter().any(|form| {
+                line.strip_prefix(&format!("Proof: {form}: "))
+                    .is_some_and(|evidence| !evidence.trim().is_empty())
+            })
+    });
+    if !proven {
+        wrong.push(
+            "no \"Proof: <test|check|removal>: <evidence>\" line after a blank line".to_owned(),
+        );
+    }
+    // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
+    // and the footer's last line is often a session link, so the last line is no test.
+    if body.lines().any(|line| {
+        line.trim_start_matches(|c: char| c.is_whitespace() || !c.is_ascii())
+            .starts_with("Generated with")
+    }) {
+        wrong.push("a \"Generated with\" footer".to_owned());
+    }
+    wrong
+}
+
 pub(crate) fn gh_json(args: &[&str]) -> Result<Value, String> {
     let out = Command::new("gh").args(args).output();
     parsed(args, out)
@@ -331,34 +365,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         merge == "CLEAN" || merge == "DRAFT" || (merge == "UNSTABLE" && green && red_statuses == 0);
     rows.push((level(mergeable), "merge-state", merge));
 
-    let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
-        .iter()
-        .filter(|heading| !body.lines().any(|line| line.trim_end() == **heading))
-        .map(|heading| format!("no {heading} heading"))
-        .collect();
-    let lines: Vec<&str> = body.lines().collect();
-    // Directly under a ticked item the line would read as that item's evidence, so it counts
-    // only at the top or after a blank line.
-    let proven = lines.iter().enumerate().any(|(at, line)| {
-        (at == 0 || lines[at - 1].trim().is_empty())
-            && ["test", "check", "removal"].iter().any(|form| {
-                line.strip_prefix(&format!("Proof: {form}: "))
-                    .is_some_and(|evidence| !evidence.trim().is_empty())
-            })
-    });
-    if !proven {
-        wrong.push(
-            "no \"Proof: <test|check|removal>: <evidence>\" line after a blank line".to_owned(),
-        );
-    }
-    // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
-    // and the footer's last line is often a session link, so the last line is no test.
-    if body.lines().any(|line| {
-        line.trim_start_matches(|c: char| c.is_whitespace() || !c.is_ascii())
-            .starts_with("Generated with")
-    }) {
-        wrong.push("a \"Generated with\" footer".to_owned());
-    }
+    let wrong = body_layout(&body);
     let detail = if wrong.is_empty() {
         "the four headings and a Proof line are there, with no \"Generated with\" footer".to_owned()
     } else {

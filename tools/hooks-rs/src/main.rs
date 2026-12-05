@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 mod added_lines;
 mod audit;
+mod audit_round;
 mod board;
 mod check_agent_config;
 mod check_dashes;
@@ -78,6 +79,7 @@ fn main() {
     match name {
         "added-lines" => added_lines::run(rest),
         "audit" => lead_store::audit(rest),
+        "audit-round" => audit_round::run(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),

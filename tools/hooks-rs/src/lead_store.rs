@@ -11,7 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
-fn refuse(command: &str, message: &str) -> ! {
+pub(crate) fn refuse(command: &str, message: &str) -> ! {
     eprintln!("{command}: {message}");
     exit(2)
 }
@@ -91,6 +91,11 @@ impl Lead {
 }
 
 impl Lead {
+    /// One read of the store, or `None`.
+    pub(crate) fn read(&self, args: &[&str]) -> Option<String> {
+        self.pinned.read(args)
+    }
+
     /// The commit `branch` names in the main checkout's repository, or the end of the run.
     fn head(&self, command: &str, branch: &str) -> String {
         let out = pinned::git()
@@ -132,12 +137,26 @@ pub fn audit(args: &[String]) {
         }
     }
     let lead = Lead::new("audit");
-    let head = lead.head("audit", branch);
-    let base = lead.base("audit", &head);
+    let (.., verdict) = audit_branch("audit", &lead, branch, &terms, &texts);
+    println!("{}", verdict.join("\n"));
+    exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
+}
+
+/// The head and base of `branch`, and the audit's verdict lines over that range and the `texts`
+/// (a file name and what it holds).
+pub(crate) fn audit_branch(
+    command: &str,
+    lead: &Lead,
+    branch: &str,
+    terms: &[String],
+    texts: &[(&str, String)],
+) -> (String, String, Vec<String>) {
+    let head = lead.head(command, branch);
+    let base = lead.base(command, &head);
     let read = |args: &[&str]| {
         lead.pinned
             .read(args)
-            .unwrap_or_else(|| refuse("audit", "git could not read the range"))
+            .unwrap_or_else(|| refuse(command, "git could not read the range"))
     };
     // No textconv, so a binary file stays binary whatever the lead's attributes, and no rename
     // detection or submodule log, so the numstat and the patch list the same files.
@@ -182,7 +201,7 @@ pub fn audit(args: &[String]) {
             _ => String::new(),
         }
     };
-    let mut audit = crate::audit::Audit::new(&terms);
+    let mut audit = crate::audit::Audit::new(terms);
     diff("", &mut audit, &["diff"], &[&range]);
     // Each commit a push publishes, not only their net: a merge against its own re-merge.
     for id in ids.lines() {
@@ -198,12 +217,11 @@ pub fn audit(args: &[String]) {
         diff(&format!("commit {place} "), &mut audit, &show, &[id]);
         audit.commit(place, &read(&["cat-file", "commit", id]), &own);
     }
-    for (file, text) in &texts {
+    for (file, text) in texts {
         audit.text(file, text);
     }
     let verdict = audit.verdict(&head);
-    println!("{}", verdict.join("\n"));
-    exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
+    (head, base, verdict)
 }
 
 /// Print where the lead reads `branch` from, with the ids its diffs take.

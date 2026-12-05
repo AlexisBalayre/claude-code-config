@@ -1,0 +1,186 @@
+mod common;
+
+use common::{git, hook, run, write, Output, TempDir};
+use std::path::PathBuf;
+use std::process::Command;
+
+const BODY: &str = "## Goal\ng\n\n## What changed\nc\n\n## Done\nd\n\n## Merge danger\nm\n\nCloses #1\n\nProof: test: ran it\n";
+
+/// A checkout `main` with origin's trunk, and the worktree `.worktrees/issue-1` whose one commit
+/// carries the trailer of worker `w-1`.
+struct Fixture {
+    tmp: TempDir,
+    main: PathBuf,
+    tree: PathBuf,
+    work: PathBuf,
+}
+
+impl Fixture {
+    fn new(test: &str) -> Fixture {
+        let tmp = TempDir::new(test);
+        let root = tmp.path().canonicalize().expect("resolve the temp dir");
+        let (main, work) = (root.join("main"), root.join("work"));
+        git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git(&root, &["init", "-q", "-b", "main", "main"]);
+        let url = root.join("origin.git").display().to_string();
+        git(&main, &["remote", "add", "origin", &url]);
+        write(&main.join(".gitignore"), ".worktrees/\n");
+        write(&main.join("a.txt"), "a\n");
+        git(&main, &["add", "-A"]);
+        git(&main, &["commit", "-qm", "a"]);
+        git(&main, &["push", "-q", "origin", "main"]);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feature/issue-1",
+                ".worktrees/issue-1",
+            ],
+        );
+        let tree = main.join(".worktrees/issue-1");
+        let fixture = Fixture {
+            tmp,
+            main,
+            tree,
+            work,
+        };
+        fixture.commit("b.txt", "fine\n", "Agent-Session: w-1");
+        fixture
+    }
+
+    fn commit(&self, file: &str, text: &str, trailer: &str) {
+        write(&self.tree.join(file), text);
+        git(&self.tree, &["add", "-A"]);
+        let mut args = vec!["commit", "-q", "-m", "change"];
+        if !trailer.is_empty() {
+            args.extend(["-m", trailer]);
+        }
+        git(&self.tree, &args);
+    }
+
+    fn body(&self, text: &str) -> PathBuf {
+        let path = self.tmp.path().canonicalize().unwrap().join("pr.md");
+        write(&path, text);
+        path
+    }
+
+    fn command(&self, dir: &PathBuf) -> Command {
+        let mut command = hook("audit-round");
+        command.current_dir(dir).env("AGENT_WORK", &self.work);
+        command.env_remove("AGENT_WORKER");
+        command
+    }
+
+    fn round(&self, extra: &[&str]) -> Output {
+        run(self.command(&self.main).arg("w-1").args(extra), "")
+    }
+}
+
+fn last(out: &Output) -> &str {
+    out.stdout.lines().last().unwrap_or_default()
+}
+
+#[test]
+fn a_clean_round_passes() {
+    let fixture = Fixture::new("round-clean");
+    let body = fixture.body(BODY);
+    let out = fixture.round(&["--body", body.to_str().unwrap()]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(last(&out), "PASS");
+    assert!(
+        out.stdout.contains("Agent-Session: w-1 change"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("b.txt"), "{}", out.stdout);
+    assert!(out.stdout.contains("body: ok"), "{}", out.stdout);
+    assert!(out.stdout.contains("AUDIT ok "), "{}", out.stdout);
+}
+
+#[test]
+fn a_commit_without_the_trailer_fails() {
+    let fixture = Fixture::new("round-trailer");
+    fixture.commit("c.txt", "more\n", "");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: trailer");
+    assert!(
+        out.stdout.contains("Agent-Session: MISSING change"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("body: skipped"), "{}", out.stdout);
+}
+
+#[test]
+fn an_audit_hit_fails_without_printing_the_term() {
+    let fixture = Fixture::new("round-audit");
+    write(
+        &fixture.work.join("private/audit-terms.txt"),
+        "secretname\n",
+    );
+    fixture.commit("c.txt", "Secretname was here\n", "Agent-Session: w-1");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: audit");
+    assert!(
+        out.stdout.contains("AUDIT hit term secretname"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("Secretname"), "{}", out.stdout);
+}
+
+#[test]
+fn a_dash_fails_on_its_own() {
+    let fixture = Fixture::new("round-dash");
+    fixture.commit("c.txt", "a \u{2014} b\n", "Agent-Session: w-1");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: dash");
+}
+
+#[test]
+fn a_body_missing_its_layout_fails() {
+    let fixture = Fixture::new("round-body");
+    let body = fixture.body("## Goal\ng\n");
+    let out = fixture.round(&["--body", body.to_str().unwrap()]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: body");
+    assert!(out.stdout.contains("no ## Done heading"), "{}", out.stdout);
+}
+
+#[test]
+fn every_failure_is_listed() {
+    let fixture = Fixture::new("round-all");
+    fixture.commit("c.txt", "a \u{2014} b me@example.org\n", "");
+    let body = fixture.body("x\n");
+    let out = fixture.round(&["--body", body.to_str().unwrap()]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: trailer, audit, dash, body");
+}
+
+#[test]
+fn it_refuses_a_worker_session_a_worktree_and_a_linked_body() {
+    let fixture = Fixture::new("round-refuse");
+    let out = run(
+        fixture
+            .command(&fixture.main)
+            .env("AGENT_WORKER", "w-1")
+            .arg("w-1"),
+        "",
+    );
+    assert_eq!(out.code, 2, "{}", out.text());
+    let out = run(fixture.command(&fixture.tree).arg("w-1"), "");
+    assert_eq!(out.code, 2, "{}", out.text());
+    let body = fixture.body(BODY);
+    let link = body.with_file_name("link.md");
+    std::os::unix::fs::symlink(&body, &link).expect("plant the link");
+    let out = fixture.round(&["--body", link.to_str().unwrap()]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    let out = run(fixture.command(&fixture.main).arg("nobody"), "");
+    assert_eq!(out.code, 2, "{}", out.text());
+}
