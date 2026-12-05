@@ -39,9 +39,10 @@ else
 fi
 
 marker='# Installed by claude-hooks-setup.'
-hooks="$(git rev-parse --git-common-dir)/hooks"
+hooks=$(git rev-parse --git-path hooks)
 mkdir -p "$hooks"
 for hook in pre-commit pre-push; do
+  [ ! -L "$hooks/$hook" ] || { echo "claude-hooks-setup: $hooks/$hook is a symlink: refusing" >&2; exit 1; }
   if [ -e "$hooks/$hook" ] && ! grep -qF "$marker" "$hooks/$hook"; then
     echo "claude-hooks-setup: $hooks/$hook is not ours: left alone, so that git hook does not run claude-hooks" >&2
     continue
@@ -54,6 +55,7 @@ bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
 exec "\$bin" $hook "\$@"
 HOOK
   chmod +x "$hooks/$hook"
+  echo "Wrote $hooks/$hook"
 done
 
 cat <<'NOTE'

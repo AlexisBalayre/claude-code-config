@@ -147,6 +147,16 @@ fn a_symlinked_bin_directory_is_refused() {
 }
 
 #[test]
+fn the_git_hooks_go_where_core_hooks_path_points() {
+    let world = World::new("setup-hooks-path", Some("x\n"));
+    git(&world.project(), &["config", "core.hooksPath", ".husky/_"]);
+    let out = world.setup();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.read(".husky/_/pre-commit").is_some());
+    assert!(world.read(".git/hooks/pre-commit").is_none());
+}
+
+#[test]
 fn a_pin_that_is_not_a_tag_is_refused() {
     let world = World::new("setup-bad-pin", Some("x\n"));
     std::fs::write(world.dir.path().join("plugin/PIN"), "main\n").unwrap();
