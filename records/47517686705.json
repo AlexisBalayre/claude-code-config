@@ -1,0 +1,148 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T12:09:23.494Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47517686705",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47517686705",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d93ac18850963b25f7d4149b470614ecb4129a67",
+  "source": "pr",
+  "pr_number": 304,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "308-330",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `Value::Null` arm of the `sandboxed` check in `run_secrets` (`worker_permission.rs` ~L591-594) is never exercised, because the helper always sends `\"dangerouslyDisableSandbox\": <bool>`.",
+      "body": "**Test adequacy:** no test covers the usual payload, where `dangerouslyDisableSandbox` is absent.\n\n`decision_for_stored` always sends `\"dangerouslyDisableSandbox\": <bool>`, and the three new tests pass `false`, `false` and `true`. No other test sends the stored command to `worker-secrets`: the plain `decision` helper leaves the field out, but it sets no `AGENT_WORKER` and writes no `merge-command.*` file.\n\nTry this mutant on [`run_secrets`](https://github.com/AlexisBalayre/claude-code-config/blob/d93ac18850963b25f7d4149b470614ecb4129a67/tools/hooks-rs/src/worker_permission.rs#L593-L596): change `Value::Null | Value::Bool(false)` to `Value::Bool(false)`. Every test still passes, yet the hook would deny the stored merge command again on the normal payload with no field. That is the #302 bug coming back. `docs/conventions/testing.md` asks that a bug fix land with a regression test that fails without the fix.\n\nTo fix: make the helper's flag an `Option<bool>` that leaves the key out when it is `None`, and add a case that expects `\"none\"` with no flag:\n\n```rust\n#[test]\nfn the_stored_merge_command_with_no_sandbox_flag_gets_no_deny() {\n    assert_eq!(decision_for_stored(STORED_MERGE, STORED_MERGE, None), \"none\");\n}\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/d93ac18850963b25f7d4149b470614ecb4129a67/tools/hooks-rs/tests/worker_secrets.rs#L308-L330>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "308-328",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`decision_for_stored` copies most of `decision` and `decision_in` (building the payload, running the hook, parsing the decision), so the file now parses decisions three times; a shared core helper would cut about 10 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "332-353",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The three new stored-merge tests each make one or two `decision_for_stored` calls on the same fixture and could be one test with three assertions (about -8 lines). Optional, since the separate names are descriptive.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "593-596",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`run_secrets` now repeats `run`'s `sandboxed` test (`matches!(dangerouslyDisableSandbox, Null | Bool(false))`, L895-898). A one-line `fn sandboxed(input: &Value) -> bool` shared by both would stop the two copies drifting apart.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "295-309",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test runs `worker-secrets` on the command `worker-merge` really prints: the new tests use the synthetic `STORED_MERGE`. A `worker-secrets` twin of `Fixture::permitted_with`, asserting `\"none\"` on `merged.command` in `the_worker_may_run_only_the_command_printed_for_it`, would cover the end-to-end flow.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "332-353",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no test shows that the worker name selects the stored file, or that a missing `AGENT_WORKER` leaves the deny in place.",
+      "refutation": "The worker name picks the file inside the shared `is_stored_merge_command`. `worker_merge.rs` `the_worker_may_run_only_the_command_printed_for_it` asserts that `w-2` is denied when only `merge-command.w-1` exists, so a mutant that reads a fixed file or globs any `merge-command.*` fails that test. A missing `AGENT_WORKER` is covered too: `common::isolated` clears the environment, and `the_stored_merge_command_gets_no_deny` first asserts `decision(STORED_MERGE) == \"deny\"`. Dropping the empty-name filter only reads a `merge-command.` file that does not exist, so that mutant behaves the same."
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "331-338",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The Done item \"a test shows the stored command, holding the hidden-name patterns, is allowed\" is shown only as far as `worker-secrets` giving \"none\" (no decision).",
+      "refutation": "`worker_merge.rs` L295-299 (`the_worker_may_run_only_the_command_printed_for_it`) runs the real `worker-permission` hook on the command `worker-merge` printed and asserts \"allow\". That command holds the hidden-name patterns, built by `grep -zivE` from `hidden_pattern()` (`secrets\\.env[^/]*`, `credentials[^/]*`). With the new test showing that `worker-secrets` gives no decision for the same patterns, the tests together show the call is allowed."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1980515,
+  "duration_ms": 238723,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 13946,
+    "cache_read": 316422,
+    "cache_creation": 52688,
+    "total": 383070
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 82,
+      "output": 33060,
+      "cache_read": 1060766,
+      "cache_creation": 145186,
+      "cost_usd": 1.7576752
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 60,
+      "output": 16813,
+      "cache_read": 477788,
+      "cache_creation": 89739,
+      "cost_usd": 0.4403763000000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 304 -- tools/hooks-rs"
+    }
+  ]
+}
