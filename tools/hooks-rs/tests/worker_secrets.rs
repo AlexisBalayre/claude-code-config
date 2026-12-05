@@ -306,12 +306,15 @@ fn a_path_component_named_for_a_tool_in_the_state_directory_or_the_project_is_no
 }
 
 /// The decision of `worker-secrets` for worker `w-1`, whose stored merge command is `stored`.
-fn decision_for_stored(stored: &str, command: &str, leave_sandbox: bool) -> String {
+/// `leave_sandbox` is the call's `dangerouslyDisableSandbox`, left out of the input on `None`.
+fn decision_for_stored(stored: &str, command: &str, leave_sandbox: Option<bool>) -> String {
     let state = TempDir::new("stored-merge-command");
     std::fs::write(state.path().join("merge-command.w-1"), stored).unwrap();
-    let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {
-        "command": command, "dangerouslyDisableSandbox": leave_sandbox,
-    }});
+    let mut input = json!({"command": command});
+    if let Some(flag) = leave_sandbox {
+        input["dangerouslyDisableSandbox"] = json!(flag);
+    }
+    let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": input});
     let mut hook = hook("worker-secrets");
     hook.env("AGENT_WORKER", "w-1")
         .env("AGENT_WORK", state.path());
@@ -333,7 +336,15 @@ const STORED_MERGE: &str = "git diff -- ':!secrets\\.env' ':!credentials' > o; g
 fn the_stored_merge_command_gets_no_deny() {
     assert_eq!(decision(STORED_MERGE), "deny");
     assert_eq!(
-        decision_for_stored(STORED_MERGE, STORED_MERGE, false),
+        decision_for_stored(STORED_MERGE, STORED_MERGE, Some(false)),
+        "none"
+    );
+}
+
+#[test]
+fn the_stored_merge_command_with_no_sandbox_flag_gets_no_deny() {
+    assert_eq!(
+        decision_for_stored(STORED_MERGE, STORED_MERGE, None),
         "none"
     );
 }
@@ -341,13 +352,16 @@ fn the_stored_merge_command_gets_no_deny() {
 #[test]
 fn the_stored_merge_command_one_byte_off_is_denied() {
     let changed = format!("{STORED_MERGE} ");
-    assert_eq!(decision_for_stored(STORED_MERGE, &changed, false), "deny");
+    assert_eq!(
+        decision_for_stored(STORED_MERGE, &changed, Some(false)),
+        "deny"
+    );
 }
 
 #[test]
 fn the_stored_merge_command_outside_the_sandbox_is_denied() {
     assert_eq!(
-        decision_for_stored(STORED_MERGE, STORED_MERGE, true),
+        decision_for_stored(STORED_MERGE, STORED_MERGE, Some(true)),
         "deny"
     );
 }
