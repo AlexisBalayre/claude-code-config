@@ -136,7 +136,7 @@ elif [ -d .git ]; then
 fi
 # The main checkout's session would load every worktree's copy of CLAUDE.md too. Never in a
 # checked-in settings file: it would hide a worktree session's own CLAUDE.md. Printed, not written.
-if [ -d .git ] && ! grep -qsF .worktrees/ .claude/settings.local.json; then
+if [ -d .git ] && ! grep -qsF '**/.worktrees/**' .claude/settings.local.json; then
   printf '\nTo keep worktree CLAUDE.md files out of the main checkout context, add to\n'
   printf '%s/.claude/settings.local.json (never a checked-in settings file):\n' "$PWD"
   printf '  "claudeMdExcludes": ["**/.worktrees/**"]\n'

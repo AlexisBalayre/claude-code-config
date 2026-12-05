@@ -336,6 +336,17 @@ fn prints_the_claude_md_excludes_line_until_the_local_settings_hold_it() {
 
     write(
         &main.join(".claude/settings.local.json"),
+        "{ \"permissions\": { \"allow\": [\"Read(//repo/.worktrees/a/**)\"] } }\n",
+    );
+    let out = run(repo.command("fail", "fail").current_dir(&main), "");
+    assert!(
+        out.stdout.contains(line),
+        "a permission rule naming a worktree excludes nothing: {}",
+        out.text()
+    );
+
+    write(
+        &main.join(".claude/settings.local.json"),
         &format!("{{ {line} }}\n"),
     );
     let out = run(repo.command("fail", "fail").current_dir(&main), "");
