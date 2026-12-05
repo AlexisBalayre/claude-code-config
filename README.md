@@ -171,7 +171,7 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    ```
    - `core`: the PR skills and the proactive review agents.
    - `review`: the `pr-ci-review` skill, seven reviewers and a validator. Your own CI workflow and sandbox setup run it: the plugin carries neither.
-   - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; its install step is coming, see [`plugins/guards/README.md`](plugins/guards/README.md).
+   - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; its install step is coming, see [`plugins/guards/README.md`](plugins/guards/README.md). Step 1 already copied the same hooks into `.claude/settings.json`, so enable `guards` only in a project that drops that hooks block, or each hook runs twice.
 
    **Updates and pinning.** Check this into `.claude/settings.json` so each teammate gets the
    marketplace and the plugins when they trust the project:
@@ -183,13 +183,19 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
          "autoUpdate": true
        }
      },
-     "enabledPlugins": { "core@claude-code-config": true }
+     "enabledPlugins": {
+       "core@claude-code-config": true,
+       "review@claude-code-config": true,
+       "guards@claude-code-config": true
+     }
    }
    ```
    Auto-update is off by default for third-party marketplaces and runs in interactive sessions
    only. A merge to `main` is a release, so with it on you run new plugin code from `main`. To review
-   a release first, pin the marketplace to a tag (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`)
-   or leave auto-update off. A headless `claude -p` run updates explicitly:
+   a release first, leave auto-update off, or pin the marketplace to a tag
+   (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`). No tag carries the
+   plugins yet: the tags in this repository are `claude-hooks` binary releases, so a pin waits for
+   the first plugin tag. A headless `claude -p` run updates explicitly, one plugin per call:
    `claude plugin update core@claude-code-config`.
 3. **Opt into your tools.** Copy `.claude/settings.local.json.example` to
    `.claude/settings.local.json` (gitignored) and add your personal permissions / MCP servers.
