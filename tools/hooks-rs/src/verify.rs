@@ -68,7 +68,7 @@ pub fn run(args: &[String]) {
 
     let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
     let stamps = Path::new(&git_dir).join("verify-stamp");
-    if let Err(code) = gates(&exe, &config, &base, &head, &stamps) {
+    if let Err(code) = gates(&exe, &config, &base, &head, &stamps, false) {
         exit(code)
     }
     if let Err(code) = record(&stamps, &head) {
@@ -77,14 +77,16 @@ pub fn run(args: &[String]) {
 }
 
 /// Run the gates on the checkout in the current directory, whose HEAD is `head`, for the range
-/// from `base`; `stamps` holds the green trees seen so far. Err holds the exit code of a run that
-/// stamps nothing.
+/// from `base`; `stamps` holds the green trees seen so far. `lead_stamps` says `stamps` is the
+/// lead's own file, which no worker can write: only then may a green tree in it let a docs-only
+/// change skip the crate gates. Err holds the exit code of a run that stamps nothing.
 pub fn gates(
     exe: &Path,
     config: &Config,
     base: &str,
     head: &str,
     stamps: &Path,
+    lead_stamps: bool,
 ) -> Result<(), i32> {
     let extensions: Vec<String> = config
         .get("SOURCE_EXTENSIONS")
@@ -137,8 +139,8 @@ pub fn gates(
 
     // The hooks crate's own gates, only when the branch changed it, or a file its tests read, and
     // still holds it (its manifest: a deleted crate's ignored target/ survives): they cost a
-    // release build. A diff that fails counts as a change. A stamped green ancestor with only
-    // unread docs since also skips them (docs_only_since_stamp).
+    // release build. A diff that fails counts as a change. A green ancestor in the lead's stamps
+    // with only unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings, the guards
     // plugin and the Hooks workflow and compile in files of .claude/worker/. That workflow's paths
@@ -156,7 +158,7 @@ pub fn gates(
             .args(outside)
             .status()
             .is_ok_and(|status| status.success());
-    let untouched = untouched || docs_only_since_stamp(stamps, head, krate, &outside);
+    let untouched = untouched || (lead_stamps && docs_only_since_stamp(stamps, head));
     let mut steps: Vec<String> = if untouched {
         Vec::new()
     } else {
@@ -199,20 +201,21 @@ pub fn gates(
     Ok(())
 }
 
-/// Whether the stamps file holds a green tree of an ancestor of `head`, and only `.md` files that
-/// no crate gate reads differ since: then the crate gates cannot change. Any doubt says no.
-fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str, outside: &[&str]) -> bool {
+/// Whether no gate reads a file: the top-level README, or a `.md` file under `docs/`. The set stays
+/// this narrow because the crate's tests read `plugins/`, `.claude/` and `setup.sh` of this
+/// repository; `tests/verify.rs` fails when a source or test of the crate names a path in it.
+pub fn unread_doc(file: &str) -> bool {
+    file == "README.md"
+        || file
+            .strip_prefix("docs/")
+            .is_some_and(|rest| rest.ends_with(".md"))
+}
+
+/// Whether the lead's stamps file holds a green tree of an ancestor of `head`, and only unread
+/// docs differ since: then the crate gates cannot change. Any doubt says no.
+fn docs_only_since_stamp(stamps: &Path, head: &str) -> bool {
     let Ok(text) = std::fs::read_to_string(stamps) else {
         return false;
-    };
-    let read_by_a_gate = |file: &str| {
-        let under = |dir: &str| {
-            file.strip_prefix(dir)
-                .is_some_and(|rest| rest.starts_with('/'))
-        };
-        !file.ends_with(".md")
-            || under(krate)
-            || outside.iter().any(|entry| file == *entry || under(entry))
     };
     for line in text.lines().rev() {
         let mut fields = line.split(' ');
@@ -238,7 +241,7 @@ fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str, outside: &[&str
             names
                 .split('\0')
                 .filter(|name| !name.is_empty())
-                .any(read_by_a_gate)
+                .any(|name| !unread_doc(name))
         };
         if diff.is_some_and(|names| !read(&names)) {
             println!("crate gates skipped: only docs changed since green tree {tree}.");
@@ -271,4 +274,87 @@ pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
     }
     println!("verify: tree {tree} of {head} is green.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unread_doc;
+    use regex_lite::Regex;
+
+    #[test]
+    fn the_unread_set_is_the_readme_and_markdown_under_docs() {
+        for file in ["README.md", "docs/a.md", "docs/conventions/core.md"] {
+            assert!(unread_doc(file), "{file}");
+        }
+        for file in [
+            "README",
+            "docs/a.txt",
+            "docs/a.md.rs",
+            "a/README.md",
+            "plugins/core/README.md",
+            ".claude/hooks/README.md",
+            ".claude/worker/worker-prompt.md",
+            "tools/hooks-rs/NOTES.md",
+            "setup.sh",
+        ] {
+            assert!(!unread_doc(file), "{file}");
+        }
+    }
+
+    /// A file the crate reads from the repository, by an include macro or from the manifest's
+    /// directory, is never in the unread set: the crate's gates would then be skipped for a run
+    /// that changes what a test opens. A statement that opens such a path names it in a string
+    /// literal.
+    #[test]
+    fn no_source_or_test_of_the_crate_reads_a_file_of_the_unread_set() {
+        let markers = [
+            ["include_", "str!"].concat(),
+            ["include_", "bytes!"].concat(),
+            ["CARGO_", "MANIFEST_DIR"].concat(),
+        ];
+        let literal = Regex::new("\"([^\"]*)\"").expect("the literal pattern");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = vec![root.join("build.rs")];
+        for dir in ["src", "tests"] {
+            for entry in std::fs::read_dir(root.join(dir)).expect("list the crate") {
+                let path = entry.expect("read an entry").path();
+                if path.extension().is_some_and(|ext| ext == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let mut statements = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("read a crate file");
+            let lines: Vec<&str> = text.lines().collect();
+            for (start, line) in lines.iter().enumerate() {
+                if !markers.iter().any(|marker| line.contains(marker.as_str())) {
+                    continue;
+                }
+                statements += 1;
+                // The statement runs to the first line that ends it, a few lines at most.
+                let end = (start..lines.len().min(start + 6))
+                    .find(|&i| lines[i].contains(';'))
+                    .unwrap_or(start);
+                for found in literal.captures_iter(&lines[start..=end].join("\n")) {
+                    let mut path = &found[1];
+                    while let Some(rest) =
+                        path.strip_prefix('/').or_else(|| path.strip_prefix("../"))
+                    {
+                        path = rest;
+                    }
+                    assert!(
+                        !unread_doc(path),
+                        "{}:{} reads {path}, which verify skips the crate gates for; take it out of unread_doc",
+                        file.display(),
+                        start + 1
+                    );
+                }
+            }
+        }
+        assert!(
+            statements > 0,
+            "the scan found no reader, so it checks nothing"
+        );
+    }
 }
