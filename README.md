@@ -173,6 +173,8 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    - `review`: the `pr-ci-review` skill, seven reviewers and a validator. Your own CI workflow and sandbox setup run it: the plugin carries neither.
    - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; its install step is coming, see [`plugins/guards/README.md`](plugins/guards/README.md). Step 1 already copied the same hooks into `.claude/settings.json`, so enable `guards` only in a project that drops that hooks block, or each hook runs twice.
 
+   The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
+
    **Updates and pinning.** Check this into `.claude/settings.json` so each teammate gets the
    marketplace and the plugins when they trust the project:
    ```json
