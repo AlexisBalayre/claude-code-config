@@ -55,7 +55,6 @@ fn lead_name(main: &Path) -> String {
 pub fn lead(args: &[String]) {
     let (main, work) = enter("lead");
     let name = lead_name(&main);
-    eprintln!("claude-hooks lead: session {name} (workers reach it as AGENT_LEAD={name})");
     let mut claude = Command::new("claude");
     // A flag, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
     let board = main.join(".claude/mods/lead-board");
@@ -64,6 +63,9 @@ pub fn lead(args: &[String]) {
     }
     match args.split_first() {
         Some((flag, rest)) if flag == "--continue" || flag == "-c" => {
+            eprintln!(
+                "claude-hooks lead: resuming the last session, which keeps its own name (a new lead is named {name})"
+            );
             claude.arg("--continue").args(rest);
         }
         _ => {
@@ -77,6 +79,7 @@ pub fn lead(args: &[String]) {
             } else {
                 "/lead".to_owned()
             };
+            eprintln!("claude-hooks lead: session {name} (workers reach it as AGENT_LEAD={name})");
             // The prompt first: after a variadic option it would be one more of its values.
             claude.args(["--name", &name, &prompt]).args(args);
         }

@@ -155,13 +155,16 @@ fn lead_keeps_dots_underscores_and_dashes_of_the_folder_name() {
 }
 
 #[test]
-fn lead_continue_prints_the_name_and_passes_none() {
+fn lead_continue_passes_no_name_and_says_the_resumed_session_keeps_its_own() {
     let fixture = Fixture::new("lead-continue-print");
     let out = fixture.run(&fixture.repo, &["lead", "--continue"]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.record("claude.args"), ["--continue"]);
+    assert!(!out.text().contains("AGENT_LEAD="), "{}", out.text());
     assert!(
-        out.text().contains("AGENT_LEAD=lead-repo"),
+        out.text().contains(
+            "resuming the last session, which keeps its own name (a new lead is named lead-repo)"
+        ),
         "{}",
         out.text()
     );
