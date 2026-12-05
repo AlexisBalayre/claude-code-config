@@ -114,7 +114,7 @@ describe("a partial pass's commit status", () => {
 });
 
 describe("an earlier important a round left unresolved", () => {
-  const open = { file: "src/a.ts", line: "10", status: "unresolved" };
+  const open = { file: "src/a.ts", line: "10", description: "the old finding", status: "unresolved" };
   const round = (prior: object) =>
     JSON.stringify({ ...JSON.parse(verdict()), review_mode: "incremental", incremental_from_sha: "abcdef0", prior_importants: [prior] });
 
@@ -124,6 +124,13 @@ describe("an earlier important a round left unresolved", () => {
     expect(ghCalls).toContain("src/a.ts:10");
     expect(ghCalls).not.toContain("No issues found");
     expect(output).toContain("reaction=-1");
+  });
+
+  it("adds to a new important in the status", () => {
+    const { ghCalls } = runScript("post-review.script.ts", {
+      REVIEW_STRUCTURED_OUTPUT: JSON.stringify({ ...JSON.parse(round(open)), findings: [IMPORTANT] }),
+    });
+    expect(ghCalls).toContain('"description":"2 important finding(s)"');
   });
 
   it("leaves the count once a round marks it resolved", () => {

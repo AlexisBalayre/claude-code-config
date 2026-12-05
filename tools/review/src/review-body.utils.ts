@@ -133,9 +133,10 @@ export function outcomeDescription(importants: number): string {
 
 function openPriorLines(open: ReviewSummary["prior_importants"]): string[] {
   if (open.length === 0) return [];
-  const locations = open.map((prior) =>
-    prior.file ? `- \`${prior.file}${prior.line ? `:${prior.line}` : ""}\`` : "- location unrecorded",
-  );
+  const locations = open.map((prior) => {
+    const location = prior.file ? `\`${prior.file}${prior.line ? `:${prior.line}` : ""}\`` : "location unrecorded";
+    return `- ${location}${prior.description ? `: ${prior.description}` : ""}`;
+  });
   return [`${plural(open.length, "earlier important finding")} still open:`, "", ...locations];
 }
 

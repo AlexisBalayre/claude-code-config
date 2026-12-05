@@ -329,13 +329,30 @@ describe("bodyLines", () => {
 });
 
 describe("an earlier important still unresolved", () => {
-  const open = { file: "src/a.ts", line: "10", status: "unresolved" as const };
+  const open = { file: "src/a.ts", line: "10", description: "the old finding", status: "unresolved" as const };
 
   it("is listed by location and never read as a clean bill", () => {
     const rendered = bodyLines(summary({ prior_importants: [open] }), null, [], 0).join("\n");
     expect(rendered).toContain("1 earlier important finding still open:");
-    expect(rendered).toContain("`src/a.ts:10`");
+    expect(rendered).toContain("- `src/a.ts:10`: the old finding");
     expect(rendered).not.toContain("No issues found");
+  });
+
+  it("lists an entry with no recorded location or line", () => {
+    const rendered = bodyLines(
+      summary({
+        prior_importants: [
+          { file: null, line: null, description: null, status: "unresolved" },
+          { file: "src/b.ts", line: null, description: null, status: "unresolved" },
+        ],
+      }),
+      null,
+      [finding()],
+      1,
+    ).join("\n");
+    expect(rendered).toContain("2 earlier important findings still open:");
+    expect(rendered).toContain("- location unrecorded");
+    expect(rendered).toContain("- `src/b.ts`");
   });
 
   it("is listed when no reviewer was spawned", () => {

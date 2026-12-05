@@ -48,6 +48,10 @@ const reviewModeSchema = z.enum(["full", "incremental"]);
 const priorImportantSchema = z.object({
   file: z.string().nullable().describe("Repo-relative file path from the prior record."),
   line: z.string().nullable().describe("Line number or range from the prior record."),
+  description: z
+    .string()
+    .nullable()
+    .describe("What the prior finding said, copied from the prior record (its finding, or its carried entry), so a later round can still judge it."),
   status: z.enum(["resolved", "unresolved"]).describe("Whether the current head resolves the prior finding."),
 });
 
@@ -107,7 +111,7 @@ export const reviewSummarySchema = z.object({
   prior_importants: z
     .array(priorImportantSchema)
     .describe(
-      "Incremental only: the prior record's important findings checked against the current head. Empty on full.",
+      "Incremental only: the prior record's important findings and its unresolved prior_importants entries, checked against the current head; an entry stays until a round marks it resolved. Empty on full.",
     ),
   findings: z.array(findingSchema).describe("The confirmed findings the run acted on."),
   refuted_findings: z
