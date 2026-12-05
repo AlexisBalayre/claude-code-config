@@ -747,3 +747,17 @@ fn runs_no_remote_helper_the_url_names() {
         );
     }
 }
+
+// A kill timed from a detached thread can fire after the probe is reaped, when its group id may
+// belong to another process. No case can hold that gap open, so this pins the kill to the loop
+// that polls the probe.
+#[test]
+fn kills_the_probe_only_from_the_loop_that_polls_it() {
+    let src = include_str!("../src/push_gate.rs");
+    let body = &src[src.find("fn on_remote").expect("on_remote")..];
+    let body = &body[..body.find("\npub fn run").expect("the end of on_remote")];
+    assert!(!body.contains("thread::spawn"), "a detached killer");
+    let poll = body.find("try_wait()").expect("the poll");
+    let kill = body.find("libc::kill(").expect("the kill");
+    assert!(poll < kill);
+}
