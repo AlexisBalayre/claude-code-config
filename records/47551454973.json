@@ -1,0 +1,146 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T18:09:04.223Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47551454973",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47551454973",
+  "actor": "AlexisBalayre",
+  "commit_sha": "07f79f19a2ca42800fd986a35984600623f637be",
+  "source": "pr",
+  "pr_number": 303,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "7fe0b368fef834b0f8491501ab5a36595d169688",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "35-48",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "33-48",
+      "status": "resolved"
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "26",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "20",
+      "status": "resolved"
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "5",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "31-36, 62-74",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`fn is_a_copy() -> bool { !root().join(\"plugins/guards/PIN\").is_file() }` treats every tree that holds `plugins/guards/` as the template. A \"Use this template\" copy (the README's badge at README.md:6) keeps `plugins/guards/` (adapt-to-project SKILL.md:69 prunes `.claude-plugin/` and `plugins/core/`, \"never the rest of `plugins/`\") and has none of the template's tags. That copy now fails its own Hooks CI on the `GITHUB_ACTIONS` assert, and its local verify goes red once its owner edits the hooks in `.claude/settings.json`. The old `!has_tag && GITHUB_REPOSITORY != TEMPLATE` skipped both tests there.",
+      "body": "The new check assumes a copy never holds `plugins/`:\n\n```rust\n/// Whether this tree is a copy of the template: a copy takes `.claude/`, `docs/` and `tools/`\n/// but not `plugins/`, so it has no plugin to check. ...\nfn is_a_copy() -> bool {\n    !root().join(\"plugins/guards/PIN\").is_file()\n}\n```\n\nThat is true of the README Quickstart's `cp -R` copy. It is false of the other way people adopt the template:\n- The README's \"Use this template\" badge (`README.md:6`, `.../generate`) creates a repository holding every file, `plugins/guards/` included, as one commit with no tags.\n- `adapt-to-project` §7 (`.claude/skills/adapt-to-project/SKILL.md:69`) names that copy and keeps `plugins/guards/` (\"`.claude-plugin/` and `plugins/core/`, never the rest of `plugins/`\").\n\nThe old code skipped both tests in that repository, since `!has_tag && GITHUB_REPOSITORY != TEMPLATE` was true there. Now neither test skips:\n\n1. **The copy's Hooks CI fails on every run that triggers it.** The copy keeps `.github/workflows/hooks-rs.yml`, which runs on PRs touching `tools/hooks-rs/**`, `plugins/guards/**`, `.claude/settings.json`, `.claude/worker/**` or `setup.sh`. `fetch-depth: 0` finds no `v9.3.1` tag, so `git show` fails. `GITHUB_ACTIONS` is `true` on every runner, not only the template's, so this assert fires:\n   ```rust\n   assert!(\n       std::env::var(\"GITHUB_ACTIONS\").as_deref() != Ok(\"true\"),\n       \"{missing}\"\n   );\n   ```\n2. **The copy's local `verify` goes red once the owner changes its hooks.** `the_plugin_runs_the_hooks_this_repository_wires` now runs in the copy. `verify.rs` L146-170 runs `cargo test` whenever the branch touches `.claude/settings.json`, so the first PR that adds or edits a hook in the copy's own settings fails the `assert_eq!` against `plugins/guards/hooks/hooks.json`. It gets no stamp, and `pre-push` refuses it.\n\nThe prior round's nit was about a fork that *keeps* the tags. This is a different case: a tagless copy made through the README's own entry point, where the old code was safe.\n\nThe fix needs two parts. In CI, key the missing-tag assert on the template's identity (`GITHUB_REPOSITORY == \"AlexisBalayre/claude-code-config\"`), not on any Actions runner. For the equality test, either find a signal that tells a generated copy apart from the lead's tagless store checkout, or have `adapt-to-project` delete `plugins/guards/` in a generated copy and name that step in the doc comment.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/07f79f19a2ca42800fd986a35984600623f637be/tools/hooks-rs/tests/guards_plugin.rs#L31-L74",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "35",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "is_a_copy() keys on plugins/guards/PIN alone, so renaming or deleting PIN in the template, with hooks.json still present, silently turns both guards tests into passing no-ops. Keying on the plugin directory (or hooks.json) would make a missing PIN fail loudly at read().",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "31-33",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The is_a_copy() doc comment says a copy takes `.claude/`, `docs/` and `tools/`. The README Quickstart copies `.claude AGENTS.md CLAUDE.md docs setup.sh` and lists `tools` only as optional, next to `.github`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR body still says the guards tests \"Both skip in a copy of the template, which has no release tags\". Copy detection now checks whether plugins/guards/PIN exists, and the pinned-commands test also skips locally when the tag is missing (it still fails in CI).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "plugins/guards/README.md",
+      "line": "26",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The advised rule `Edit(/.claude/bin/**)` uses a single leading `/`. This repo documents that as relative to the settings file (worker_launch.rs L916), not to the project root, and writes every absolute path as `//`. Placed in `<project>/.claude/settings.json` it may resolve to `.claude/.claude/bin/**`. Placed in `~/.claude/settings.json` (the README names no file) it cannot name the project's `.claude/bin` at all. Either way the Write tool could still replace `.claude/bin/claude-hooks`, which then runs outside the sandbox at the next hook. The same text is in docs/explanation/security-model.md L20.",
+      "refutation": "Claude Code reads a Read/Edit rule path with one leading `/` from the project root: its docs' example maps `Edit(/src/**/*.ts)` to `<project root>/src/**/*.ts`. So `Edit(/.claude/bin/**)` in project settings does cover `<project>/.claude/bin/**`. The repo evidence the finding cites doesn't support it either. Every path worker_launch.rs formats as `Edit(/{path})` is absolute, which is where `//abs` comes from, and the L916 comment covers only its `denied_reads` branch. The README gives this advice next to \"Install at project scope\", so project settings is the intended file."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9025895999999998,
+  "duration_ms": 243726,
+  "num_turns": 12,
+  "tokens": {
+    "input": 14,
+    "output": 11732,
+    "cache_read": 345700,
+    "cache_creation": 55976,
+    "total": 413422
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 80,
+      "output": 33127,
+      "cache_read": 983949,
+      "cache_creation": 153586,
+      "cost_usd": 1.7955078000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3388,
+      "cache_read": 110283,
+      "cache_creation": 24855,
+      "cost_usd": 0.1070818
+    }
+  ],
+  "permission_denials": []
+}
