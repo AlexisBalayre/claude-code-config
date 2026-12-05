@@ -1,0 +1,146 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T19:22:55.283Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47558755059",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47558755059",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7aee6753d8903740f1335c2ca8e4e9102cecffef",
+  "source": "pr",
+  "pr_number": 307,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "1075, 90-91",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "In `waits_on_a_fresh_empty_pid`, `keep_fresh` dates the empty `pid` file ahead. For an empty pid the waiter never reads that file's mtime: it reads the lock directory's mtime. So the guard does nothing, and the test still fails if its run passes 60 s from when the lock was made.",
+      "body": "`keep_fresh` is meant to stop a slow test from seeing its fakes go stale. In `waits_on_a_fresh_empty_pid` it dates the wrong path:\n\n```rust\nfs::create_dir(repo.lock()).expect(\"create the lock\");\nfs::write(repo.lock().join(\"pid\"), \"\").expect(\"write the pid\");\nkeep_fresh(&repo.lock().join(\"pid\"));\n```\n\nWhen the holder is empty, `clear_stale` decides whether the lock is stale from the **lock directory's** mtime. It never looks at the pid file's mtime:\n\n```rust\n// src/gate_lock.rs:222\nif lock.dir.mtime().is_none_or(|since| now() - since <= 60) {\n    return Ok(false);\n}\nif lock.pid.is_some() {\n    return Err(lock.dir.stray(\"pid\", \"empty, which a stopped holder may still write\"));\n}\n```\n\n- `lock.dir` is the opened `.git/gate-lock` directory (`src/nofollow.rs:187-192`).\n- `pid.mtime` is only read in the branch for a non-empty holder (L234).\n- The notice loop filters out empty pids before it reads any mtime (L304).\n- The waiter's `take` never creates anything in the existing directory, so the directory's mtime stays at the time of the `fs::write`.\n- The sibling test `stops_on_an_empty_pid_instead_of_clearing_it` already relies on this: it calls `backdate(&repo.lock(), 3600)` on the directory.\n\n`polled_twice` allows up to about 60 s (`polled` plus two `wait_for` calls of about 20 s each). On a loaded host the head waiter can therefore reach the `Err` branch, refuse and exit, and the test fails at \"no further poll\" or at `assert!(waiter.alive())`. That is the same 60 s timing assumption the PR set out to remove (#305). The `keep_fresh` doc comment at L90-91 (\"a fake entry or pid file\") has the same wrong model.\n\n**Fix:**\n- Date the directory after the pid write: `keep_fresh(&repo.lock());`. `File::open` plus `set_modified` works on a directory, and `backdate(&repo.lock(), …)` already does it.\n- Reword the doc comment to say \"a fake queue entry or an empty-pid lock directory\".\n\n- https://github.com/AlexisBalayre/claude-code-config/blob/7aee6753d8903740f1335c2ca8e4e9102cecffef/tools/hooks-rs/tests/gate_lock.rs#L1070-L1081\n- https://github.com/AlexisBalayre/claude-code-config/blob/7aee6753d8903740f1335c2ca8e4e9102cecffef/tools/hooks-rs/tests/gate_lock.rs#L90-L97\n- https://github.com/AlexisBalayre/claude-code-config/blob/7aee6753d8903740f1335c2ca8e4e9102cecffef/tools/hooks-rs/src/gate_lock.rs#L219-L232",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "590-594, 898-900",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `is_sandboxed` doc says \"one that asks to leave it takes the grant route\". That describes only `run`'s policy. In `run_secrets` a call that leaves the sandbox goes on to the secrets scan, so the doc is wrong for that caller. It also repeats the comment at the `run` call site, which core.md §Comments counts as a duplicate. Keep the helper doc to its contract (\"`dangerouslyDisableSandbox` is absent or false\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "539-555",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `Hidden` drop guard is also used with mode 0o555 (a read-only folder that hides nothing), so the name is misleading. A mode-neutral name such as `ModeGuard` or `Restore` would fit every caller.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "338-385",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test on the `run_secrets` path covers an empty `AGENT_WORKER`, so dropping the `worker_from_env` empty filter would fail nothing there. It is safe today because `merge-command.` never exists. Only `run` has an empty-worker test, `worker_permission.rs:27`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": "275",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`decision()` passes the parent's `AGENT_WORKER`/`AGENT_WORK` through to the hook. If the suite runs inside a worker session, the `deny` expectations depend on that session's state. Adding `.env_remove(\"AGENT_WORKER\")` would make it hermetic.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "355-358",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`decision_for_stored(command, leave_sandbox)` does nothing but call `decision_of_worker(\"w-1\", command, leave_sandbox)`. Calling `decision_of_worker(\"w-1\", …)` from the four tests would delete the wrapper and its doc (about -5 lines). The wrapper does save repeating \"w-1\", so this is a judgement call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_merge.rs",
+      "line": "32-43",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Fixture::new` builds a `MergeFixture` and then copies its four fields (`main`, `tree`, `origin`, `other`) into `Fixture` one by one. Holding the `MergeFixture` as a single field would drop the duplicated field list (about -6 +1), at the cost of call-site churn.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.224709,
+  "duration_ms": 259962,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 17740,
+    "cache_read": 374362,
+    "cache_creation": 59698,
+    "total": 451818
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 116,
+      "output": 50274,
+      "cache_read": 1713648,
+      "cache_creation": 253628,
+      "cost_usd": 2.7959075999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 9409,
+      "cache_read": 260939,
+      "cache_creation": 123423,
+      "cost_usd": 0.42880140000000005
+    }
+  ],
+  "permission_denials": []
+}
