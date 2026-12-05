@@ -1,0 +1,116 @@
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+
+const PREFIX: &str = "\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks ";
+
+fn root() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+fn read(path: &str) -> String {
+    std::fs::read_to_string(root().join(path))
+        .unwrap_or_else(|error| panic!("read {path}: {error}"))
+}
+
+/// Every hook of a file with a top-level `hooks` object, in order, as (event, matcher, hook).
+fn hooks_of(path: &str) -> Vec<(String, Option<String>, Value)> {
+    let json: Value = serde_json::from_str(&read(path)).expect("parse the hooks");
+    let mut found = Vec::new();
+    for (event, matchers) in json["hooks"].as_object().expect("a hooks object") {
+        for matcher in matchers.as_array().expect("an array of matchers") {
+            let name = matcher["matcher"].as_str().map(String::from);
+            for hook in matcher["hooks"].as_array().expect("a hooks array") {
+                found.push((event.clone(), name.clone(), hook.clone()));
+            }
+        }
+    }
+    found
+}
+
+const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
+
+/// Three kinds of tree hold these tests:
+/// - a `cp -R` copy takes `.claude/`, `docs/` and `tools/` but not `plugins/`: it has no plugin
+///   to check, so both tests skip (no `plugins/guards/PIN`);
+/// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
+///   the settings hooks and it has no release tags, so both tests skip there too, which the
+///   `origin` remote tells;
+/// - the template itself, and the lead's verify checkout, run them. That checkout is a worktree
+///   of a bare store made by `git init`, fetched by URL with no `git remote add`, so it has no
+///   `origin` at all and no tags.
+fn is_a_copy() -> bool {
+    !root().join("plugins/guards/PIN").is_file()
+}
+
+/// Whether `origin` names the template, in its https or ssh form, or does not exist.
+fn origin_is_the_template_or_absent() -> bool {
+    let out = Command::new("git")
+        .current_dir(root())
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .expect("run git");
+    if !out.status.success() {
+        return true;
+    }
+    let url = String::from_utf8_lossy(&out.stdout);
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    url.ends_with(&format!("github.com/{TEMPLATE}"))
+        || url.ends_with(&format!("github.com:{TEMPLATE}"))
+}
+
+#[test]
+fn the_plugin_runs_the_hooks_this_repository_wires() {
+    if is_a_copy() {
+        return;
+    }
+    if !origin_is_the_template_or_absent() {
+        eprintln!("SKIPPED the hooks-match check: origin is not {TEMPLATE}, so this is a copy");
+        return;
+    }
+    assert_eq!(
+        hooks_of("plugins/guards/hooks/hooks.json"),
+        hooks_of(".claude/settings.json")
+    );
+}
+
+#[test]
+fn the_plugin_names_only_commands_the_pinned_release_ships() {
+    if is_a_copy() {
+        return;
+    }
+    // A text match of each dispatch arm in main.rs at the tag, not a run of the binary.
+    let pin = read("plugins/guards/PIN");
+    let tag = pin.trim();
+    let shown = Command::new("git")
+        .current_dir(root())
+        .args(["show", &format!("{tag}:tools/hooks-rs/src/main.rs")])
+        .output()
+        .expect("run git");
+    if !shown.status.success() {
+        // The template's CI fetches every tag. A local verify checkout fetches none, and a copy's
+        // CI has none to fetch: both skip.
+        let missing = format!(
+            "the pinned tag {tag} (plugins/guards/PIN) is not in this checkout: fetch tags, or if {tag} is not a release, pick an existing one: {}",
+            String::from_utf8_lossy(&shown.stderr)
+        );
+        assert!(
+            std::env::var("GITHUB_REPOSITORY").as_deref() != Ok(TEMPLATE),
+            "{missing}"
+        );
+        eprintln!("SKIPPED the pinned-commands check: {missing}");
+        return;
+    }
+    let main = String::from_utf8_lossy(&shown.stdout);
+    for (_, _, hook) in hooks_of("plugins/guards/hooks/hooks.json") {
+        let command = hook["command"].as_str().expect("a command");
+        let name = command
+            .strip_prefix(PREFIX)
+            .unwrap_or_else(|| panic!("{command} does not run the binary"));
+        assert!(
+            main.contains(&format!("\"{name}\" =>")),
+            "{tag} ships no {name} command"
+        );
+    }
+}

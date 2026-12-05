@@ -329,6 +329,7 @@ fn assert_crate_input(test: &str, path: &str) {
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
         "setup.sh",
+        "plugins/guards/PIN",
         ".claude/settings.json",
         ".claude/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",

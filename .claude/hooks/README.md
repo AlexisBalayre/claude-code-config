@@ -34,8 +34,8 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 `check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`,
 `gate-lock`, `verify`, `store`, `audit`, `trunk-update`, `plugin-export`, `memory-lint`, `next-version` and the status line (`statusline`). Its
 cases are `cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that
-touches the crate or a file its tests read: `setup.sh`, `.claude/settings.json`, `.claude/worker/`
-or `.github/workflows/hooks-rs.yml`.
+touches the crate or a file its tests read: `setup.sh`, `plugins/guards/`, `.claude/settings.json`,
+`.claude/worker/` or `.github/workflows/hooks-rs.yml`.
 `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the
 branch touches one of these.
 Outside a worker session, `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the
