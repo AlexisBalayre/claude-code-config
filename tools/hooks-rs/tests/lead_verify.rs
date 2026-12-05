@@ -734,23 +734,42 @@ fn runs_the_crate_gates_when_the_lead_holds_no_trusted_green_tree() {
 
 #[test]
 fn runs_the_crate_gates_for_a_docs_page_a_file_of_the_crate_names() {
-    // One test opens docs/how-to/adopt.md by path; another names a page by its file name alone,
-    // beside a directory constant.
-    for (page, reader) in [
+    // A reader names a page by its path, or by its file name beside a directory constant, in a
+    // test at any depth, in the sources or in the build script.
+    let by_path = |page: &str| format!("const P: &str = \"{page}\";\n");
+    let by_name = |page: &str| {
+        let name = page.rsplit('/').next().unwrap_or(page);
+        format!("const D: &str = \"docs/how-to/\";\nconst P: &str = \"{name}\";\n")
+    };
+    for (page, reader_path, reader_text) in [
         (
             "docs/how-to/adopt.md",
-            "const P: &str = \"docs/how-to/adopt.md\";\n",
+            "tools/hooks-rs/tests/r.rs",
+            by_path("docs/how-to/adopt.md"),
         ),
         (
             "docs/how-to/move.md",
-            "const D: &str = \"docs/how-to/\";\nconst P: &str = \"move.md\";\n",
+            "tools/hooks-rs/tests/r.rs",
+            by_name("docs/how-to/move.md"),
+        ),
+        (
+            "docs/how-to/deep.md",
+            "tools/hooks-rs/tests/a/b/deep.rs",
+            by_path("docs/how-to/deep.md"),
+        ),
+        (
+            "docs/how-to/n.md",
+            "tools/hooks-rs/src/n.rs",
+            by_name("docs/how-to/n.md"),
+        ),
+        (
+            "docs/how-to/bld.md",
+            "tools/hooks-rs/build.rs",
+            by_path("docs/how-to/bld.md"),
         ),
     ] {
         let fixture = Fixture::new(&format!("lead-docs-named-{}", page.replace('/', "-")));
-        let first = commit_files(
-            &fixture,
-            &[("tools/hooks-rs/tests/r.rs", reader), (page, "a\n")],
-        );
+        let first = commit_files(&fixture, &[(reader_path, &reader_text), (page, "a\n")]);
         let out = fixture.verify(&first, &[]);
         assert_eq!(out.code, 0, "{page}: {}", out.text());
         let _ = fs::remove_file(fixture.root().join("calls"));
@@ -759,12 +778,61 @@ fn runs_the_crate_gates_for_a_docs_page_a_file_of_the_crate_names() {
         assert_eq!(out.code, 0, "{page}: {}", out.text());
         assert!(
             fixture.ran_the_crate_tests(),
-            "{page}: {:?}",
+            "{page} in {reader_path}: {:?}",
             fixture.calls()
         );
         assert!(
             !log_of(&fixture, &head).contains("crate gates skipped"),
-            "{page}"
+            "{page} in {reader_path}"
+        );
+    }
+}
+
+/// Commit whatever the fixture's worktree holds now and return the new head.
+fn commit_state(fixture: &Fixture) -> String {
+    git(&fixture.tree, &["add", "-A"]);
+    git(&fixture.tree, &["commit", "-qm", "state"]);
+    git_stdout(&fixture.tree, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn runs_the_crate_gates_when_the_crate_files_cannot_be_read_whole() {
+    type Plant = fn(&Fixture);
+    let cases: [(&str, Plant); 3] = [
+        ("a link to a source", |fixture| {
+            std::os::unix::fs::symlink("t.rs", fixture.tree.join("tools/hooks-rs/tests/l.rs"))
+                .expect("plant the link");
+        }),
+        ("a source that is not text", |fixture| {
+            fs::write(
+                fixture.tree.join("tools/hooks-rs/tests/bin.rs"),
+                [0xff, 0xfe, b'\n'],
+            )
+            .expect("write the file");
+        }),
+        ("no build script", |fixture| {
+            fs::remove_file(fixture.tree.join("tools/hooks-rs/build.rs"))
+                .expect("remove the build script");
+        }),
+    ];
+    for (case, plant) in cases {
+        let fixture = Fixture::new(&format!("lead-docs-unreadable-{}", case.replace(' ', "-")));
+        plant(&fixture);
+        let first = commit_state(&fixture);
+        let out = fixture.verify(&first, &[]);
+        assert_eq!(out.code, 0, "{case}: {}", out.text());
+        let _ = fs::remove_file(fixture.root().join("calls"));
+        let head = commit_files(&fixture, &[("docs/a.md", "text\n")]);
+        let out = fixture.verify(&head, &[]);
+        assert_eq!(out.code, 0, "{case}: {}", out.text());
+        assert!(
+            fixture.ran_the_crate_tests(),
+            "{case}: {:?}",
+            fixture.calls()
+        );
+        assert!(
+            !log_of(&fixture, &head).contains("crate gates skipped"),
+            "{case}"
         );
     }
 }
