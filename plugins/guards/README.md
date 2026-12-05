@@ -2,7 +2,7 @@
 
 The session hooks of the claude-code-config template, for other repositories. This repository keeps its own in `.claude/settings.json` and does not enable the plugin: it builds the binary from its own source, and both would run each hook twice.
 
-Install with `--scope project` only: `claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`. The hooks run `.claude/bin/claude-hooks` in the project, and the release the plugin runs is the tag in `PIN`. Until the binary is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, so install the binary first. This release has no install step yet. A new hook subcommand works in a project only once a release ships it and `PIN` moves to that release.
+Install with `--scope project` only: `claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`. The hooks run `.claude/bin/claude-hooks` in the project, and the release the plugin runs is the tag in `PIN`. Until the binary is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, so install the binary first. From the project root run `sh <plugin dir>/scripts/claude-hooks-setup`: it downloads the pinned release's binary to `.claude/bin/claude-hooks`, records the tag beside it and writes the git `pre-commit` and `pre-push` hooks, leaving any hook that is not its own alone. There is no checksum, as in `setup.sh`. Rerun it after the pin moves; `claude-hooks pin-check <plugin dir>/PIN` warns when the installed tag differs from the pin. A new hook subcommand works in a project only once a release ships it and `PIN` moves to that release.
 
 | Hook | Event | Does |
 | --- | --- | --- |
@@ -13,11 +13,11 @@ Install with `--scope project` only: `claude plugin install guards@claude-code-c
 | `tool-result-size` | PostToolUse | Warns about a large tool result |
 | `source-check`, `post-compact-state` | SessionStart | Checks the binary against its source and restores state after a compact |
 
-The agent is `guards:comment-pruner`. The pinned release's hook still prints the bare name `comment-pruner`, which does not resolve to a plugin agent; dispatch `guards:comment-pruner` yourself until a later pin prints it.
+The agent is `guards:comment-pruner`. The pinned release's hook still prints the bare name `comment-pruner`, which does not resolve to a plugin agent; dispatch `guards:comment-pruner` yourself until a later pin prints it; the source here already prints it when run as a plugin hook.
 
 ## What a plugin cannot carry
 
-These stay with the adopter: the git `pre-commit` and `pre-push` hooks, `.github/workflows/`, permissions, the sandbox, `env`, `statusLine`, `.claude/project.env`, `docs/conventions/` and `.claude/rules/`.
+These stay with the adopter: the git hooks (the setup script installs them), `.github/workflows/`, permissions, the sandbox, `env`, `statusLine`, `.claude/project.env`, `docs/conventions/` and `.claude/rules/`.
 
 ## Trust
 

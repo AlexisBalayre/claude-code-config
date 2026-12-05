@@ -1,0 +1,63 @@
+#!/bin/sh
+# Fetch the claude-hooks release named in this plugin's PIN into the current project, and install
+# the git pre-commit and pre-push hooks that run it. Run from the project: sh <plugin>/scripts/claude-hooks-setup
+# It builds nothing and runs nothing it downloaded. HOOKS_RELEASE_URL overrides the release
+# download base, for a test.
+set -eu
+
+[ "$(id -u)" -ne 0 ] || { echo "claude-hooks-setup: do not run as root" >&2; exit 1; }
+plugin=$(cd "$(dirname "$0")/.." && pwd)
+tag=$(cat "$plugin/PIN")
+case $tag in
+  v[0-9]*) ;;
+  *) echo "claude-hooks-setup: $plugin/PIN is not a release tag: $tag" >&2; exit 1 ;;
+esac
+case $tag in *[!A-Za-z0-9._-]*) echo "claude-hooks-setup: odd characters in the tag: $tag" >&2; exit 1 ;; esac
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+for dir in .claude .claude/bin; do
+  [ ! -L "$dir" ] || { echo "claude-hooks-setup: $dir is a symlink: refusing" >&2; exit 1; }
+done
+bin=.claude/bin/claude-hooks
+for file in "$bin" "$bin.tag" "$bin.part"; do
+  [ ! -L "$file" ] || { echo "claude-hooks-setup: $file is a symlink: refusing" >&2; exit 1; }
+done
+
+asset="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+base=${HOOKS_RELEASE_URL:-https://github.com/AlexisBalayre/claude-code-config/releases/download}
+mkdir -p .claude/bin
+if curl -fsSL -o "$bin.part" "$base/$tag/$asset"; then
+  chmod +x "$bin.part"
+  mv "$bin.part" "$bin"
+  printf '%s\n' "$tag" >"$bin.tag"
+  echo "Fetched $asset $tag into $bin"
+else
+  rm -f "$bin.part"
+  echo "claude-hooks-setup: no $asset in release $tag; the binary and its tag are unchanged" >&2
+  exit 1
+fi
+
+marker='# Installed by claude-hooks-setup.'
+hooks="$(git rev-parse --git-common-dir)/hooks"
+mkdir -p "$hooks"
+for hook in pre-commit pre-push; do
+  if [ -e "$hooks/$hook" ] && ! grep -qF "$marker" "$hooks/$hook"; then
+    echo "claude-hooks-setup: $hooks/$hook is not ours: left alone, so that git hook does not run claude-hooks" >&2
+    continue
+  fi
+  cat >"$hooks/$hook" <<HOOK
+#!/bin/sh
+$marker
+bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
+[ -x "\$bin" ] || { echo "$hook: \$bin is missing: run claude-hooks-setup" >&2; exit 1; }
+exec "\$bin" $hook "\$@"
+HOOK
+  chmod +x "$hooks/$hook"
+done
+
+cat <<'NOTE'
+The hooks run this binary outside the sandbox. Keep .claude/bin out of git, deny writes to it in the
+sandbox settings and with an Edit(/.claude/bin/**) rule in permissions.deny, and install the plugin
+at project scope.
+NOTE
