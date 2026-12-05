@@ -74,8 +74,8 @@ Claude Code 2.1.332 throughout.
 The `guards` design that shipped (#303) is accepted:
 
 - Each hook entry runs `.claude/bin/claude-hooks` in the project. The entries that block (`git-safety`, `push-gate`, `frozen-paths`, `protect-generated`, `validate-file-naming`) set `onFailure: block`, so a missing binary refuses the call instead of letting it through.
-- `plugins/guards/PIN` holds the binary release tag the plugin runs.
-- It is installed at project scope only: at user scope every repository would run its own `.claude/bin/claude-hooks`.
+- `plugins/guards/PIN` records the binary release tag the hook commands are written for. A test checks them against that tag, and nothing installs or checks the binary when a hook runs.
+- Install at project scope only: at user scope every repository would run its own `.claude/bin/claude-hooks`. This is advice, since the plugin cannot enforce it.
 
 `setup.sh` prints the `claudeMdExcludes` line (#306, was #291).
 
