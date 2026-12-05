@@ -163,11 +163,34 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
    the skills and agents the project can't use (no database, no GitHub PR review...).
    Re-run it whenever the project grows a new area.
-   Then install the `core` plugin, which holds the PR skills and the proactive review agents:
+   Then install the plugins you want, one line each, at project scope:
    ```bash
-   claude plugin marketplace add AlexisBalayre/claude-code-config
-   claude plugin install core@claude-code-config
+   claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install review@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    ```
+   - `core`: the PR skills and the proactive review agents.
+   - `review`: the `pr-ci-review` skill, seven reviewers and a validator. Your own CI workflow and sandbox setup run it: the plugin carries neither.
+   - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; its install step is coming, see [`plugins/guards/README.md`](plugins/guards/README.md).
+
+   **Updates and pinning.** Check this into `.claude/settings.json` so each teammate gets the
+   marketplace and the plugins when they trust the project:
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "claude-code-config": {
+         "source": { "source": "github", "repo": "AlexisBalayre/claude-code-config" },
+         "autoUpdate": true
+       }
+     },
+     "enabledPlugins": { "core@claude-code-config": true }
+   }
+   ```
+   Auto-update is off by default for third-party marketplaces and runs in interactive sessions
+   only. A merge to `main` is a release, so with it on you run new plugin code from `main`. To review
+   a release first, pin the marketplace to a tag (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`)
+   or leave auto-update off. A headless `claude -p` run updates explicitly:
+   `claude plugin update core@claude-code-config`.
 3. **Opt into your tools.** Copy `.claude/settings.local.json.example` to
    `.claude/settings.local.json` (gitignored) and add your personal permissions / MCP servers.
 4. **Personalize.** Copy `.env.example` to `.env` (gitignored) and fill in your
@@ -202,7 +225,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
 ├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
-├── plugins/core/              # the core plugin's skills and agents
+├── plugins/                   # the core, review and guards plugins
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs; `--shortcuts` also installs the lead and workers shell functions)
 ├── .claude/
