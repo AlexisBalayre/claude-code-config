@@ -1,0 +1,144 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T21:57:58.306Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47573828304",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47573828304",
+  "actor": "AlexisBalayre",
+  "commit_sha": "27661d7ec78f67a9046472e1c85cd79acb0b4e24",
+  "source": "pr",
+  "pr_number": 322,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "47",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new ADR sentence says the job runs check-plugins \"against the commit's parent\", but the workflow compares against `github.event.before` (the trunk before the whole push, which commit 27661d7 deliberately switched to for rebase merges); say \"against the trunk before the push\" so a later edit does not swap it back to HEAD^.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "238-240",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new test's comment says the post-merge job checks \"a merged commit against its parent\"; the workflow compares against the push's `before` commit, so the comment describes the pre-27661d7 behaviour.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/plugin-release-check.yml",
+      "line": "11-13",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `paths:` filter (plugins/**, .claude-plugin/**) is narrower than what check-plugins counts as touching a plugin: a change to a symlink target outside plugins/ (check_plugins.rs:254-256, pinned by the `link-target` test row on shared/RULES.md) would not start this job. No plugin links outside plugins/ today, so it is unreachable now; dropping the filter or noting the limit would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "65-67",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR-time check's comment still says \"A push to the base starts no run, so the trunk's ruleset must require branches to be up to date\"; with plugin-release-check.yml now running on push to main as the after-merge backstop (and the ADR saying up-to-date branches are no longer required), point the comment at the new workflow.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "238-251",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "a_merged_commit_that_keeps_the_version_names_the_plugin duplicates the `added-file` row of a_changed_plugin_must_raise_its_version (same HEAD^1 parent/child at 1.2.0, same error text) and passes_a_new_plugin_and_a_change_outside_it; renaming or commenting the existing row would meet #313's Done-when for -14 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/plugin-release-check.yml",
+      "line": "33-34, 40-43",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `|| { echo ::error ...; exit 1; }` wrapper only adds a generic annotation on top of check-plugins' own non-zero exit and plugin-naming stderr (quality.yml runs it bare); and the step comment's \"Through env, never inline in the script\" restates a rule rather than a WHY. Optional trim of ~4 lines if the run-summary annotation is not wanted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "241-251",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins an equal-version failure across a push of several commits (the rebase-merge case the workflow was changed to cover); the new test uses HEAD^1 only, so a regression that compared only the last commit would still pass. A two-commit repo checked against HEAD~2 expecting the `plugins/core changed` failure would close it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7333793999999996,
+  "duration_ms": 141609,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 11611,
+    "cache_read": 199748,
+    "cache_creation": 45473,
+    "total": 256842
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 68,
+      "output": 27615,
+      "cache_read": 734140,
+      "cache_creation": 131282,
+      "cost_usd": 1.492229
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 7657,
+      "cache_read": 153454,
+      "cache_creation": 59670,
+      "cost_usd": 0.2411504
+    }
+  ],
+  "permission_denials": []
+}
