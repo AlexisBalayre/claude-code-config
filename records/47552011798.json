@@ -1,0 +1,133 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T18:13:07.684Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47552011798",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47552011798",
+  "actor": "AlexisBalayre",
+  "commit_sha": "27a36ab22bef325e12296c87011b90ef6df553ea",
+  "source": "pr",
+  "pr_number": 306,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "139",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The presence check matches any `.worktrees/` substring anywhere in settings.local.json, not a claudeMdExcludes entry. A main-checkout file that only holds permission entries naming worktree paths makes setup print nothing, so the exclude is never suggested. Quote: `if [ -d .git ] && ! grep -qsF .worktrees/ .claude/settings.local.json; then`",
+      "body": "**The check tests for the wrong thing.** It should detect that `settings.local.json` holds a `.worktrees/` `claudeMdExcludes` entry. What it actually tests is whether the substring `.worktrees/` appears anywhere in the file:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/27a36ab22bef325e12296c87011b90ef6df553ea/setup.sh#L139-L143\n\n```sh\nif [ -d .git ] && ! grep -qsF .worktrees/ .claude/settings.local.json; then\n```\n\n**How it misfires.** The main checkout's `.claude/settings.local.json` is gitignored. It is also where Claude Code stores \"Yes, don't ask again\" approvals (`docs/explanation/claude-code-practices.md:79`). The lead session runs from the main checkout and keeps acting on worktree paths, for example `wt=\"$PWD/.worktrees/issue-<N>\"` in `docs/workflow.md:97`, and the `worker-merge` and `remove-path` commands. So entries like these are a realistic result of normal use:\n\n- `\"Bash(git diff .worktrees/foo:*)\"`\n- `\"Read(//home/u/repo/.worktrees/**)\"`\n\nOnce any such entry exists, the grep succeeds and the block is skipped. The file still has no `claudeMdExcludes`, so every main-checkout session keeps loading every worktree's `CLAUDE.md`. That is exactly the state #291 says setup must report (\"when the main checkout's `.claude/settings.local.json` lacks it\"), and the user sees no output.\n\n**The tests miss it.** The new test's three fixtures are no file, `{ \"claudeMdExcludes\": [] }`, and the exact line. None of them puts `.worktrees/` outside the key, so this case is untested.\n\n**Fix.** Match the glob the script prints instead of the bare directory name. Permission rules almost never contain `**/.worktrees/**`. All three existing test cases still behave as expected with this change: no file prints, `[]` prints, and the exact line is silent. A fixture with a permission entry naming `.worktrees/` would pin the fix.",
+      "suggestion": "if [ -d .git ] && ! grep -qsF '**/.worktrees/**' .claude/settings.local.json; then"
+    },
+    {
+      "file": "setup.sh",
+      "line": "140-142",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The printed line is a bare JSON member (`\"claudeMdExcludes\": [\"**/.worktrees/**\"]`), and the instruction is to \"add to <path>/.claude/settings.local.json\". Setup prints it exactly when that file is missing, which is the normal state on a fresh clone: README step 1 runs setup before step 3 copies the example. A user who creates the file and pastes the line verbatim gets invalid JSON, so Claude Code rejects the whole local settings file. When the file exists, the user also has to add a separating comma. Saying 'inside the top-level object' would prevent this. So would printing `{ \"claudeMdExcludes\": [\"**/.worktrees/**\"] }` when the file is absent.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "321-324",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No assertion checks the second printed line, `$PWD/.claude/settings.local.json`, so a regression that points the user at `.claude/settings.json` (the checked-in file the message warns against) or drops `$PWD` passes the suite. Asserting `format!(\"{}/.claude/settings.local.json\", main.display())` is in stdout would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "317-343",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only plain mode is tested. If the block moved inside the `elif` that prints the functions, `--shortcuts` runs would go silent and no test would fail. One `assert!(first.stdout.contains(\"claudeMdExcludes\"))` in `shortcuts_write_the_functions_and_one_rc_line_once` would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "158",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new claudeMdExcludes sentence sits between the shortcuts description and \"On another platform, or when no release matches ..., it builds the binary\". That splits the binary-install sentence from its subject, so the build fallback reads as if it belongs to the excludes line. Moving the new sentence to the end of step 1 would read more cleanly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "9-10",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The added header sentence \"From the main checkout it also prints the claudeMdExcludes line while settings.local.json lacks it\" restates the condition on line 139 and the README sentence. The header is the script's usage summary, though, and it already covers the shortcuts behaviour, so keeping it is defensible. Dropping it saves 2 lines (-2 +0).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4419141000000004,
+  "duration_ms": 165340,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 12281,
+    "cache_read": 256827,
+    "cache_creation": 45502,
+    "total": 314622
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 52,
+      "output": 25613,
+      "cache_read": 514675,
+      "cache_creation": 102496,
+      "cost_usd": 1.2643890000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 4714,
+      "cache_read": 67141,
+      "cache_creation": 49454,
+      "cost_usd": 0.17752510000000002
+    }
+  ],
+  "permission_denials": []
+}
