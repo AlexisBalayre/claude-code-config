@@ -53,6 +53,17 @@ jobs:
             echo "run=true" >>"$GITHUB_OUTPUT"
           fi
 
+      # What the base holds once the PR lands: after a retarget the checked-out merge commit may
+      # still sit on the old base, as quality.yml notes. HEAD^2 is the PR head.
+      - name: Merge the head into the base
+        if: steps.changed.outputs.run == 'true' && github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          head=$(git rev-parse HEAD^2)
+          git checkout -q --detach "refs/remotes/origin/$BASE_REF"
+          git -c user.name=review-tooling -c user.email=review-tooling@localhost merge -q --no-ff --no-edit "$head"
+
       - name: Set up pnpm
         if: steps.changed.outputs.run == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
