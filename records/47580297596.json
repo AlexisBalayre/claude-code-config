@@ -1,0 +1,189 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T23:10:25.243Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47580297596",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47580297596",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1f1c28ed671737eb2e1b3b649b55ac58419ec305",
+  "source": "pr",
+  "pr_number": 328,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "215-236",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the symlink and unreadable-file branches of `crate_text` (`kind.is_symlink() => return None`, `read_to_string(..).ok()?`, `read_dir(..).ok()?`) have no test that fails if they are reverted. Mutant: delete the `is_symlink` check, or change `.ok()?` on the file read to `unwrap_or_default()`. A docs-only change after a green stamp would then skip the gates even though the crate holds a link or a non-UTF-8 `.rs` file. Tests checked: `lead_verify.rs` (`skips_the_crate_gates_for_docs_alone...`, `runs_the_crate_gates_for_a_docs_page_a_file_of_the_crate_names`, `runs_the_crate_gates_when_the_lead_holds_no_trusted_green_tree`) and `verify.rs` unit tests. None of them builds a crate with a link or an unreadable file. `verify.md` states this behaviour.",
+      "body": "**Test adequacy: no test covers the fail-closed branches of `crate_text`.**\n\nThe PR and `verify.md` both promise that \"a crate file that cannot be read, or is a link, runs the cargo gates\". No test reaches any of these branches:\n\n- `if kind.is_symlink() { return None; }`\n- `read_to_string(&path).ok()?` and `read_dir(dir).ok()?`\n- `read_to_string(root.join(\"build.rs\")).ok()?` (a missing `build.rs`, `src` or `tests`)\n\nEvery fixture in `tests/lead_verify.rs` writes a plain `src/a.rs`, `build.rs` and `tests/t.rs`. The \"unreadable\" case in `runs_the_crate_gates_when_the_lead_holds_no_trusted_green_tree` makes the *stamps* file unreadable, not a crate file. So you could drop the `is_symlink` check, or turn any `.ok()?` into `unwrap_or_default()`, and every test would stay green, while a docs-only change on such a crate would skip the gates. This PR is a fix, so the missing test blocks the merge.\n\n**Suggested test:** add one to `lead_verify.rs` with one case per branch: a `.rs` link under `tests/`, a non-UTF-8 `.rs` file, and a crate with `build.rs` removed. For each case:\n1. Commit the odd crate state and verify it green.\n2. Commit `docs/a.md` alone.\n3. Assert `ran_the_crate_tests()` and that the log has no `crate gates skipped`.\n\nThe odd file has to be in the green tree already. Adding it in the docs commit would make the diff non-docs, and the gates would run for that reason instead.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f1c28ed671737eb2e1b3b649b55ac58419ec305/tools/hooks-rs/src/verify.rs#L215-L236",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "228-236",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: three parts of `crate_text`'s coverage are not pinned: the recursion into nested directories (`kind.is_dir() => walk`), the `src` directory, and `build.rs` as a source of names. In the only named-page test the reader is at `tests/r.rs`, depth 1, and the fixture's `src/a.rs`, `build.rs` and `tests/t.rs` hold no doc names. Mutants the suite passes: (a) drop the `walk` recursion, so `tests/sub/deep.rs` is ignored; (b) change `[\"src\",\"tests\"]` to `[\"tests\"]`; (c) skip build.rs text. A page named only from those places would then be skipped. The PR claims coverage of build.rs, src and tests at any depth. Tests checked: the same lead_verify.rs tests as above, plus the `named_by_the_crate` unit test, which takes text and never calls `crate_text`.",
+      "body": "**Test adequacy: no test checks which files `crate_text` scans.**\n\nThe PR says a page is read when \"any `.rs` file of the crate (`src`, `tests` at any depth, `build.rs`)\" names it. The only test that plants a reader is `runs_the_crate_gates_for_a_docs_page_a_file_of_the_crate_names`, and it always writes the reader to `tools/hooks-rs/tests/r.rs`, one level deep. The suite passes under each of these mutants:\n\n- remove the `walk(&path, text)?` recursion, so `tests/a/b/deep.rs` is never read;\n- change `for dir in [\"src\", \"tests\"]` to `[\"tests\"]`;\n- stop seeding `text` from `build.rs`.\n\nIn each case a docs page named only from that spot would skip the gates. The `named_by_the_crate` unit test passes in text directly and never calls `crate_text`.\n\n**Fix:** make that test's table `(page, reader_path, reader_text)` and write `reader_path` in the first `commit_files`. Add one row per location:\n- `tools/hooks-rs/tests/a/b/deep.rs` naming `deep.md`\n- `tools/hooks-rs/src/n.rs` naming `insrc.md`\n- `tools/hooks-rs/build.rs` naming `build.md`\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f1c28ed671737eb2e1b3b649b55ac58419ec305/tools/hooks-rs/src/verify.rs#L228-L236",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "37-40",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Issue #321's Done item \"`.claude/hooks/README.md` and the verify doc describe the shortcut\" is unmet: the PR leaves `.claude/hooks/README.md` unchanged, yet its verify paragraph (\"`.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the branch touches one of these.\") describes gate behaviour and says nothing of the lead's `verify <commit id>` skipping the cargo gates for docs-only changes.",
+      "body": "**Issue #321's README Done item is not met.**\n\nThe PR says `Closes #321`. One of that issue's Done items is:\n\n> `.claude/hooks/README.md` and the verify doc describe the shortcut.\n\nThe PR leaves the README unchanged, on the grounds that it \"only indexes the doc\". The README is more than an index, though. Its `Source:` paragraph describes when the gates run:\n\n> `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the branch touches one of these.\n\nIt says nothing about the lead's `verify <commit id>` skipping the cargo gates when only docs changed on top of a green ancestor. It also says nothing about a worker's own `verify` never skipping them.\n\n**Fix:** add one clause there, for example \"(the lead's `verify <commit id>` skips them when only unread docs changed since a green tree; see [`commands/verify.md`](commands/verify.md))\". Alternatively, record on the issue that the README item is dropped.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1f1c28ed671737eb2e1b3b649b55ac58419ec305/.claude/hooks/README.md#L37-L40",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": "26",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "verify.md says a change to the top-level `README.md`, `plugins/` or `.claude/` \"runs the cargo gates in full\", but that only holds for the stamp-to-head docs check: the earlier untouched check (verify.rs:155-160) still skips the cargo gates for a branch touching only those paths; and the `unread_doc` comment (verify.rs:204-207) claims the crate's tests read the top-level README, which no test does (every README.md in tests is a fixture). Scope the sentence to the stamp diff and drop the README claim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "243-249",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`named_by_the_crate` matches only a page's full path or file name, so a reader that lists a docs directory (e.g. `names_in(\"docs/conventions\", \".md\")` in check_agent_config.rs:69) does not mark a new page there as read; nothing triggers this today (no cargo test runs it on the real repo), and it is a further case of the PR's declared limit that a reader building a page name from pieces is not found.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "243-249",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `named_by_the_crate`, the `text.contains(file) ||` arm is redundant (a path match always contains its file name) and `rsplit('/').next()` never returns None, so the `is_some_and` wrapper is dead; the function reduces to `text.contains(file.rsplit('/').next().unwrap_or(file))` and could be inlined at its one non-test caller (about -13 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "319-350",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unit tests `the_unread_set_is_markdown_under_docs` and `a_page_the_crate_names_by_path_or_by_file_name_is_read` largely duplicate the lead_verify.rs integration tests (`runs_the_crate_gates_when_a_path_beyond_the_unread_docs_changed`, `runs_the_crate_gates_for_a_docs_page_a_file_of_the_crate_names`); dropping them would also leave `unread_doc` with one caller to inline (about -39 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "627-640",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`skips_the_crate_gates_for_docs_alone_on_a_tree_the_lead_stamped_green` asserts \"no cargo ran\" twice (`ran_the_crate_tests()` and the `starts_with(\"cargo \")` scan) and calls `log_of(&fixture, &head)` twice in one assert; keep the broader cargo check and bind the log once (about -6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": "31",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Issue #321 asks that the run \"says so in its output\" and that \"the output names the green tree it reused\"; the lead's run writes the `crate gates skipped ... green tree <tree>.` line only to the log file and prints just the verdict and log path, which meets the item only under the doc's reading that the log is the whole output.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "148-154",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The `outside` list of files the crate's tests read misses `plugins/` (beyond `plugins/guards`) and `.claude-plugin/`, which `tests/check_plugins.rs` `this_repository_passes` reads via `check-plugins HEAD HEAD` on the real repo; a branch touching only those skips the cargo gates in `verify` though the crate test could turn red (check-agent-config's check_plugins gate still runs). The PR's new `unread_doc` comment says the tests read `plugins/` and `.claude/`, which conflicts with this list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "280-288",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "When the stamped commit's tree equals the head's (the lead re-runs `verify <id>` on a head it already stamped green, e.g. to recheck a flaky crate test), the name diff is empty, so the cargo gates are skipped and the log says \"only docs changed\"; the old code behaved the same way.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Changed lines (414) sat at the ~400 instance-scaling threshold; judged borderline (about half the lines are tests), so correctness ran 1 slice + 1 depth-lens instance and security ran 1 instance instead of 2+1 and 2."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.146641699999999,
+  "duration_ms": 372702,
+  "num_turns": 17,
+  "tokens": {
+    "input": 16,
+    "output": 19829,
+    "cache_read": 441885,
+    "cache_creation": 69567,
+    "total": 531297
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 156,
+      "output": 69931,
+      "cache_read": 3384288,
+      "cache_creation": 273997,
+      "cost_usd": 3.6547876
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 16271,
+      "cache_read": 296306,
+      "cache_creation": 119767,
+      "cost_usd": 0.49185409999999996
+    }
+  ],
+  "permission_denials": []
+}
