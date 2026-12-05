@@ -1,0 +1,253 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T12:08:29.609Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47517352565",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47517352565",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7fe0b368fef834b0f8491501ab5a36595d169688",
+  "source": "pr",
+  "pr_number": 303,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "35-48",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`is_a_copy()` reads `plugins/guards/PIN` without checking it exists. The README Quickstart's copy steps include `tools/` but not `plugins/`, so in such a copy both guards tests panic instead of skipping. That turns the copy's crate gates red in `verify` and in its Hooks workflow.",
+      "body": "`is_a_copy()` is meant to make both tests skip in a copy of the template, but its first statement reads the PIN unconditionally, and `read()` panics on a missing file:\n\n```rust\nfn is_a_copy() -> bool {\n    let pin = read(\"plugins/guards/PIN\");\n```\n\nThe root `README.md` Quickstart copies the template with `cp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/` and, optionally, `cp -R .github tools ../your-repo/`. That brings `tools/hooks-rs` (this test) and the Hooks workflow, but never `plugins/`. In that copy both `the_plugin_runs_the_hooks_this_repository_wires` and `the_plugin_names_only_commands_the_pinned_release_ships` panic with `read plugins/guards/PIN: No such file or directory`.\n\nWhere it goes red:\n- the copied Hooks workflow (`.github/workflows/hooks-rs.yml`), on any PR touching `tools/hooks-rs/**` or `.claude/settings.json` (which `/adapt-to-project` edits);\n- local `claude-hooks verify` (`tools/hooks-rs/src/verify.rs` L153-171), which then leaves no green stamp, so `pre-push` refuses the push.\n\nNo other crate test needs a real `plugins/` at the repo root, so this PR is what introduces the dependency.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7fe0b368fef834b0f8491501ab5a36595d169688/tools/hooks-rs/tests/guards_plugin.rs#L35-L48",
+      "suggestion": "fn is_a_copy() -> bool {\n    let has_tag = std::fs::read_to_string(root().join(\"plugins/guards/PIN\")).is_ok_and(|pin| {\n        Command::new(\"git\")\n            .current_dir(root())\n            .args([\n                \"rev-parse\",\n                \"--verify\",\n                \"--quiet\",\n                &format!(\"{}^{{commit}}\", pin.trim()),\n            ])\n            .output()\n            .is_ok_and(|out| out.status.success())\n    });\n    !has_tag && std::env::var(\"GITHUB_REPOSITORY\").as_deref() != Ok(TEMPLATE)\n}"
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "33-48",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`is_a_copy()` decides the checkout is a copy when the PIN tag is missing and `GITHUB_REPOSITORY` is not the template. The lead's `verify <commit id>` checkout never has tags, so both new tests return early and the stamp is green.",
+      "body": "The skip condition only works in CI:\n\n```rust\n!has_tag && std::env::var(\"GITHUB_REPOSITORY\").as_deref() != Ok(TEMPLATE)\n```\n\nWorker branches that touch the crate's inputs are verified by the lead's `claude-hooks verify <commit id>`, because the worker sandbox cannot run cargo (`.claude/worker/worker-prompt.md` L18, `.claude/skills/lead/SKILL.md` L72). That command runs the gates in `verify/tree`, a `git worktree add --detach` checkout (`pinned.rs` L368-374, `lead_store.rs` L316-330) of the lead's bare store. The store is its own repository (`pinned.rs` L647-664: `git init --bare`, no alternates), and it only receives `+<id>:refs/lead/<id>` fetched with `--no-tags` (`pinned.rs` L203-206). Nothing writes `refs/tags` there.\n\nSo in that checkout `git rev-parse --verify v9.3.1^{commit}` always fails, and `GITHUB_REPOSITORY` is unset in a lead session. `is_a_copy()` returns true, both tests return before asserting, `verify::record` stamps the tree green in `lead.work/stamps`, and `pre_push.rs` L11-18 accepts that stamp.\n\nThe result: a worker branch that changes the `.claude/settings.json` hooks without `hooks.json`, or bumps `PIN` to a tag that lacks a command, passes the documented local gate and pushes. Only the Hooks workflow catches it, after the push. The same root also lets a main-checkout `verify` skip silently when a PIN is bumped to a tag the local clone has not fetched yet.\n\nThe fix isn't a one-liner. Either detect a copy from something the store checkout has (its own tree, not tags), or have the lead store fetch the PIN tag.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7fe0b368fef834b0f8491501ab5a36595d169688/tools/hooks-rs/tests/guards_plugin.rs#L33-L48",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "26",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Denying writes to `.claude/bin` \"in your sandbox settings\" only covers sandboxed Bash. The Write tool is not confined by sandbox settings, so a session can still overwrite `.claude/bin/claude-hooks`, and every guards hook then runs that file outside the sandbox.",
+      "body": "The Trust section says: \"deny writes to `.claude/bin` in your sandbox settings, so a sandboxed session cannot replace it.\" Sandbox filesystem rules confine Bash. The Edit and Write tools go through the permission system instead. This repository says so itself: `tools/hooks-rs/src/worker_launch.rs` writes `sandbox.filesystem.denyWrite` (L878-882) and then adds matching permission denies (L906-913) with the comment `// The Edit and Write tools ignore the sandbox, so each write deny has an Edit rule too.` Its worker row in `security-model.md` also names both writers, \"the worker's sandboxed Bash and its file tools\".\n\nAn adopter who follows only this advice still lets a prompt-injected session overwrite `.claude/bin/claude-hooks` with the Write tool. The executable bit survives, so the new content runs outside the sandbox on the next guards hook. The same advice is repeated in `docs/explanation/security-model.md` L20.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7fe0b368fef834b0f8491501ab5a36595d169688/plugins/guards/README.md#L26-L26",
+      "suggestion": "- Keep the binary out of git, and deny writes to `.claude/bin` both in your sandbox settings and with an `Edit(/.claude/bin/**)` rule in `permissions.deny` (the Edit and Write tools ignore the sandbox), so a session cannot replace it."
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "20",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Denying writes to `.claude/bin` \"in your sandbox settings\" only covers sandboxed Bash. The Write tool is not confined by sandbox settings, so a session can still overwrite `.claude/bin/claude-hooks`, and every guards hook then runs that file outside the sandbox.",
+      "body": "The new row's mitigation repeats the README's \"deny writes to `.claude/bin` in the sandbox settings\". As the row two lines above it says (\"the worker's sandboxed Bash and its file tools\"), and as `tools/hooks-rs/src/worker_launch.rs` L906-913 puts it (`// The Edit and Write tools ignore the sandbox, so each write deny has an Edit rule too.`), a sandbox deny leaves the file tools free to replace the binary. The row should name an `Edit(/.claude/bin/**)` permission deny as well, in step with the fix to `plugins/guards/README.md` L26.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7fe0b368fef834b0f8491501ab5a36595d169688/docs/explanation/security-model.md#L20-L20",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The README's only install command leaves out `@claude-code-config` after the plugin name. That breaks the format ADR 0001 sets for every plugin and the format the `review` README uses. Adopters who follow it may get an install that fails or picks the wrong marketplace.",
+      "body": "The install line reads `claude plugin install guards --marketplace AlexisBalayre/claude-code-config --scope project`.\n\nThe accepted ADR `docs/adr/0001-ship-the-library-as-plugins.md` (L49) sets the form: \"Each plugin has an install line: `claude plugin install <plugin>@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`\". The sibling plugins follow it: `plugins/review/README.md` L5 (`review@claude-code-config`) and `plugins/core/README.md` L7 (`core@claude-code-config`). The marketplace's name in `.claude-plugin/marketplace.json` is `claude-code-config`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7fe0b368fef834b0f8491501ab5a36595d169688/plugins/guards/README.md#L5-L5",
+      "suggestion": "Install with `--scope project` only: `claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`. The hooks run `.claude/bin/claude-hooks` in the project, and the release the plugin runs is the tag in `PIN`. Until the binary is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, so install the binary first. This release has no install step yet."
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "33-34, 47, 51-60",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "is_a_copy() assumes a copy has no release tags. A GitHub fork or a full clone repointed at a new remote keeps the template's tags, so the settings-equality test runs there and fails once the owner edits the settings hooks. A template clone made with --no-tags or --depth 1 silently skips the equality check, even though that check reads no tag.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "5-7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The workflow's header comment still lists what the crate tests read outside the crate as setup.sh, the settings, this workflow and .claude/worker/. It does not name plugins/guards, which the paths list now includes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "326-327",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment above runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read still lists only setup.sh, the settings, the Hooks workflow and .claude/worker/, though the test now also covers plugins/guards/PIN.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "72",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The lead skill (and plugins/core/skills/resolve-merge-conflicts/SKILL.md L33) still lists only tools/hooks-rs, setup.sh, .claude/settings.json, .claude/worker/ and the Hooks workflow as paths whose branches need the lead's verify. plugins/guards now triggers the crate gates too, and a worker that mirrors a comment-pruner edit there would run cargo in its own sandbox. worker-prompt.md belongs to the declared worker-templates PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "24, 74",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "ADR 0001 still calls guards \"planned, not built\" (L24) and says it \"is planned but absent\" (L74). This PR builds plugins/guards and lists it in the marketplace.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "9-11",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The hook table understates two hooks. comment-pruner does more than report: it blocks the Stop with exit 2 (comment_pruner.rs L175-182) and asks for an agent that deletes comments. push-gate depends on the PUSH_GATE_REMOTES env (push_gate.rs L729-742), which a plugin cannot carry, so without it every push asks; the cannot-carry list says only \"env\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "5, 24-26",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "--scope project commits enabledPlugins to the shared settings, while the binary stays out of git and has no install step yet. Every teammate who clones then has every Bash, Edit and Write call refused by the blocking hooks until they install the binary by hand. The README warns only the person installing.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "52-54, 63-65",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Outside GitHub Actions, a template checkout without tags skips both guards tests silently, and a skipped test reports as passed. Template CI still runs them, but nothing would if the workflow's GITHUB_REPOSITORY were ever overridden.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "85-88",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `\"{name}\" =>` text match takes the whole command remainder as the name. A hook with arguments (e.g. `git-safety pre`), or an arm written as `\"a\" | \"b\" =>`, fails loudly as a false alarm. It never passes silently.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "5, 7-14",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "PREFIX copies the same const in tests/settings.rs L3, and root()/read() re-derive CARGO_MANIFEST_DIR/../.., which other tests derive inline. Inlining read into its callers saves a few lines (-5 +2). Optional.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "31-48, 67-73",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "is_a_copy reads PIN and runs git rev-parse on the tag, then the second test reads PIN again and runs git show on the same tag. Folding the two into one git show whose success decides the skip removes a process spawn, a read and about 8 lines (-8 +2).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "plugins/guards/README.md",
+      "line": "26-27",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "\"Keep the binary out of git\" does not protect a project-scope install against its own branches. If a contributor's branch tracks `.claude/bin/claude-hooks`, checking it out silently replaces the adopter's git-ignored binary, and the plugin's hooks then run the contributor's code outside the sandbox.",
+      "refutation": "The README gives \"keep the binary out of git\" one purpose, so that a sandboxed session cannot replace it. It never claims to protect against checking out branches, and the security-model row says outright that the plugin has no check (\"None in the plugin\"). The plugin also adds no new exposure. A contributor's branch already controls the tracked .claude/settings.json and can add its own unsandboxed hooks there, so checking out an untrusted branch and starting a session was already trusted-code execution. The README is incomplete about a general risk but does not mislead."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "Pinned tag v9.3.1 (plugins/guards/PIN) is not in the CI checkout (local tags end at v1.21.0), so no reviewer could statically confirm the tag exists or that its main.rs has every dispatch arm hooks.json names; reviewers fell back to HEAD's main.rs and git log -S."
+    }
+  ],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.227931400000002,
+  "duration_ms": 429661,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 25451,
+    "cache_read": 346792,
+    "cache_creation": 70696,
+    "total": 442953
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 230,
+      "output": 93178,
+      "cache_read": 4268608,
+      "cache_creation": 379485,
+      "cost_usd": 4.827714600000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 10495,
+      "cache_read": 309928,
+      "cache_creation": 105668,
+      "cost_usd": 0.40021680000000004
+    }
+  ],
+  "permission_denials": []
+}
