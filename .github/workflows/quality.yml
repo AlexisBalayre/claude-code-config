@@ -65,7 +65,7 @@ jobs:
       # Against the base tip, not the merge base: two PRs that raise a plugin to the same version
       # merge without a conflict, and the second one's change would then reach nobody. A push to the
       # base starts no run, and the trunk's ruleset does not require branches to be up to date, so
-      # two PRs can pass with the same version; #313's post-merge check catches it.
+      # two PRs can pass with the same version; #313 tracks a post-merge check for it.
       - name: Plugin versions
         env:
           BASE_REF: ${{ github.base_ref }}
