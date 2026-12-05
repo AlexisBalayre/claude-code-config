@@ -1,4 +1,4 @@
-import { bodyLines, collapsedSections, commentBody, findingLine } from "@src/review-body.utils";
+import { bodyLines, collapsedSections, commentBody, findingLine, openPriors, outcomeDescription } from "@src/review-body.utils";
 import type { Finding, ReviewSummary } from "@src/review-metrics.schemas";
 import { describe, expect, it } from "vitest";
 
@@ -325,5 +325,32 @@ describe("bodyLines", () => {
       0,
     ).join("\n");
     expect(rendered).toContain("Incremental review of the changes since abcdef0.");
+  });
+});
+
+describe("an earlier important still unresolved", () => {
+  const open = { file: "src/a.ts", line: "10", status: "unresolved" as const };
+
+  it("is listed by location and never read as a clean bill", () => {
+    const rendered = bodyLines(summary({ prior_importants: [open] }), null, [], 0).join("\n");
+    expect(rendered).toContain("1 earlier important finding still open:");
+    expect(rendered).toContain("`src/a.ts:10`");
+    expect(rendered).not.toContain("No issues found");
+  });
+
+  it("is listed when no reviewer was spawned", () => {
+    const rendered = bodyLines(summary({ reviewers_spawned: [], prior_importants: [open] }), null, [], 0).join("\n");
+    expect(rendered).toContain("`src/a.ts:10`");
+  });
+
+  it("is not listed once resolved", () => {
+    const resolved = { ...open, status: "resolved" as const };
+    expect(bodyLines(summary({ prior_importants: [resolved] }), null, [], 0).join("\n")).toContain("No issues found.");
+    expect(openPriors(summary({ prior_importants: [resolved, open] }))).toEqual([open]);
+  });
+
+  it("words the status in the form ready-check parses", () => {
+    expect(outcomeDescription(2)).toBe("2 important finding(s)");
+    expect(outcomeDescription(0)).toBe("no blocking issues");
   });
 });

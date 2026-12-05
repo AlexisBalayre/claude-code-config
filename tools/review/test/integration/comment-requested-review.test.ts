@@ -112,3 +112,29 @@ describe("a partial pass's commit status", () => {
     expect(ghCalls).not.toContain('"context":"claude-review"');
   });
 });
+
+describe("an earlier important a round left unresolved", () => {
+  const open = { file: "src/a.ts", line: "10", status: "unresolved" };
+  const round = (prior: object) =>
+    JSON.stringify({ ...JSON.parse(verdict()), review_mode: "incremental", incremental_from_sha: "abcdef0", prior_importants: [prior] });
+
+  it("posts the status as one important finding and lists it in the body", () => {
+    const { ghCalls, output } = runScript("post-review.script.ts", { REVIEW_STRUCTURED_OUTPUT: round(open) });
+    expect(ghCalls).toContain('"description":"1 important finding(s)"');
+    expect(ghCalls).toContain("src/a.ts:10");
+    expect(ghCalls).not.toContain("No issues found");
+    expect(output).toContain("reaction=-1");
+  });
+
+  it("leaves the count once a round marks it resolved", () => {
+    const { ghCalls } = runScript("post-review.script.ts", {
+      REVIEW_STRUCTURED_OUTPUT: round({ ...open, status: "resolved" }),
+    });
+    expect(ghCalls).toContain('"description":"no blocking issues"');
+  });
+
+  it("is carried into the record the next round reads", () => {
+    const { record } = runScript("review-metrics.script.ts", { REVIEW_STRUCTURED_OUTPUT: round(open) });
+    expect(JSON.parse(record).prior_importants).toEqual([open]);
+  });
+});
