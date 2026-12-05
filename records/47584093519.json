@@ -1,0 +1,283 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-05T23:53:17.182Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47584093519",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47584093519",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d7091d14a0da3d45e6678ba0f697e25252eb296b",
+  "source": "pr",
+  "pr_number": 331,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "45-53",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Line 46 makes the relative hooks path absolute with `$PWD`, which keeps symlinks. `$gitdir` on line 47 comes from `pwd -P`, which resolves them. When the project is reached through a symlink, the two strings never share a prefix, so the default `.git/hooks` counts as \"not inside\" the git dir. The script installs the binary, writes no hook and exits 1.",
+      "body": "**The hooks-path check compares a path that keeps symlinks with one that resolves them.**\n\n```sh\nhooks=$(git rev-parse --git-path hooks)\ncase $hooks in /*) ;; *) hooks=$PWD/$hooks ;; esac\ngitdir=$(cd \"$(git rev-parse --git-common-dir)\" && pwd -P)\n...\n  \"$gitdir\"/*) [ -L \"$hooks\" ] || inside=1 ;;\n```\n\n- With no `core.hooksPath` set, `git rev-parse --git-path hooks` prints the relative `.git/hooks` in the main checkout. Every default install therefore takes line 46.\n- POSIX `sh` keeps an inherited `PWD` when it names the current directory. If `~/code` is a symlink to `/data/code`, `$PWD` is `/home/u/code/proj`.\n- `$gitdir` comes from `pwd -P`, so it is `/data/code/proj/.git`. `\"$gitdir\"/*` never matches.\n- Line 18 compares `pwd -P` with `--show-toplevel`, and both are physical, so a symlinked cwd gets past it. The binary is downloaded and installed first. Then the script prints `the git hooks path /home/u/code/proj/.git/hooks is not inside /data/code/proj/.git`, writes no hook and exits 1. That message wrongly blames a `core.hooksPath` that was never set.\n\nThis also reaches any relative `core.hooksPath` inside the git dir, such as `.git/custom-hooks`. Linked worktrees are not affected, because git prints absolute real paths there. The tests miss it: `World::command` calls `env_clear()`, so `PWD` is unset and `sh` rebuilds it from the physical `getcwd()`. Realistic triggers are a symlinked home or projects directory, or `/tmp` and `/var` on macOS.\n\nLine 18 has already shown that `$root` equals `pwd -P`, so building the path from `$root` keeps both sides physical. An absolute `core.hooksPath` spelled through a symlink is still refused, which is the conservative outcome.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7091d14a0da3d45e6678ba0f697e25252eb296b/plugins/guards/scripts/claude-hooks-setup#L45-L53",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pin_check.rs",
+      "line": "34-44",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`pin-check` warns on stderr and exits 0, and its doc says it will run under `SessionStart`. Claude Code shows a hook's stderr only on a non-zero, non-2 exit. With exit 0 the warning shows only in verbose or transcript mode. So once the hook is wired as documented, a pin mismatch is never shown to the user or the model.",
+      "body": "**The warning would be invisible once the hook is wired.** `.claude/hooks/commands/pin-check.md` says the guards plugin names `pin-check` \"under `SessionStart` once its pin moves to a release that ships it\". The command reports by printing to stderr and returning 0:\n\n```rust\nif let Some(problem) = problem(Path::new(pin), Path::new(&project_dir())) {\n    eprintln!(\"pin-check: {problem}: run the plugin's scripts/claude-hooks-setup\");\n}\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7091d14a0da3d45e6678ba0f697e25252eb296b/tools/hooks-rs/src/pin_check.rs#L34-L44\n\nWhen a `SessionStart` hook exits 0, Claude Code adds its stdout to the context. Its stderr shows only in verbose or transcript mode. So a stale binary, a missing tag or a broken PIN would look like a passing check. This rests on how Claude Code documents hooks, not on code in this repo, hence medium confidence.\n\n`source-check`, the other `SessionStart` warner in `plugins/guards/hooks/hooks.json`, calls `std::process::exit(1)` after its `eprintln!` ([source_check.rs#L16](https://github.com/AlexisBalayre/claude-code-config/blob/d7091d14a0da3d45e6678ba0f697e25252eb296b/tools/hooks-rs/src/source_check.rs#L13-L16)). Exit 1 surfaces stderr as a non-blocking error. Only exit 2 blocks, so \"warns, does not block\" still holds.\n\nThe PR ships this exit-0 contract in its doc (\"Always exits 0\") and pins it in tests (`a_different_tag_warns_and_exits_zero` and its siblings assert `out.code == 0`). The follow-up PR, described as only wiring the hook, would inherit a check nobody sees. Two fixes would work:\n- exit 1 after the warning, as `source-check` does;\n- print a `{\"systemMessage\": ...}` JSON object on stdout.\n\nWith either one, update `pin-check.md` and the tests to match.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "69-75",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The git hooks the script installs run whatever `.claude/bin/claude-hooks` the current checkout holds when the hook fires. That includes a binary committed on a branch the user checks out. Git overwrites ignored files without warning when switching branches, so the README's \"keep `.claude/bin` out of git\" does not stop this. An adopter who checks out a malicious PR branch runs the attacker's binary outside any sandbox on their next plain `git commit` or `git push`.",
+      "body": "**The installed git hooks look up the binary in the checkout at the moment they run:**\n\n```sh\nbin=\"\\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\"\n[ -x \"\\$bin\" ] || { echo \"$hook: \\$bin is missing: run claude-hooks-setup\" >&2; exit 1; }\nexec \"\\$bin\" $hook \"\\$@\"\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d7091d14a0da3d45e6678ba0f697e25252eb296b/plugins/guards/scripts/claude-hooks-setup#L69-L75\n\nBy default, `git checkout` and `git switch` treat ignored files as expendable. A branch that commits `.claude/bin/claude-hooks` therefore replaces the downloaded binary with no prompt, so the closing note's \"Keep .claude/bin out of git\" does not protect against it. Say an adopter checks out such a branch to review it (`gh pr checkout N`). Their next `git commit` or `git push`, from any terminal and with no Claude Code session, runs the branch's executable outside any sandbox.\n\nThe plugin's `hooks.json` already runs that file on the next Claude Code session, so this adds no new capability for an attacker. It does add a new trigger: plain git use. Before this PR, the plugin README said git hooks \"stay with the adopter\". Git itself never lets checked-out content run on commit. In a linked worktree the hook runs `<worktree>/.claude/bin/claude-hooks`, which the README's root-relative `Edit(/.claude/bin/**)` deny does not cover.\n\nOptions:\n- refuse a binary git tracks, e.g. `[ -z \"\\$(git ls-files -- \"\\$bin\")\" ] || { echo \"...tracked by git: refusing\" >&2; exit 1; }`, since this script never produces a tracked file;\n- pin the main checkout's absolute path into the hook at install time;\n- at minimum, have the `docs/explanation/security-model.md` row say that the git hooks run a binary a checked-out branch can supply.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "9, 47",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`cd .git` (line 47) and `cd \"$(dirname \"$0\")/..\"` (line 9, with a relative script path) echo the directory to stdout when the user exports a non-empty `CDPATH`, so `$gitdir`/`$plugin` holds the path twice and the hooks-path check refuses falsely or the PIN read fails; `unset CDPATH` near the top (or `CDPATH= cd`) avoids it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "38-41",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Every curl failure (DNS, proxy, TLS, a refused non-https redirect, a write error) is reported as `no $asset in release $tag`, sending users to look for a platform asset that may well exist; setup.sh distinguishes a 404 from other errors.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "45-52",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The inside-the-git-dir test compares path strings without resolving symlinks and `-L` checks only the last component, so `core.hooksPath=.git/x/hooks` with `.git/x` a symlink (or a trailing slash `.git/x/`) passes and the hooks are written outside the git dir. Whoever sets that config can already point hooksPath anywhere, so no new capability, but the security-model row's \"a `core.hooksPath` outside it is refused\" holds only for the literal string.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pin_check.rs",
+      "line": "18-22",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The \"no .claude/bin/claude-hooks\" branch cannot fire when pin-check runs as `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks pin-check` like every guards hook: the binary checking is the file checked, and when it is missing the shell fails with 127 before pin-check starts, so the first-run case gets no pointer to scripts/claude-hooks-setup despite pin-check.md and the PR body claiming it warns on a missing binary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pin_check.rs",
+      "line": "6-16",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`one_line` accepts any non-empty control-free line, looser than the setup script's `v[0-9]*` + `[A-Za-z0-9._-]` rule: a PIN of `\"v1.21.0 \"` prints an invisible-difference mismatch and sends the user to the setup script, which then fails with \"odd characters in the tag\". Also, pin-check.md says exit 2 \"only for a missing argument\" but two or more arguments exit 2 too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "100-115",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test sets `CLAUDE_PLUGIN_ROOT` to the empty string, so the `!root.is_empty()` guard in `agent_name` is unpinned: mutating it to `.is_some()` would print `guards:comment-pruner` for an empty value and the suite still passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pin_check.rs",
+      "line": "28-106",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test covers a CRLF or whitespace-padded PIN or tag, nor a malformed (present but empty or `\\r`-terminated) tag file, so dropping the `is_control` check in `one_line` would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "94-97, 141-159",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.part`-absent assertions pass for the wrong reason: a `file://` source with no asset makes curl create no `.part` at all, so deleting `rm -f \"$bin.part\"` (script line 39) goes unnoticed; a fake curl that writes a partial `.part` then exits 22 would pin it (or drop the assertions as implementation detail).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "175-185, 217-223",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Untested hooks-path branches: a `..` core.hooksPath (the `*/../*` arm), a symlinked hooks directory, a linked worktree, symlinked hook files and symlinked `claude-hooks`/`.tag`/`.part` files; and `a_hooks_path_in_the_work_tree_is_refused_too` asserts only a non-zero exit, so any other failure satisfies it (add `err.contains(\"not inside\")`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "118-138",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_rerun_replaces_its_own_hooks_and_leaves_a_foreign_one_alone` never asserts after the second run that the foreign pre-commit is still untouched or that the binary and tag were replaced, so a rerun-only regression would pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "1-40",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The root refusal (`id -u` = 0) has no test, and every guards_setup test fails when `cargo test` runs as root (some CI containers); a fake `id` on PATH printing 0 would pin the refusal message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "14-45",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `.claude/hooks/commands/pin-check.md` has no entry in `.claude/hooks/README.md`'s subcommand list (\"Each subcommand has its own file under `commands/`\") nor in the `.claude/README.md` hook tables (around lines 82 and 178), unlike every other subcommand.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "20",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The guards-binary row says the script fetches \"over https only\", but any non-empty `HOOKS_RELEASE_URL` drops `--proto '=https' --tlsv1.2` (script lines 28-32); add \"unless the test-only `HOOKS_RELEASE_URL` overrides the base\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_pruner.rs",
+      "line": "8-16",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`agent_name()` has a single caller (one `eprintln!` argument); inline it as a `let agent = if ... { \"guards:comment-pruner\" } else { \"comment-pruner\" };` and drop the wrapper and its doc comment (about -4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "19-25",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The two symlink-refusal loops carry the same message; move `bin=` up and loop once over `.claude .claude/bin \"$bin\" \"$bin.tag\" \"$bin.part\"` (about -3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pin_check.rs",
+      "line": "68-90",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_missing_pin_path_warns` and `an_unreadable_pin_path_warns` reach the same `one_line(...)?` None branch and assert the same message; drop the second (about -11 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "216-223",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_hooks_path_in_the_work_tree_is_refused_too` takes the same empty-`$inside` branch as the outside-the-git-dir test at 187-214; fold its one extra assertion (no `.husky/_/pre-commit`) into that test (about -7 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported it did not read `.claude/skills/ci-and-agent-config/SKILL.md` or `docs/conventions/testing.md`, so the shell-script checklist and the test-file conventions went unchecked for `plugins/guards/scripts/claude-hooks-setup` and `tools/hooks-rs/tests/guards_setup.rs`."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.9969172,
+  "duration_ms": 418457,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 25104,
+    "cache_read": 347125,
+    "cache_creation": 69182,
+    "total": 441425
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 136,
+      "output": 89619,
+      "cache_read": 1701886,
+      "cache_creation": 265542,
+      "cost_usd": 3.6685572
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 8894,
+      "cache_read": 197760,
+      "cache_creation": 87832,
+      "cost_usd": 0.32836
+    }
+  ],
+  "permission_denials": []
+}
