@@ -803,3 +803,54 @@ pub fn planted_submodule(tree: &Path) -> PathBuf {
     std::fs::remove_file(&marker).expect("reset the marker");
     marker
 }
+
+/// Commit `file` with `text` in the checkout `dir`.
+pub fn commit(dir: &Path, file: &str, text: &str) {
+    write(&dir.join(file), text);
+    git(dir, &["add", "-f", file]);
+    git(dir, &["commit", "-qm", file]);
+}
+
+/// The checkouts of a worker's merge: a checkout `main` whose worktree `.worktrees/issue-1`
+/// has one commit of its own, while origin's trunk has moved one commit on from where both
+/// started. `other` is another clone of origin, which moves its trunk without `main` knowing.
+pub struct MergeFixture {
+    pub main: PathBuf,
+    pub tree: PathBuf,
+    pub origin: PathBuf,
+    pub other: PathBuf,
+}
+
+pub fn merge_fixture(root: &Path, branch: &str) -> MergeFixture {
+    let (main, origin, other) = (
+        root.join("main"),
+        root.join("origin.git"),
+        root.join("other"),
+    );
+    git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(root, &["init", "-q", "-b", "main", "main"]);
+    git(&main, &["config", "user.name", "t"]);
+    git(&main, &["config", "user.email", "t@t"]);
+    let url = origin.display().to_string();
+    git(&main, &["remote", "add", "origin", &url]);
+    write(&main.join(".gitignore"), ".worktrees/\n");
+    write(&main.join(".claude/settings.json"), "{}\n");
+    write(&main.join("f"), "a\n");
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-qm", "a"]);
+    git(&main, &["push", "-q", "origin", "main"]);
+    let dir = ".worktrees/issue-1";
+    git(&main, &["worktree", "add", "-q", "-b", branch, dir]);
+    let tree = main.join(dir);
+    git(root, &["clone", "-q", "origin.git", "other"]);
+    commit(&tree, "g", "worker\n");
+    git(&tree, &["push", "-q", "origin", branch]);
+    commit(&other, "h", "trunk\n");
+    git(&other, &["push", "-q", "origin", "main"]);
+    MergeFixture {
+        main,
+        tree,
+        origin,
+        other,
+    }
+}

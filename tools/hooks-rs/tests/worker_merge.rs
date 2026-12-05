@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, forge_graph_tree, forge_object, git, git_command, git_stdout, hook, run, write,
-    Output, TempDir,
+    commit, executable, forge_graph_tree, forge_object, git, git_command, git_stdout, hook,
+    merge_fixture, run, write, Output, TempDir,
 };
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -32,38 +32,14 @@ impl Fixture {
     fn new(test: &str) -> Fixture {
         let tmp = TempDir::new(test);
         let root = tmp.path().canonicalize().expect("resolve the temp dir");
-        let (main, origin, other) = (
-            root.join("main"),
-            root.join("origin.git"),
-            root.join("other"),
-        );
-        git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
-        git(&root, &["init", "-q", "-b", "main", "main"]);
-        git(&main, &["config", "user.name", "t"]);
-        git(&main, &["config", "user.email", "t@t"]);
-        let url = origin.display().to_string();
-        git(&main, &["remote", "add", "origin", &url]);
-        write(&main.join(".gitignore"), ".worktrees/\n");
-        write(&main.join(".claude/settings.json"), "{}\n");
-        write(&main.join("f"), "a\n");
-        git(&main, &["add", "-A"]);
-        git(&main, &["commit", "-qm", "a"]);
-        git(&main, &["push", "-q", "origin", "main"]);
-        let dir = ".worktrees/issue-1";
-        git(&main, &["worktree", "add", "-q", "-b", BRANCH, dir]);
-        let tree = main.join(dir);
-        git(&root, &["clone", "-q", "origin.git", "other"]);
-        let fixture = Fixture {
+        let made = merge_fixture(&root, BRANCH);
+        Fixture {
             tmp,
-            main,
-            tree,
-            origin,
-            other,
-        };
-        fixture.commit_in_tree("g", "worker\n");
-        git(&fixture.tree, &["push", "-q", "origin", BRANCH]);
-        fixture.move_trunk("h", "trunk\n");
-        fixture
+            main: made.main,
+            tree: made.tree,
+            origin: made.origin,
+            other: made.other,
+        }
     }
 
     fn commit_in_tree(&self, file: &str, text: &str) {
@@ -221,12 +197,6 @@ fn chmod_in(dir: &Path, file: &str) {
     git(dir, &["add", "-f", file]);
     git(dir, &["commit", "-qm", "mode"]);
     git(dir, &["push", "-q", "origin", "main"]);
-}
-
-fn commit(dir: &Path, file: &str, text: &str) {
-    write(&dir.join(file), text);
-    git(dir, &["add", "-f", file]);
-    git(dir, &["commit", "-qm", file]);
 }
 
 #[test]
@@ -566,22 +536,45 @@ fn the_printed_command_moves_no_submodule_where_the_config_asks_for_it() {
     assert_eq!(git_stdout(&nested, &["rev-parse", "HEAD"]), before);
 }
 
+/// Sets a path's mode and puts another back when dropped, so that a panic in between still
+/// leaves a fixture whose temp directory can be removed.
+struct Hidden(PathBuf, u32);
+
+impl Hidden {
+    fn new(path: &Path, hidden: u32, shown: u32) -> Hidden {
+        fs::set_permissions(path, fs::Permissions::from_mode(hidden)).expect("chmod");
+        Hidden(path.to_path_buf(), shown)
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
+    }
+}
+
+/// Take a merge that changes `file` while `hide`, a path in the worktree, has the mode `hidden`:
+/// the command must fail and leave `HEAD` where it was. Returns what it printed.
+fn take_while_hidden(test: &str, file: &str, hide: &str, hidden: u32, shown: u32) -> Output {
+    let fixture = Fixture::new(test);
+    fixture.move_trunk(file, "one\n");
+    fixture.merge_and_take();
+    fixture.move_trunk(file, "two\n");
+    let merged = fixture.merged();
+    let head = fixture.head();
+    let out = {
+        let _hidden = Hidden::new(&fixture.tree.join(hide), hidden, shown);
+        fixture.take(&merged)
+    };
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.head(), head);
+    out
+}
+
 /// A runner that is root reads through the mode, and this then proves nothing: CI's are not.
 #[test]
 fn the_printed_command_stops_before_a_changed_file_the_worker_cannot_read() {
-    let fixture = Fixture::new("merge-take-hidden");
-    fixture.move_trunk("hidden/x", "one\n");
-    fixture.merge_and_take();
-    fixture.move_trunk("hidden/x", "two\n");
-    let merged = fixture.merged();
-    let head = fixture.head();
-    let dir = fixture.tree.join("hidden");
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o000);
-    let out = fixture.take(&merged);
-    mode(0o755);
-    assert_ne!(out.code, 0, "{}", out.text());
-    assert_eq!(fixture.head(), head);
+    take_while_hidden("merge-take-hidden", "hidden/x", "hidden", 0o000, 0o755);
 }
 
 /// Skipped as root, which reads through every mode.
@@ -590,20 +583,8 @@ fn the_printed_command_names_a_changed_file_the_worker_cannot_open() {
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
-    let fixture = Fixture::new("merge-take-unopenable");
-    fixture.move_trunk("x", "one\n");
-    fixture.merge_and_take();
-    fixture.move_trunk("x", "two\n");
-    let merged = fixture.merged();
-    let head = fixture.head();
-    let file = fixture.tree.join("x");
-    let mode = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o000);
-    let out = fixture.take(&merged);
-    mode(0o644);
-    assert_ne!(out.code, 0, "{}", out.text());
+    let out = take_while_hidden("merge-take-unopenable", "x", "x", 0o000, 0o644);
     assert!(out.text().contains("x: "), "{}", out.text());
-    assert_eq!(fixture.head(), head);
 }
 
 /// Take, with its directory unreadable, a merge that adds, changes or deletes a hidden name.
@@ -627,14 +608,10 @@ fn takes_a_hidden_name(test: &str, path: &str, before: Option<&str>, after: Opti
     let dir = fixture
         .tree
         .join(Path::new(path).parent().expect("a folder"));
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    if dir.exists() {
-        mode(0o000);
-    }
-    let out = fixture.take(&merged);
-    if dir.exists() {
-        mode(0o755);
-    }
+    let out = {
+        let _hidden = dir.exists().then(|| Hidden::new(&dir, 0o000, 0o755));
+        fixture.take(&merged)
+    };
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.head(), merged.id);
     git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
@@ -679,10 +656,10 @@ fn stops_on_an_unlisted_hidden_name(test: &str, before: Option<&str>, after: Opt
     let head = fixture.head();
     let dir = fixture.tree.join("private");
     fs::create_dir_all(&dir).expect("a folder");
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o000);
-    let out = fixture.take(&merged);
-    mode(0o755);
+    let out = {
+        let _hidden = Hidden::new(&dir, 0o000, 0o755);
+        fixture.take(&merged)
+    };
     assert_ne!(out.code, 0, "{}", out.text());
     assert!(out.text().contains("private/key:"), "{}", out.text());
     assert_eq!(fixture.head(), head);
@@ -820,15 +797,12 @@ fn the_probes_name_a_device_or_an_unreadable_path_and_pass_a_link_or_a_file() {
         assert_eq!(stub_prints(script, &dir, "dangling"), "");
     }
     assert!(stub_prints(&changed, &dir, "gone").starts_with("gone: "));
-    let chmod = |path: &str, mode| {
-        fs::set_permissions(fixture.tree.join(path), fs::Permissions::from_mode(mode))
-            .expect("chmod")
-    };
     // A file the worker cannot open, in a folder it can read: the open must fail and name it.
     write(&fixture.tree.join("secret"), "x\n");
-    chmod("secret", 0o000);
-    let secret = stub_prints(&changed, &dir, "secret");
-    chmod("secret", 0o644);
+    let secret = {
+        let _hidden = Hidden::new(&fixture.tree.join("secret"), 0o000, 0o644);
+        stub_prints(&changed, &dir, "secret")
+    };
     assert!(secret.starts_with("secret: "), "{secret}");
     // A folder above an added path that cannot be listed or cannot be entered, at any depth.
     fs::create_dir_all(fixture.tree.join("private/sub")).expect("folders");
@@ -838,10 +812,9 @@ fn the_probes_name_a_device_or_an_unreadable_path_and_pass_a_link_or_a_file() {
         (0o111, "private/key"),
         (0o000, "private/sub/key"),
     ] {
-        chmod("private", mode);
+        let _hidden = Hidden::new(&fixture.tree.join("private"), mode, 0o755);
         printed.push((mode, path, stub_prints(&added, &dir, path)));
     }
-    chmod("private", 0o755);
     for (mode, path, out) in printed {
         assert!(out.starts_with(path), "{mode:o} {path}");
     }
@@ -998,10 +971,10 @@ fn a_file_the_worker_cannot_write_stays_modified_and_unstaged() {
     fixture.move_trunk("h", "again\n");
     let merged = fixture.merged();
     let dir = fixture.tree.join("ro");
-    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
-    mode(0o555);
-    let out = fixture.take(&merged);
-    mode(0o755);
+    let out = {
+        let _hidden = Hidden::new(&dir, 0o555, 0o755);
+        fixture.take(&merged)
+    };
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.head(), merged.id);
     assert_eq!(fixture.status(), " M ro/x");

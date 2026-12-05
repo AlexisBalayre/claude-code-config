@@ -100,8 +100,8 @@ fn passes_a_new_plugin_and_a_change_outside_it() {
 }
 
 #[test]
-fn only_guards_may_hold_a_pin_and_a_hooks_file() {
-    let repo = Repo::new("plugins-hooks");
+fn guards_may_hold_a_pin_and_a_hooks_file() {
+    let repo = Repo::new("plugins-guards");
     repo.write(
         "plugins/guards/.claude-plugin/plugin.json",
         r#"{"name": "guards", "version": "1.0.0"}"#,
@@ -109,10 +109,21 @@ fn only_guards_may_hold_a_pin_and_a_hooks_file() {
     repo.write("plugins/guards/PIN", "v1.0.0\n");
     repo.write("plugins/guards/hooks/hooks.json", "{}\n");
     repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
+    repo.passes("a pin and a hooks file in guards");
+}
+
+#[test]
+fn refuses_a_hooks_file_in_a_plugin_other_than_guards() {
+    let repo = Repo::new("plugins-hooks-core");
     repo.write("plugins/core/hooks/hooks.json", "{}\n");
     repo.fails_with("plugins/core/hooks/hooks.json is outside what a plugin may hold");
-    let out = repo.check("HEAD^1");
-    assert!(!out.stderr.contains("plugins/guards/"), "{}", out.stderr);
+}
+
+#[test]
+fn refuses_a_pin_in_a_plugin_other_than_guards() {
+    let repo = Repo::new("plugins-pin-core");
+    repo.write("plugins/core/PIN", "v1.0.0\n");
+    repo.fails_with("plugins/core/PIN is outside what a plugin may hold");
 }
 
 /// A repository holding a second plugin, `other`, that the shipped list holds back.
