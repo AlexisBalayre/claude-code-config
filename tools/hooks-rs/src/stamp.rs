@@ -1,14 +1,6 @@
 // build.rs pulls this file in with include!, so it names everything by its full path.
 
-/// The worker templates the binary embeds, as paths under the repository root.
-pub const WORKER_TEMPLATES: [&str; 3] = [
-    ".claude/worker/worker-prompt.md",
-    ".claude/worker/worker-settings.json",
-    ".claude/worker/workers.tmux.conf",
-];
-
-/// Hash the crate's compile inputs under `dir`: its manifests, build script, `src/**/*.rs` and the
-/// worker templates two directories up, which `worker_launch` includes as text.
+/// Hash the crate's compile inputs under `dir`: its manifests, build script and `src/**/*.rs`.
 pub fn stamp(dir: &std::path::Path) -> std::io::Result<String> {
     use sha2::Digest;
     fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
@@ -32,11 +24,6 @@ pub fn stamp(dir: &std::path::Path) -> std::io::Result<String> {
     .map(|name| dir.join(name))
     .collect();
     rust_files(&dir.join("src"), &mut files)?;
-    files.extend(
-        WORKER_TEMPLATES
-            .iter()
-            .map(|name| dir.join("../..").join(name)),
-    );
     files.sort();
     let mut hash = sha2::Sha256::new();
     for file in files {

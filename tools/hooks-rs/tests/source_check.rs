@@ -25,20 +25,6 @@ fn copy_crate(project: &Path) -> std::path::PathBuf {
         .status()
         .unwrap();
     assert!(status.success(), "copy src");
-    // The templates the binary embeds sit two directories up from the crate.
-    let worker = project.join(".claude/worker");
-    std::fs::create_dir_all(&worker).unwrap();
-    for name in [
-        "worker-prompt.md",
-        "worker-settings.json",
-        "workers.tmux.conf",
-    ] {
-        std::fs::copy(
-            Path::new(CRATE).join("../../.claude/worker").join(name),
-            worker.join(name),
-        )
-        .unwrap();
-    }
     to
 }
 
@@ -83,20 +69,4 @@ fn a_dangling_rs_symlink_passes_silently() {
     std::os::unix::fs::symlink("user@host.1", to.join("src/.#main.rs")).unwrap();
     let out = check(project.path());
     assert_eq!((out.code, out.stderr.as_str()), (0, ""));
-}
-
-// worker_launch includes the worker templates as text, so a changed one is a changed binary.
-#[test]
-fn a_changed_worker_template_fails_with_the_setup_line() {
-    let project = TempDir::new("source-check-template");
-    copy_crate(project.path());
-    let worker = project.path().join(".claude/worker");
-    let out = check(project.path());
-    assert_eq!((out.code, out.stderr.as_str()), (0, ""));
-    let prompt = worker.join("worker-prompt.md");
-    let text = std::fs::read_to_string(&prompt).unwrap();
-    std::fs::write(&prompt, format!("{text}\n")).unwrap();
-    let out = check(project.path());
-    assert_eq!(out.code, 1);
-    assert!(out.stderr.contains("bash setup.sh"), "{}", out.stderr);
 }
