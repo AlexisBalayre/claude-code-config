@@ -22,12 +22,15 @@ impl Bg {
         matches!(self.0.try_wait(), Ok(None))
     }
 
-    /// The exit code. A call still running after 30 s counts as hung.
+    /// The exit code, or minus the signal that ended it, so a failed assert names the signal. A
+    /// call still running after 30 s counts as hung.
     fn finish(&mut self) -> i32 {
         let start = Instant::now();
         loop {
             if let Some(status) = self.0.try_wait().expect("wait for the process") {
-                return status.code().unwrap_or(-1);
+                return status
+                    .code()
+                    .unwrap_or_else(|| -status.signal().unwrap_or(0));
             }
             assert!(start.elapsed() < Duration::from_secs(30), "the call hung");
             sleep(Duration::from_millis(50));
