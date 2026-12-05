@@ -108,18 +108,20 @@ fn guards_may_hold_a_pin_a_hooks_file_and_its_setup_script() {
     );
     repo.write("plugins/guards/PIN", "v1.0.0\n");
     repo.write("plugins/guards/hooks/hooks.json", "{}\n");
-    repo.write("plugins/guards/bin/claude-hooks-setup", "#!/bin/sh\n");
+    repo.write("plugins/guards/scripts/claude-hooks-setup", "#!/bin/sh\n");
     repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
     repo.passes("a pin, a hooks file and a setup script in guards");
-    repo.write("plugins/guards/bin/other", "#!/bin/sh\n");
-    repo.fails_with("plugins/guards/bin/other is outside what a plugin may hold");
+    repo.write("plugins/guards/scripts/other", "#!/bin/sh\n");
+    repo.fails_with("plugins/guards/scripts/other is outside what a plugin may hold");
+    repo.write("plugins/guards/bin/claude-hooks-setup", "#!/bin/sh\n");
+    repo.fails_with("plugins/guards/bin/claude-hooks-setup is outside what a plugin may hold");
 }
 
 #[test]
 fn refuses_a_setup_script_in_a_plugin_other_than_guards() {
     let repo = Repo::new("plugins-setup-core");
-    repo.write("plugins/core/bin/claude-hooks-setup", "#!/bin/sh\n");
-    repo.fails_with("plugins/core/bin/claude-hooks-setup is outside what a plugin may hold");
+    repo.write("plugins/core/scripts/claude-hooks-setup", "#!/bin/sh\n");
+    repo.fails_with("plugins/core/scripts/claude-hooks-setup is outside what a plugin may hold");
 }
 
 #[test]
