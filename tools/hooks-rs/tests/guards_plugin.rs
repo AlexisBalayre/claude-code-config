@@ -92,7 +92,7 @@ fn the_plugin_names_only_commands_the_pinned_release_ships() {
         // The template's CI fetches every tag. A local verify checkout fetches none, and a copy's
         // CI has none to fetch: both skip.
         let missing = format!(
-            "the pinned tag {tag} is not in this checkout (fetch tags): {}",
+            "the pinned tag {tag} (plugins/guards/PIN) is not in this checkout: fetch tags, or if {tag} is not a release, pick an existing one: {}",
             String::from_utf8_lossy(&shown.stderr)
         );
         assert!(
