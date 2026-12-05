@@ -247,6 +247,21 @@ fn a_changed_plugin_must_raise_its_version() {
     repo.fails_with(stale);
 }
 
+// The post-merge job runs the check on a merged commit against its parent: an equal version fails
+// and names the plugin, a commit outside every plugin passes. Deliberately repeats the rows above:
+// it is the named proof of that job's contract.
+#[test]
+fn a_merged_commit_that_keeps_the_version_names_the_plugin() {
+    let repo = Repo::new("plugins-merged-equal");
+    repo.write(MANIFEST, &manifest("1.2.0"));
+    repo.write("plugins/core/README.md", "released twice\n");
+    repo.fails_with("plugins/core changed: raise its version above 1.2.0");
+
+    let outside = Repo::new("plugins-merged-outside");
+    outside.write("shared/OTHER.md", "no plugin touched\n");
+    outside.passes("a merged commit that touches no plugin");
+}
+
 // The second of two branches that raise a plugin to one version: its change is what the base tip
 // does not hold, under a version the tip already has.
 #[test]

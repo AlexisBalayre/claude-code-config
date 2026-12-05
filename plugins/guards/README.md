@@ -15,6 +15,8 @@ Install with `--scope project` only: `claude plugin install guards@claude-code-c
 
 The agent is `guards:comment-pruner`. The pinned release's hook still prints the bare name `comment-pruner`, which does not resolve to a plugin agent; dispatch `guards:comment-pruner` yourself until a later pin prints it; the source here already prints it when run as a plugin hook.
 
+The worker templates (`worker-prompt.md`, `worker-settings.json`, `workers.tmux.conf`) are built into the binary, so `worker-launch` works in a project with no `.claude/worker/`. A project that has its own copy of one of them keeps using it.
+
 ## What a plugin cannot carry
 
 These stay with the adopter: the git hooks (the setup script installs them), `.github/workflows/`, permissions, the sandbox, `env`, `statusLine`, `.claude/project.env`, `docs/conventions/` and `.claude/rules/`.

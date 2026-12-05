@@ -38,10 +38,15 @@ struct Fixture {
 
 impl Fixture {
     fn new(test: &str) -> Fixture {
+        Fixture::in_folder(test, "repo")
+    }
+
+    /// A fixture whose main checkout is the folder `folder`.
+    fn in_folder(test: &str, folder: &str) -> Fixture {
         let tmp = TempDir::new(test);
         let root = tmp.path().canonicalize().expect("a physical temp path");
-        let (repo, work) = (root.join("repo"), root.join("work"));
-        git(&root, &["init", "-q", "-b", "main", "repo"]);
+        let (repo, work) = (root.join(folder), root.join("work"));
+        git(&root, &["init", "-q", "-b", "main", folder]);
         write(&repo.join("sub/f"), "a\n");
         git(&repo, &["add", "sub"]);
         git(&repo, &["commit", "-qm", "a"]);
@@ -120,8 +125,49 @@ impl Fixture {
 fn lead_starts_claude_in_the_main_checkout_from_anywhere_in_it() {
     let fixture = Fixture::new("lead-start");
     for dir in fixture.starts() {
-        assert_eq!(fixture.lead(&dir, &[]), ["--name", "lead", "/lead"]);
+        assert_eq!(fixture.lead(&dir, &[]), ["--name", "lead-repo", "/lead"]);
     }
+}
+
+#[test]
+fn lead_is_named_for_the_checkout_folder_and_prints_the_name() {
+    let fixture = Fixture::in_folder("lead-name", "my repo+x");
+    let out = fixture.run(&fixture.repo, &["lead"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fixture.record("claude.args"),
+        ["--name", "lead-my-repo-x", "/lead"]
+    );
+    assert!(
+        out.text().contains("AGENT_LEAD=lead-my-repo-x"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn lead_keeps_dots_underscores_and_dashes_of_the_folder_name() {
+    let fixture = Fixture::in_folder("lead-name-keep", "my.repo_x-1");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &[]),
+        ["--name", "lead-my.repo_x-1", "/lead"]
+    );
+}
+
+#[test]
+fn lead_continue_passes_no_name_and_says_the_resumed_session_keeps_its_own() {
+    let fixture = Fixture::new("lead-continue-print");
+    let out = fixture.run(&fixture.repo, &["lead", "--continue"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.record("claude.args"), ["--continue"]);
+    assert!(!out.text().contains("AGENT_LEAD="), "{}", out.text());
+    assert!(
+        out.text().contains(
+            "resuming the last session, which keeps its own name (a new lead is named lead-repo)"
+        ),
+        "{}",
+        out.text()
+    );
 }
 
 #[test]
@@ -136,7 +182,7 @@ fn lead_starts_from_the_handoff_of_the_state_directory() {
     for dir in fixture.starts() {
         assert_eq!(
             fixture.lead(&dir, &["--model", "opus"]),
-            ["--name", "lead", &prompt, "--model", "opus"]
+            ["--name", "lead-repo", &prompt, "--model", "opus"]
         );
     }
 }
@@ -148,7 +194,7 @@ fn lead_reads_no_handoff_from_an_empty_file_or_the_handoffs_directory() {
     write(&fixture.work.join("handoffs/lead-handoff.md"), "planted\n");
     assert_eq!(
         fixture.lead(&fixture.repo, &[]),
-        ["--name", "lead", "/lead"]
+        ["--name", "lead-repo", "/lead"]
     );
 }
 
@@ -196,7 +242,11 @@ fn lead_loads_the_main_checkouts_board_mod() {
     for dir in fixture.starts() {
         assert_eq!(
             fixture.lead(&dir, &[]),
-            [&flag[..], &["--name", "lead", "/lead"].map(str::to_owned)].concat()
+            [
+                &flag[..],
+                &["--name", "lead-repo", "/lead"].map(str::to_owned)
+            ]
+            .concat()
         );
         assert_eq!(
             fixture.lead(&dir, &["--continue"]),
