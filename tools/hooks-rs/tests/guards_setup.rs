@@ -247,6 +247,43 @@ fn a_pin_with_a_path_in_it_is_refused() {
 }
 
 #[test]
+fn a_linked_project_path_still_installs_into_the_default_hooks_dir() {
+    let world = World::new("setup-linked", Some("x\n"));
+    let link = world.dir.path().join("linked-project");
+    std::os::unix::fs::symlink(world.project(), &link).unwrap();
+    let out = world
+        .command_from_release()
+        .current_dir(&link)
+        .env("PWD", &link)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.read(".git/hooks/pre-commit").is_some());
+}
+
+#[test]
+fn the_git_hooks_refuse_a_binary_the_checkout_tracks() {
+    let world = World::new("setup-tracked", Some("#!/bin/sh\nexit 0\n"));
+    assert!(world.setup().status.success());
+    let run_hook = || {
+        Command::new(world.project().join(".git/hooks/pre-commit"))
+            .current_dir(world.project())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    };
+    let untracked = run_hook();
+    assert!(untracked.status.success(), "{}", stderr(&untracked));
+    git(&world.project(), &["add", "-f", ".claude/bin/claude-hooks"]);
+    let tracked = run_hook();
+    assert!(!tracked.status.success());
+    assert!(stderr(&tracked).contains("tracked"), "{}", stderr(&tracked));
+}
+
+#[test]
 fn the_default_download_is_limited_to_https() {
     let world = World::new("setup-https", None);
     let fake = world.dir.path().join("fakebin");

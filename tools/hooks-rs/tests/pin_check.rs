@@ -33,10 +33,10 @@ fn a_matching_tag_is_silent() {
 }
 
 #[test]
-fn a_different_tag_warns_and_exits_zero() {
+fn a_different_tag_warns_and_exits_one() {
     let (dir, pin) = project("pin-check-differs", Some("v1.20.0\n"), "v1.21.0\n");
     let out = check(dir.path(), &pin);
-    assert_eq!(out.code, 0);
+    assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("is v1.20.0") && out.stderr.contains("pins v1.21.0"),
         "{}",
@@ -48,7 +48,7 @@ fn a_different_tag_warns_and_exits_zero() {
 fn a_missing_tag_file_warns() {
     let (dir, pin) = project("pin-check-no-tag", None, "v1.21.0\n");
     let out = check(dir.path(), &pin);
-    assert_eq!(out.code, 0);
+    assert_eq!(out.code, 1);
     assert!(out.stderr.contains("no readable tag"), "{}", out.stderr);
 }
 
@@ -57,7 +57,7 @@ fn a_missing_binary_warns() {
     let (dir, pin) = project("pin-check-no-bin", Some("v1.21.0\n"), "v1.21.0\n");
     std::fs::remove_file(dir.path().join(".claude/bin/claude-hooks")).unwrap();
     let out = check(dir.path(), &pin);
-    assert_eq!(out.code, 0);
+    assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("no .claude/bin/claude-hooks"),
         "{}",
@@ -69,7 +69,7 @@ fn a_missing_binary_warns() {
 fn a_missing_pin_path_warns() {
     let (dir, _) = project("pin-check-no-pin", Some("v1.21.0\n"), "v1.21.0\n");
     let out = check(dir.path(), &dir.path().join("absent/PIN"));
-    assert_eq!(out.code, 0);
+    assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("not a one-line release tag"),
         "{}",
@@ -81,7 +81,7 @@ fn a_missing_pin_path_warns() {
 fn an_unreadable_pin_path_warns() {
     let (dir, _) = project("pin-check-dir-pin", Some("v1.21.0\n"), "v1.21.0\n");
     let out = check(dir.path(), dir.path());
-    assert_eq!(out.code, 0);
+    assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("not a one-line release tag"),
         "{}",
@@ -97,7 +97,7 @@ fn a_multi_line_pin_is_not_a_tag() {
         "v1.21.0\nv1.22.0\n",
     );
     let out = check(dir.path(), &pin);
-    assert_eq!(out.code, 0);
+    assert_eq!(out.code, 1);
     assert!(
         out.stderr.contains("not a one-line release tag"),
         "{}",

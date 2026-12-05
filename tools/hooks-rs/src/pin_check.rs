@@ -32,7 +32,8 @@ fn problem(pin: &Path, project: &Path) -> Option<String> {
 }
 
 /// `pin-check <PIN file>`: warn on stderr when `.claude/bin/claude-hooks.tag` differs from the
-/// pin, or either is missing. Exit 0 whatever it finds: it warns, it does not block.
+/// pin, or either is missing. Exit 1 on a problem, 0 when in step, 2 for a missing argument; as a
+/// `SessionStart` hook exit 1 shows the warning and does not block.
 pub fn run(args: &[String]) {
     let [pin] = args else {
         eprintln!("usage: claude-hooks pin-check <PIN file>");
@@ -40,5 +41,6 @@ pub fn run(args: &[String]) {
     };
     if let Some(problem) = problem(Path::new(pin), Path::new(&project_dir())) {
         eprintln!("pin-check: {problem}: run the plugin's scripts/claude-hooks-setup");
+        std::process::exit(1)
     }
 }
