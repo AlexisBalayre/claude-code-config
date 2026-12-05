@@ -661,8 +661,7 @@ fn prints_no_notice_for_a_lock_with_no_pid_yet() {
     fs::create_dir(repo.lock()).expect("create the lock");
     let ran = repo.scratch("ran");
     let mut waiter = repo.waiter(&mut repo.gl(&["touch", &ran]));
-    repo.polled(&waiter);
-    sleep(Duration::from_millis(500));
+    repo.polled_twice(&waiter);
     fs::remove_dir(repo.lock()).expect("remove the lock");
     assert_eq!(waiter.finish(), 0);
     assert!(
