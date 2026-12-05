@@ -304,3 +304,50 @@ fn a_path_component_named_for_a_tool_in_the_state_directory_or_the_project_is_no
     assert_eq!(decision_in(&merge, &linked, work), "none");
     assert_eq!(decision_in("SECURITY help > o", &linked, work), "deny");
 }
+
+/// The decision of `worker-secrets` for worker `w-1`, whose stored merge command is `stored`.
+fn decision_for_stored(stored: &str, command: &str, leave_sandbox: bool) -> String {
+    let state = TempDir::new("stored-merge-command");
+    std::fs::write(state.path().join("merge-command.w-1"), stored).unwrap();
+    let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {
+        "command": command, "dangerouslyDisableSandbox": leave_sandbox,
+    }});
+    let mut hook = hook("worker-secrets");
+    hook.env("AGENT_WORKER", "w-1")
+        .env("AGENT_WORK", state.path());
+    let out = run(&mut hook, &payload.to_string());
+    assert_eq!(out.code, 0, "{}", out.text());
+    if out.stdout.is_empty() {
+        return "none".to_owned();
+    }
+    let output: Value = serde_json::from_str(&out.stdout).expect("the decision is JSON");
+    output["hookSpecificOutput"]["permissionDecision"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+const STORED_MERGE: &str = "git diff -- ':!secrets\\.env' ':!credentials' > o; gh pr merge 5";
+
+#[test]
+fn the_stored_merge_command_gets_no_deny() {
+    assert_eq!(decision(STORED_MERGE), "deny");
+    assert_eq!(
+        decision_for_stored(STORED_MERGE, STORED_MERGE, false),
+        "none"
+    );
+}
+
+#[test]
+fn the_stored_merge_command_one_byte_off_is_denied() {
+    let changed = format!("{STORED_MERGE} ");
+    assert_eq!(decision_for_stored(STORED_MERGE, &changed, false), "deny");
+}
+
+#[test]
+fn the_stored_merge_command_outside_the_sandbox_is_denied() {
+    assert_eq!(
+        decision_for_stored(STORED_MERGE, STORED_MERGE, true),
+        "deny"
+    );
+}
