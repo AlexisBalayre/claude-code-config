@@ -33,8 +33,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A test reads the release tag the guards plugin pins, through git.
-          fetch-depth: 0
+
+      # A test reads the release tag the guards plugin pins, through git: fetch that tag alone,
+      # at depth 1, not the whole history. A copy has no such tag: its test skips.
+      - name: Fetch the pinned tag
+        if: github.repository == 'AlexisBalayre/claude-code-config'
+        run: git fetch --no-tags --depth=1 origin tag "$(cat ../../plugins/guards/PIN)"
 
       # rustup installs the toolchain rust-toolchain.toml pins on the first call.
       - name: Format
