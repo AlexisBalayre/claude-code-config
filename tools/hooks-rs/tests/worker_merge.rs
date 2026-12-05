@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, forge_graph_tree, forge_object, git, git_command, git_stdout, hook, run, write,
-    Output, TempDir,
+    commit, executable, forge_graph_tree, forge_object, git, git_command, git_stdout, hook,
+    merge_fixture, run, write, Output, TempDir,
 };
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -32,38 +32,14 @@ impl Fixture {
     fn new(test: &str) -> Fixture {
         let tmp = TempDir::new(test);
         let root = tmp.path().canonicalize().expect("resolve the temp dir");
-        let (main, origin, other) = (
-            root.join("main"),
-            root.join("origin.git"),
-            root.join("other"),
-        );
-        git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
-        git(&root, &["init", "-q", "-b", "main", "main"]);
-        git(&main, &["config", "user.name", "t"]);
-        git(&main, &["config", "user.email", "t@t"]);
-        let url = origin.display().to_string();
-        git(&main, &["remote", "add", "origin", &url]);
-        write(&main.join(".gitignore"), ".worktrees/\n");
-        write(&main.join(".claude/settings.json"), "{}\n");
-        write(&main.join("f"), "a\n");
-        git(&main, &["add", "-A"]);
-        git(&main, &["commit", "-qm", "a"]);
-        git(&main, &["push", "-q", "origin", "main"]);
-        let dir = ".worktrees/issue-1";
-        git(&main, &["worktree", "add", "-q", "-b", BRANCH, dir]);
-        let tree = main.join(dir);
-        git(&root, &["clone", "-q", "origin.git", "other"]);
-        let fixture = Fixture {
+        let made = merge_fixture(&root, BRANCH);
+        Fixture {
             tmp,
-            main,
-            tree,
-            origin,
-            other,
-        };
-        fixture.commit_in_tree("g", "worker\n");
-        git(&fixture.tree, &["push", "-q", "origin", BRANCH]);
-        fixture.move_trunk("h", "trunk\n");
-        fixture
+            main: made.main,
+            tree: made.tree,
+            origin: made.origin,
+            other: made.other,
+        }
     }
 
     fn commit_in_tree(&self, file: &str, text: &str) {
@@ -221,12 +197,6 @@ fn chmod_in(dir: &Path, file: &str) {
     git(dir, &["add", "-f", file]);
     git(dir, &["commit", "-qm", "mode"]);
     git(dir, &["push", "-q", "origin", "main"]);
-}
-
-fn commit(dir: &Path, file: &str, text: &str) {
-    write(&dir.join(file), text);
-    git(dir, &["add", "-f", file]);
-    git(dir, &["commit", "-qm", file]);
 }
 
 #[test]

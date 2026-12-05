@@ -9,7 +9,7 @@ Always resolve the conflict: finish with both sides' intent in the tree.
 
 ## 1. Bring the trunk in
 
-Commit your work, `git fetch origin`, then `git merge origin/<trunk>` (`GIT_TRUNK` in `.claude/project.env`). Once a branch is pushed, merge: a rebase rewrites commits others have read and needs a force push.
+Commit your work, `git fetch origin`, then `git merge origin/<trunk>` (`GIT_TRUNK` in `.claude/project.env`). A worker session does neither: it runs, unchanged, the `worker-merge` command its lead sends, and asks the lead for one when its branch conflicts with the trunk. Once a branch is pushed, merge: a rebase rewrites commits others have read and needs a force push.
 
 `unable to unlink old '<path>': Operation not permitted` is a sandbox refusal, not a conflict. Git may still have changed the other files while `HEAD` stayed put. With your work committed beforehand, those changes are all leftovers: `git restore .`, delete the untracked files the merge added, and confirm `git status` lists nothing. `restore` can report a file the sandbox hides from reads and still restore the rest. Then ask whoever can write the path (a worker asks its lead) to run the merge.
 
