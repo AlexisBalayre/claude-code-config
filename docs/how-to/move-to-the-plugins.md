@@ -44,6 +44,8 @@ Delete only what a plugin now ships. Your own skills and agents stay. Delete a d
 | --- | --- |
 | `.claude/agents/comment-pruner.md` | `guards:comment-pruner` |
 
+The pinned `comment-pruner` hook still tells the session to dispatch the bare name `comment-pruner`, which stops resolving once this file is gone. Dispatch `guards:comment-pruner` yourself until a later pin prints it, as the [guards README](../../plugins/guards/README.md) says.
+
 ## 3. Drop the hook entries from the settings
 
 Remove these commands from the `hooks` object of `.claude/settings.json`, where each is written `"$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks <name>`. The `guards` plugin runs the same ones. Drop a matcher block that is left empty.
@@ -62,6 +64,8 @@ Remove these commands from the `hooks` object of `.claude/settings.json`, where 
 | SessionStart | none | `source-check` |
 | SessionStart | `compact` | `post-compact-state` |
 
+A copy made before the Rust binary wires each hook as `"$CLAUDE_PROJECT_DIR"/.claude/hooks/<name>.sh`. Drop those entries by the same names, and delete the `.sh` script of each from `.claude/hooks/`.
+
 Keep the rest. A plugin cannot carry the git `pre-commit` and `pre-push` hooks, `.github/workflows/`, permissions, the sandbox, `env`, `statusLine`, `.claude/project.env`, `docs/conventions/` and `.claude/rules/`. A hook of your own that is not in the table stays as well.
 
 ## 4. Check that nothing runs twice
@@ -69,14 +73,14 @@ Keep the rest. A plugin cannot carry the git `pre-commit` and `pre-push` hooks, 
 1. `/plugin`: each plugin you installed shows as enabled, at project scope.
 2. `/hooks`: each hook in the table above is listed once, from the plugin, and none from `.claude/settings.json`.
 3. The skill and agent listing (`/skills`, `/agents`): each shipped name appears once, with its plugin prefix. A bare name beside a prefixed one is a copy you left behind.
-4. A search for leftovers, which prints nothing when the move is complete:
+4. A search for leftovers:
 
    ```bash
-   ls .claude/skills .claude/agents
-   grep -n "claude-hooks" .claude/settings.json
+   ls .claude/skills .claude/agents .claude/hooks
+   grep -nE "claude-hooks|\.claude/hooks/" .claude/settings.json
    ```
 
-   The first lists only your own skills and agents. The second shows no hook from the table.
+   The first lists only your own skills and agents, and no `.sh` script of a dropped hook. The second shows no hook from the table: it still matches the `statusLine` command and the `permissions` entries you kept.
 
 ## 5. Record the move
 
