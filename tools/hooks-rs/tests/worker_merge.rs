@@ -2,7 +2,7 @@ mod common;
 
 use common::{
     commit, executable, forge_graph_tree, forge_object, git, git_command, git_stdout, hook,
-    merge_fixture, run, write, Output, TempDir,
+    merge_fixture, run, write, MergeFixture, Output, TempDir,
 };
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -15,11 +15,16 @@ const BRANCH: &str = "feature/issue-1";
 /// origin's trunk has moved one commit on from where both started.
 struct Fixture {
     tmp: TempDir,
-    main: PathBuf,
-    tree: PathBuf,
-    origin: PathBuf,
-    /// Another clone of origin, which moves its trunk without the main checkout knowing.
-    other: PathBuf,
+    /// `other` is another clone of origin, which moves its trunk without the main checkout knowing.
+    made: MergeFixture,
+}
+
+impl std::ops::Deref for Fixture {
+    type Target = MergeFixture;
+
+    fn deref(&self) -> &MergeFixture {
+        &self.made
+    }
 }
 
 /// The commit a run made, with the command it printed for the worker.
@@ -33,13 +38,7 @@ impl Fixture {
         let tmp = TempDir::new(test);
         let root = tmp.path().canonicalize().expect("resolve the temp dir");
         let made = merge_fixture(&root, BRANCH);
-        Fixture {
-            tmp,
-            main: made.main,
-            tree: made.tree,
-            origin: made.origin,
-            other: made.other,
-        }
+        Fixture { tmp, made }
     }
 
     fn commit_in_tree(&self, file: &str, text: &str) {

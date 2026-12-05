@@ -21,7 +21,7 @@ The marketplace is `claude-code-config` (`.claude-plugin/marketplace.json`), and
 | --- | --- | --- |
 | `core` | `pr-description`, `address-review-comments`, `resolve-merge-conflicts`, and the agents `architecture-explainer`, `convention-checker`, `security-reviewer`, `migration-reviewer` | built (#150) |
 | `review` | the `pr-ci-review` skill, seven reviewers and a validator | built (#262, #283) |
-| `guards` | hooks, a setup script, the worker templates, `guards:comment-pruner` | planned, not built |
+| `guards` | the session hooks, `guards:comment-pruner` and `PIN`, the binary tag | built (#303) |
 
 `review` is separate so that only a project that wants the multi-agent review pays for its context. `guards` is the part that blocks tool calls and needs the `claude-hooks` binary; the other two are advice only. `review` is the single source of the review: this repository's own CI and its workers' local review load it too (see Self-consumption).
 
@@ -44,7 +44,7 @@ The marketplace is `claude-code-config` (`.claude-plugin/marketplace.json`), and
 
 - Each plugin sets its own semver in `plugin.json`. `check-plugins` fails a PR that changes `plugins/<p>/` without raising that version above the base branch's. CI also runs `claude plugin validate --strict` on the marketplace and on each plugin.
 - A merge to `main` is the release for skills and agents: there is no tag and no extra job. A `<name>--vX.Y.Z` tag is added only if a plugin comes to depend on another by version.
-- The check compares with the base branch's tip, not the merge base. Two PRs that raise one plugin to the same version merge without a conflict, and the second change would then reach nobody, so the check must see the other PR's bump. It sees it only if the other PR merged before this PR's check ran: a check that ran green earlier stays stale unless the trunk's ruleset requires up-to-date branches, which this repository no longer requires. Choosing distinct versions is therefore a manual rule. The miss is now detected after merge: `plugin-release-check.yml` runs `check-plugins` on each push to `main` that touches a plugin, against the commit's parent, and fails naming the plugin, as a signal for a manual follow-up bump and not a gate.
+- The check compares with the base branch's tip, not the merge base. Two PRs that raise one plugin to the same version merge without a conflict, and the second change would then reach nobody, so the check must see the other PR's bump. It sees it only if the other PR merged before this PR's check ran: a check that ran green earlier stays stale unless the trunk's ruleset requires up-to-date branches. The maintainer dropped that rule on purpose: the ruleset requires the `Quality` check with `strict_required_status_checks_policy` false. Choosing distinct versions is therefore a manual rule, and the second PR to merge re-checks its version. The miss is now detected after merge: `plugin-release-check.yml` runs `check-plugins` on each push to `main` that touches a plugin, against the trunk before the push, and fails naming the plugin, as a signal for a manual follow-up bump and not a gate.
 - The `claude-hooks` binary releases separately, as `vX.Y.Z` with macOS and Linux assets, and only when the binary's source changes (#249).
 - Each plugin has an install line: `claude plugin install <plugin>@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`. It is built from the CLI's help text and has not been run (see the open runs).
 - A team checks `extraKnownMarketplaces` (with `autoUpdate`) and `enabledPlugins` into the project. Auto-update is off by default for third-party marketplaces and runs in interactive sessions (documentation). Headless `-p` use runs `claude plugin update` explicitly.
@@ -71,14 +71,20 @@ Claude Code 2.1.332 throughout.
 | `--scope project` install, and checked-in `enabledPlugins` with `autoUpdate` on a second clone, with the trust dialog | needs a real clone, because the lab sandbox cannot write `.claude/settings*.json` | none yet | open (R3) |
 | The one-line install above | as the row above | none yet | open |
 
-Two parts of the plan are not built and not decided here. `guards` is planned but absent, and its design (a hook entry that blocks when the binary is missing, a pinned binary tag) is not recorded as accepted. The `claudeMdExcludes` line that `setup.sh` should print (#291) is open.
+The `guards` design that shipped (#303) is accepted:
+
+- Each hook entry runs `.claude/bin/claude-hooks` in the project. The entries that block (`git-safety`, `push-gate`, `frozen-paths`, `protect-generated`, `validate-file-naming`) set `onFailure: block`, so a missing binary refuses the call instead of letting it through.
+- `plugins/guards/PIN` records the binary release tag the hook commands are written for. A test checks them against that tag, and nothing installs or checks the binary when a hook runs.
+- Install at project scope only: at user scope every repository would run its own `.claude/bin/claude-hooks`. This is advice, since the plugin cannot enforce it.
+
+`setup.sh` prints the `claudeMdExcludes` line (#306, was #291).
 
 ## Consequences
 
 - A project can turn each plugin on or off and gets a new version on a merge to `main`, with no copy step.
 - Components are namespaced. A caller that dispatches an agent must use the namespaced name, since a bare agent name does not resolve from a plugin.
 - A project file cannot override a namespaced dispatch. Customization goes through `project.env` and `docs/`.
-- Every PR that changes a plugin must raise its version, and two open PRs on one plugin must pick different versions, by hand.
+- Every PR that changes a plugin must raise its version, and two open PRs on one plugin must pick different versions, by hand, because the trunk does not require up-to-date branches.
 - With auto-update on, an adopter runs new plugin code from `main`. Pinning with `#<tag>` is the way out.
 - Adopters of `review` need their own CI workflow and the sandbox setup: a plugin carries neither.
 - A shadowing project copy leaves both descriptions in context, so it costs tokens twice.
