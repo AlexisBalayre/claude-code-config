@@ -1,0 +1,288 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T23:23:18.294Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47581442065",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47581442065",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ac7533d4907238646b091b1d9a35b8aa68692bbb",
+  "source": "pr",
+  "pr_number": 331,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "45-61",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`git rev-parse --git-path hooks` honours a core.hooksPath set in the user's global or system git config, not only the repo's own. The script then writes pre-commit and pre-push into that shared directory. Every repository on the machine starts running its own `.claude/bin/claude-hooks` outside any sandbox on commit and push, so cloning a repo that commits an executable `.claude/bin/claude-hooks` and then committing in it runs that file. Repos without the binary get every commit and push refused.",
+      "body": "**The git hooks can land in a machine-wide hooks directory.**\n\n```sh\nhooks=$(git rev-parse --git-path hooks)\nmkdir -p \"$hooks\"\nfor hook in pre-commit pre-push; do\n  ...\nbin=\"\\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\"\n[ -x \"\\$bin\" ] || { echo \"$hook: \\$bin is missing: run claude-hooks-setup\" >&2; exit 1; }\nexec \"\\$bin\" $hook \"\\$@\"\n```\n\n`--git-path hooks` follows `core.hooksPath` from **any** config scope. Many people set it globally (`git config --global core.hooksPath ~/.githooks`) for gitleaks, git-secrets or company-managed hooks. If that directory has no `pre-commit` or `pre-push` yet, the marker check passes (a missing hook counts as fair game) and the script writes both there. After that:\n\n- **Security:** every repository on the machine runs its own `$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks`, unsandboxed, on `git commit` and `git push`. A cloned repo that commits an executable `.claude/bin/claude-hooks` gets code execution on the first commit, with no Claude session and no trust prompt. This is the user-scope exposure that the plugin README's Trust section warns against, now coming in through git.\n- **Breakage:** every unrelated repo without the binary gets each commit and push refused with `... is missing: run claude-hooks-setup`.\n\nThe path comes from e290366. Its test only sets `core.hooksPath` at local scope (`guards_setup.rs`), which is the case it meant to support.\n\n**Fix:** write into `core.hooksPath` only when the repository's own (local or worktree) config sets it, and refuse when the value comes from global, system or command scope. `git config --show-scope` needs git 2.26 or later.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ac7533d4907238646b091b1d9a35b8aa68692bbb/plugins/guards/scripts/claude-hooks-setup#L45-L61",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "45-55",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`World::setup` starts the script with a bare `Command::new(\"sh\")`, without the isolation `tests/common` applies to every other git call. The script's `git rev-parse` calls therefore read the developer's global config, and the test can write hooks into their real global hooks directory.",
+      "body": "`tests/common/mod.rs` (`isolated`) runs each git call with `env_clear()`, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`. Its comment explains why: an inherited `GIT_DIR` or user config points git at the wrong repository. The fixture's `git init` goes through that helper, but the script under test does not:\n\n```rust\nfn setup(&self) -> Output {\n    Command::new(\"sh\")\n        .arg(self.dir.path().join(\"plugin/scripts/claude-hooks-setup\"))\n        .current_dir(self.project())\n        .env(\n            \"HOOKS_RELEASE_URL\",\n```\n\nThe script's own `git rev-parse --git-path hooks` therefore reads the contributor's real git config and environment:\n\n- With a global `core.hooksPath`, `cargo test` (and so `claude-hooks verify`) writes the generated `pre-commit`/`pre-push` into the contributor's real global hooks directory. That breaks commits in all their other repos (see the finding on `claude-hooks-setup` L45-61). The `.git/hooks/...` assertions then fail too.\n- An inherited `GIT_DIR`, for example when the suite runs from a git hook, points `--git-path hooks` at the real repository's hooks directory.\n\nThe script only needs `PATH` and `HOOKS_RELEASE_URL`, so isolate it the same way `common` does.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ac7533d4907238646b091b1d9a35b8aa68692bbb/tools/hooks-rs/tests/guards_setup.rs#L45-L55",
+      "suggestion": "        Command::new(\"sh\")\n            .arg(self.dir.path().join(\"plugin/scripts/claude-hooks-setup\"))\n            .current_dir(self.project())\n            .env_clear()\n            .env(\"PATH\", std::env::var_os(\"PATH\").unwrap_or_default())\n            .env(\"GIT_CONFIG_GLOBAL\", \"/dev/null\")\n            .env(\"GIT_CONFIG_NOSYSTEM\", \"1\")\n            .env(\n                \"HOOKS_RELEASE_URL\","
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "17-18",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The script installs at the git root (`cd $(git rev-parse --show-toplevel)`), but the plugin hooks in plugins/guards/hooks/hooks.json and `pin-check` (project_dir() = CLAUDE_PROJECT_DIR) look in `$CLAUDE_PROJECT_DIR/.claude/bin/claude-hooks`. When Claude Code's project dir is a subdirectory of the git repo (monorepo package), the binary lands at the git root and every blocking plugin hook finds no binary.",
+      "body": "```sh\nroot=$(git rev-parse --show-toplevel)\ncd \"$root\"\n```\n\nEvery command in `plugins/guards/hooks/hooks.json` runs `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks ...`, and `pin-check` reads `project_dir()`, which is also `CLAUDE_PROJECT_DIR` (`tools/hooks-rs/src/common.rs`). The script ignores the directory it was run from and always installs at the git toplevel. The README only says \"From the project root run\".\n\nIn a monorepo where Claude Code is started in `repo/packages/app` and the plugin is installed at project scope there, the binary lands in `repo/.claude/bin/`. Then:\n\n- Every blocking hook (`\"onFailure\": \"block\"`) finds no binary and refuses every call, right after the script printed \"Fetched ... into .claude/bin/claude-hooks\".\n- The git hooks do find the binary at the root, so half the setup works and the cause is hard to see.\n\nThe rest of the project already assumes the project root is the git root (`setup.sh`, the generated git hook). So the fix is to refuse the mismatch, or document it, rather than move the binary: refuse to run unless `$(pwd -P)` equals the toplevel, with a message saying Claude Code must be started there.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ac7533d4907238646b091b1d9a35b8aa68692bbb/plugins/guards/scripts/claude-hooks-setup#L17-L18",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "32",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `[ -n \"${HOOKS_RELEASE_URL:-}\" ] || set -- --proto '=https' --tlsv1.2` is never exercised.",
+      "body": "Every test in `tools/hooks-rs/tests/guards_setup.rs` goes through `World::setup()`, which always sets `HOOKS_RELEASE_URL` to a `file://` URL. So the default branch never runs:\n\n```sh\n[ -n \"${HOOKS_RELEASE_URL:-}\" ] || set -- --proto '=https' --tlsv1.2\n```\n\nDeleting or inverting this line leaves the suite green, yet it is the https-only guard that commit 8fa761b added and that `docs/explanation/security-model.md` now promises (\"over https only\").\n\nA test can put a fake `curl` first on `PATH` that records its arguments and exits 22, run the script with `HOOKS_RELEASE_URL` removed, and assert the arguments contain `--proto =https`, `--tlsv1.2` and `https://github.com/`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ac7533d4907238646b091b1d9a35b8aa68692bbb/plugins/guards/scripts/claude-hooks-setup#L32",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "15",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `case $tag in *[!A-Za-z0-9._-]*)` guard has no test.",
+      "body": "```sh\ncase $tag in *[!A-Za-z0-9._-]*) echo \"claude-hooks-setup: odd characters in the tag: $tag\" >&2; exit 1 ;; esac\n```\n\nThe only tag-rejection test, `a_pin_that_is_not_a_tag_is_refused`, writes `main`, which the earlier `v[0-9]*` case at line 13 already rejects. A PIN like `v1/../x` or `v1;x` passes line 13 and is stopped only by line 15. Deleting line 15 leaves the suite green, and then the PIN can steer the download URL path.\n\nAdd a test that writes PIN `v1.0.0/../x` and asserts a non-zero exit and `odd characters` on stderr.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ac7533d4907238646b091b1d9a35b8aa68692bbb/plugins/guards/scripts/claude-hooks-setup#L15",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "34, 60",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `chmod +x \"$bin.part\"` and the hook `chmod +x` at line 60 are never asserted.",
+      "body": "No test in `tools/hooks-rs/tests/guards_setup.rs` checks file mode, runs the installed binary, or runs a generated hook. The fixtures only `read_to_string` the contents. Removing `chmod +x \"$bin.part\"` (L34) or `chmod +x \"$hooks/$hook\"` (L60) leaves every assertion true. Yet without them git silently skips a non-executable hook, and the hook's `[ -x \"$bin\" ]` refuses every commit.\n\nIn the fresh-install test, assert `std::fs::metadata(path).unwrap().permissions().mode() & 0o111 != 0` for `.claude/bin/claude-hooks` and for both hooks.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ac7533d4907238646b091b1d9a35b8aa68692bbb/plugins/guards/scripts/claude-hooks-setup#L34",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "28-32",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`HOOKS_RELEASE_URL` shares its name with the template's `.claude/project.env` key, which `setup.sh` uses as the direct `.../releases/latest/download` folder, but here it is a base that gets `/$tag/$asset` appended (so an exported project.env value 404s). Any non-empty value also silently drops `--proto '=https' --tlsv1.2`, which `docs/explanation/security-model.md` (\"over https only\") does not mention. A test-only name would avoid both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pin_check.rs",
+      "line": "23-26",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Once pin-check is wired under SessionStart, every worktree made by `worktree-create` (worktree_create.rs copies only `.claude/bin/claude-hooks`) or refreshed by `worker_launch.rs` lacks `claude-hooks.tag`, so it warns \"no readable tag ... run scripts/claude-hooks-setup\" though the binary matches the pin; a worker cannot follow that advice, and `pin_check::run` has no `in_worker()` early return like the other session hooks.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "48-50",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A project upgrading from the repo-root `setup.sh` has hooks marked `# Installed by setup.sh.` with the same body; the script calls them \"not ours ... so that git hook does not run claude-hooks\", which is false since those hooks exec the same binary with the same arguments.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "5",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The README says the setup script \"writes the git pre-commit and pre-push hooks\" but not what they enforce from then on: every non-tag push (even from a plain terminal) is refused without a green `claude-hooks verify` stamp, and commits adding em/en dashes or files under docs/plans/ and docs/scratch/ are refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "20",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The guards-binary row and the README's deny rules (`Edit(/.claude/bin/**)`, sandbox deny on `.claude/bin`) cover only the root copy; `worktree-create` copies the binary to `.worktrees/<name>/.claude/bin/claude-hooks`, which a sandboxed session can write and which the plugin hooks (and now the git hooks, via `--show-toplevel`) run unsandboxed in that worktree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `pin-check` subcommand gets `.claude/hooks/commands/pin-check.md` but no index line in `.claude/hooks/README.md` and no row in the `.claude/README.md` hook table, which `.claude/skills/ci-and-agent-config/SKILL.md:50` asks for on a new command.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/pin-check.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"Always exits 0 (2 only for a missing argument)\" is inexact: `let [pin] = args else { exit(2) }` also exits 2 for two or more arguments; \"2 unless given exactly one argument\" is accurate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pin_check.rs",
+      "line": "66-88",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_missing_pin_path_warns` and `an_unreadable_pin_path_warns` drive the same `read_to_string(..).ok()?` failure branch and assert the same message; delete the second (-11).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/comment_pruner.rs",
+      "line": "108-115",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`stop_from_plugin` copies `stop()` except for one env var; build the command inline in the test or give `stop` an optional plugin root (about -5).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pin_check.rs",
+      "line": "13-33",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`problem()` has one caller (`run`) and no direct test; inlining it as early-return `eprintln!`s drops the Option wrapping and the `Some(_) => None` arm (about -6).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "11-16",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Two consecutive `case` blocks validate the same `$tag`; fold them into one with a single \"not a release tag\" message (about -2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": null,
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `a_symlinked_bin_directory_is_refused`, `Path::new(&elsewhere.join(\"claude-hooks\"))` wraps a PathBuf needlessly; `elsewhere.join(\"claude-hooks\").exists()` also lets the `Path` import go.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "94",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_rerun_replaces_its_own_hooks_and_leaves_a_foreign_one_alone` checks two behaviours (testing.md: one reason to fail per test), and its \"replaces\" half compares run 2 to run 1, so a script that skips an already-marked hook would still pass; pre-write a stale marked hook and assert the new body.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "8, 19-25, 39, 48",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Untested guards: the root refusal (L8), the symlink refusals for `.claude`, the binary, `.tag`, `.part` and hook files (only the `.claude/bin` directory is tested), and `rm -f \"$bin.part\"` (a `file://` 404 never creates the part file, so the missing-asset assertion passes without it).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pin_check.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "pin-check and comment-pruner edge cases are unpinned: an empty PIN, a CRLF PIN, the \"run the plugin's scripts/claude-hooks-setup\" hint in the mismatch/missing tests, and an empty `CLAUDE_PLUGIN_ROOT` (dropping `!root.is_empty()` leaves the suite green).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.5254787,
+  "duration_ms": 394229,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 23351,
+    "cache_read": 340643,
+    "cache_creation": 68785,
+    "total": 432793
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 156,
+      "output": 93464,
+      "cache_read": 2424243,
+      "cache_creation": 312211,
+      "cost_usd": 4.122162599999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 13431,
+      "cache_read": 198106,
+      "cache_creation": 99651,
+      "cost_usd": 0.4033161
+    }
+  ],
+  "permission_denials": []
+}
