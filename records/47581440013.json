@@ -1,0 +1,78 @@
+{
+  "schema_version": 7,
+  "timestamp": "2026-12-05T23:17:23.896Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47581440013",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47581440013",
+  "actor": "AlexisBalayre",
+  "commit_sha": "35a72af93cfe2f0d7a4e536341a3d6bed5e5d5e8",
+  "source": "pr",
+  "pr_number": 330,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new rule \"The fix lands with the test that fails without it\" (and its twin in address-review-comments SKILL.md §5) has no exemption. Many importants are prose, docs or config findings that no test can fail on, so an author may invent a contrived test. Consider qualifying it with \"for a code fix\" or \"where the code is testable\". The wording follows ticket #327, so keep it if that was deliberate.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5483496,
+  "duration_ms": 61611,
+  "num_turns": 8,
+  "tokens": {
+    "input": 12,
+    "output": 3995,
+    "cache_read": 245610,
+    "cache_creation": 35572,
+    "total": 285189
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 12,
+      "output": 3995,
+      "cache_read": 245610,
+      "cache_creation": 35572,
+      "cost_usd": 0.413646
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3083,
+      "cache_read": 134326,
+      "cache_creation": 36162,
+      "cost_usd": 0.1347036
+    }
+  ],
+  "permission_denials": []
+}
