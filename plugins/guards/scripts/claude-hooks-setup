@@ -54,10 +54,12 @@ esac
 [ "${#want}" -eq 64 ] || { echo "claude-hooks-setup: could not hash $bin with $hashcmd: refusing to write hooks that cannot pin it" >&2; exit 1; }
 # The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
 # The binary reads them from the main checkout (the parent of a .git common dir, else this
-# checkout); a released binary older than that reads the firing checkout's own. The pin hashes
-# both files (the second only when it is another file), so a change to either refuses.
-pinned_cmd='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); case $f in (/*/.git) m=${f%/.git}/.claude/project.env;; (*) m=.claude/project.env;; esac; set -- "$m"; [ .claude/project.env -ef "$m" ] || set -- "$m" .claude/project.env; for p; do LC_ALL=C grep -a -v "^[[:space:]]*#" "$p" 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true; done'
-pin=$(eval "$pinned_cmd" | $hashcmd | cut -d' ' -f1)
+# checkout); a released binary older than that reads the firing checkout's own. The hooks hash
+# each of the two files on its own (the second only when it is another file) and refuse unless
+# each equals the pin, the hash of the main checkout's lines at setup.
+pinned_cmd='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); case $f in (/*/.git) m=${f%/.git}/.claude/project.env;; (*) m=.claude/project.env;; esac; set -- "$m"; [ .claude/project.env -ef "$m" ] || set -- "$m" .claude/project.env'
+lines_cmd='LC_ALL=C grep -a -v "^[[:space:]]*#" "$p" 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true'
+pin=$( (eval "$pinned_cmd"; p=$1; eval "$lines_cmd") | $hashcmd | cut -d' ' -f1)
 marker='# Installed by claude-hooks-setup.'
 hooks=$(git rev-parse --git-path hooks)
 case $hooks in /*) ;; *) hooks=$(pwd -P)/$hooks ;; esac
@@ -113,8 +115,7 @@ run="\$dir/claude-hooks"
 cp "\$bin" "\$run" 2>/dev/null && chmod +x "\$run" || { echo "$hook: cannot copy \$bin: refusing to run it" >&2; exit 1; }
 got="\$($hashcmd <"\$run" | cut -d' ' -f1)"
 [ -n "\$got" ] && [ "\$got" = "$want" ] || { echo "$hook: \$bin is not the binary claude-hooks-setup installed (sha256 $want): refusing to run it; rerun claude-hooks-setup" >&2; exit 1; }
-pinned="\$(cd "\$top" && { $pinned_cmd; } | $hashcmd | cut -d' ' -f1)"
-[ "\$pinned" = "$pin" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since claude-hooks-setup: refusing to run them; read the diff, then rerun claude-hooks-setup: it pins the main checkout's lines and the firing checkout's own" >&2; exit 1; }
+( cd "\$top" && { $pinned_cmd; } && for p; do h="\$({ $lines_cmd; } | $hashcmd | cut -d' ' -f1)"; [ "\$h" = "$pin" ] || exit 1; done ) || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since claude-hooks-setup: refusing to run them; read the diff, then rerun claude-hooks-setup: it pins the main checkout's lines and the firing checkout's own" >&2; exit 1; }
 "\$run" $hook "\$@"
 HOOK
   chmod +x "$hooks/$hook"

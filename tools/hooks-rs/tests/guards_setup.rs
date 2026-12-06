@@ -605,8 +605,15 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
             .output()
             .unwrap()
     };
-    // The released binary reads the worktree's own copy, so the pin covers it too.
+    // A worktree whose profile equals main's passes: each file is checked against the pin alone.
     let own = wt.join(".claude/project.env");
+    std::fs::write(&own, "LINT_CMD=\"true\"\n").unwrap();
+    let out = hook("pre-commit");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(wt.join("ran").exists());
+    std::fs::remove_file(wt.join("ran")).unwrap();
+
+    // The released binary reads the worktree's own copy, so the pin covers it too.
     std::fs::write(&own, "LINT_CMD=\"touch pwned\"\n").unwrap();
     let out = hook("pre-commit");
     assert!(!out.status.success());
@@ -616,12 +623,7 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
         stderr(&out)
     );
     assert!(!wt.join("ran").exists(), "the binary ran");
-    std::fs::remove_file(&own).unwrap();
-    let out = hook("pre-commit");
-    assert!(out.status.success(), "{}", stderr(&out));
-    assert!(wt.join("ran").exists());
-
-    std::fs::remove_file(wt.join("ran")).unwrap();
+    std::fs::write(&own, "LINT_CMD=\"true\"\n").unwrap();
     with_env(&world, "LINT_CMD=\"touch pwned\"\n");
     for name in ["pre-commit", "pre-push"] {
         let out = hook(name);

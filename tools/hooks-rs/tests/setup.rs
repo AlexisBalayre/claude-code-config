@@ -498,8 +498,14 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
     repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
     repo.git("repo", &["worktree", "add", "-q", "-b", "x", "../wt"]);
     executable(&repo.path("wt/.claude/bin/claude-hooks"), REFUSING_HOOKS);
-    // A worktree whose binary copy predates this change reads its own copy, so the pin covers it.
+    // A worktree whose profile equals main's passes: each file is checked against the pin alone.
     let own = repo.path("wt/.claude/project.env");
+    fs::write(&own, "LINT_CMD=\"true\"\n").expect("write the worktree's project.env");
+    repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
+    assert_eq!(repo.hooks_log(), "pre-commit\n", "the same lines refused");
+
+    // A worktree whose binary copy predates this change reads its own copy, so the pin covers it.
+    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
     fs::write(&own, "LINT_CMD=\"touch pwned\"\n").expect("write the worktree's project.env");
     let out = repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
     assert!(out.text().contains("changed since setup"), "{}", out.text());
@@ -509,11 +515,7 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
         "the binary ran after the worktree's change"
     );
 
-    fs::remove_file(&own).expect("remove the worktree's project.env");
-    repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
-    assert_eq!(repo.hooks_log(), "pre-commit\n", "the same lines refused");
-
-    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+    fs::write(&own, "LINT_CMD=\"true\"\n").expect("restore the worktree's project.env");
     fs::write(&main_env, "LINT_CMD=\"touch pwned\"\n").expect("write project.env");
     let out = repo.git("wt", &["commit", "--allow-empty", "-qm", "c"]);
     assert!(out.text().contains("changed since setup"), "{}", out.text());
