@@ -101,7 +101,7 @@ fn add_watch(main: &Path, work: &Path, tmux: impl Fn() -> Command) {
         return;
     };
     if listed.lines().any(|name| name == "watch") {
-        if !crate::watch::down(work) {
+        if !crate::watch::down(main, work) {
             return;
         }
         let _ = tmux()
@@ -114,12 +114,14 @@ fn add_watch(main: &Path, work: &Path, tmux: impl Fn() -> Command) {
         return;
     };
     // Separate arguments: tmux runs them with no shell, and `env` hands the watch the state
-    // directory this run resolved, not whatever the server's environment holds.
+    // directory and the cycle length this run resolved, not whatever the server's environment
+    // holds.
     let started = tmux()
         .args(["new-window", "-d", "-t", "=workers:", "-n", "watch", "-c"])
         .arg(main)
         .args(["env"])
         .arg(format!("AGENT_WORK={}", work.display()))
+        .arg(format!("WATCH_SECS={}", crate::watch::cycle_secs(main)))
         .arg(exe)
         .arg("watch")
         .status();

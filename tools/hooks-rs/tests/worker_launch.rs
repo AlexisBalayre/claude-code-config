@@ -251,6 +251,7 @@ impl Fixture {
             "board-seen.txt",
             "watch.beat",
             "watch.lock",
+            "watch-down.flag",
             "private",
             "merge-command.w5-1",
             "merge-conflict.w5-1",

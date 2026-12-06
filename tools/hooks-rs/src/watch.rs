@@ -5,18 +5,21 @@
 //! they report to `lead-inbox.txt`; `verify-queue run` appends its own results. It takes no
 //! other action.
 
-use crate::common::{agent_work, append_inbox, write_nofollow};
+use crate::common::{agent_work, write_nofollow, Config};
 use crate::pinned;
-use crate::ready_check::clean;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::{exit, Command};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-fn cycle_secs() -> u64 {
-    std::env::var("WATCH_SECS")
+/// The seconds between cycles: `WATCH_SECS` of the main checkout's `project.env` (else of the
+/// environment), 60 when unset or not a positive number. The watch, `board` and `workers` all
+/// resolve it here, so they agree.
+pub fn cycle_secs(main: &Path) -> u64 {
+    Config::load(main)
+        .get("WATCH_SECS")
+        .parse()
         .ok()
-        .and_then(|secs| secs.parse().ok())
         .filter(|secs| *secs > 0)
         .unwrap_or(60)
 }
@@ -28,11 +31,11 @@ fn now() -> u64 {
 }
 
 /// Whether the watch has gone quiet: no beat in `watch.beat`, or one older than three cycles.
-pub fn down(work: &Path) -> bool {
+pub fn down(main: &Path, work: &Path) -> bool {
     std::fs::read_to_string(work.join("watch.beat"))
         .ok()
         .and_then(|beat| beat.trim().parse::<u64>().ok())
-        .is_none_or(|beat| now().saturating_sub(beat) > 3 * cycle_secs())
+        .is_none_or(|beat| now().saturating_sub(beat) > 3 * cycle_secs(main))
 }
 
 /// One pass: what `merge-poll` appends itself, and each line `board --changes` prints. The beat
@@ -51,19 +54,10 @@ fn cycle(exe: &Path, main: &Path, work: &Path) {
         }
         _ => {}
     }
-    match run(&["board", "--changes"]) {
-        Ok(out) if out.status.success() => {
-            let lines: String = String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(|line| clean(line) + "\n")
-                .collect();
-            if !lines.is_empty() {
-                if let Err(error) = append_inbox(work, &lines) {
-                    ok = false;
-                    eprintln!("watch: lead-inbox.txt: {error}");
-                }
-            }
-        }
+    // `--append` has board write the lines to the inbox itself, before it moves its record: a
+    // line the record has passed is then always in the inbox.
+    match run(&["board", "--changes", "--append"]) {
+        Ok(out) if out.status.success() => {}
         Ok(out) => {
             ok = false;
             eprint!("{}", String::from_utf8_lossy(&out.stderr));
@@ -114,6 +108,6 @@ pub fn run(args: &[String]) {
     }
     loop {
         cycle(&exe, main, &work);
-        std::thread::sleep(Duration::from_secs(cycle_secs()));
+        std::thread::sleep(Duration::from_secs(cycle_secs(main)));
     }
 }

@@ -296,6 +296,31 @@ fn a_red_head_prints_its_verdict_and_fails_the_run() {
 }
 
 #[test]
+fn a_long_verdict_reaches_the_inbox_cut_to_200_characters() {
+    let fixture = Fixture::new("vq-long", "1");
+    // The step's own text is in its red line: 300 characters of it.
+    let step = format!("false #{}", "x".repeat(300));
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}GATE_SLOTS=\"1\"\nTEST_CMD=\"{step}\"\n"),
+    );
+    let head = &fixture.heads[0];
+    assert_eq!(run(&mut fixture.queue("add", &[head]), "").code, 0);
+    let out = run(&mut fixture.queue("run", &[]), "");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stdout.contains(&step),
+        "the screen holds the whole line"
+    );
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    let prefix = format!("VERIFY {} red ", &head[..7]);
+    let line = inbox.strip_suffix('\n').expect("one whole line");
+    let verdict = line.strip_prefix(&prefix).expect("the VERIFY prefix");
+    assert!(!line.contains('\n'), "{line}");
+    assert_eq!(verdict.chars().count(), 200, "{line}");
+}
+
+#[test]
 fn a_dropped_running_head_is_stopped_and_not_printed() {
     let fixture = Fixture::new("vq-drop", "1");
     fixture.add_all();
