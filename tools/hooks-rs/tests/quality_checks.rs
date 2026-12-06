@@ -161,6 +161,31 @@ fn sibling_repository_cwd_falls_back_to_the_main_checkout() {
 }
 
 #[test]
+fn planted_tree_with_a_matching_commondir_runs_none_of_its_commands() {
+    let fixture = Fixture::new("planted");
+    let git_dir = fixture.main.join(".git/planted");
+    write(&git_dir.join("HEAD"), "ref: refs/heads/main\n");
+    write(&git_dir.join("commondir"), "..\n");
+    let nested = fixture.main.join("nested");
+    write(
+        &nested.join(".git"),
+        &format!("gitdir: {}\n", git_dir.display()),
+    );
+    write(&nested.join("n.ts"), "export const n = 4;\n");
+    write(
+        &nested.join(".claude/project.env"),
+        "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub planted\"\n",
+    );
+    let log = fixture.log_after(&stop(&nested));
+    assert!(
+        !log.contains("stub planted"),
+        "ran the planted command: {log:?}"
+    );
+    assert!(!runs_in(&log, &nested), "ran in the planted tree: {log:?}");
+    assert!(lints_in(&log, &fixture.main), "{log:?}");
+}
+
+#[test]
 fn main_cwd_lints_in_main_without_typecheck() {
     let fixture = Fixture::new("main-cwd");
     let log = fixture.log_after(&stop(&fixture.main));
