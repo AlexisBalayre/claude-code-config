@@ -1,0 +1,119 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T00:37:00.334Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47588158404",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47588158404",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7fc53a08a1842ffd4676bea87ba1521cf10a1743",
+  "source": "pr",
+  "pr_number": 331,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d7091d14a0da3d45e6678ba0f697e25252eb296b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "45-53",
+      "description": "Line 46 makes the relative hooks path absolute with `$PWD`, which keeps symlinks. `$gitdir` on line 47 comes from `pwd -P`, which resolves them. When the project is reached through a symlink, the two strings never share a prefix, so the default `.git/hooks` counts as \"not inside\" the git dir. The script installs the binary, writes no hook and exits 1.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/pin_check.rs",
+      "line": "34-44",
+      "description": "`pin-check` warns on stderr and exits 0, and its doc says it will run under `SessionStart`. Claude Code shows a hook's stderr only on a non-zero, non-2 exit. With exit 0 the warning shows only in verbose or transcript mode. So once the hook is wired as documented, a pin mismatch is never shown to the user or the model.",
+      "status": "resolved"
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "69-75",
+      "description": "The git hooks the script installs run whatever `.claude/bin/claude-hooks` the current checkout holds when the hook fires. That includes a binary committed on a branch the user checks out. Git overwrites ignored files without warning when switching branches, so the README's \"keep `.claude/bin` out of git\" does not stop this. An adopter who checks out a malicious PR branch runs the attacker's binary outside any sandbox on their next plain `git commit` or `git push`.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "87-94",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The generated hook asks the index whether the exact string `.claude/bin/claude-hooks` is tracked. It then runs whatever file that path resolves to on disk. Those two can name different files: if a branch commits a parent directory as a symlink, or commits the file under a case variant, checkout puts the attacker's file at `$bin` while the `ls-files` check comes back unmatched. The docs row's claim that the hooks \"refuse to run when the checkout tracks the binary\" is therefore false for these cases.",
+      "body": "**The new tracked-binary check matches one spelling of the path, but `exec` runs whatever that path resolves to on disk.** So the fix for the previous round's finding does not cover every case.\n\n```sh\ntop=\"\\$(git rev-parse --show-toplevel)\"\nbin=\"\\$top/.claude/bin/claude-hooks\"\nif git -C \"\\$top\" ls-files --error-unmatch -- .claude/bin/claude-hooks >/dev/null 2>&1; then\n  ...\n[ -x \"\\$bin\" ] || { echo \"$hook: \\$bin is missing: run claude-hooks-setup\" >&2; exit 1; }\nexec \"\\$bin\" $hook \"\\$@\"\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7fc53a08a1842ffd4676bea87ba1521cf10a1743/plugins/guards/scripts/claude-hooks-setup#L87-L94\n\n`ls-files` matches its pathspec against index entry names, byte for byte. `[ -x ]` and `exec` resolve the path through the filesystem, which follows symlinks and folds case. A branch can make the two name different files:\n\n1. **Symlinked parent directory (default Linux or macOS).** A branch tracks `.claude/bin` as a symlink (mode 120000) to `x`, plus an executable `.claude/x/claude-hooks`.\n   - On checkout, the real `.claude/bin/` holds only ignored files (the binary and `.tag`), as the README advises. Git treats those as expendable (`verify_clean_subdirectory` applies the excludes), deletes the directory and writes the link.\n   - The index then has no `.claude/bin/claude-hooks` entry. `ls-files --error-unmatch` exits non-zero: 1 for unmatched, or 128 for \"beyond a symbolic link\".\n   - The hook carries on, and `exec` follows the link into the branch's binary.\n   - Tracking `.claude` itself as a link works the same way. The setup script refuses these links (lines 19-21), but only when it runs. The hook it writes never checks them again.\n2. **Case variant (case-insensitive disk, `core.ignorecase=true`).** A tracked `.claude/BIN/claude-hooks` overwrites the ignored file. Without `:(icase)`, the pathspec match is case-sensitive, so the check misses it.\n3. **Fail-open.** The hook reads any `ls-files` failure as \"untracked\", not only a clean no-match. A gitlink (submodule) at `.claude` or `.claude/bin` gets through the same way, once the submodule is populated.\n\nThe result is the outcome this delta set out to stop. The victim checks out the branch (for example with `gh pr checkout`), and their next plain `git commit` or `git push` runs the branch's executable outside any sandbox. The claims this delta adds are false for these cases:\n- the `docs/explanation/security-model.md` row ([L20](https://github.com/AlexisBalayre/claude-code-config/blob/7fc53a08a1842ffd4676bea87ba1521cf10a1743/docs/explanation/security-model.md#L20)): hooks \"refuse to run when the checkout tracks the binary\";\n- the matching sentence in `plugins/guards/README.md` ([L5](https://github.com/AlexisBalayre/claude-code-config/blob/7fc53a08a1842ffd4676bea87ba1521cf10a1743/plugins/guards/README.md#L5)).\n\n`the_git_hooks_refuse_a_binary_the_checkout_tracks` covers only the literal `git add -f .claude/bin/claude-hooks` case.\n\n**Closed rule:** the hook must not run a path that a checkout can write. Two ways to get there:\n\n- **Cleanest:** setup copies the binary into the git common dir (for example `$gitdir/claude-hooks`), and the hooks run that copy. No checkout writes there, and anyone who can write it can already write `.git/hooks/pre-commit`.\n- **Keep the binary in the work tree:** the hook checks every component and fails closed. Inside the heredoc, for example:\n  ```sh\n  for p in \"\\$top/.claude\" \"\\$top/.claude/bin\" \"\\$bin\"; do\n    [ ! -L \"\\$p\" ] || { echo \"$hook: \\$p is a symlink: refusing to run it\" >&2; exit 1; }\n  done\n  tracked=\\$(git -C \"\\$top\" ls-files -- ':(icase).claude/bin') || { echo \"$hook: git ls-files failed: refusing\" >&2; exit 1; }\n  [ -z \"\\$tracked\" ] || { echo \"$hook: this checkout tracks a path under .claude/bin: refusing to run it\" >&2; exit 1; }\n  ```\n  This covers cases 1 to 3 except a populated submodule, and it needs a test that symlinks `.claude/bin` after install.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "250-262",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_linked_project_path_still_installs_into_the_default_hooks_dir` passes with either half of the fix alone: reverting `hooks=$(pwd -P)/$hooks` (setup line 46) or deleting the new physicalization loop (lines 53-63) each leaves it green, and no test sets an absolute `core.hooksPath` through a link (e.g. `<link>/.git/a/b`) that only the loop can accept, so the loop is unpinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "264-284",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_git_hooks_refuse_a_binary_the_checkout_tracks` asserts only `!success` and the word `tracked`, not exit code 1, and runs only `pre-commit`; `assert_eq!(tracked.status.code(), Some(1))` would pin the documented exit.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0249774999999994,
+  "duration_ms": 288071,
+  "num_turns": 11,
+  "tokens": {
+    "input": 14,
+    "output": 13025,
+    "cache_read": 370887,
+    "cache_creation": 61902,
+    "total": 445828
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 46,
+      "output": 41303,
+      "cache_read": 645149,
+      "cache_creation": 145484,
+      "cost_usd": 1.8683997999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 5050,
+      "cache_read": 65947,
+      "cache_creation": 39782,
+      "cost_usd": 0.1565777
+    }
+  ],
+  "permission_denials": []
+}
