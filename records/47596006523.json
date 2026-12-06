@@ -1,0 +1,123 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T02:07:06.239Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47596006523",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47596006523",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0aa0f34e111938d055f066d25792d77f565b84ef",
+  "source": "pr",
+  "pr_number": 347,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/push_gate.rs",
+      "line": "562-573",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The late-file check runs right after the hook answers, which is about 3 s before the probe would touch the file. The `kill -0` poll runs for up to 10 s, which is longer than the probe's natural 5 s life. So a probe that was never killed still passes both checks.",
+      "body": "**The budget-cut test still passes when the probe's group is never killed.**\n\n`$$` in `GIT_SSH_COMMAND` is the `sh -c` that git starts for the ssh transport. That shell is a child of `git ls-remote` (`child.id()`). It sits in the setsid'd group but does not lead it. The test passes on two broken versions of `on_remote`:\n\n- **(a)** the deadline arm returns without killing (`Ok(None) => return false`);\n- **(b)** the kill hits only the leader (`libc::kill(child.id() as i32, SIGKILL)` instead of `-pgid`).\n\nIn both, the hook still answers `ask` at about 2 s. Then:\n\n1. Line 562 checks for `late` at about 2 s and passes, because the `touch` is not due until 5 s.\n2. The surviving `sh` touches `late` at 5 s and exits. git or init reaps it.\n3. `kill -0` then fails partway through the 10 s poll, so `gone` is true and line 573 passes.\n\nThe test catches a cut at the whole 8 s budget. It misses a kill that never reaches the group, and the group kill is what `setsid` and the `-group` target are there for. Per `docs/conventions/testing.md`, \"A bug fix lands with a regression test that fails without the fix.\"\n\nThe fix is to check `late` after the pid poll, not before it. A killed `sh` never reaches the `touch`. A surviving `sh` exits only after the touch, so `late` exists by the time `kill -0` fails. Either outcome gives the same answer every run, with no extra sleep:\n\n```rust\n    expect_decision(&mut gate, \"ask\", &fixture.at(\"cut\"), PUSH_X, \"feature/x\");\n    let pid = std::fs::read_to_string(&pid_file).expect(\"the probe ran\");\n    let gone = (0..200).any(|_| { /* unchanged */ });\n    assert!(gone, \"the probe {} outlived the hook\", pid.trim());\n    assert!(!Path::new(&late).exists(), \"the probe outlived its cut\");\n```\n\nWith that change, the comment at lines 546-549 (\"the file check needs no wait\") also needs rewording: the file is checked once the probe's shell is gone, because a killed shell never touches it and one the kill missed exits only after the touch.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0aa0f34e111938d055f066d25792d77f565b84ef/tools/hooks-rs/tests/push_gate.rs#L546-L573>\n<https://github.com/AlexisBalayre/claude-code-config/blob/0aa0f34e111938d055f066d25792d77f565b84ef/tools/hooks-rs/src/push_gate.rs#L656-L672>",
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The PR body says \"Part of #333\" and \"#333 closes with #344's fix\". Ticket #333's Done-when still includes \"the verify_queue, gate_lock and push_gate tests pass 20 runs in a row with three copies running in parallel\", and the PR itself says that criterion is unmet. The commit's body still says `Closes #333`. GitHub closes an issue from a closing keyword in any commit that reaches the default branch. That covers a merge commit or a rebase merge. A squash merge's default message lists the branch's commit messages, so it would carry the keyword too. Merging as it stands can therefore close #333 early, against the PR's own declaration.",
+      "body": "**A commit message still says `Closes #333`, so merging can close the ticket early.**\n\nThe PR body now reads `Part of #333` and says \"#333 closes with #344's fix\". The body of commit 6934cd1 (\"test(hooks-rs): wait on events, not on the clock, in the queue and gate tests\") still contains `Closes #333`.\n\nTicket #333's Done when: \"the verify_queue, gate_lock and push_gate tests pass 20 runs in a row with three copies running in parallel\". This PR's own `## Done` says that criterion is not met.\n\nThe lead merges with `gh pr merge <pr> --squash --match-head-commit <head>` (`.claude/skills/lead/SKILL.md`) and passes no `--body`. GitHub's default squash message for a multi-commit PR lists every commit message, so the keyword reaches `main` and closes #333 on merge.\n\nTo fix, reword that commit to `Part of #333` before merging, or merge with a squash body that leaves out the keyword.\n\n<https://github.com/AlexisBalayre/claude-code-config/commit/6934cd107d387fa76fa881d26bd4fdc3d6a2556c>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/push_gate.rs",
+      "line": "565-573",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The pid poll treats a zombie as alive. The group SIGKILL kills git and its `sh` together, and the hook reaps only git, so the orphaned `sh` waits for PID 1 to reap it while `kill -0` keeps succeeding. In a container whose PID 1 does not reap orphans (e.g. `cargo test` run as PID 1 without `--init`), the test fails with \"outlived the hook\" even though the cut worked. Treating a `Z` state as gone (`ps -o stat=` or `/proc/<pid>/stat`) avoids this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/push_gate.rs",
+      "line": "557",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`SECONDS=6` leaves the probe 2 s, and `on_remote` starts no probe when less than 1 s is left. If the hook's startup stalls for more than 1 s under parallel verify, no probe runs and `expect(\"the probe ran\")` fails: a timing limit of the kind the ticket sets out to remove. `SECONDS=5` (a 3 s budget), with the late touch kept 3 s past the cut, widens the margin.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "613-614",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "The comment above `on_remote` says \"The crate's only unsafe\", but `unsafe` also appears in common.rs, gate_lock.rs and verify_queue.rs (which carry `#![allow(unsafe_code)]`). Dropping \"The crate's only unsafe:\" leaves a WHY that is still true.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4032678,
+  "duration_ms": 319779,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 16905,
+    "cache_read": 426788,
+    "cache_creation": 62455,
+    "total": 506166
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 84,
+      "output": 42385,
+      "cache_read": 1454148,
+      "cache_creation": 146687,
+      "cost_usd": 2.0596656
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 12289,
+      "cache_read": 203787,
+      "cache_creation": 80103,
+      "cost_usd": 0.3436022
+    }
+  ],
+  "permission_denials": []
+}
