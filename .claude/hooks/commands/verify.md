@@ -30,7 +30,7 @@ The log opens without following a link and is refused when it has another hard l
 The branch's code (install scripts, build script, tests) runs with the lead's rights, outside any sandbox.
 It refuses as `store` does.
 
-Each locked gate step is announced by a `# step <n>: <command>` line in the output, and the detail comes from the text after the red step's own marker, so a green step's output never names a red one.
+Each locked gate step is announced by a `# step <nonce> <n>: <command>` line in the output, the nonce unique to the run, and the detail comes from the text after the red step's own marker, so a green step's output never names a red one and the markers of a nested verify in a step's output are ignored.
 The detail has no control character and at most 160 characters.
 
 # `verify <commit id> --test <binary>`
