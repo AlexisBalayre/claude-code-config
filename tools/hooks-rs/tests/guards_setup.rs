@@ -73,6 +73,14 @@ impl World {
         self.command_from_release().output().unwrap()
     }
 
+    /// The setup run from another checkout of the same repository.
+    fn setup_in(&self, dir: &std::path::Path) -> Output {
+        self.command_from_release()
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    }
+
     fn read(&self, rel: &str) -> Option<String> {
         std::fs::read_to_string(self.project().join(rel)).ok()
     }
@@ -612,6 +620,18 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(wt.join("ran").exists());
     std::fs::remove_file(wt.join("ran")).unwrap();
+    // The same from a subdirectory: the hook reads the profile relative to the checkout's top.
+    std::fs::create_dir_all(wt.join("sub")).unwrap();
+    let out = Command::new(project.join(".git/hooks/pre-commit"))
+        .current_dir(wt.join("sub"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "from sub: {}", stderr(&out));
+    assert!(wt.join("sub/ran").exists());
 
     // The released binary reads the worktree's own copy, so the pin covers it too.
     std::fs::write(&own, "LINT_CMD=\"touch pwned\"\n").unwrap();
@@ -623,8 +643,17 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
         stderr(&out)
     );
     assert!(!wt.join("ran").exists(), "the binary ran");
-    std::fs::write(&own, "LINT_CMD=\"true\"\n").unwrap();
-    with_env(&world, "LINT_CMD=\"touch pwned\"\n");
+
+    // Rerunning the setup in the worktree pins its lines too, so its change commits.
+    let out = world.setup_in(&wt);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = hook("pre-commit");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(wt.join("ran").exists());
+    std::fs::remove_file(wt.join("ran")).unwrap();
+
+    // A change to main's file is still refused there.
+    with_env(&world, "LINT_CMD=\"touch other\"\n");
     for name in ["pre-commit", "pre-push"] {
         let out = hook(name);
         assert!(!out.status.success(), "{name}");
