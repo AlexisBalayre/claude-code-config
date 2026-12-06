@@ -1,0 +1,105 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T19:24:10.714Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47690635849",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47690635849",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3d0e29fe6ed60f17bac7a1638ad2189d57a4c183",
+  "source": "pr",
+  "pr_number": 364,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "1e4df6133ea60683ea215075edf0a41d7216075e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "58, 115",
+      "description": "The hook now hashes the main checkout's project.env, but the binary it runs is pinned by sha256 to release v1.21.0, which reads the firing checkout's project.env. A worktree's changed LINT_CMD/INSTALL_CMD now passes the pin and runs outside the sandbox. Before this delta the hook refused it.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "setup.sh",
+      "line": "28",
+      "description": "Test adequacy: the fallback arm `(*) f=.claude/project.env` of the pin command is reached by no test. Nothing in tools/hooks-rs/tests/setup.rs or tools/hooks-rs/tests/guards_setup.rs uses `--separate-git-dir`, a bare repo, or any common dir that isn't `/*/.git`. The only `--separate-git-dir` fixture is tools/hooks-rs/tests/ensure_deps.rs:1186, and it exercises ensure-deps, not the git hooks' pin.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "29-31, 38",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Setup pins only the main checkout's lines, but the hook now requires the firing checkout's own project.env to hash to that same pin. Any worktree whose pinned lines differ from main's has every commit and push refused, and rerunning setup cannot clear it. The refusal text tells the user to rerun setup, and the README and the guards message say setup also pins the firing checkout's own lines, which is false since 3d0e29f. The template's own /adapt-to-project, which is required to run in a worktree, hits this.",
+      "body": "**A worktree that legitimately changes a pinned key can never commit or push, and rerunning setup does not help.**\n\nSince 3d0e29f, setup hashes **only the main checkout's** lines:\n\n```sh\nPIN=$( (eval \"$PINNED\"; p=$1; eval \"$LINES\") | $HASH | cut -d' ' -f1)\n```\n\n`set -- \"$m\"` runs first, so `$1` is always main's file. The generated hook then requires **each** file to equal that one value: main's, and also the firing checkout's `.claude/project.env` whenever `-ef` says it is a different file.\n\n```sh\nfor p; do h=\"$({ $LINES; } | $HASH | cut -d' ' -f1)\"; [ \"$h\" = \"$PIN\" ] || exit 1; done\n```\n\nSo a linked worktree whose `LINT_CMD`/`INSTALL_CMD`/`DEPS_LOCKFILES`/`DEPS_DIRS` lines differ from main's working copy has every `pre-commit` and `pre-push` refused. That includes a worktree with no such lines while main has some.\n\nRerunning setup from that worktree does not clear it. `--git-common-dir` still resolves to main's `.git`, so setup pins main's lines again.\n\n**How it got here:**\n- At the merge base, the hook hashed the firing checkout's file, and a rerun in the worktree cleared the refusal.\n- At d16eb92, the pin covered both files, so a rerun also cleared it.\n- 3d0e29f lost that.\n\n**Where it reaches:**\n- `/adapt-to-project` (`.claude/skills/adapt-to-project/SKILL.md`): step 1.1 requires a worktree on a feature branch, step 4.1 fills `LINT_CMD`/`INSTALL_CMD` in that worktree's `project.env`, and step 9 commits it. After step 4.1, every commit and push in that worktree is refused.\n- Any PR that changes a pinned key hits the same wall. So does every existing worktree on an older branch once such a PR merges and setup is rerun.\n- `setup.sh:38`: the refusal says \"run bash setup.sh: it pins the main checkout's lines for every worktree\". Following it changes nothing.\n- `plugins/guards/scripts/claude-hooks-setup:60-62, 118`: the same pin logic. The refusal says \"it pins the main checkout's lines and the firing checkout's own\", which is false.\n- `plugins/guards/README.md:5`: \"A rerun pins the main checkout's lines for every worktree of the repository, plus the firing checkout's own at the time\". This is false too. So is the advice to \"rerun it after `/adapt-to-project` fills them\".\n\nThe delta's tests cover a worktree whose file equals main's (it passes) and a hostile one (it refuses). No test covers a legitimate change made in a worktree followed by a setup rerun there.\n\n**Direction:** also record the firing checkout's own hash at setup, for example `OWN=$( (p=.claude/project.env; eval \"$LINES\") | $HASH | cut -d' ' -f1)`. Then have the hook accept each file when it equals `$PIN` or `$OWN`, still checking each file on its own. A rerun in the worktree then clears its refusal, and main's file and a hostile branch's file stay checked. Whatever you choose, make both refusal messages and the README sentence match, and add a test where setup reruns in a worktree after its lines change.\n\nCode:\n- https://github.com/AlexisBalayre/claude-code-config/blob/3d0e29fe6ed60f17bac7a1638ad2189d57a4c183/setup.sh#L29-L38\n- https://github.com/AlexisBalayre/claude-code-config/blob/3d0e29fe6ed60f17bac7a1638ad2189d57a4c183/plugins/guards/scripts/claude-hooks-setup#L60-L62\n- https://github.com/AlexisBalayre/claude-code-config/blob/3d0e29fe6ed60f17bac7a1638ad2189d57a4c183/plugins/guards/scripts/claude-hooks-setup#L118\n- https://github.com/AlexisBalayre/claude-code-config/blob/3d0e29fe6ed60f17bac7a1638ad2189d57a4c183/plugins/guards/README.md#L5",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "490-524",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test runs the hook in a linked worktree that has no .claude/project.env, or runs it from a subdirectory of a worktree. Both paths of the new two-file check (the empty hash refusing, and `cd \"$top\"` before the relative second path) are pinned only in the main checkout. The same gap is in guards_setup.rs.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1788219,
+  "duration_ms": 247339,
+  "num_turns": 12,
+  "tokens": {
+    "input": 14,
+    "output": 11548,
+    "cache_read": 347113,
+    "cache_creation": 55757,
+    "total": 414432
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 66,
+      "output": 37552,
+      "cache_read": 1058510,
+      "cache_creation": 173505,
+      "cost_usd": 1.997802
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 5813,
+      "cache_read": 133114,
+      "cache_creation": 43817,
+      "cost_usd": 0.1810199
+    }
+  ],
+  "permission_denials": []
+}
