@@ -1,0 +1,74 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T12:51:51.713Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47651433357",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47651433357",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2fd226ea7ba93c1eba1e13dd89d05853c70e0b3d",
+  "source": "pr",
+  "pr_number": 328,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "8d7188d700b808225b5b5ca5755b223a09803b9b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "423-454",
+      "description": "Test adequacy: `runs_the_crate_gates_for_a_doc_only_commit_on_a_stamp_the_worktree_holds` stays green even if `verify::run` passes `true` instead of `false` for `lead_stamps` (`src/verify.rs:74`). Its `second_run` fixture's crate has no `build.rs` and no `tests/` directory, so `crate_text` returns `None` and `docs_only_since_stamp` says no whatever the flag is. Nothing pins that a worker's own `verify` never skips.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5853195,
+  "duration_ms": 68889,
+  "num_turns": 11,
+  "tokens": {
+    "input": 16,
+    "output": 4715,
+    "cache_read": 344416,
+    "cache_creation": 37148,
+    "total": 386295
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 16,
+      "output": 4715,
+      "cache_read": 344416,
+      "cache_creation": 37148,
+      "cost_usd": 0.46043120000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3304,
+      "cache_read": 100098,
+      "cache_creation": 32721,
+      "cost_usd": 0.1248883
+    }
+  ],
+  "permission_denials": []
+}
