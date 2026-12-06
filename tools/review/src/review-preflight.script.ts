@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges } from "./kept-verdict.utils";
+import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges, parseHeadReview } from "./kept-verdict.utils";
 import {
   budgetDecision,
   decideMode,
@@ -86,9 +86,7 @@ function headReview(sha: string): HeadReview | null {
     "--jq",
     '.statuses[] | select(.context == "claude-review") | .state + "\\t" + (.description // "")',
   );
-  if (line === "") return null;
-  const tab = line.indexOf("\t");
-  return { state: line.slice(0, tab), description: line.slice(tab + 1) };
+  return parseHeadReview(line);
 }
 
 function headReviewState(sha: string): string | null {

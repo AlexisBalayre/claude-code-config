@@ -88,6 +88,17 @@ export interface HeadReview {
 }
 
 /**
+ * Reads the `<state>\t<description>` line the status query prints. The caller's
+ * trim drops the tab of an empty description, so a line with no tab is a state
+ * alone; an empty line is no status.
+ */
+export function parseHeadReview(line: string): HeadReview | null {
+  if (line === "") return null;
+  const tab = line.indexOf("\t");
+  return tab < 0 ? { state: line, description: "" } : { state: line.slice(0, tab), description: line.slice(tab + 1) };
+}
+
+/**
  * True when the head's `claude-review` status is already a verdict of its own
  * (anything but unset or `pending`, which is only a wait): a carry never
  * overwrites it. A status this very carry from `before` posted is no verdict of

@@ -5,6 +5,7 @@ import {
   minorOnlyPush,
   minorRanges,
   onlyMinorLines,
+  parseHeadReview,
 } from "@src/kept-verdict.utils";
 import type { PriorRecord } from "@src/preflight.utils";
 import { describe, expect, it } from "vitest";
@@ -115,6 +116,24 @@ describe("onlyMinorLines", () => {
 
   it("refuses a hunk header it cannot read", () => {
     expect(onlyMinorLines("diff --git a/a.ts b/a.ts\n@@ garbage @@\n", minors)).toBe(false);
+  });
+});
+
+describe("parseHeadReview", () => {
+  it("splits the state from the description", () => {
+    expect(parseHeadReview("success\tno blocking issues")).toEqual({ state: "success", description: "no blocking issues" });
+  });
+
+  it("keeps the whole state when the description is empty and the trim dropped the tab", () => {
+    expect(parseHeadReview("success")).toEqual({ state: "success", description: "" });
+  });
+
+  it("splits at the first tab only", () => {
+    expect(parseHeadReview("failure\ta\tb")).toEqual({ state: "failure", description: "a\tb" });
+  });
+
+  it("is none for no status", () => {
+    expect(parseHeadReview("")).toBeNull();
   });
 });
 
