@@ -605,8 +605,18 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
             .output()
             .unwrap()
     };
-    // The worktree's own copy is not what the binary reads, so changing it moves no pin.
-    std::fs::write(wt.join(".claude/project.env"), "LINT_CMD=\"touch pwned\"\n").unwrap();
+    // The released binary reads the worktree's own copy, so the pin covers it too.
+    let own = wt.join(".claude/project.env");
+    std::fs::write(&own, "LINT_CMD=\"touch pwned\"\n").unwrap();
+    let out = hook("pre-commit");
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("changed since claude-hooks-setup"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!wt.join("ran").exists(), "the binary ran");
+    std::fs::remove_file(&own).unwrap();
     let out = hook("pre-commit");
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(wt.join("ran").exists());
@@ -623,6 +633,43 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
         );
     }
     assert!(!wt.join("ran").exists(), "the binary ran");
+}
+
+#[test]
+fn a_repository_whose_git_directory_is_elsewhere_pins_its_own_profile() {
+    let world = World::new("setup-env-separate", Some(MARKING));
+    let project = world.project();
+    let gitdir = world.dir.path().join("gitdir");
+    git(
+        &project,
+        &["init", "-q", "--separate-git-dir", gitdir.to_str().unwrap()],
+    );
+    with_env(&world, "LINT_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    let hook = || {
+        Command::new(gitdir.join("hooks/pre-commit"))
+            .current_dir(&project)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    };
+    let out = hook();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(project.join("ran").exists());
+
+    std::fs::remove_file(project.join("ran")).unwrap();
+    with_env(&world, "LINT_CMD=\"touch pwned\"\n");
+    let out = hook();
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("changed since claude-hooks-setup"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!project.join("ran").exists(), "the binary ran");
 }
 
 #[test]

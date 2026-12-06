@@ -23,8 +23,9 @@ mkdir -p "$HOOKS"
 if command -v shasum >/dev/null 2>&1; then HASH='shasum -a 256'; else HASH=sha256sum; fi
 # The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
 # The binary reads them from the main checkout (the parent of a .git common dir, else this
-# checkout), so the pin hashes that file, whichever worktree the hook fires in.
-PINNED='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); case $f in (/*/.git) f=${f%/.git}/.claude/project.env;; (*) f=.claude/project.env;; esac; LC_ALL=C grep -a -v "^[[:space:]]*#" "$f" 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true'
+# checkout); a binary copy older than that reads the firing checkout's own. The pin hashes both
+# files (the second only when it is another file), so a change to either refuses.
+PINNED='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); case $f in (/*/.git) m=${f%/.git}/.claude/project.env;; (*) m=.claude/project.env;; esac; set -- "$m"; [ .claude/project.env -ef "$m" ] || set -- "$m" .claude/project.env; for p; do LC_ALL=C grep -a -v "^[[:space:]]*#" "$p" 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true; done'
 PIN=$( (eval "$PINNED") | $HASH | cut -d' ' -f1)
 for hook in pre-commit pre-push; do
   cat >"$HOOKS/$hook" <<HOOK
@@ -33,7 +34,7 @@ for hook in pre-commit pre-push; do
 bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
 [ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash setup.sh" >&2; exit 1; }
 pinned="\$(cd "\$(git rev-parse --show-toplevel)" && { $PINNED; } | $HASH | cut -d' ' -f1)"
-[ "\$pinned" = "$PIN" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since setup: refusing to run them; read the diff of the whole file (setup.sh sources it), then run bash setup.sh: it pins the main checkout's lines for every worktree">&2; exit 1; }
+[ "\$pinned" = "$PIN" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since setup: refusing to run them; read the diff of the whole file (setup.sh sources it), then run bash setup.sh: it pins the main checkout's lines for every worktree" >&2; exit 1; }
 exec "\$bin" $hook "\$@"
 HOOK
   chmod +x "$HOOKS/$hook"
