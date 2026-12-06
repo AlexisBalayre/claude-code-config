@@ -46,6 +46,9 @@ pub fn run() {
     .collect();
     let payload = payload().unwrap_or_else(|| deny("unreadable request"));
     let input = &payload["tool_input"];
+    if crate::worker_permission::names_review_marker(&input.to_string()) {
+        deny("a review marker is the repository owner's own to type in a PR comment; a worker file may not carry one. Name it without the colon.");
+    }
     let Some(named) = input["file_path"]
         .as_str()
         .or(input["notebook_path"].as_str())

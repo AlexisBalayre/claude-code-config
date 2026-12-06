@@ -217,3 +217,23 @@ fn an_unreadable_payload_is_denied() {
     let out = run(&mut hook("worker-fence"), "{not json");
     assert!(out.stdout.contains("unreadable request"), "{}", out.text());
 }
+
+#[test]
+fn a_file_write_carrying_a_review_marker_is_denied() {
+    let fence = Fence::new("wf-marker");
+    let path = fence.work.join("handoffs/body.md");
+    let call =
+        |content: String| fence.call("Write", json!({"file_path": &path, "content": content}));
+    assert_eq!(
+        call(format!("{} src/a.ts:10 #400\n", concat!("review-", "cut:"))),
+        "deny"
+    );
+    assert_eq!(
+        call(format!("{} src/a.ts:10\n", concat!("Review-", "Overrule:"))),
+        "deny"
+    );
+    assert_eq!(
+        call("name the review-cut marker without the colon\n".to_owned()),
+        "none"
+    );
+}

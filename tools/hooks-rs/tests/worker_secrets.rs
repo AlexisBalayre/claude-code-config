@@ -394,3 +394,20 @@ fn another_workers_stored_merge_command_is_denied() {
         "deny"
     );
 }
+
+#[test]
+fn a_review_marker_in_a_bash_call_is_denied() {
+    let cut = concat!("review-", "cut:");
+    let overrule = concat!("Review-", "Overrule:");
+    for command in [
+        format!("gh pr comment 5 --body '{cut} src/a.ts:10 #400'"),
+        format!("gh issue comment 7 -R o/r --body '{overrule} src/a.ts:10'"),
+        format!("gh pr comment 5 --body \"x\n{cut} a:1 #2\""),
+    ] {
+        assert_eq!(decision(&command), "deny", "{command}");
+    }
+    assert_eq!(
+        decision("gh pr comment 5 --body 'the review-cut word'"),
+        "none"
+    );
+}

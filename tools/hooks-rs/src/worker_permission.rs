@@ -609,6 +609,13 @@ pub fn run_secrets() {
     {
         return;
     }
+    if names_review_marker(command) {
+        secrets_deny(
+            "a review marker, which only the repository owner's own PR comment may carry",
+            false,
+        );
+        return;
+    }
     // A newline ends a command, but a backslash-newline is a continuation, which `shell_words`
     // drops only if it still sees it: a backslash that an earlier backslash escapes is none.
     let mut flat = String::new();
@@ -806,6 +813,14 @@ pub fn run_secrets() {
     };
     let Some(shown) = shown else { return };
     secrets_deny(&named("a secrets tool", &shown), true);
+}
+
+/// Whether `text` carries a review marker (`review-cut:` or `review-overrule:`), in any letter
+/// case. Only the repository owner's own PR comment may carry one, so `worker-secrets` and
+/// `worker-fence` refuse it in any worker call or file write: `names_merge` runs only for a
+/// call that asks permission, and a plain `gh pr comment` never does.
+pub fn names_review_marker(text: &str) -> bool {
+    pattern(r"(?i)review-(cut|overrule):").is_match(&text.replace(['\\', '"', '\''], ""))
 }
 
 fn secrets_deny(shown: &str, own: bool) {
