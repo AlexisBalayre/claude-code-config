@@ -1,0 +1,129 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T15:29:45.329Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47666938160",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47666938160",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a0d50014464c5cf5c9f8d810356cec13969bd55b",
+  "source": "pr",
+  "pr_number": 363,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/added_lines.rs",
+      "line": "62",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When SIZE_SKIP_PATHS_REGEX (or GENERATED_PATHS_REGEX) does not compile, `count` returns Err(2) and prints nothing. Only pre_push.rs:59-61 turns that into a message that names the keys. The other two callers stop with no explanation: `ready-check --body-file ... --branch` exits 2 silently through `unwrap_or_else(|code| exit(code))` (ready_check.rs:183), and the PR Size job fails on `counted=$(... added-lines ...)` with no ::error:: line (pr-size.yml:46, through added_lines.rs:104). This PR adds a second user-set key that can reach this silent path. Printing the stderr line once, inside `count` where `Regex::new(&skipped)` fails, would cover all three callers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/added_lines.rs",
+      "line": "56-62",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test sets GENERATED_PATHS_REGEX and SIZE_SKIP_PATHS_REGEX together, so a regression where the loop overwrites instead of appending (`skipped = extra`) passes the suite; a test pushing 5000 lines under each key's path plus 700 elsewhere, with both keys set, would catch it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pre_push.rs",
+      "line": "495",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The cannot-count refusal test only sets GENERATED_PATHS_REGEX='('; an invalid SIZE_SKIP_PATHS_REGEX is never exercised, so if the new key were silently ignored on a bad pattern the cap would fail open and the suite would still pass. A copy of the test with SIZE_SKIP_PATHS_REGEX='(' closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/path_guards.rs",
+      "line": "26",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Nothing asserts the PR's claim that only the size cap reads SIZE_SKIP_PATHS_REGEX: no protect-generated (path_guards.rs) or comment-pruner test sets the key and checks the path is still editable / still pruned, so a future change reading it there would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/pr-size.yml",
+      "line": "25-27, 46",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The CI size cap reads its skip patterns from the PR's own .claude/project.env (the job checks out the merge commit and added_lines::count loads project.env from that tree's toplevel), so a PR can set SIZE_SKIP_PATHS_REGEX='.' (or, before this PR, GENERATED_PATHS_REGEX='.') in its own diff and pass a cap the workflow describes as having 'no waiver'; the review preflight already avoids this by reading GENERATED_PATHS_REGEX from origin/<base>. The new key reaches the hole slightly more cheaply since it has no protect-generated side effect, but the job also builds the PR's own hooks binary and is not a required check.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported it did not open docs/conventions/core.md, docs/conventions/testing.md or the ADRs despite the brief naming them, so its written-rules audit rested on the diff and a docs grep; prose-accuracy checks were completed. Change is 37 lines and simplicity/qa covered adjacent ground, so the gap is small."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.5981385000000004,
+  "duration_ms": 116687,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 11074,
+    "cache_read": 203662,
+    "cache_creation": 45261,
+    "total": 260007
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 66,
+      "output": 24662,
+      "cache_read": 653484,
+      "cache_creation": 117671,
+      "cost_usd": 1.3483387999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 6267,
+      "cache_read": 184142,
+      "cache_creation": 67459,
+      "cost_usd": 0.24979969999999999
+    }
+  ],
+  "permission_denials": []
+}
