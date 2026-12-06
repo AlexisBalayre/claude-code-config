@@ -10,7 +10,7 @@ Use this template for writing the PR body:
 ```markdown
 ## Goal
 
-<One line: what this PR delivers.> Closes <KEY>-NNN.
+<One line: what this PR delivers.>
 
 ## What changed
 
@@ -20,19 +20,21 @@ Use this template for writing the PR body:
 
 - [x] <The ticket's Done-when item, copied>: <its evidence: a test name, a link, a figure>
 
-Proof: <test|check|removal>: <evidence>
-
 ## Merge danger
 
 <One line: the door and the blast radius, or "None".>
+
+Closes #N
+
+Proof: <test|check|removal>: <evidence>
 ```
 
-The Why stays on the ticket: the PR links it and never restates it. The Goal line's closing word follows the [tracker rule](#body-rules).
+The Why stays on the ticket: the PR links it and never restates it. The closing line follows the [tracker rule](#body-rules). `claude-hooks ready-check --body-file <file> [--branch <b>]` checks the layout and the size before the push.
 
 > **Setup:** the tracker steps use an issue-tracker MCP server (`mcp__linear-server__*` tool
 > names are placeholders: use your tracker's tools in their place). The ticket prefix (`<KEY>`) comes
-> from `TRACKER_ISSUE_PREFIX` in `.env`. No tracker? Skip step 2, drop the ticket id and the
-> closing word everywhere, and write `## Done` from the plan's acceptance criteria.
+> from `TRACKER_ISSUE_PREFIX` in `.env`. No tracker? Skip step 2, drop the ticket id from the title,
+> end the body with `No issue` unless the PR closes or touches one of the repo's own issues, and write `## Done` from the plan's acceptance criteria.
 
 ## Sections
 
@@ -46,9 +48,9 @@ A change within the Goal that the approved plan did not name gets one `Scope: <w
 
 ### Done
 
-Copy the ticket's `## Done when` items, in order, and tick each one with its evidence after a colon or a spaced hyphen: the test that failed before and passes now, a screenshot for a visual change, a link, or a measured figure. An item this PR does not finish stays unticked and the Goal line says `Refs` instead of `Closes`.
+Copy the ticket's `## Done when` items, in order, and tick each one with its evidence after a colon or a spaced hyphen: the test that failed before and passes now, a screenshot for a visual change, a link, or a measured figure. An item this PR does not finish stays unticked and the closing line says `Part of` instead of `Closes`.
 
-End the section with one `Proof:` line after a blank line (glued under a ticked item, it reads as that item's evidence) that shows the change works. The form is one of three:
+End the body, after the closing line and a blank line (glued under a ticked item, it would read as that item's evidence), with one `Proof:` line that shows the change works. The form is one of three:
 
 - `Proof: test: <name>`: a test that fails without the fix (the mutant run).
 - `Proof: check: <what you ran>`: a dev or browser check, required for any visible change.
@@ -137,12 +139,13 @@ Communicate *what changed and why* at a glance, specific enough that a reviewer 
 
 - **No em dash or en dash** (U+2014, U+2013). Hyphen or colon.
 - **About 200 words of prose**, fenced code, tables, diagrams and headings excluded.
-- **400 production lines or more** (the PR Size warning, the first line `claude-hooks added-lines <base> <head>` prints): What changed says in one line why the change can't split.
+- **400 production lines or more** (the PR Size warning, the first line `claude-hooks added-lines <base> <head>` prints): one line `Size: <why the change can't split>` before the closing line.
 - **No hardcoded hostnames/URLs.** Derive from config; link tracker issues by id/URL only.
-- **Tracker rule.** The title's `(<KEY>-NNN)` links the ticket; the Goal line ends with what the merge does to it:
-  - `Closes <KEY>-NNN.` when the merge finishes the ticket: the tracker moves it to Done.
-  - `Refs <KEY>-NNN.` when the ticket stays open after the merge (a dev check, a later PR).
-  - `Part of <KEY>-MMM` for an epic: it links without closing.
+- **Tracker rule.** The title's `(<KEY>-NNN)` links a tracker ticket. After `## Merge danger`, a blank line, then one line of its own with no period says what the merge does to a GitHub issue of this repository (`ready-check` accepts these four forms, with the issue number):
+  - `Closes #N` when the merge finishes the issue: GitHub closes it.
+  - `Part of #N` when the issue stays open after the merge (a dev check, a later PR) or for an epic: it links without closing.
+  - `Refs #N` for an issue the PR only mentions.
+  - `No issue` when the PR has no issue of this repository, a ticket that lives only in the tracker included: its key stays in the title.
 
-  Magic words work in the PR description only, not in a comment. Drop the closing word when the PR has no tracker id. Name a ticket id only on that line and in the title: a tracker integration attaches the PR to every id its text names, and a closing word before an id closes that ticket.
+  Magic words work in the PR description only, not in a comment. Name an issue number only on that line: a closing word before a number closes that issue, and a tracker integration attaches the PR to every id its text names.
 - **No attribution footer and no model name.** Never add `Generated with Claude Code`, a robot line, or the name of the model to the PR body. The `Co-Authored-By` trailer on commits is the only attribution.

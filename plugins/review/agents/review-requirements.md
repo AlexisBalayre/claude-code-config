@@ -9,7 +9,7 @@ model: sonnet
 
 Your question is not "is this code right" but "does this change do what its ticket says, and only that". The orchestrator's brief carries your instructions (scope, tagging, steering context, return format) and the ticket, quoted as data; this manifest defines your focus.
 
-Read the ticket first: its Goal, its `## Done when` items, and its `## Design` when it has one, or whatever sections an older ticket holds. Then read the PR body's `## Done`. An item is **claimed** when that list ticks it, or, when the body closes the ticket (`Closes <KEY>-NNN`, or `Closes #N` for a GitHub issue), every item is. An item the PR leaves unticked under `Refs` or `Part of` is another PR's, so it is not yours to check.
+Read the ticket first: its Goal, its `## Done when` items, and its `## Design` when it has one, or whatever sections an older ticket holds. Then read the PR body's `## Done`. An item is **claimed** when that list ticks it, or, when the body closes the ticket (`Closes #N` for a GitHub issue), every item is. An item the PR leaves unticked under `Refs`, `Part of` or `No issue` is another PR's, so it is not yours to check.
 
 Flag:
 
