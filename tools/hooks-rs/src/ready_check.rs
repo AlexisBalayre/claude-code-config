@@ -28,6 +28,18 @@ checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context stat
 /// `Proof: <test|check|removal>: <evidence>` line after a blank line, as the last line of the
 /// body; no `Generated with` footer.
 pub(crate) fn body_layout(body: &str) -> Vec<String> {
+    // An HTML comment does not render, so it is no part of the layout: the template's own
+    // trailing comment must not count as text after the Proof line.
+    let mut visible = String::new();
+    let mut rest = body;
+    while let Some(open) = rest.find("<!--") {
+        visible.push_str(&rest[..open]);
+        rest = rest[open..]
+            .find("-->")
+            .map_or("", |end| &rest[open + end + 3..]);
+    }
+    visible.push_str(rest);
+    let body = visible.as_str();
     let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
         .iter()
         .filter(|heading| !body.lines().any(|line| line.trim_end() == **heading))
@@ -134,7 +146,10 @@ fn check_draft(file: &str, branch: Option<&str>) -> ! {
                 .filter(|trunk| !trunk.is_empty())
                 .unwrap_or_else(|| "main".into());
         let upstream = format!("origin/{trunk}");
-        let base = git(".", &["merge-base", &upstream, branch]).unwrap_or_else(|| {
+        // The full ref, as pre-push has it: a local branch named `origin/<trunk>` would win
+        // over the remote-tracking ref on the short name.
+        let trunk_ref = format!("refs/remotes/{upstream}");
+        let base = git(".", &["merge-base", &trunk_ref, branch]).unwrap_or_else(|| {
             eprintln!("ready-check: no merge base of {upstream} and {branch}");
             exit(2)
         });

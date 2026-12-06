@@ -128,6 +128,46 @@ fn exits_2_on_a_missing_file_and_on_a_bad_form() {
     assert!(out.stderr.contains("--body-file"), "{}", out.stderr);
 }
 
+#[test]
+fn exits_2_on_a_body_file_that_is_a_link() {
+    let tmp = TempDir::new("rcd-link");
+    write(&tmp.path().join("real.md"), GOOD);
+    std::os::unix::fs::symlink(tmp.path().join("real.md"), tmp.path().join("pr.md"))
+        .expect("plant the link");
+    let out = run(
+        hook("ready-check")
+            .args(["--body-file", "pr.md"])
+            .current_dir(tmp.path()),
+        "",
+    );
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.stderr.contains("a link"), "{}", out.stderr);
+}
+
+#[test]
+fn ignores_html_comments_in_the_body() {
+    let template_tail =
+        "\n<!-- One line: the door.\n     Proof: <test|check|removal>: <evidence> -->\n";
+    let body = GOOD.replace("## Goal\n", "## Goal\n<!-- a comment -->\n") + template_tail;
+    assert!(body_row("rcd-comment", &body).starts_with("PASS body:"));
+    // An unclosed comment hides the rest, the Proof line included.
+    let open = GOOD.replace("Proof:", "<!-- Proof:");
+    assert!(body_row("rcd-open-comment", &open).starts_with("FAIL body:"));
+}
+
+#[test]
+fn takes_the_remote_ref_over_a_local_branch_named_like_it() {
+    let tmp = sized("rcd-stray", 400);
+    git(tmp.path(), &["branch", "origin/main", "feature"]);
+    let out = check(tmp.path(), GOOD, Some("feature"));
+    assert_eq!(
+        size_row(&out),
+        "FAIL size: 400 production lines over origin/main, fails at 800: from 400 the body needs a \"Size: <why it cannot split>\" line",
+        "{}",
+        out.text()
+    );
+}
+
 /// A repo whose `origin/main` is the base and whose `feature` branch adds `lines` lines.
 fn sized(name: &str, lines: usize) -> TempDir {
     let tmp = TempDir::new(name);

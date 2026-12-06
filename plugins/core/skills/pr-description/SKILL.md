@@ -34,7 +34,7 @@ The Why stays on the ticket: the PR links it and never restates it. The closing 
 > **Setup:** the tracker steps use an issue-tracker MCP server (`mcp__linear-server__*` tool
 > names are placeholders: use your tracker's tools in their place). The ticket prefix (`<KEY>`) comes
 > from `TRACKER_ISSUE_PREFIX` in `.env`. No tracker? Skip step 2, drop the ticket id from the title,
-> keep the closing line on the repo's own issue, and write `## Done` from the plan's acceptance criteria.
+> end the body with `No issue` unless the PR closes or touches one of the repo's own issues, and write `## Done` from the plan's acceptance criteria.
 
 ## Sections
 
@@ -141,11 +141,11 @@ Communicate *what changed and why* at a glance, specific enough that a reviewer 
 - **About 200 words of prose**, fenced code, tables, diagrams and headings excluded.
 - **400 production lines or more** (the PR Size warning, the first line `claude-hooks added-lines <base> <head>` prints): one line `Size: <why the change can't split>` before the closing line.
 - **No hardcoded hostnames/URLs.** Derive from config; link tracker issues by id/URL only.
-- **Tracker rule.** The title's `(<KEY>-NNN)` links the ticket. After `## Merge danger`, a blank line, then one line of its own with no period says what the merge does to it (`ready-check` accepts these four forms, with the issue number):
-  - `Closes #N` when the merge finishes the ticket: the tracker moves it to Done.
-  - `Part of #N` when the ticket stays open after the merge (a dev check, a later PR) or for an epic: it links without closing.
-  - `Refs #N` for a ticket the PR only mentions.
-  - `No issue` when the PR has no ticket.
+- **Tracker rule.** The title's `(<KEY>-NNN)` links a tracker ticket. After `## Merge danger`, a blank line, then one line of its own with no period says what the merge does to a GitHub issue of this repository (`ready-check` accepts these four forms, with the issue number):
+  - `Closes #N` when the merge finishes the issue: GitHub closes it.
+  - `Part of #N` when the issue stays open after the merge (a dev check, a later PR) or for an epic: it links without closing.
+  - `Refs #N` for an issue the PR only mentions.
+  - `No issue` when the PR has no issue of this repository, a ticket that lives only in the tracker included: its key stays in the title.
 
-  Magic words work in the PR description only, not in a comment. Name a ticket id only on that line and in the title: a tracker integration attaches the PR to every id its text names, and a closing word before an id closes that ticket.
+  Magic words work in the PR description only, not in a comment. Name an issue number only on that line: a closing word before a number closes that issue, and a tracker integration attaches the PR to every id its text names.
 - **No attribution footer and no model name.** Never add `Generated with Claude Code`, a robot line, or the name of the model to the PR body. The `Co-Authored-By` trailer on commits is the only attribution.
