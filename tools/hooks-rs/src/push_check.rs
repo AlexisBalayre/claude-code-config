@@ -6,6 +6,20 @@ use crate::ready_check::sha7;
 use regex_lite::Regex;
 use std::path::Path;
 
+/// One row a commit: its id, then each `Agent-Session` value, tab-separated.
+pub(crate) const TRAILER_FORMAT: &str =
+    "--format=%H%x09%(trailers:key=Agent-Session,valueonly,separator=%x09)";
+
+/// The short ids of the rows of a `TRAILER_FORMAT` log that none of whose `Agent-Session` values
+/// is exactly `worker`.
+pub(crate) fn unsigned<'a>(commits: &'a str, worker: &str) -> Vec<&'a str> {
+    commits
+        .lines()
+        .filter(|line| !line.split('\t').skip(1).any(|session| session == worker))
+        .map(|line| sha7(line.split('\t').next().unwrap_or(line)))
+        .collect()
+}
+
 /// Check `head`, the commit a push of `branch` sends for `worker`: every new commit carries the
 /// worker's `Agent-Session` trailer, it merges cleanly onto origin's trunk, and the merge changes
 /// no frozen path. A check that cannot run fails.
@@ -50,18 +64,14 @@ pub fn check(
     let mut log = vec![
         "log",
         "--no-show-signature",
-        "--format=%H%x09%(trailers:key=Agent-Session,valueonly,separator=%x09)",
+        TRAILER_FORMAT,
         head,
         "--not",
         &trunk_tip,
     ];
     log.extend(pushed.as_deref());
     let commits = pinned.read(&log).ok_or("could not list the new commits")?;
-    let unsigned: Vec<&str> = commits
-        .lines()
-        .filter(|line| !line.split('\t').skip(1).any(|session| session == worker))
-        .map(|line| sha7(line.split('\t').next().unwrap_or(line)))
-        .collect();
+    let unsigned = unsigned(&commits, worker);
     if !unsigned.is_empty() {
         return Err(format!(
             "no 'Agent-Session: {worker}' trailer on {}",

@@ -218,3 +218,53 @@ fn it_refuses_a_worker_session_a_worktree_and_a_linked_body() {
     let out = run(fixture.command(&fixture.main).arg("nobody"), "");
     assert_eq!(out.code, 2, "{}", out.text());
 }
+
+#[test]
+fn a_trailer_value_must_be_the_worker_whole() {
+    let fixture = Fixture::new("round-rebased");
+    fixture.commit("c.txt", "more\n", "Agent-Session: w-1 (rebased)");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: trailer");
+}
+
+#[test]
+fn it_finds_the_branch_by_prefix_and_slug_and_refuses_two() {
+    let fixture = Fixture::new("round-branch");
+    let rename = |from: &str, to: &str| git(&fixture.main, &["branch", "-m", from, to]);
+    rename("feature/issue-1", "feature/issue-1-slug");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    git(&fixture.main, &["branch", "feature/issue-1"]);
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains("more than one branch"),
+        "{}",
+        out.stderr
+    );
+    git(&fixture.main, &["branch", "-D", "feature/issue-1"]);
+
+    let env = fixture.main.join(".claude").join("project.env");
+    write(&env, "WORKTREE_BRANCH_PREFIX=work\n");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    rename("feature/issue-1-slug", "work/issue-1");
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn the_title_is_audited_and_checked_for_dashes() {
+    let fixture = Fixture::new("round-title");
+    let out = fixture.round(&["--title", "feat: fine"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let out = fixture.round(&["--title", "feat: a \u{2014} b"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: dash");
+    let out = fixture.round(&["--title", "feat: me@example.org"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(last(&out), "FAIL: audit");
+    let out = fixture.round(&["--title"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+}

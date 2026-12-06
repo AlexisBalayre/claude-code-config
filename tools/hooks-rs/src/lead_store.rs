@@ -96,6 +96,44 @@ impl Lead {
         self.pinned.read(args)
     }
 
+    /// The branch of the issue `issue` in the main checkout's repository, as `worker-launch`
+    /// names it: `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `issue-<N>-<slug>`. It is the one such
+    /// branch, or the end of the run.
+    pub(crate) fn branch_of(&self, command: &str, issue: &str) -> String {
+        let prefix = Some(self.config.get("WORKTREE_BRANCH_PREFIX"))
+            .filter(|prefix| !prefix.is_empty())
+            .unwrap_or_else(|| "feature".into());
+        let key = format!("issue-{issue}");
+        let heads = format!("refs/heads/{prefix}/{key}");
+        let out = pinned::git()
+            .env("GIT_DIR", &self.common)
+            .env("GIT_COMMON_DIR", &self.common)
+            .args(["for-each-ref", "--format=%(refname)", &heads])
+            .arg(format!("{heads}-*"))
+            .output();
+        let listed = out
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_else(|| refuse(command, "git could not list the branches"));
+        let found: Vec<&str> = listed
+            .lines()
+            .filter_map(|name| name.strip_prefix("refs/heads/"))
+            .filter(|name| {
+                name.strip_prefix(&format!("{prefix}/"))
+                    .is_some_and(|rest| crate::worker_launch::belongs_to(rest, &key))
+            })
+            .collect();
+        match found[..] {
+            [branch] => branch.to_owned(),
+            [] => refuse(command, &format!("no branch {prefix}/{key}")),
+            _ => refuse(
+                command,
+                &format!("more than one branch of {key}: {}", found.join(" ")),
+            ),
+        }
+    }
+
     /// The commit `branch` names in the main checkout's repository, or the end of the run.
     fn head(&self, command: &str, branch: &str) -> String {
         let out = pinned::git()

@@ -1,20 +1,28 @@
-//! `audit-round <worker> [--body <file>]`: the lead's pre-push audit of a worker's round in one
+//! `audit-round <worker> [--body <file>] [--title <text>]`: the lead's pre-push audit of a worker's round in one
 //! command, read from the lead's store alone.
 
 use crate::lead_store::{audit_branch, refuse, Lead};
+use crate::push_check::{unsigned, TRAILER_FORMAT};
 use crate::ready_check::{body_layout, clean, sha7};
 use crate::worker_permission::issue_of;
 use std::path::Path;
 use std::process::exit;
 
-const USAGE: &str = "usage: claude-hooks audit-round <worker> [--body <file>]";
+const USAGE: &str = "usage: claude-hooks audit-round <worker> [--body <file>] [--title <text>]";
 
 pub fn run(args: &[String]) {
-    let (worker, body) = match args {
-        [worker] => (worker, None),
-        [worker, flag, file] if flag == "--body" => (worker, Some(file)),
-        _ => refuse("audit-round", USAGE),
+    let [worker, options @ ..] = args else {
+        refuse("audit-round", USAGE)
     };
+    let (mut body, mut title) = (None, None);
+    let mut options = options.iter();
+    while let Some(flag) = options.next() {
+        match (flag.as_str(), options.next()) {
+            ("--body", Some(file)) if body.is_none() => body = Some(file),
+            ("--title", Some(text)) if title.is_none() => title = Some(text),
+            _ => refuse("audit-round", USAGE),
+        }
+    }
     let Some(issue) = issue_of(worker) else {
         refuse("audit-round", "the worker name must be <handle>-<N>")
     };
@@ -50,9 +58,13 @@ pub fn run(args: &[String]) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => refuse("audit-round", &format!("the terms file: {error}")),
     };
-    let branch = format!("feature/issue-{issue}");
-    let texts = body.as_slice();
-    let (head, base, verdict) = audit_branch("audit-round", &lead, &branch, &terms, texts, true);
+    let branch = lead.branch_of("audit-round", issue);
+    let texts: Vec<(&str, String)> = body
+        .iter()
+        .cloned()
+        .chain(title.map(|title| ("title", title.to_owned())))
+        .collect();
+    let (head, base, verdict) = audit_branch("audit-round", &lead, &branch, &terms, &texts, true);
     let read = |args: &[&str]| {
         lead.read(args)
             .unwrap_or_else(|| refuse("audit-round", "git could not read the range"))
@@ -61,26 +73,24 @@ pub fn run(args: &[String]) {
     println!("head: {head}");
     println!("base: {base}");
     let range = format!("{base}..{head}");
-    let log = read(&[
+    // The same read and test as the push's own check: each value of a commit's trailer is
+    // compared whole.
+    let trailers = read(&["log", "--no-show-signature", TRAILER_FORMAT, &range]);
+    let unsigned = unsigned(&trailers, worker);
+    let subjects = read(&[
         "log",
         "--no-show-signature",
         "--reverse",
-        "--format=%H%x09%(trailers:key=Agent-Session,valueonly,separator=%x20)%x09%s",
+        "--format=%H%x09%s",
         &range,
     ]);
-    let mut unsigned = Vec::new();
-    for row in log.lines() {
-        let mut parts = row.splitn(3, '\t');
-        let (id, sessions, subject) = (
-            parts.next().unwrap_or_default(),
-            parts.next().unwrap_or_default(),
-            parts.next().unwrap_or_default(),
-        );
-        let signed = sessions.split(' ').any(|session| session == worker);
-        if !signed {
-            unsigned.push(sha7(id).to_owned());
-        }
-        let trailer = if signed { worker.as_str() } else { "MISSING" };
+    for row in subjects.lines() {
+        let (id, subject) = row.split_once('\t').unwrap_or((row, ""));
+        let trailer = if unsigned.contains(&sha7(id)) {
+            "MISSING"
+        } else {
+            worker
+        };
         println!("{} Agent-Session: {trailer} {}", sha7(id), clean(subject));
     }
     let stat = read(&[
