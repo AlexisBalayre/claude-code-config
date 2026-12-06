@@ -201,7 +201,8 @@ fn tee(command: &mut Command) -> std::io::Result<(ExitStatus, String)> {
     let status = loop {
         let exited = child.try_wait()?;
         while let Ok(n @ 1..) = file.read_at(&mut buf, at) {
-            let _ = std::io::stdout().write_all(&buf[..n]);
+            // On stderr: the lock's own refusals were on stderr, and stdout stays the verdict's.
+            let _ = std::io::stderr().write_all(&buf[..n]);
             kept.extend_from_slice(&buf[..n]);
             at += n as u64;
         }
