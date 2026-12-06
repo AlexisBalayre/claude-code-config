@@ -255,6 +255,43 @@ fn it_finds_the_branch_by_prefix_and_slug_and_refuses_two() {
 }
 
 #[test]
+fn a_nested_ref_is_no_branch_of_the_issue() {
+    let fixture = Fixture::new("round-nested");
+    git(
+        &fixture.main,
+        &["branch", "-m", "feature/issue-1", "feature/issue-1-slug"],
+    );
+    // Neither is a branch of the issue, though both match the patterns the lookup lists.
+    for nested in ["feature/issue-1-other/nested", "feature/issue-1/x"] {
+        git(&fixture.main, &["branch", nested]);
+    }
+    let out = fixture.round(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains("Agent-Session: w-1 change"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn a_repeated_or_unknown_option_is_a_usage_error() {
+    let fixture = Fixture::new("round-usage");
+    let body = fixture.body(BODY);
+    let body = body.to_str().unwrap();
+    let cases: [&[&str]; 3] = [
+        &["--title", "a", "--title", "b"],
+        &["--body", body, "--body", body],
+        &["--bogus", "x"],
+    ];
+    for case in cases {
+        let out = fixture.round(case);
+        assert_eq!(out.code, 2, "{case:?}: {}", out.text());
+        assert!(out.stderr.contains("usage:"), "{case:?}: {}", out.stderr);
+    }
+}
+
+#[test]
 fn the_title_is_audited_and_checked_for_dashes() {
     let fixture = Fixture::new("round-title");
     let out = fixture.round(&["--title", "feat: fine"]);
