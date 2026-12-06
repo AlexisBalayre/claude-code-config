@@ -1515,6 +1515,44 @@ fn a_worker_loads_no_mcp_server() {
 }
 
 #[test]
+fn the_projects_mcp_config_replaces_the_empty_one() {
+    let fixture = Fixture::new("mcp-config");
+    fixture.worktree("issue-1");
+    write(&fixture.repo.join("mcp.json"), "{\"mcpServers\":{}}\n");
+    fixture.project_env("WORKER_MCP_CONFIG=\"mcp.json\"\n");
+    fixture.settings(&["w5-1"]);
+    let args = fixture.claude_args();
+    let at = args.iter().position(|arg| arg == "--mcp-config");
+    assert_eq!(
+        args[at.expect("an --mcp-config") + 1],
+        fixture.repo.join("mcp.json").display().to_string()
+    );
+    assert!(args.contains(&"--strict-mcp-config".to_owned()));
+}
+
+#[test]
+fn a_missing_mcp_config_file_stops_the_launch() {
+    let fixture = Fixture::new("mcp-config-missing");
+    fixture.worktree("issue-1");
+    fixture.project_env("WORKER_MCP_CONFIG=\"absent.json\"\n");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.text().contains("WORKER_MCP_CONFIG"), "{}", out.text());
+}
+
+#[test]
+fn the_projects_excluded_commands_reach_the_sandbox_settings() {
+    let fixture = Fixture::new("excluded-commands");
+    fixture.worktree("issue-1");
+    fixture.project_env("WORKER_EXCLUDED_COMMANDS=\"docker:* watchman\"\n");
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        strings(&settings["sandbox"]["excludedCommands"]),
+        ["docker:*", "watchman"]
+    );
+}
+
+#[test]
 fn the_prompt_is_filled_with_the_state_directory_the_worker_and_its_worktree() {
     let fixture = Fixture::new("prompt");
     fixture.worktree("issue-1-own");

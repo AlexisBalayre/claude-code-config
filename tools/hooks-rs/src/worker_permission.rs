@@ -210,6 +210,24 @@ fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
         }
 }
 
+/// Whether the call is a tracker write on the worker's own ticket: an `mcp__*` tool whose
+/// top-level argument keys are all in `keys` (`WORKER_TRACKER_OWN_KEYS`) and one of which holds
+/// the worker's issue number. An empty list names no key, so no call passes, an id-only one
+/// included.
+fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str) -> bool {
+    let keys: Vec<&str> = keys.split_whitespace().collect();
+    let Some(args) = input.as_object().filter(|_| tool.starts_with("mcp__")) else {
+        return false;
+    };
+    !args.is_empty()
+        && args.keys().all(|key| keys.contains(&key.as_str()))
+        && args.values().any(|value| match value {
+            Value::String(text) => text == issue,
+            Value::Number(number) => number.to_string() == issue,
+            _ => false,
+        })
+}
+
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
@@ -923,6 +941,17 @@ pub fn run() {
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
+        allow();
+    }
+    // The key list is read from the project's .claude, which the worker's sandbox cannot write.
+    if sandboxed
+        && own_ticket_write(
+            tool,
+            input,
+            &Config::load(project_dir()).get("WORKER_TRACKER_OWN_KEYS"),
+            issue,
+        )
+    {
         allow();
     }
 
