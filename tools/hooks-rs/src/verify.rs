@@ -71,7 +71,7 @@ pub fn run(args: &[String]) {
 
     let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
     let stamps = Path::new(&git_dir).join("verify-stamp");
-    if let Err(code) = gates(&exe, &config, &base, &head, &stamps) {
+    if let Err(code) = gates(&exe, &config, &base, &head, &stamps, false) {
         exit(code)
     }
     if let Err(code) = record(&stamps, &head) {
@@ -80,14 +80,16 @@ pub fn run(args: &[String]) {
 }
 
 /// Run the gates on the checkout in the current directory, whose HEAD is `head`, for the range
-/// from `base`; `stamps` holds the green trees seen so far. Err holds the exit code of a run that
-/// stamps nothing.
+/// from `base`; `stamps` holds the green trees seen so far. `lead_stamps` says `stamps` is the
+/// lead's own file, which no worker can write: only then may a green tree in it let a docs-only
+/// change skip the crate gates. Err holds the exit code of a run that stamps nothing.
 pub fn gates(
     exe: &Path,
     config: &Config,
     base: &str,
     head: &str,
     stamps: &Path,
+    lead_stamps: bool,
 ) -> Result<(), i32> {
     let extensions: Vec<String> = config
         .get("SOURCE_EXTENSIONS")
@@ -142,8 +144,8 @@ pub fn gates(
 
     // The hooks crate's own gates, only when the branch changed it, or a file its tests read, and
     // still holds it (its manifest: a deleted crate's ignored target/ survives): they cost a
-    // release build. A diff that fails counts as a change. A stamped green ancestor with only
-    // unread docs since also skips them (docs_only_since_stamp).
+    // release build. A diff that fails counts as a change. A green ancestor in the lead's stamps
+    // with only unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings, the guards
     // plugin, the shipped list and the move-to-the-plugins page, and the Hooks workflow, and
@@ -163,7 +165,7 @@ pub fn gates(
             .args(outside)
             .status()
             .is_ok_and(|status| status.success());
-    let untouched = untouched || docs_only_since_stamp(stamps, head, krate, &outside);
+    let untouched = untouched || (lead_stamps && docs_only_since_stamp(stamps, head, krate));
     let mut steps: Vec<String> = if untouched {
         Vec::new()
     } else {
@@ -338,20 +340,61 @@ fn shown(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(160).collect()
 }
 
-/// Whether the stamps file holds a green tree of an ancestor of `head`, and only `.md` files that
-/// no crate gate reads differ since: then the crate gates cannot change. Any doubt says no.
-fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str, outside: &[&str]) -> bool {
+/// Whether a file may be one no gate reads: a `.md` file under `docs/`. The set stays this narrow
+/// because the crate's tests read `plugins/`, `.claude/`, `setup.sh` and the top-level README of
+/// this repository. A page of it that the crate's own files name is still read: see
+/// `named_by_the_crate`.
+fn unread_doc(file: &str) -> bool {
+    file.strip_prefix("docs/")
+        .is_some_and(|rest| rest.ends_with(".md"))
+}
+
+/// Every `.rs` file of the crate in the current checkout (`src`, `tests`, `build.rs`, below any
+/// depth), joined; None when one cannot be read or is a link, so that the caller runs the gates.
+fn crate_text(krate: &str) -> Option<String> {
+    fn walk(dir: &Path, text: &mut String) -> Option<()> {
+        for entry in std::fs::read_dir(dir).ok()? {
+            let path = entry.ok()?.path();
+            let kind = std::fs::symlink_metadata(&path).ok()?.file_type();
+            if kind.is_symlink() {
+                return None;
+            }
+            if kind.is_dir() {
+                walk(&path, text)?;
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                text.push_str(&std::fs::read_to_string(&path).ok()?);
+                text.push('\n');
+            }
+        }
+        Some(())
+    }
+    let root = Path::new(krate);
+    let mut text = std::fs::read_to_string(root.join("build.rs")).ok()?;
+    for dir in ["src", "tests"] {
+        walk(&root.join(dir), &mut text)?;
+    }
+    Some(text)
+}
+
+/// Whether the crate's files name a docs page by its path or by its file name (a test that opens
+/// `docs/how-to/x.md` may name the directory in one constant and `x.md` in another). Such a page
+/// is read by a gate, so a change to it runs them.
+fn named_by_the_crate(text: &str, file: &str) -> bool {
+    text.contains(file)
+        || file
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| text.contains(name))
+}
+
+/// Whether the lead's stamps file holds a green tree of an ancestor of `head`, and only docs that
+/// no file of the crate names differ since: then the crate gates cannot change. Any doubt says no.
+fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str) -> bool {
     let Ok(text) = std::fs::read_to_string(stamps) else {
         return false;
     };
-    let read_by_a_gate = |file: &str| {
-        let under = |dir: &str| {
-            file.strip_prefix(dir)
-                .is_some_and(|rest| rest.starts_with('/'))
-        };
-        !file.ends_with(".md")
-            || under(krate)
-            || outside.iter().any(|entry| file == *entry || under(entry))
+    let Some(crate_files) = crate_text(krate) else {
+        return false;
     };
     for line in text.lines().rev() {
         let mut fields = line.split(' ');
@@ -377,7 +420,7 @@ fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str, outside: &[&str
             names
                 .split('\0')
                 .filter(|name| !name.is_empty())
-                .any(read_by_a_gate)
+                .any(|name| !unread_doc(name) || named_by_the_crate(&crate_files, name))
         };
         if diff.is_some_and(|names| !read(&names)) {
             println!("crate gates skipped: only docs changed since green tree {tree}.");
@@ -414,8 +457,36 @@ pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{red_detail, step_output, tee};
+    use super::{named_by_the_crate, red_detail, step_output, tee, unread_doc};
     use std::process::Command;
+
+    #[test]
+    fn the_unread_set_is_markdown_under_docs() {
+        for file in ["docs/a.md", "docs/conventions/core.md"] {
+            assert!(unread_doc(file), "{file}");
+        }
+        for file in [
+            "README.md",
+            "docs/a.txt",
+            "docs/a.md.rs",
+            "a/docs/a.md",
+            "plugins/core/README.md",
+            ".claude/hooks/README.md",
+            ".claude/worker/worker-prompt.md",
+            "tools/hooks-rs/NOTES.md",
+            "setup.sh",
+        ] {
+            assert!(!unread_doc(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_page_the_crate_names_by_path_or_by_file_name_is_read() {
+        let text = "const DIR: &str = \"docs/how-to/\";\nconst PAGE: &str = \"adopt.md\";";
+        assert!(named_by_the_crate(text, "docs/how-to/adopt.md"));
+        assert!(named_by_the_crate(text, "docs/other/adopt.md"));
+        assert!(!named_by_the_crate(text, "docs/how-to/other.md"));
+    }
 
     #[test]
     fn keeps_the_output_of_a_step_that_leaves_a_process_behind() {

@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, git_stdout, hook, run, write, Output, TempDir};
+use common::{git, hook, run, write, Output, TempDir};
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -428,6 +428,9 @@ fn second_run(test: &str, files: &[(&str, &str)]) -> (Repo, Output, Vec<String>)
     repo.commit(&[
         ("tools/hooks-rs/Cargo.toml", "[package]\n"),
         ("tools/hooks-rs/src/a.rs", "fn a() {}\n"),
+        // The files the docs-only check reads: without them it declines before any stamp.
+        ("tools/hooks-rs/build.rs", "fn main() {}\n"),
+        ("tools/hooks-rs/tests/t.rs", "#[test]\nfn t() {}\n"),
     ]);
     let first = repo.verify(&[]);
     assert_eq!(first.code, 0, "{}", first.stderr);
@@ -439,91 +442,21 @@ fn second_run(test: &str, files: &[(&str, &str)]) -> (Repo, Output, Vec<String>)
 }
 
 #[test]
-fn stamps_a_doc_only_commit_on_a_stamped_head_without_the_crate_gates() {
+fn runs_the_crate_gates_for_a_doc_only_commit_on_a_stamp_the_worktree_holds() {
+    // Only the lead's own stamps let a docs-only change skip them: a worktree's stamp file is one
+    // its worker can write.
     let (repo, out, calls) = second_run("docs-on-stamp", &[("docs/a.md", "text\n")]);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    // Lint runs on the sources of a range with no trunk to diff from; the crate gates do not.
-    assert_eq!(calls, ["lint", "typecheck", "test"]);
     assert!(
-        out.stdout
-            .contains("crate gates skipped: only docs changed since green tree"),
+        calls.contains(&"locked hooks-rs: cargo test --release --locked".to_owned()),
+        "{calls:?}"
+    );
+    assert!(
+        !out.stdout.contains("crate gates skipped"),
         "{}",
         out.stdout
     );
     assert_eq!(repo.stamp().lines().count(), 2);
-}
-
-#[test]
-fn runs_the_crate_gates_on_a_stamped_head_when_the_next_commit_is_not_docs_only() {
-    for path in [
-        "src/b.rs",
-        "tools/hooks-rs/NOTES.md",
-        ".claude/worker/NOTES.md",
-        "docs/a.md.rs",
-    ] {
-        let (_repo, out, calls) = second_run(
-            &format!("not-docs-{}", path.replace('/', "-")),
-            &[(path, "x\n")],
-        );
-        assert_eq!(out.code, 0, "{path}: {}", out.stderr);
-        assert!(
-            calls.contains(&"locked hooks-rs: cargo test --release --locked".to_owned()),
-            "{path}: {calls:?}"
-        );
-    }
-}
-
-#[test]
-fn runs_the_crate_gates_when_the_stamp_cannot_be_trusted() {
-    let repo = Repo::new("stamp-untrusted");
-    repo.commit(&[("tools/hooks-rs/Cargo.toml", "[package]\n")]);
-    let stamped = git_stdout(&repo.dir(), &["rev-parse", "HEAD"]);
-    let stamped = stamped.trim();
-    let stamps = repo.dir().join(".git/verify-stamp");
-    let wrong_tree = "0".repeat(40);
-    let docs = std::cell::Cell::new(0);
-    let run = |repo: &Repo| {
-        // Each run commits a different text, or the commit would be empty.
-        docs.set(docs.get() + 1);
-        repo.commit(&[("docs/a.md", &format!("text {}\n", docs.get()))]);
-        let out = repo.verify(&[]);
-        assert_eq!(out.code, 0, "{}", out.stderr);
-        let ran = repo
-            .calls()
-            .contains(&"locked hooks-rs: cargo test --release --locked".to_owned());
-        let _ = fs::remove_file(repo.0.path().join("calls"));
-        ran
-    };
-    // A line whose tree is not its commit's.
-    write(
-        &stamps,
-        &format!("{wrong_tree} 2026-01-01T00:00:00Z {stamped}\n"),
-    );
-    assert!(run(&repo), "a forged tree skips the gates");
-    // A commit that is not an ancestor of the head, cut from the crate commit and differing from
-    // the head by .md files alone, so only the ancestor check refuses the skip.
-    git(&repo.dir(), &["checkout", "-q", "-b", "side", "HEAD~1"]);
-    repo.commit(&[("side.md", "x\n")]);
-    let side = git_stdout(&repo.dir(), &["rev-parse", "HEAD"]);
-    let side_tree = git_stdout(&repo.dir(), &["rev-parse", "HEAD^{tree}"]);
-    git(&repo.dir(), &["checkout", "-q", "feature/x"]);
-    write(
-        &stamps,
-        &format!(
-            "{} 2026-01-01T00:00:00Z {}\n",
-            side_tree.trim(),
-            side.trim()
-        ),
-    );
-    assert!(run(&repo), "a stamp off the head's history skips the gates");
-    // A stamps file that cannot be read.
-    fs::remove_file(&stamps).expect("remove the stamps");
-    // Not text, so it cannot be read, but the run can still append its own stamp.
-    fs::write(&stamps, [0xff, 0xfe, b'\n']).expect("write the stamps");
-    assert!(
-        run(&repo),
-        "an unreadable stamps file must still run the gates"
-    );
 }
 
 #[test]

@@ -6,10 +6,7 @@ Gates the committed tree of the current checkout: `check-agent-config` and `LINT
 A green run stamps the tree in the checkout's `verify-stamp`.
 A dirty tree, or a HEAD or tree that changed during the run, stamps nothing.
 With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gates side by side, each in its own checkout.
-The crate's cargo gates are skipped when the stamps file holds a green tree of an ancestor of the head, and `git diff --name-only` from that commit to the head lists only `.md` files that no crate gate reads: none under `tools/hooks-rs/` or `.claude/worker/`, none named by the gates' path list.
-A stamp counts only when its tree is the tree of its commit.
-`check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD` still run, and the run prints `crate gates skipped: only docs changed since green tree <tree>.`, a line that does not start with `verify: `, so a red run's verdict is never that line.
-Any other path in that diff, no stamped ancestor, or a stamps file that cannot be read runs the cargo gates.
+The crate's cargo gates always run when the branch touches the crate or a file its tests read: this run never skips them for docs, because `verify-stamp` is a file the worktree's worker can write. Only the lead's run of `verify <commit id>`, below, may skip them.
 A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing: <names>` when the gate's output names a failure: the failing cargo test binaries and, after a colon, up to three failing tests (`+N more` for the rest), else the first `error` or `Diff in` line of the output, else its first line, cut to 160 characters.
 
 # `verify <commit id>`
@@ -25,6 +22,16 @@ A checkout whose `.git` is not an entry this store made is made again from scrat
 There it runs `INSTALL_CMD`, then the gates of `verify`; a green tree is stamped in `stamps` in the state directory, which `pre-push` accepts as it does a worktree's `verify-stamp`.
 To clear the folders, delete `verify` in the state directory with no verify running; the next run builds from scratch.
 A worker's sandbox cannot write them.
+
+The crate's cargo gates are skipped when `stamps` holds a green tree of an ancestor of the head, and `git diff --name-only` from that commit to the head lists only `.md` files under `docs/` that no file of the crate names.
+The top-level `README.md` and every other path (`plugins/`, `.claude/`, `setup.sh`, `tools/hooks-rs/`, an `.md` file anywhere else) can be read by a gate, so a change to one runs the cargo gates in full.
+A docs page is named by the crate when any `.rs` file under `tools/hooks-rs/` `src`, `tests` (at any depth) or `build.rs` contains its path or its file name, so a test that opens `docs/how-to/x.md` is found by `x.md` even when the directory sits in another constant; the check reads the head's own files, so a new reader is found the run it arrives.
+A crate file that cannot be read, or is a link, runs the cargo gates.
+A stamp counts only when its tree is the tree of its commit and its commit is an ancestor of the head.
+No stamped ancestor, a stamps file that cannot be read or a diff that cannot be listed runs the cargo gates.
+`check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD` still run, and the log holds `crate gates skipped: only docs changed since green tree <tree>.`, naming the green tree it reused, a line that does not start with `verify: `, so a red run's verdict is never that line.
+A skipped run stamps its own tree as any green run does, in the same format.
+
 The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.
 The log opens without following a link and is refused when it has another hard link, and `logs` is refused when it is a link: a refusal exits 2 with `cannot write the log`, before any gate runs.
 The branch's code (install scripts, build script, tests) runs with the lead's rights, outside any sandbox.
