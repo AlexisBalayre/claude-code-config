@@ -1,0 +1,178 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T00:55:20.147Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47589983805",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47589983805",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6ca41cc322a3ef4ba809a08e56d82f63808cb2a3",
+  "source": "pr",
+  "pr_number": 345,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d58264a9501f09d4955aa1ae720d34830f55c2b7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "68, 73, 79",
+      "description": "`audit-round` joins all `Agent-Session` values with a space and then splits on spaces. So a trailer like `Agent-Session: w-1 (merge)` passes, because its first word equals the worker name. `push_check.rs` joins values with a tab and requires a whole value to equal the worker name, so it refuses that same commit. The new doc says the check is the one \"`grant allow` requires of a push\", but here it prints `trailer: ok` and `PASS` where grant will fail.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "53",
+      "description": "The branch is hard-coded as `feature/issue-{issue}`. Every other caller reads `WORKTREE_BRANCH_PREFIX` (default `feature`), and the worker tooling also accepts a `<prefix>/issue-<N>-<slug>` branch. On a repo with another prefix, or a worker on a slug branch, `audit-round` either refuses, or audits a stale `feature/issue-N` branch and prints PASS for a head the worker will not push.",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "86",
+      "description": "The old §5 step audited the PR title and body together (\"Write the PR title and body, or the reply, to a file ... run `audit <branch> --text <that file>`\"). The new paragraph says \"Use it for the first push's audit in place of the steps above\", and `audit-round` only takes `--body <file>`, which its doc calls \"the PR body\". Neither text says the title must be in that file. A lead following the new instruction passes the body alone, the title is never audited, and the round still prints PASS.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "122-126",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no test covers the `belongs_to` filter in `Lead::branch_of`. If the `.filter(|name| ... belongs_to(rest, &key))` is removed, only the `for-each-ref` globs remain, and every audit_round test still passes. The glob `refs/heads/<prefix>/issue-1-*` also matches a nested ref like `feature/issue-1-a/b`, because the `*` in a `for-each-ref` pattern can match `/`. Without the filter, that ref would count as a second branch or be chosen as the branch.",
+      "body": "**Test adequacy: nothing tests the filter that rejects nested refs in `branch_of`.**\n\n```rust\n.filter(|name| {\n    name.strip_prefix(&format!(\"{prefix}/\"))\n        .is_some_and(|rest| crate::worker_launch::belongs_to(rest, &key))\n})\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/6ca41cc322a3ef4ba809a08e56d82f63808cb2a3/tools/hooks-rs/src/lead_store.rs#L122-L126>\n\nThe `for-each-ref` patterns are `refs/heads/{prefix}/issue-N` and `refs/heads/{prefix}/issue-N-*`. Neither one keeps out a nested ref:\n- git matches a literal pattern \"from the beginning up to a slash\", so `feature/issue-1/x` matches the first pattern;\n- `ref-filter`'s wildmatch runs without `WM_PATHNAME`, so the `*` also matches `feature/issue-1-a/b` (medium confidence, based on git's source).\n\nOnly the `belongs_to` filter rejects those refs, since it refuses any `/` in the remainder (`worker_launch.rs:207`).\n\n`it_finds_the_branch_by_prefix_and_slug_and_refuses_two` (`tests/audit_round.rs`) creates only `feature/issue-1`, `feature/issue-1-slug` and `work/issue-1`. If the filter is deleted, every test stays green. A stray nested branch would then make `audit-round` refuse with \"more than one branch\", or audit the wrong head.\n\nSuggested test: after the slug run passes, create a nested ref such as `feature/issue-1-other/nested`. Assert that the round still exits 0 and audits `feature/issue-1-slug`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "21-22",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test covers the repeated-option guards (`if body.is_none()` and `if title.is_none()`). If both conditions are removed, a repeated `--body` or `--title` is accepted and only the last value is kept, yet every test still passes. The only option-error test is `[\"--title\"]` with no value. No test passes an unknown flag or a repeated one.",
+      "body": "**Test adequacy: no test covers the refusal of a repeated `--body` or `--title`.**\n\n```rust\n(\"--body\", Some(file)) if body.is_none() => body = Some(file),\n(\"--title\", Some(text)) if title.is_none() => title = Some(text),\n_ => refuse(\"audit-round\", USAGE),\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/6ca41cc322a3ef4ba809a08e56d82f63808cb2a3/tools/hooks-rs/src/audit_round.rs#L21-L23>\n\n`.claude/hooks/commands/audit-round.md` promises exit 2 \"on a repeated or incomplete option\".\n\nEvery `fixture.round(...)` call in `tests/audit_round.rs` passes at most one `--body` and one `--title`. The single error case, `[\"--title\"]`, reaches the `_` arm because its value is `None`, not because of the guard. So if the guards are removed, two `--title`s are accepted and only the second one is audited, and the suite stays green.\n\nSuggested test, in `the_title_is_audited_and_checked_for_dashes` or a new test:\n\n```rust\nlet out = fixture.round(&[\"--title\", \"a\", \"--title\", \"b\"]);\nassert_eq!(out.code, 2, \"{}\", out.text());\nlet out = fixture.round(&[\"--bogus\", \"x\"]);\nassert_eq!(out.code, 2, \"{}\", out.text());\n```",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/audit-round.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc names the branch as \"`<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `issue-<N>-<slug>`\", which reads as if the slug form has no prefix. The code only accepts `<prefix>/issue-<N>-<slug>`, and the `branch_of` doc comment in `lead_store.rs` (lines 99-101) uses the same wording. Write out `<WORKTREE_BRANCH_PREFIX>/issue-<N>-<slug>`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "61-66",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A missing `--body` prints `body: skipped (no --body)`, but a missing `--title` prints nothing and the round can still end in `PASS`. A lead who leaves out `--title` gets a PASS that looks complete even though the title was never audited. A `title: skipped (no --title)` line would show the gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_check.rs",
+      "line": "9, 13-14",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new doc comments do not parse: \"One row a commit: ...\" and \"The short ids of the rows of a `TRAILER_FORMAT` log that none of whose `Agent-Session` values is exactly `worker`.\" Suggested wording: \"One row per commit: ...\" and \"Short ids of the commits in a `TRAILER_FORMAT` log with no `Agent-Session` value exactly equal to `worker`.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "1",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The module doc line is now over 100 characters after `[--title <text>]` was added. Rewrap it by hand, since the formatter does not wrap comments.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "241-247",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `work` prefix with no matching branch only asserts exit 2. Add `assert!(out.stderr.contains(\"no branch work/issue-1\"))` so that a refusal for another reason (such as \"git could not list the branches\") does not pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "222-229",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every fixture commit has the subject `change`, so no test shows which commit's row prints MISSING. A version that printed MISSING on every row whenever any commit was unsigned would still pass. Give the unsigned commit its own subject, or assert the signed row and the unsigned row separately.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "258-269",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test passes `--body` and `--title` in one run, and none asserts the `title:1` place in the output. Add one run with both flags and a dash in the title, and assert `FAIL: dash` and the `title:1` hit.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2702967,
+  "duration_ms": 173782,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 10426,
+    "cache_read": 224326,
+    "cache_creation": 52913,
+    "total": 287675
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 32,
+      "output": 16684,
+      "cache_read": 446996,
+      "cache_creation": 82946,
+      "cost_usd": 0.9966762000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 10477,
+      "cache_read": 267370,
+      "cache_creation": 56815,
+      "cost_usd": 0.2736205
+    }
+  ],
+  "permission_denials": []
+}
