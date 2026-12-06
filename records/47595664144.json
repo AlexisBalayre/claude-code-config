@@ -1,0 +1,73 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:58:29.235Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47595664144",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47595664144",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0aa0f34e111938d055f066d25792d77f565b84ef",
+  "source": "pr",
+  "pr_number": 347,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "3df0a3c47224adf7acd33338ff45f4998ce600be",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": null,
+      "line": null,
+      "description": "Ticket #333 Done when: \"the verify_queue, gate_lock and push_gate tests pass 20 runs in a row with three copies running in parallel\". The PR closes the ticket (`Closes #333`), so every item counts as claimed. Its own `## Done` says \"Not done: the 20-round flake check still fails, on SIGKILL (-9) from an unknown sender that hits `gate_lock` test children\". No changed file can meet this item. The PR contradicts the claim it makes by closing the ticket.",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.3439796,
+  "duration_ms": 38436,
+  "num_turns": 6,
+  "tokens": {
+    "input": 10,
+    "output": 2526,
+    "cache_read": 179810,
+    "cache_creation": 27381,
+    "total": 209727
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 2526,
+      "cache_read": 179810,
+      "cache_creation": 27381,
+      "cost_usd": 0.30557
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 8,
+      "output": 897,
+      "cache_read": 33486,
+      "cache_creation": 10430,
+      "cost_usd": 0.0384096
+    }
+  ],
+  "permission_denials": []
+}
