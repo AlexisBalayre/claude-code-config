@@ -22,6 +22,147 @@ statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
 
+/// What is wrong with a PR body's layout, empty when it is right. The rule is written here and
+/// in the `pr-description` template: the four headings; after `## Merge danger`, `Closes #N` or
+/// `Part of #N` alone on its line with no period; a `Proof: <test|check|removal>: <evidence>`
+/// line after a blank line and after the closing line; no `Generated with` footer.
+pub(crate) fn body_layout(body: &str) -> Vec<String> {
+    let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
+        .iter()
+        .filter(|heading| !body.lines().any(|line| line.trim_end() == **heading))
+        .map(|heading| format!("no {heading} heading"))
+        .collect();
+    let lines: Vec<&str> = body.lines().collect();
+    // Directly under a ticked item the line would read as that item's evidence, so it counts
+    // only at the top or after a blank line.
+    let proofs: Vec<usize> = (0..lines.len())
+        .filter(|&at| {
+            (at == 0 || lines[at - 1].trim().is_empty())
+                && ["test", "check", "removal"].iter().any(|form| {
+                    lines[at]
+                        .strip_prefix(&format!("Proof: {form}: "))
+                        .is_some_and(|evidence| !evidence.trim().is_empty())
+                })
+        })
+        .collect();
+    if proofs.is_empty() {
+        wrong.push(
+            "no \"Proof: <test|check|removal>: <evidence>\" line after a blank line".to_owned(),
+        );
+    }
+    let danger = lines
+        .iter()
+        .position(|line| line.trim_end() == "## Merge danger");
+    let closing = regex_lite::Regex::new(r"^(Closes|Part of) #[0-9]+$").ok();
+    let closed = danger.and_then(|danger| {
+        (danger + 1..lines.len()).find(|&at| {
+            closing
+                .as_ref()
+                .is_some_and(|closing| closing.is_match(lines[at].trim_end()))
+        })
+    });
+    if danger.is_some() && closed.is_none() {
+        wrong.push(
+            "no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading"
+                .to_owned(),
+        );
+    }
+    if let Some(closed) = closed {
+        if !proofs.is_empty() && !proofs.iter().any(|&proof| proof > closed) {
+            wrong.push("the Proof line is not after the closing line".to_owned());
+        }
+    }
+    // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
+    // and the footer's last line is often a session link, so the last line is no test.
+    if lines.iter().any(|line| {
+        line.trim_start_matches(|c: char| c.is_whitespace() || !c.is_ascii())
+            .starts_with("Generated with")
+    }) {
+        wrong.push("a \"Generated with\" footer".to_owned());
+    }
+    wrong
+}
+
+/// One entry for each em or en dash in the named texts, as `2 U+2014 in the body`.
+fn dash_hits(texts: &[(&str, &str)]) -> Vec<String> {
+    let mut dashes = Vec::new();
+    for (place, text) in texts {
+        for dash in ['\u{2014}', '\u{2013}'] {
+            let count = text.matches(dash).count();
+            if count > 0 {
+                dashes.push(format!("{count} U+{:04X} in the {place}", dash as u32));
+            }
+        }
+    }
+    dashes
+}
+
+const USAGE: &str = "usage: claude-hooks ready-check <pr> | --body-file <file> [--branch <b>]";
+
+/// `ready-check --body-file <file> [--branch <b>]`: a draft body's checks, and with a branch its
+/// production lines against the cap `added-lines` applies in CI, which stays the one source of
+/// the cap: a fail at the cap, or from 400 with no `Size: <why it cannot split>` line.
+fn check_draft(file: &str, branch: Option<&str>) -> ! {
+    let body = crate::common::read_nofollow(std::path::Path::new(file)).unwrap_or_else(|| {
+        eprintln!("ready-check: {file}: cannot read it, or it is a link");
+        exit(2)
+    });
+    let mut rows: Vec<(&str, &str, String)> = Vec::new();
+    let wrong = body_layout(&body);
+    let detail = if wrong.is_empty() {
+        "the four headings, the closing line and the Proof line are there, with no \"Generated with\" footer".to_owned()
+    } else {
+        wrong.join(", ")
+    };
+    rows.push((level(wrong.is_empty()), "body", detail));
+    let dashes = dash_hits(&[("body", &body)]);
+    let detail = if dashes.is_empty() {
+        "no U+2014 or U+2013 in the body".to_owned()
+    } else {
+        dashes.join(", ")
+    };
+    rows.push((level(dashes.is_empty()), "dashes", detail));
+    if let Some(branch) = branch {
+        let trunk =
+            Some(crate::common::Config::load(crate::common::project_dir()).get("GIT_TRUNK"))
+                .filter(|trunk| !trunk.is_empty())
+                .unwrap_or_else(|| "main".into());
+        let upstream = format!("origin/{trunk}");
+        let base = git(".", &["merge-base", &upstream, branch]).unwrap_or_else(|| {
+            eprintln!("ready-check: no merge base of {upstream} and {branch}");
+            exit(2)
+        });
+        let count = crate::added_lines::count(&base, branch).unwrap_or_else(|code| exit(code));
+        let noted = body.lines().any(|line| {
+            line.strip_prefix("Size:")
+                .is_some_and(|why| !why.trim().is_empty())
+        });
+        let (verdict, advice) = match (count.level, noted) {
+            ("fail", _) => ("FAIL", "over the cap, split the PR"),
+            ("warn", false) => (
+                "FAIL",
+                "from 400 the body needs a \"Size: <why it cannot split>\" line",
+            ),
+            ("warn", true) => ("PASS", "over 400, with the Size line"),
+            _ => ("PASS", "under 400"),
+        };
+        rows.push((
+            verdict,
+            "size",
+            format!(
+                "{} production lines over {upstream}, fails at {}: {advice}",
+                count.added, count.fail_at
+            ),
+        ));
+    }
+    for (level, check, detail) in &rows {
+        println!("{}", clean(&format!("{level} {check}: {detail}")));
+    }
+    let failed = rows.iter().any(|(level, _, _)| *level == "FAIL");
+    println!("VERDICT: {}", level(!failed));
+    exit(i32::from(failed))
+}
+
 /// Run a gh read and parse the JSON it prints; Err holds one line for stderr.
 pub(crate) fn gh_json(args: &[&str]) -> Result<Value, String> {
     let out = Command::new("gh").args(args).output();
@@ -331,34 +472,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         merge == "CLEAN" || merge == "DRAFT" || (merge == "UNSTABLE" && green && red_statuses == 0);
     rows.push((level(mergeable), "merge-state", merge));
 
-    let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
-        .iter()
-        .filter(|heading| !body.lines().any(|line| line.trim_end() == **heading))
-        .map(|heading| format!("no {heading} heading"))
-        .collect();
-    let lines: Vec<&str> = body.lines().collect();
-    // Directly under a ticked item the line would read as that item's evidence, so it counts
-    // only at the top or after a blank line.
-    let proven = lines.iter().enumerate().any(|(at, line)| {
-        (at == 0 || lines[at - 1].trim().is_empty())
-            && ["test", "check", "removal"].iter().any(|form| {
-                line.strip_prefix(&format!("Proof: {form}: "))
-                    .is_some_and(|evidence| !evidence.trim().is_empty())
-            })
-    });
-    if !proven {
-        wrong.push(
-            "no \"Proof: <test|check|removal>: <evidence>\" line after a blank line".to_owned(),
-        );
-    }
-    // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
-    // and the footer's last line is often a session link, so the last line is no test.
-    if body.lines().any(|line| {
-        line.trim_start_matches(|c: char| c.is_whitespace() || !c.is_ascii())
-            .starts_with("Generated with")
-    }) {
-        wrong.push("a \"Generated with\" footer".to_owned());
-    }
+    let wrong = body_layout(&body);
     let detail = if wrong.is_empty() {
         "the four headings and a Proof line are there, with no \"Generated with\" footer".to_owned()
     } else {
@@ -366,15 +480,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     };
     rows.push((level(wrong.is_empty()), "body", detail));
 
-    let mut dashes = Vec::new();
-    for (place, text) in [("title", &title), ("body", &body)] {
-        for dash in ['\u{2014}', '\u{2013}'] {
-            let count = text.matches(dash).count();
-            if count > 0 {
-                dashes.push(format!("{count} U+{:04X} in the {place}", dash as u32));
-            }
-        }
-    }
+    let dashes = dash_hits(&[("title", &title), ("body", &body)]);
     let detail = if dashes.is_empty() {
         "no U+2014 or U+2013 in the title or body".to_owned()
     } else {
@@ -446,12 +552,18 @@ pub(crate) fn clean(row: &str) -> String {
 }
 
 pub fn run(args: &[String]) {
-    let number = match args {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["--body-file", file] => check_draft(file, None),
+        ["--body-file", file, "--branch", branch] => check_draft(file, Some(branch)),
+        _ => {}
+    }
+    let number = match args[..] {
         [pr] => pr.strip_prefix('#').unwrap_or(pr).parse::<u64>().ok(),
         _ => None,
     };
     let Some(number) = number else {
-        eprintln!("usage: claude-hooks ready-check <pr>");
+        eprintln!("{USAGE}");
         exit(2)
     };
     let read = gh_json(&["pr", "view", &number.to_string(), "--json", PR_FIELDS]).and_then(|pr| {

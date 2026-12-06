@@ -1,0 +1,206 @@
+mod common;
+
+use common::{git, git_stdout, hook, run, write, Output, TempDir};
+use std::path::Path;
+
+const GOOD: &str = "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\n## Merge danger\n\nNone.\n\nCloses #1\n\nProof: test: it_works\n";
+
+fn check(dir: &Path, body: &str, branch: Option<&str>) -> Output {
+    let file = dir.join("pr.md");
+    write(&file, body);
+    let mut command = hook("ready-check");
+    command.arg("--body-file").arg(&file).current_dir(dir);
+    if let Some(branch) = branch {
+        command.args(["--branch", branch]);
+    }
+    run(&mut command, "")
+}
+
+fn body_row(body: &str) -> String {
+    let tmp = TempDir::new("rcd-body");
+    let out = check(tmp.path(), body, None);
+    out.stdout
+        .lines()
+        .find(|line| line.contains(" body: "))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn passes_a_good_body_with_no_pr() {
+    let tmp = TempDir::new("rcd-good");
+    let out = check(tmp.path(), GOOD, None);
+    assert_eq!(
+        (out.code, out.stdout.as_str()),
+        (
+            0,
+            "PASS body: the four headings, the closing line and the Proof line are there, with no \"Generated with\" footer\n\
+             PASS dashes: no U+2014 or U+2013 in the body\n\
+             VERDICT: PASS\n"
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn takes_a_part_of_closing_line() {
+    let body = GOOD.replace("Closes #1", "Part of #1");
+    assert!(body_row(&body).starts_with("PASS body:"));
+}
+
+#[test]
+fn fails_each_layout_error_and_exits_1() {
+    let cases = [
+        (
+            GOOD.replace("## Done", "## Other"),
+            "FAIL body: no ## Done heading",
+        ),
+        (
+            GOOD.replace("Closes #1\n\n", ""),
+            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
+        ),
+        (
+            GOOD.replace("Closes #1", "Closes #1."),
+            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
+        ),
+        (
+            GOOD.replace("Closes #1", "Closes #1 and more"),
+            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
+        ),
+        (
+            GOOD.replace("Closes #1\n\n", "").replace("## Done", "Closes #1\n\n## Done"),
+            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
+        ),
+        (
+            GOOD.replace("\nProof: test: it_works\n", ""),
+            "FAIL body: no \"Proof: <test|check|removal>: <evidence>\" line after a blank line",
+        ),
+        (
+            GOOD.replace("Closes #1\n\nProof: test: it_works\n", "Proof: test: it_works\n\nCloses #1\n"),
+            "FAIL body: the Proof line is not after the closing line",
+        ),
+        (
+            format!("{GOOD}\nGenerated with a tool\n"),
+            "FAIL body: a \"Generated with\" footer",
+        ),
+    ];
+    for (body, want) in cases {
+        let tmp = TempDir::new("rcd-bad");
+        let out = check(tmp.path(), &body, None);
+        assert_eq!(out.code, 1, "{body}");
+        assert_eq!(body_row(&body), want, "{body}");
+        assert!(out.stdout.ends_with("VERDICT: FAIL\n"), "{}", out.stdout);
+    }
+}
+
+#[test]
+fn fails_a_dash_in_the_body() {
+    let tmp = TempDir::new("rcd-dash");
+    let out = check(tmp.path(), &format!("{GOOD}a \u{2014} b\n"), None);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stdout.contains("FAIL dashes: 1 U+2014 in the body"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn exits_2_on_a_missing_file_and_on_a_bad_form() {
+    let tmp = TempDir::new("rcd-usage");
+    let out = run(
+        hook("ready-check")
+            .args(["--body-file", "nope.md"])
+            .current_dir(tmp.path()),
+        "",
+    );
+    assert_eq!(out.code, 2, "{}", out.text());
+    let out = run(hook("ready-check").args(["--branch", "x"]), "");
+    assert_eq!(out.code, 2);
+    assert!(out.stderr.contains("--body-file"), "{}", out.stderr);
+}
+
+/// A repo whose `origin/main` is the base and whose `feature` branch adds `lines` lines.
+fn sized(name: &str, lines: usize) -> TempDir {
+    let tmp = TempDir::new(name);
+    let repo = tmp.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    write(&repo.join("README.md"), "base\n");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "base"]);
+    let base = git_stdout(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["update-ref", "refs/remotes/origin/main", &base]);
+    git(repo, &["checkout", "-q", "-b", "feature"]);
+    write(&repo.join("src/a.ts"), &"x\n".repeat(lines));
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "work"]);
+    tmp
+}
+
+fn size_row(out: &Output) -> String {
+    out.stdout
+        .lines()
+        .find(|line| line.contains(" size: "))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn passes_a_small_branch() {
+    let tmp = sized("rcd-small", 399);
+    let out = check(tmp.path(), GOOD, Some("feature"));
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        size_row(&out),
+        "PASS size: 399 production lines over origin/main, fails at 800: under 400"
+    );
+}
+
+#[test]
+fn fails_400_lines_without_a_size_line_and_passes_with_one() {
+    let tmp = sized("rcd-400", 400);
+    let out = check(tmp.path(), GOOD, Some("feature"));
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        size_row(&out),
+        "FAIL size: 400 production lines over origin/main, fails at 800: from 400 the body needs a \"Size: <why it cannot split>\" line"
+    );
+    let noted = format!("{GOOD}\nSize: one generated table, cannot split\n");
+    let out = check(tmp.path(), &noted, Some("feature"));
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        size_row(&out),
+        "PASS size: 400 production lines over origin/main, fails at 800: over 400, with the Size line"
+    );
+}
+
+#[test]
+fn fails_800_lines_even_with_a_size_line() {
+    let tmp = sized("rcd-800", 800);
+    let noted = format!("{GOOD}\nSize: cannot split\n");
+    let out = check(tmp.path(), &noted, Some("feature"));
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert_eq!(
+        size_row(&out),
+        "FAIL size: 800 production lines over origin/main, fails at 800: over the cap, split the PR"
+    );
+}
+
+#[test]
+fn counts_the_same_lines_as_the_ci_counter() {
+    let tmp = sized("rcd-same", 450);
+    let counted = run(
+        hook("added-lines")
+            .args(["origin/main", "feature"])
+            .current_dir(tmp.path()),
+        "",
+    );
+    assert_eq!(counted.stdout.lines().next(), Some("warn 450 800"));
+    let out = check(tmp.path(), GOOD, Some("feature"));
+    assert!(
+        size_row(&out).contains("450 production lines"),
+        "{}",
+        out.stdout
+    );
+}
