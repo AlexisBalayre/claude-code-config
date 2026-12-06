@@ -210,6 +210,40 @@ fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
         }
 }
 
+/// Whether the call is a tracker write on the worker's own ticket: an `mcp__*` tool whose
+/// top-level argument keys are all in `keys` (`WORKER_TRACKER_OWN_KEYS`) and whose first listed
+/// key, the one that names the ticket, holds the worker's issue number. A `owner`, `repo` or
+/// `repository` key must name `repo`, the launcher's repository. An empty list names no key,
+/// so no call passes, an id-only one included.
+fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &str) -> bool {
+    let keys: Vec<&str> = keys.split_whitespace().collect();
+    let (Some(ticket_key), Some(args)) = (
+        keys.first(),
+        input.as_object().filter(|_| tool.starts_with("mcp__")),
+    ) else {
+        return false;
+    };
+    // A key that names the repository must name the launcher's own, as `tracker_call`'s `-R`
+    // must: issue 12 of another repository is not the worker's ticket.
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    let pinned = args.iter().all(|(key, value)| {
+        let want = match key.as_str() {
+            "owner" => owner,
+            "repo" => name,
+            "repository" => repo,
+            _ => return true,
+        };
+        !want.is_empty() && value.as_str() == Some(want)
+    });
+    pinned
+        && args.keys().all(|key| keys.contains(&key.as_str()))
+        && match args.get(*ticket_key) {
+            Some(Value::String(text)) => text == issue,
+            Some(Value::Number(number)) => number.to_string() == issue,
+            _ => false,
+        }
+}
+
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
@@ -923,6 +957,36 @@ pub fn run() {
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
+        allow();
+    }
+    // A tool of an MCP server is no shell or file tool, so `users_own` below skips it. What it
+    // refuses reads the call's JSON the same way, and runs before the own-ticket allow: a
+    // review marker, `frozen-allow`, `size-waiver` or a token read in its input, or a tool whose
+    // name says merge, is the user's own.
+    if tool.starts_with("mcp__") {
+        let merge_tool = tool.to_ascii_lowercase().contains("merge");
+        if let Some(segment) = merge_tool
+            .then(|| tool.to_owned())
+            .or_else(|| names_merge(&shown))
+        {
+            let head = named(
+                "an MCP call that merges or carries the user's own words",
+                &segment,
+            );
+            deny(&format!("{head}. Refused with no grant route: a merge, a token read, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
+        }
+    }
+    // The key list is read from the project's .claude, which the worker's sandbox cannot write.
+    if sandboxed
+        && tool.starts_with("mcp__")
+        && own_ticket_write(
+            tool,
+            input,
+            &Config::load(project_dir()).get("WORKER_TRACKER_OWN_KEYS"),
+            issue,
+            &repo,
+        )
+    {
         allow();
     }
 

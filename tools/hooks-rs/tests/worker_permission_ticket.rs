@@ -1,0 +1,143 @@
+mod common;
+
+use common::{run, verdict, write, Lead, Verdict, WORKER};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+const TOOL: &str = "mcp__tracker__update_issue";
+
+/// Hold the checkout of the worker on issue 12, whose project names the keys a write may carry.
+struct Ticket {
+    lead: Lead,
+    repo: PathBuf,
+}
+
+impl Ticket {
+    fn new(test: &str, keys: Option<&str>) -> Ticket {
+        let lead = Lead::new(test);
+        let repo = lead.repo("repo", "feature/issue-12");
+        if let Some(keys) = keys {
+            write(
+                &repo.join(".claude/project.env"),
+                &format!("WORKER_TRACKER_OWN_KEYS=\"{keys}\"\n"),
+            );
+        }
+        Ticket { lead, repo }
+    }
+
+    fn ask(&self, tool: &str, input: Value) -> Verdict {
+        let payload = json!({"cwd": &self.repo, "tool_name": tool, "tool_input": input});
+        let mut hook = self.lead.hook(WORKER);
+        hook.env("AGENT_GH_REPO", "o/repo").current_dir(&self.repo);
+        verdict(&run(&mut hook, &payload.to_string()))
+    }
+
+    fn assert_grant_route(&self, tool: &str, input: Value) {
+        let verdict = self.ask(tool, input.clone());
+        assert!(
+            !verdict.id().is_empty(),
+            "{tool} {input}: {}",
+            verdict.message
+        );
+    }
+}
+
+#[test]
+fn a_write_on_the_workers_own_ticket_with_listed_keys_is_allowed() {
+    let ticket = Ticket::new("wpt-own", Some("id body"));
+    for input in [
+        json!({"id": "12", "body": "done"}),
+        json!({"id": 12, "body": "done"}),
+        json!({"body": "done", "id": "12"}),
+        json!({"id": "12"}),
+    ] {
+        let verdict = ticket.ask(TOOL, input.clone());
+        assert_eq!(verdict.behavior, "allow", "{input}: {}", verdict.message);
+    }
+}
+
+#[test]
+fn an_unset_key_allows_none_and_each_guard_clause_fails_alone() {
+    // No key in the project: an id-only call goes the grant route.
+    Ticket::new("wpt-unset", None).assert_grant_route(TOOL, json!({"id": "12"}));
+    let ticket = Ticket::new("wpt-guards", Some("id body"));
+    // Another ticket, a key not listed, and an id held by no key.
+    ticket.assert_grant_route(TOOL, json!({"id": "13", "body": "x"}));
+    ticket.assert_grant_route(TOOL, json!({"id": "12", "state": "closed"}));
+    ticket.assert_grant_route(TOOL, json!({"body": "x"}));
+    // The ticket key missing, and the own number in another key while the ticket key names
+    // another ticket.
+    ticket.assert_grant_route(TOOL, json!({"body": "12"}));
+    ticket.assert_grant_route(TOOL, json!({"id": "999", "body": "12"}));
+    // The id as a part of a longer value, a nested id, an empty call, a call that is no object.
+    ticket.assert_grant_route(TOOL, json!({"id": "112"}));
+    ticket.assert_grant_route(TOOL, json!({"id": {"n": "12"}}));
+    ticket.assert_grant_route(TOOL, json!({}));
+    ticket.assert_grant_route(TOOL, json!("12"));
+    // A tool that is no MCP one.
+    ticket.assert_grant_route("Task", json!({"id": "12"}));
+}
+
+#[test]
+fn a_key_that_names_the_repository_must_name_the_workers_own() {
+    let ticket = Ticket::new("wpt-repo", Some("issue_number owner repo repository"));
+    let own = json!({"issue_number": 12, "owner": "o", "repo": "repo", "repository": "o/repo"});
+    let verdict = ticket.ask(TOOL, own);
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    for other in [
+        json!({"issue_number": 12, "owner": "x", "repo": "repo"}),
+        json!({"issue_number": 12, "owner": "o", "repo": "other"}),
+        json!({"issue_number": 12, "repository": "o/other"}),
+        json!({"issue_number": 12, "owner": 7}),
+    ] {
+        ticket.assert_grant_route(TOOL, other);
+    }
+}
+
+#[test]
+fn the_users_own_words_in_an_mcp_call_are_refused_even_on_the_workers_own_ticket() {
+    let ticket = Ticket::new("wpt-users-own", Some("id body"));
+    // Built here, so the file holds no marker for the worker's own fence to refuse.
+    let marker = format!("review-cut{} nothing", ':');
+    for body in [
+        marker.as_str(),
+        "size-waiver for this PR",
+        "add it to frozen-allow",
+        "run gh auth token",
+    ] {
+        let verdict = ticket.ask(TOOL, json!({"id": "12", "body": body}));
+        assert_eq!(verdict.behavior, "deny", "{body}");
+        assert!(verdict.id().is_empty(), "{body}: {}", verdict.message);
+    }
+}
+
+#[test]
+fn an_mcp_tool_that_merges_is_refused_with_no_grant_route() {
+    let ticket = Ticket::new("wpt-merge-tool", Some("id body"));
+    for tool in [
+        "mcp__tracker__merge_pull_request",
+        "mcp__tracker__EnableAutoMerge",
+    ] {
+        let verdict = ticket.ask(tool, json!({"id": "12"}));
+        assert_eq!(verdict.behavior, "deny", "{tool}");
+        assert!(verdict.id().is_empty(), "{tool}: {}", verdict.message);
+    }
+}
+
+#[test]
+fn a_call_that_leaves_the_sandbox_takes_the_grant_route_with_every_key_listed() {
+    let ticket = Ticket::new("wpt-unsandboxed", Some("id dangerouslyDisableSandbox"));
+    ticket.assert_grant_route(TOOL, json!({"id": "12", "dangerouslyDisableSandbox": true}));
+    let kept = ticket.ask(
+        TOOL,
+        json!({"id": "12", "dangerouslyDisableSandbox": false}),
+    );
+    assert_eq!(kept.behavior, "allow", "{}", kept.message);
+}
+
+#[test]
+fn blank_keys_refuse_an_id_only_call() {
+    for keys in ["", "   "] {
+        Ticket::new("wpt-blank", Some(keys)).assert_grant_route(TOOL, json!({"id": "12"}));
+    }
+}
