@@ -2,7 +2,8 @@
 
 Fires on: `Stop`
 
-When source files (`SOURCE_EXTENSIONS`) are dirty: `FORMAT_FIX_CMD` then `LINT_CMD` on the dirty files of the session's tree (its cwd when that is a worktree of this repository, else the project checkout).
+When source files (`SOURCE_EXTENSIONS`) are dirty: `FORMAT_FIX_CMD` then `LINT_CMD` on the dirty files of the session's tree (its cwd when that is the main checkout or a worktree git registered for this repository, else the project checkout).
+A tree a session built itself, its `.git` and `commondir` pointed back at this repository, is neither: its `project.env` is never loaded, and the project checkout's stands in.
 Blocks (exit 2) on a lint failure, showing the last 40 lines.
 Typecheck and tests are deliberately not run here: `.claude/bin/claude-hooks verify` runs them before a push.
 In a worker session (`AGENT_WORKER` set) it runs nothing, no command and no git: the hook runs outside the worker's sandbox, so the worker formats and lints itself.
