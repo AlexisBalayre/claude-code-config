@@ -1,0 +1,163 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T10:08:54.349Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47636315006",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47636315006",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c2e22e99ddae1ae1783ebf0041050364e6ed1370",
+  "source": "pr",
+  "pr_number": 329,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9, 69",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Step 1 sends the reader to the guards README, which runs `claude-hooks-setup` to put the pinned release at `.claude/bin/claude-hooks`. Step 3 says \"Keep the rest\" and never mentions `tools/hooks-rs` or `setup.sh`. A copy made with the optional `cp -R .github tools` (README.md:145) still has both. Afterwards the plugin's `source-check` warns at every session start and tells the user to run the command that undoes the pin.",
+      "body": "**Problem:** a migrated copy that still has `tools/hooks-rs` and `setup.sh` ends up with two installers for the same binary. The page doesn't say which one to keep. See step 1 ([L9](https://github.com/AlexisBalayre/claude-code-config/blob/c2e22e99ddae1ae1783ebf0041050364e6ed1370/docs/how-to/move-to-the-plugins.md#L9-L9)) and \"Keep the rest\" ([L69](https://github.com/AlexisBalayre/claude-code-config/blob/c2e22e99ddae1ae1783ebf0041050364e6ed1370/docs/how-to/move-to-the-plugins.md#L69-L69)). Any copy made with the optional `cp -R .github tools` (`README.md:145`) is in this state.\n\n**What happens:**\n1. **The warning fires at every session start.** `tools/hooks-rs/build.rs` builds a hash of the crate into each binary. [`source_check.rs` L8-16](https://github.com/AlexisBalayre/claude-code-config/blob/c2e22e99ddae1ae1783ebf0041050364e6ed1370/tools/hooks-rs/src/source_check.rs#L8-L16) compares that hash with the project's `tools/hooks-rs` and exits 1 with \"run `bash setup.sh`\" when they differ. The plugin runs `source-check` at every SessionStart (`plugins/guards/hooks/hooks.json`). A copy made before the plugins has an older crate than any pinned release, so after `claude-hooks-setup` the hashes differ and the warning shows up every session.\n2. **Doing what the warning says undoes the pin.** `setup.sh:41-77` runs `cargo install` from `tools/hooks-rs`, which replaces the pinned binary. Nothing notices: `pin-check` only compares `.claude/bin/claude-hooks.tag` with `PIN`, and `setup.sh` never rewrites that tag file.\n3. **The git hooks keep the old version.** `setup.sh:23-32` rewrites `pre-commit` and `pre-push` without checking first. A copy that already ran `setup.sh` has hooks without the `claude-hooks-setup` marker, so `plugins/guards/scripts/claude-hooks-setup:91-93` skips them as \"not ours\". The hash check the guards README describes is never installed.\n\nThe guards README does not cover this case either.\n\n**Fix:** have step 3 say which installer stays. Either keep the copy's own binary and skip `claude-hooks-setup`, or delete `tools/hooks-rs`, stop running `setup.sh`, and run `claude-hooks-setup`. If you keep both, `source-check` warns at every session start and `setup.sh` replaces the pinned binary.",
+      "suggestion": null
+    },
+    {
+      "file": null,
+      "line": null,
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Ticket Done item 2 reads: \"a copy-based repository is migrated by following it, and the PR shows its listing before and after.\" The PR closes #315 (`Closes #315`), which claims every item. Nothing in the PR body or the diff shows a copy-based repository migrated by following the page. The PR has no before listing, no after listing and no output of the page's step-4 commands. The `## Done` bullet rewrites the item as \"the three tests above fail when a shipped component, a stale path or a guards hook is not on the page\". That proves the page is complete. It does not show a migration or a listing, and the Proof line only cites cargo tests. Either add the before and after listing of a migrated copy-based repository to the PR body, or change `Closes #315` to `Refs #315` and leave the item open.",
+      "body": "Ticket #315 has this Done item: \"a copy-based repository is migrated by following it, and the PR shows its listing before and after.\"\n\nThe PR body says `Closes #315`, so it claims this item too. But the PR has:\n- no before listing and no after listing;\n- no output of the page's step-4 check (`ls .claude/skills .claude/agents .claude/hooks` and the `grep`).\n\nThe second `## Done` bullet only cites the three tests. They check the page against `shipped.txt` and the guards `hooks.json`, so they show the page is complete. They don't show that a copy-based repository was migrated by following it.\n\n**Fix:** add the before and after listing to the PR body, or change `Closes #315` to `Refs #315` and leave the item open.\n\nThe page's own step 5 asks adopters to paste exactly this listing in their move PR, so it is the natural thing to show here: https://github.com/AlexisBalayre/claude-code-config/blob/c2e22e99ddae1ae1783ebf0041050364e6ed1370/docs/how-to/move-to-the-plugins.md#L84-L87",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "22-31, 39-53, 62-67",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`local_path` reads every non-empty line of `.claude-plugin/shipped.txt` as `<plugin>/<kind>/<name>`. The list also allows a `held <plugin>` line (`check_plugins.rs` L15-17, L88-91), and the repo used one from #262 to #283. If one comes back, both shipped-list tests panic with \"held review is neither a skill nor an agent\". The page test would also demand delete rows for a plugin nobody can install. Skip `held` lines and the held plugin's components.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "79-101",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The hooks test only checks one direction. It checks that each `hooks.json` hook name appears in some `` | `name` | `` cell, but never checks the reverse, and it never compares the Event or Matcher columns. If a hook is removed from the guards plugin, its row stays in the \"Hook to drop\" table and the test still passes. A changed matcher also goes unnoticed. The skills and agents get the reverse check (`the_page_lists_no_path_that_is_not_shipped`); the hooks don't.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "50-53",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `` `plugin:name` `` check searches the whole page, separately from the path check. Removing the `` `guards:comment-pruner` `` table cell still passes, because the prose at page line 47 repeats that string. Also, the path and the name could sit in different rows. Matching the whole row, `` | `{path}` | `{plugin}:{name}` | ``, closes both gaps.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "7-20",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`root`, `read` and `is_a_copy` copy `tools/hooks-rs/tests/guards_plugin.rs:7-14, 42-44`. With two callers, they could move to `tests/common/mod.rs` as `pub` helpers (about 13 lines saved net). That module already has `#![allow(dead_code)]`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "86, 96, 100",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `count` variable and `assert!(count > 0)` guard against an empty guards `hooks.json`. `guards_plugin.rs::the_plugin_runs_the_hooks_this_repository_wires` already fails on an empty file because it asserts equality with `.claude/settings.json`, so the guard can go (-3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "18-20, 35-37",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The copy skip is silent. If `plugins/guards/PIN` is deleted or renamed in this repository, all three tests pass without checking anything. CI has `PIN` today, so they do run. A guard that fails when the repo has `.git` but no `PIN` would make the skip visible.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "37-38",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`.claude/hooks/README.md` lines 37-38 list the files whose change runs the Hooks workflow and verify's crate gates (`setup.sh`, `plugins/guards/`, `.claude/settings.json`, `.claude/worker/`, `.github/workflows/hooks-rs.yml`). It doesn't list the `.claude-plugin/shipped.txt` and `docs/how-to/move-to-the-plugins.md` that this PR adds to `verify.rs` `outside` and to the `hooks-rs.yml` paths, so it now understates when the crate gates run.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4999874,
+  "duration_ms": 296912,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 15378,
+    "cache_read": 278943,
+    "cache_creation": 55581,
+    "total": 349914
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 90,
+      "output": 42826,
+      "cache_read": 1294895,
+      "cache_creation": 173274,
+      "cost_usd": 2.1489719999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9730,
+      "cache_read": 253339,
+      "cache_creation": 91319,
+      "cost_usd": 0.3510154
+    }
+  ],
+  "permission_denials": []
+}
