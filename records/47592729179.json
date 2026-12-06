@@ -1,0 +1,177 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:27:05.951Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47592729179",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47592729179",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f36696b31777dd304894ed790ab6f6de8cd8a946",
+  "source": "pr",
+  "pr_number": 331,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "7fc53a08a1842ffd4676bea87ba1521cf10a1743",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "87-94",
+      "description": "The generated hook asks the index whether the exact string `.claude/bin/claude-hooks` is tracked. It then runs whatever file that path resolves to on disk. Those two can name different files: if a branch commits a parent directory as a symlink, or commits the file under a case variant, checkout puts the attacker's file at `$bin` while the `ls-files` check comes back unmatched. The docs row's claim that the hooks \"refuse to run when the checkout tracks the binary\" is therefore false for these cases.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "103-110",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The generated hooks now run a temporary copy that is deleted when the hook exits. The binary prints its own path (`current_exe()`) in the pre-commit \"Dependencies are not ready\" error, so it now tells the user to run a path that no longer exists.",
+      "body": "**The pre-commit fix-it command now names a deleted file.**\n\nThe hook used to `exec \"$bin\"`. It now runs `\"$run\" $hook \"$@\"`, where `run` sits in a `mktemp -d` folder under the git common dir, and `trap 'rm -rf \"$dir\"' EXIT` deletes that folder when the hook exits:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f36696b31777dd304894ed790ab6f6de8cd8a946/plugins/guards/scripts/claude-hooks-setup#L103-L110\n\nSo inside the binary, `std::env::current_exe()` now returns `<git-common-dir>/claude-hooks.run.XXXXXX/claude-hooks`. Before, it returned `<top>/.claude/bin/claude-hooks`.\n\nOne message the user sees during pre-commit builds its command from that path:\n\n- `pre_commit::run` calls `ensure_deps::ensure(&config, Mode::Gate)`.\n- In a `.worktrees/<name>` tree whose lockfiles differ from the main checkout's (with `DEPS_LOCKFILES`, `DEPS_DIRS` and `INSTALL_CMD` set), `sync` returns `Err(unread(...))` (`ensure_deps.rs:550-555`).\n- `unread` then prints `{exe} ensure-deps --install {HEAD}`, with `exe = std::env::current_exe()`:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f36696b31777dd304894ed790ab6f6de8cd8a946/tools/hooks-rs/src/ensure_deps.rs#L353-L358\n\nThe commit is refused with `ERROR: Dependencies are not ready: ...`. The only command offered is `/…/.git/claude-hooks.run.ab12cd/claude-hooks ensure-deps --install <sha>`, and the EXIT trap has already deleted that path by the time the user reads it.\n\nOther messages are unaffected:\n- `pre_push.rs` prints the literal `.claude/bin/claude-hooks`.\n- The other `current_exe()` readers are not reached from pre-commit or pre-push.\n\n**Fix:** have `unread` name the installed path (`<top>/.claude/bin/claude-hooks`) instead of the running executable. Adopters only get that fix once a release ships it, so meanwhile the README could note that the hook runs a temporary copy.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "106-110",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: nothing checks that the hook runs the hashed copy and not `$bin`. The mutant is `\"\\$bin\" $hook \"\\$@\"` at line 110, still preceded by the copy and the hash of `$run`. Every test in `guards_setup.rs` still passes, and the check-then-run race the change was written to close comes straight back.",
+      "body": "**No test pins that the hook runs the copy it hashed.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f36696b31777dd304894ed790ab6f6de8cd8a946/plugins/guards/scripts/claude-hooks-setup#L106-L110\n\nChange line 110 to `\"\\$bin\" $hook \"\\$@\"` and leave the copy and the hash of `$run` in place. Every test in `tools/hooks-rs/tests/guards_setup.rs` still passes:\n\n- The swapped, symlinked and missing tests fail earlier in the hook, at the hash check or the `-f` check, so line 110 never runs.\n- `the_git_hooks_pass_on_the_binarys_exit_code_and_arguments` uses a stub that echoes only `$@`, never `$0`, so it cannot tell which file ran.\n- `no_temp_copy_is_left` still passes, because the trap removes the folder either way.\n\nWith that mutant, anything that can write `.claude/bin` can swap the file between the hash and the run. That reopens the check-then-run gap the copy exists to close, and it is a wider window than the race the PR declares, which needs write access to the git directory.\n\nSuggested test:\n\n```rust\n#[test]\nfn the_git_hooks_run_a_copy_not_the_installed_path() {\n    let world = World::new(\"setup-hash-copy\", Some(\"#!/bin/sh\\necho \\\"$0\\\" >&2\\nexit 0\\n\"));\n    assert!(world.setup().status.success());\n    let out = run_hook(&world);\n    assert!(out.status.success(), \"{}\", stderr(&out));\n    let err = stderr(&out);\n    assert!(err.contains(\"/.git/claude-hooks.run.\"), \"{err}\");\n    assert!(!err.contains(\".claude/bin/claude-hooks\"), \"{err}\");\n    no_temp_copy_is_left(&world);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "50, 101-109",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "All worktrees share one pair of generated hooks, and those hooks pin a single hash. Each worktree has its own untracked `.claude/bin/claude-hooks`, and setup can be run from a linked worktree's top. If the pin moves and setup is rerun in one worktree (or the main checkout), the shared hooks get the new hash. Every other worktree still holding the old binary then has each commit and push refused with \"not the binary claude-hooks-setup installed … rerun claude-hooks-setup\", and the message does not say it must be rerun in that worktree. Before this change, each worktree ran its own binary. The README's \"rerun the setup after a new download\" could add \"in every worktree that has its own copy\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "51-54",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `*[!0-9a-f]*) want=` branch has no test: the existing fake `shasum` prints nothing, so only the length check is exercised; a fake `shasum` printing 64 non-hex (or uppercase) characters, asserting \"could not hash\", would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "103, 107",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The generated hook's `mktemp` failure (\"cannot make a temporary folder\") and `cp` failure (\"cannot copy\") refusal branches have no tests; e.g. a read-only `.git` (skipped when running as root) would cover the `mktemp` one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "104-105",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `HUP INT TERM` trap that cleans up the temp copy on a signal is untested; a stub binary that signals its parent, followed by `no_temp_copy_is_left`, would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "406",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_git_hooks_refuse_a_symlinked_bin_to_a_different_binary` overlaps `the_git_hooks_refuse_a_swapped_binary`: same message, and the hash check is what fails in both, so the symlinked-directory setup pins nothing the swap test does not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "109",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In the generated hook, `[ -n \"\\$got\" ] &&` can never decide the outcome: `$want` is checked to be exactly 64 hex characters, so an empty `$got` already fails the equality (core.md §Altitude: no guard for a state the surrounding code already guarantees); drop the `-n` clause.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "20",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The guards binary row says the setup fetches the binary \"with no checksum\" and then that the hooks check it \"against the sha256 the setup recorded\", which reads as a contradiction; the README's \"no checksum of the download\" wording is clearer.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"Rerun it after the pin moves\" now follows \"There is no checksum of the download, as in `setup.sh`\", so \"it\" has no clear referent, and the rerun advice repeats \"rerun the setup after a new download\" earlier in the paragraph; write \"Rerun the setup after the pin moves\" or merge the two.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1765289999999995,
+  "duration_ms": 244962,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 12118,
+    "cache_read": 305738,
+    "cache_creation": 59383,
+    "total": 377251
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 66,
+      "output": 35642,
+      "cache_read": 936275,
+      "cache_creation": 171216,
+      "cost_usd": 1.9345880000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 7228,
+      "cache_read": 66975,
+      "cache_creation": 65171,
+      "cost_usd": 0.24194099999999996
+    }
+  ],
+  "permission_denials": []
+}
