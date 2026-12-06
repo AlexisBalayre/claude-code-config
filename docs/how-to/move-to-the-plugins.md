@@ -6,11 +6,24 @@ A project that has no copy yet starts from the plugins instead: see the plugin R
 
 ## 1. Install the plugins
 
-Install each plugin you want at project scope. The commands are in the READMEs: [core](../../plugins/core/README.md), [review](../../plugins/review/README.md) and [guards](../../plugins/guards/README.md). Install the `guards` binary first: its blocking hooks refuse every call until `.claude/bin/claude-hooks` exists.
+Install each plugin you want at project scope. The commands are in the READMEs: [core](../../plugins/core/README.md), [review](../../plugins/review/README.md) and [guards](../../plugins/guards/README.md). Install the `guards` binary first: its blocking hooks refuse every call until `.claude/bin/claude-hooks` exists. The plugin's setup script installs it, and the git `pre-commit` and `pre-push` hooks with it; the guards README gives the command. Pick one installer first (see "The installer" in step 2), and if your copy ran `setup.sh`, delete its git hooks before you run the plugin's setup script: that script leaves a hook it did not write alone, and the ones `setup.sh` wrote carry the line `# Installed by setup.sh.`, run the binary with no hash check, and sit in `$(git rev-parse --git-common-dir)/hooks`, or in the folder `core.hooksPath` names.
 
 ## 2. Delete the local copies
 
 Delete only what a plugin now ships. Your own skills and agents stay. Delete a directory with its files, and a `.md` file by itself. The list follows `.claude-plugin/shipped.txt`, and a test fails when this page and that file disagree.
+
+### The installer
+
+A copy that took `tools/` holds a second installer for the same binary. With the `guards` plugin, its setup script is the installer, so delete the copy's:
+
+| Local path | Replaced by |
+| --- | --- |
+| `tools/hooks-rs/` | the pinned release the plugin's setup script installs |
+| `setup.sh` | the plugin's setup script |
+
+Keeping both has costs. `source-check` compares the binary with the project's `tools/hooks-rs` and warns at every session start when they differ. Running `setup.sh` as that warning says can replace the binary with a release or a build of that copy, leaves `.claude/bin/claude-hooks.tag` naming the old pin, and overwrites the plugin's git hooks with ones that do not check the binary's hash. A project that develops the hooks crate itself keeps both, and does not run the plugin's setup script.
+
+Deleting `tools/hooks-rs/` also breaks each workflow that builds the crate in place: `.github/workflows/quality.yml`, `pr-size.yml` and `hooks-rs.yml` (and `release.yml` and `plugin-release-check.yml`, if you took them). Delete those workflows or drop their crate steps in the same change.
 
 ### core
 
@@ -66,14 +79,15 @@ Remove these commands from the `hooks` object of `.claude/settings.json`, where 
 
 A copy made before the Rust binary wires each hook as `"$CLAUDE_PROJECT_DIR"/.claude/hooks/<name>.sh`. Drop those entries by the same names, and delete the `.sh` script of each from `.claude/hooks/`.
 
-Keep the rest. A plugin cannot carry the git `pre-commit` and `pre-push` hooks, `.github/workflows/`, permissions, the sandbox, `env`, `statusLine`, `.claude/project.env`, `docs/conventions/` and `.claude/rules/`. A hook of your own that is not in the table stays as well.
+Keep the rest. A plugin cannot carry `.github/workflows/`, permissions, the sandbox, `env`, `statusLine`, `.claude/project.env`, `docs/conventions/` and `.claude/rules/`. A hook of your own that is not in the table stays as well.
 
 ## 4. Check that nothing runs twice
 
 1. `/plugin`: each plugin you installed shows as enabled, at project scope.
 2. `/hooks`: each hook in the table above is listed once, from the plugin, and none from `.claude/settings.json`.
 3. The skill and agent listing (`/skills`, `/agents`): each shipped name appears once, with its plugin prefix. A bare name beside a prefixed one is a copy you left behind.
-4. A search for leftovers:
+4. The git hooks: `pre-commit` and `pre-push` in the hooks folder (`git rev-parse --git-path hooks`) each carry the line `# Installed by claude-hooks-setup.`, and none carries `# Installed by setup.sh.`.
+5. A search for leftovers:
 
    ```bash
    ls .claude/skills .claude/agents .claude/hooks

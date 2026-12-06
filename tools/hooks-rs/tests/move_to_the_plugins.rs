@@ -76,6 +76,24 @@ fn the_page_lists_no_path_that_is_not_shipped() {
 }
 
 #[test]
+fn the_page_lists_the_copied_installer_to_delete() {
+    if is_a_copy() {
+        return;
+    }
+    let page = read(PAGE);
+    for path in ["tools/hooks-rs/", "setup.sh"] {
+        assert!(
+            page.contains(&format!("| `{path}` |")),
+            "{PAGE} has no row for the installer path {path}"
+        );
+        assert!(
+            root().join(path.trim_end_matches('/')).exists(),
+            "{path} is not in this tree: the page row names a path that is gone"
+        );
+    }
+}
+
+#[test]
 fn the_page_lists_each_hook_of_the_guards_plugin() {
     if is_a_copy() {
         return;
