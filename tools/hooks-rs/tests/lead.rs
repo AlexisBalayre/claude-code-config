@@ -389,6 +389,24 @@ fn workers_replaces_a_watch_window_that_stopped_beating() {
 }
 
 #[test]
+fn workers_hands_the_window_the_cycle_from_project_env() {
+    let fixture = Fixture::new("workers-secs");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "WATCH_SECS=1000\n",
+    );
+    let out = fixture.run(&fixture.repo, &["workers"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let calls = fixture.tmux_calls(&fixture.work);
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.contains("new-window") && call.contains("WATCH_SECS=1000 ")),
+        "{calls:?}"
+    );
+}
+
+#[test]
 fn workers_only_attaches_to_a_session_that_is_open() {
     let fixture = Fixture::new("workers-attach");
     write(&fixture.root.join("session"), "");

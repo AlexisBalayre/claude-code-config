@@ -437,9 +437,10 @@ fn has_workers(main: &Path) -> bool {
 
 /// Put one `WATCH down` line in the inbox per outage: a marker file is set with the line and
 /// cleared when a fresh beat is seen. In the inbox, the line reaches a lead tailing it, one
-/// running `board --inbox`, and the mod that delivers the inbox alike.
+/// running `board --inbox`, and the mod that delivers the inbox alike. The marker lives in
+/// `logs/`, which the launcher creates and denies a worker, so a worker cannot plant one.
 fn watch_notice(main: &Path, work: &Path) {
-    let marker = work.join("watch-down.flag");
+    let marker = work.join("logs/watch-down");
     if !crate::watch::down(main, work) {
         let _ = std::fs::remove_file(&marker);
         return;
@@ -448,6 +449,7 @@ fn watch_notice(main: &Path, work: &Path) {
         return;
     }
     let line = "WATCH down: run claude-hooks workers to restart its window\n";
+    let _ = std::fs::create_dir_all(work.join("logs"));
     if crate::common::append_inbox(work, line).is_ok() {
         let _ = crate::common::write_nofollow(&marker, b"1\n");
     }

@@ -196,10 +196,53 @@ fn a_dead_watch_reaches_the_inbox_once_per_outage() {
     // A beat ends it, and the next outage prints again.
     assert_eq!(watch_once(&fixture).code, 0);
     let _ = fixture.board(&["--inbox"]);
-    assert!(!work.join("watch-down.flag").exists());
+    assert!(!work.join("logs/watch-down").exists());
     common::write(&work.join("watch.beat"), "1\n");
     let again = fixture.board(&["--inbox"]);
     assert!(again.stdout.contains("WATCH down"), "{}", again.text());
+}
+
+#[test]
+fn a_stub_flag_a_worker_plants_does_not_hide_the_notice() {
+    let fixture = LeadRepo::new("watch-stub");
+    serve(&fixture);
+    let work = fixture.tmp.path().join("work");
+    std::fs::create_dir_all(fixture.repo.join(".worktrees/issue-1")).expect("a worker");
+    common::write(&work.join("watch-down.flag"), "");
+    let out = fixture.board(&["--inbox"]);
+    assert!(out.stdout.contains("WATCH down"), "{}", out.text());
+}
+
+#[test]
+fn the_beat_carries_the_writers_cycle_so_the_reader_environment_cannot_split_them() {
+    let fixture = LeadRepo::new("watch-beat-secs");
+    serve(&fixture);
+    let work = fixture.tmp.path().join("work");
+    // The reader's cycle is the default 60 s; the beat says its writer ran every 300 s.
+    common::write(&work.join("watch.beat"), &format!("{} 300\n", now() - 200));
+    let out = fixture.board(&[]);
+    assert!(!out.stdout.contains("WATCH"), "{}", out.text());
+    common::write(&work.join("watch.beat"), &format!("{} 300\n", now() - 1000));
+    let out = fixture.board(&[]);
+    assert!(out.stdout.contains("WATCH down"), "{}", out.text());
+}
+
+#[test]
+fn a_cycle_writes_its_length_into_the_beat() {
+    let fixture = LeadRepo::new("watch-beat-write");
+    serve(&fixture);
+    assert_eq!(watch_once(&fixture).code, 0);
+    let beat = std::fs::read_to_string(fixture.tmp.path().join("work/watch.beat")).expect("beat");
+    assert!(beat.trim_end().ends_with(" 60"), "{beat}");
+}
+
+#[test]
+fn a_worker_with_no_pr_sees_the_watch_down_on_the_screen() {
+    let fixture = LeadRepo::new("watch-worker-screen");
+    fixture.serve(&[], &head_state("SUCCESS", "x", &[]));
+    std::fs::create_dir_all(fixture.repo.join(".worktrees/issue-1")).expect("a worker");
+    let out = fixture.board(&[]);
+    assert!(out.stdout.contains("WATCH down"), "{}", out.text());
 }
 
 #[test]

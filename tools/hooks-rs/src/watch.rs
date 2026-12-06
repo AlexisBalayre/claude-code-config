@@ -31,11 +31,20 @@ fn now() -> u64 {
 }
 
 /// Whether the watch has gone quiet: no beat in `watch.beat`, or one older than three cycles.
+/// The beat is `<time> <secs>`: the cycle length is the writer's own, so no environment splits
+/// the writer from its readers; a beat without one falls back to `cycle_secs`.
 pub fn down(main: &Path, work: &Path) -> bool {
-    std::fs::read_to_string(work.join("watch.beat"))
-        .ok()
-        .and_then(|beat| beat.trim().parse::<u64>().ok())
-        .is_none_or(|beat| now().saturating_sub(beat) > 3 * cycle_secs(main))
+    let text = std::fs::read_to_string(work.join("watch.beat")).unwrap_or_default();
+    let mut parts = text.split_whitespace();
+    let Some(beat) = parts.next().and_then(|time| time.parse::<u64>().ok()) else {
+        return true;
+    };
+    let secs = parts
+        .next()
+        .and_then(|secs| secs.parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .unwrap_or_else(|| cycle_secs(main));
+    now().saturating_sub(beat) > 3 * secs
 }
 
 /// One pass: what `merge-poll` appends itself, and each line `board --changes` prints. The beat
@@ -71,7 +80,8 @@ fn cycle(exe: &Path, main: &Path, work: &Path) {
         return;
     }
     let beat = work.join("watch.beat");
-    if let Err(error) = write_nofollow(&beat, format!("{}\n", now()).as_bytes()) {
+    let line = format!("{} {}\n", now(), cycle_secs(main));
+    if let Err(error) = write_nofollow(&beat, line.as_bytes()) {
         eprintln!("watch: {}: {error}", beat.display());
     }
 }
