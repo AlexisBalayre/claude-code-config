@@ -12,6 +12,20 @@ Install lines, project scope, updates and pinning: [README, "Updates and pinning
 
 Creates: `.claude/settings.json` entries (`extraKnownMarketplaces`, `enabledPlugins`), written by `claude plugin install --scope project`.
 
+### The `guards` binary
+
+Until `.claude/bin/claude-hooks` is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, including those you make in steps 2 to 7. So if you installed `guards`, install the binary now, before you use Claude Code in the project. Run the plugin's setup script in a plain terminal, not through a session's Bash tool, from the git root:
+
+```bash
+sh <plugin dir>/scripts/claude-hooks-setup
+```
+
+`<plugin dir>` is the folder Claude Code installed `guards` to. The script downloads the release named in the plugin's `PIN` to `.claude/bin/claude-hooks`, records the tag beside it, and writes the git `pre-commit` and `pre-push` hooks, leaving any hook that is not its own alone. It refuses to run elsewhere than the git root. Rerun it after the pin moves, and see the [`guards` README](../../plugins/guards/README.md) for what the git hooks pin and for a `core.hooksPath` outside the git directory.
+
+The `pre-push` hook it writes does not run `claude-hooks verify`: it only looks for a stamp of a green verify on the pushed tree, and refuses the push without one. So every push is: commit, run `.claude/bin/claude-hooks verify`, then `git push`. Run those three in your own terminal, not in a sandboxed session: step 6 denies that session writes to the git directory, where git and `verify` write.
+
+Creates: `.claude/bin/claude-hooks` and `.claude/bin/claude-hooks.tag` (downloaded, not copied or written by hand) and the git `pre-commit` and `pre-push` hooks (written by the script).
+
 ## 2. `.claude/project.env`
 
 Copy `.claude/project.env` from this template and fill the keys for your stack. An empty value turns off the check that uses it, so the file runs harmlessly half filled. The minimum for `guards` is:
@@ -23,9 +37,9 @@ LINT_CMD="npx eslint"
 GIT_TRUNK=main
 ```
 
-`SOURCE_EXTENSIONS` lists the files that trigger the Stop hooks, `FORMAT_FIX_CMD` and `LINT_CMD` run on the changed source files, and `GIT_TRUNK` is your default branch. Add `TYPECHECK_CMD` and `TEST_CMD` for `claude-hooks verify`, which the `pre-push` hook from step 6 runs. The values are examples for a TypeScript project; use your own commands. Put no comment after a value: the binary keeps it in the value, so a comment on the same line breaks the key. `review` reads the same file, so what the reviewers enforce follows it. The comments in the template's file say what each other key does.
+`SOURCE_EXTENSIONS` lists the files that trigger the Stop hooks, `FORMAT_FIX_CMD` and `LINT_CMD` run on the changed source files, and `GIT_TRUNK` is your default branch. Add `TYPECHECK_CMD` and `TEST_CMD` for `claude-hooks verify`, which you run before each push (step 1). The values are examples for a TypeScript project; use your own commands. Put no comment after a value: the binary keeps it in the value, so a comment on the same line breaks the key. `review` reads the same file, so what the reviewers enforce follows it. The comments in the template's file say what each other key does.
 
-`guards` runs `FORMAT_FIX_CMD` and `LINT_CMD`, and the config files they load, outside the sandbox, so deny writes to `.claude/project.env` as step 6 says.
+`guards` runs `FORMAT_FIX_CMD` and `LINT_CMD` outside the sandbox, with the config files they load and the tools they resolve (`eslint.config.js`, `package.json`, `node_modules/.bin`). Step 6 says what that means for a sandboxed session.
 
 Creates: `.claude/project.env`, copied then edited.
 
@@ -137,36 +151,27 @@ Creates: `/etc/claude-code/managed-settings.json` on the runner, written by the 
 
 ## 6. `guards`
 
-`guards` runs the project's `.claude/bin/claude-hooks` from the hooks it ships, and the commands in `.claude/project.env`, outside the sandbox. Whoever can write those files controls what runs, so deny writes to both twice: with a sandbox deny, for the commands a session runs, and with an `Edit` deny, since the Edit and Write tools ignore the sandbox. In `.claude/settings.json`:
+`guards` runs the project's `.claude/bin/claude-hooks` from the hooks it ships, and the commands in `.claude/project.env`, outside the sandbox. Whoever can write those files controls what runs, so deny writes to them twice: with a sandbox deny, for the commands a session runs, and with an `Edit` deny, since the Edit and Write tools ignore the sandbox. Also deny the git directory, which holds the git hooks and the copy of the binary that each hook runs. In a linked worktree, deny the common git directory (`git rev-parse --git-common-dir`) too. The `denyWrite` entries apply only while the sandbox is on. In `.claude/settings.json`:
 
 ```json
 {
   "permissions": {
-    "deny": ["Edit(/.claude/bin/**)", "Edit(/.claude/project.env)"]
+    "deny": ["Edit(/.claude/bin/**)", "Edit(/.claude/project.env)", "Edit(/.git/**)"]
   },
   "sandbox": {
+    "enabled": true,
     "filesystem": {
-      "denyWrite": ["./.claude/bin", "./.claude/project.env"]
+      "denyWrite": ["./.claude/bin", "./.claude/project.env", "./.git"]
     }
   }
 }
 ```
 
+These denies narrow the risk and do not close it. The hooks run content of the checkout outside the sandbox: the config files of your lint and format commands (`eslint.config.js` is JavaScript that ESLint runs, and `package.json` and other tool configs work the same way) and the tools those commands resolve (`npx` prefers `node_modules/.bin/eslint`). A longer deny list does not cover them, since your sessions must be able to edit your own source and config. What a session writes there runs unsandboxed at the end of the turn that wrote it: the `Stop` hook runs `FORMAT_FIX_CMD` and `LINT_CMD` on the changed source files before you can review them. So do not treat the sandbox as a boundary for what these hooks execute. If you do not trust a session, leave both commands empty for it. Because the denied git directory blocks commits from a sandboxed session, commit, verify and push from your own terminal, and read the diff first: the commit hooks and `verify` then run your commands on what the session wrote, with your own rights.
+
 Install `guards` at project scope only, and keep the binary out of git (add `.claude/bin/` to `.gitignore`). Trust notes: the [`guards` README](../../plugins/guards/README.md).
 
 Creates: the `permissions.deny` and `sandbox.filesystem.denyWrite` entries in `.claude/settings.json` (written) and the `.gitignore` line (written).
-
-### The binary
-
-Until the binary is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, so install it before you rely on `guards`. Start Claude Code at the git root, and from there run the plugin's setup script:
-
-```bash
-sh <plugin dir>/scripts/claude-hooks-setup
-```
-
-`<plugin dir>` is the folder Claude Code installed `guards` to. The script downloads the release named in the plugin's `PIN` to `.claude/bin/claude-hooks`, records the tag beside it, and writes the git `pre-commit` and `pre-push` hooks, leaving any hook that is not its own alone. It refuses to run elsewhere than the git root. Rerun it after the pin moves, and see the [`guards` README](../../plugins/guards/README.md) for what the git hooks pin and for a `core.hooksPath` outside the git directory.
-
-Creates: `.claude/bin/claude-hooks` and `.claude/bin/claude-hooks.tag` (downloaded, not copied or written by hand) and the git `pre-commit` and `pre-push` hooks (written by the script).
 
 ## 7. What stays with you
 
