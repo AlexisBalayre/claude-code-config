@@ -220,6 +220,15 @@ fn rows(work: &str, merge: String) -> Vec<(&'static str, String, bool)> {
     ]
 }
 
+/// The call a worker sends for `command`: its prompt strips a leading `!` and the space after it,
+/// so a command that opens with one reaches the hooks as another text (#290).
+fn sent(command: &str) -> String {
+    match command.strip_prefix('!') {
+        Some(rest) => rest.strip_prefix(' ').unwrap_or(rest).to_owned(),
+        None => command.to_owned(),
+    }
+}
+
 /// Why `hook` refused the call, or None when it let it through.
 fn refusal(wiring: &Wiring, event: &str, hook_command: &str, command: &str) -> Option<String> {
     let payload = json!({
@@ -268,6 +277,7 @@ fn no_worker_hook_refuses_a_command_the_tooling_hands_a_worker() {
     let merge = stored_merge(Path::new(&wiring.work));
     let mut refused = Vec::new();
     for (row, command, asks) in rows(&wiring.work, merge) {
+        let command = sent(&command);
         for (event, matcher, hook_command) in &wiring.hooks {
             if event == "PermissionRequest" && (!asks || allowed(&command)) {
                 continue;
