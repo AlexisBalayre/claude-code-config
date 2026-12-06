@@ -1,0 +1,328 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T00:57:53.135Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47589618804",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47589618804",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2e024a0d33ce692b0ae139770fc23a514d73c867",
+  "source": "pr",
+  "pr_number": 346,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "54-66",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`board --changes` updates `board-seen.txt` before it exits. The watch only appends the captured lines to `lead-inbox.txt` after that. If the append fails, or the watch is killed in between, those actions are never reported.",
+      "body": "**The watch can lose `board --changes` actions for good.**\n\n`board::changed` keeps the rule \"lines out before the record moves\". It writes and flushes stdout, then writes `board-seen.txt` ([board.rs L507-511](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/board.rs#L507-L511)):\n```rust\nout.write_all(shown.as_bytes())\n    .and_then(|()| out.flush())\n    .map_err(|error| format!(\"stdout: {error}\"))?;\ncrate::common::write_nofollow(&path, current.as_bytes())\n```\nThat was safe while the lead read stdout itself. Under the watch, stdout is a pipe captured by `.output()`. The only durable copy is the `append_inbox` call in [watch.rs L54-66](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/watch.rs#L54-L66), and it runs after the child has already moved the record.\n\nThe lines are lost in two cases:\n- **`append_inbox` fails** (ENOSPC, EACCES, or the tail `read_exact_at`). The lines are printed to the window and dropped. The next cycle's `board --changes` finds their keys in `board-seen.txt` and prints nothing, so `ok` is true again and a fresh beat is written. The loss is silent.\n- **The watch is killed** between the child's exit and the append. This PR's own `add_watch` sends `kill-window -t =workers:=watch` whenever `down(work)` is true ([lead.rs L103-111](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/lead.rs#L103-L111)). A tmux kill-server or a logout does the same.\n\nThis contradicts lead SKILL §7 (\"Nothing is lost meanwhile: the first cycle after a restart reports every merge and action it missed\"), `watch.md` (\"the next cycle retries\"), and `changed`'s own doc (\"showing an action twice beats losing it\").\n\n**Fix direction.** `merge-poll` avoids this because the inbox is its own record. board.md now names the watch as the only `--changes` caller, so `changed` could append to the inbox itself before it writes `board-seen.txt`, and the watch would stop re-appending stdout. The other option is for the watch to call `changed()` in-process with the inbox as its writer.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "101-103",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The lead has no polling loop of its own any more, and the only signal that the watch is down is a line on the full `board` screen. The lead's routine never runs that screen. So a missing or dead watch leaves the lead silent and waiting forever.",
+      "body": "**When the watch is down, nothing in the lead's routine tells it.**\n\nThe only down signal is [board.rs L622](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/board.rs#L622-L624):\n```rust\nif sent_file.is_none() && !prs.is_empty() && crate::watch::down(&work) {\n    println!(\"WATCH down: run claude-hooks workers to restart its window\");\n```\nNo step of the steady state in [§7](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/.claude/skills/lead/SKILL.md#L101-L103) reaches that line:\n1. **The Monitor.** It tails `lead-inbox.txt`. With no watch, nothing is appended, so it never wakes the lead.\n2. **The re-arm.** Its only command is `board --inbox`, which returns at [board.rs L543-545](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/board.rs#L543-L545), before the watch check.\n3. **The lead-board mod.** It shows `board` only in a display-only pane (`register.tsx` `isTextDisplayOnly`), where `WATCH down` is a dimmed row. The model never sees it, and the skill tells a mod-loaded lead to run no Monitor at all.\n4. **The last PR merging.** `!prs.is_empty()` hides the warning once the last open PR merges, the case §7 calls \"reported and waiting for its merge\". `merge-poll` now runs only in the watch, so the `MERGED` line never comes and §8 never starts. Taking over (L121) also dropped its `merge-poll`.\n5. **A session with no watch window at all.** With no session, `worker-launch` tells the user to start one with raw tmux ([worker_launch.rs L702-705](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/worker_launch.rs#L702-L705): `tmux -S … new-session -A -s workers`). That session has no `watch` window, and neither does one opened before this upgrade.\n\n**Fix direction.** Any of these closes it: have `board --inbox` (the re-arm, and the mod's drain) print `WATCH down` too; drop or widen the `!prs.is_empty()` condition; or have `worker-launch` warn when no `watch` window is listed and point its message at `claude-hooks workers` rather than raw tmux.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "101",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Lines the `tail -F` Monitor shows never move `lead-inbox.read`. So the `board --inbox` at each re-arm replays every line of the previous 30 minutes, not just the gap, and the skill says to act on each one.",
+      "body": "**Each re-arm replays the whole previous Monitor window, not just the gap.**\n\n`board --inbox` prints from the byte offset in `lead-inbox.read` and moves that offset only when it runs itself ([board.rs L423-446](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/board.rs#L423-L446), `std::fs::write(&mark, format!(\"{end}\\n\"))`). `tail -n 0 -F` never touches that file. Under [§7](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/.claude/skills/lead/SKILL.md#L101-L101) the mark therefore moves only at re-arms. Each re-arm's `board --inbox` prints every line the previous Monitor already delivered, plus the gap.\n\nThe skill describes this as \"for the lines that came while it was down (it may repeat a line the Monitor already showed). Act on each line it prints.\" In practice every line repeats on every re-arm. The lead then acts again on each `GRANT?` (a request already answered goes back to the user), on each `MERGED` (§8's trunk-update, worktree-remove and launch-tick run again), and on each `#n ready` (a PR already reported is reported again).\n\n**Fix direction.** Make delivery and the mark agree. For example, arm the Monitor on a loop that runs `board --inbox` itself, or have it tail from the current mark and advance it. Failing that, the skill should say that only lines after the last Monitor's final line count.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "16-22, 31-36",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Three processes read `WATCH_SECS` with `std::env::var`, each in a different environment, and nothing ties them together. `.claude/project.env` is not read at all, unlike every other knob (`Config::load(main).get(..)`).",
+      "body": "**The watch's cycle and the staleness check can use different `WATCH_SECS` values.**\n\n`cycle_secs()` reads only the process environment ([watch.rs L16-36](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/watch.rs#L16-L36)). Three processes run it, each with its own environment:\n- **The watch's sleep.** The watch inherits the tmux server's environment, and `add_watch` passes it only `AGENT_WORK` ([lead.rs L118-125](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/lead.rs#L118-L125)).\n- **`board`'s `WATCH down` check** (board.rs L622). This uses the lead's Claude session environment.\n- **`add_watch`'s restart decision.** This uses the environment of the shell that ran `workers`.\n\nSuppose the watch runs with `WATCH_SECS=600` while `board` falls back to 60. Then `board` reports a healthy watch as `WATCH down` for most of every cycle, and each `workers` run kills it mid-cycle and restarts it. That kill also opens the loss window in the inbox-append finding. A `WATCH_SECS` set in `.claude/project.env`, where AGENTS.md says such tunables live (`GATE_SLOTS` goes through `Config::load(main).get(..)`), is ignored everywhere, yet watch.md and board.md document it as the setting.\n\n**Fix direction.** Resolve it once through `Config::load(main).get(\"WATCH_SECS\")` (`board` and `workers` both have `main`), and pass the resolved value to the window in the `env` argv the way `AGENT_WORK` is passed.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "86-104",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The PR adds `common::append_inbox` and describes it as \"the one append both writers use\". It actually serves `watch` and `verify_queue`. `merge_poll` already has its own copy of the same logic: the `seen.ends_with('\\n')` fragment check, `create_dir_all`, and an append-mode open and write. The PR leaves it in place, so the codebase now holds two inbox appenders.",
+      "body": "**`append_inbox` duplicates the appender `merge_poll` already has.**\n\nThe new [`append_inbox`](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/common.rs#L86-L104) repeats logic that already exists in [merge_poll.rs L60-78](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/merge_poll.rs#L60-L78): the fragment newline when the file does not end in `\\n`, `create_dir_all`, and an append-mode open and write. `merge_poll` was not moved onto the new helper. So the inbox's fragment-repair rule now lives in two places that can drift apart, and `worker_permission.rs` L1211-1216 has a third raw append.\n\n`docs/conventions/core.md` §Altitude says to reuse the existing helper rather than add a second one beside it.\n\n**Cut.** In `merge_poll`, replace the hand-rolled block with `append_inbox(work, &lines).map_err(failed)`, where `lines` is the joined new lines with no leading newline, because `append_inbox` already adds the newline before a fragment. That is about -14 +2 lines. The `seen` read that `merge_poll` uses for dedup stays.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "40-83",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "No test shows the loop appending a finished verify. The verify line appears only when someone runs `verify-queue run` in the foreground. The watch does not pick up verify results on its own.",
+      "body": "**The verify half of the Done item is not tested through the loop.**\n\nThe ticket's Done list says \"a test shows the loop appends a line for a new merge and a finished verify, and nothing when nothing changed\", and its Expected says the loop \"runs `merge-poll`, `board --changes` (or the equivalent) and the verify queue's results\".\n\nThe loop is the `watch` cycle ([watch.rs L40-83](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/watch.rs#L40-L83)), and it runs only `merge-poll` and `board --changes`. `VERIFY` lines come from `verify_queue::report`, inside `verify-queue run`. The finished-verify assertions in `tests/verify_queue.rs` (L145-165) run the queue directly, with no watch involved. `tests/watch.rs` covers a merge, a `ready` action and a quiet cycle, but no finished verify.\n\nTo close this, either have the loop surface verify results and test that, or have the PR say outright that the `verify-queue run` append is what \"the loop\" means for this item.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "106-114",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: delete the `if flock(...) != 0 { exit(0) }` block and the suite still passes.",
+      "body": "**Test adequacy: nothing tests the single-instance lock.**\n\nEvery test in `tests/watch.rs` goes through `--once`, which returns at L103-105 before the lock is taken ([watch.rs L106-114](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/watch.rs#L106-L114)). No test runs the looping path. Delete the `flock` check and two watches run at once, appending the same `board --changes` actions twice or racing on `board-seen.txt`, and the suite still passes.\n\nAdd a test that starts a looping `watch` with a long `WATCH_SECS`, waits for `watch.beat`, then starts a second `watch` and asserts it exits 0 at once while the first keeps running.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "103-111",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: three mutants all pass.",
+      "body": "**Test adequacy: the keep and replace paths of `add_watch` are untested.**\n\nThe fake tmux in `tests/lead.rs` sends `list-windows` to `*) exit 1`, so `add_watch` always sees an empty window list and never enters the `if listed.lines().any(|name| name == \"watch\")` branch ([lead.rs L103-111](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/lead.rs#L103-L111)). Three mutants pass:\n- drop `kill-window`;\n- drop the `!down(work)` early return, so a healthy watch is replaced on every `workers` run;\n- invert the window-name match.\n\nTo cover them, have the fake tmux print `watch` for `list-windows` when a flag file exists. Then add two tests. One has a missing or stale `watch.beat` and asserts the calls `list-windows`, `kill-window -t =workers:=watch`, `new-window …`. The other has a fresh beat and asserts there is no `kill-window` and no `new-window`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "102",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: replace `start` with `\"\"` and no test fails.",
+      "body": "**Test adequacy: the fragment repair in `append_inbox` is untested.**\n\nEvery inbox assertion starts from a missing or empty `lead-inbox.txt`, or from content that ends in a newline. So forcing `start` to `\"\"` at [common.rs L102](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/common.rs#L102) passes the suite, and an interrupted append would glue the next line onto the fragment.\n\nAdd a test that seeds `work/lead-inbox.txt` with `MERGED 9 feature/is` (no newline), runs `watch --once`, and asserts that the text starts with `MERGED 9 feature/is\\n` and contains the `#1 ready <sha7>` line.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "157",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: delete `.chars().take(200)` and no test fails.",
+      "body": "**Test adequacy: the 200-character cap on the VERIFY line is untested.**\n\nThe verdict lines in `tests/verify_queue.rs` are short (`verify: tree …`, `verify: red: false`), so deleting `.chars().take(200)` at [verify_queue.rs L157](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/verify_queue.rs#L157) fails nothing.\n\nAdd a case where the stub verify prints a `verify: red: ` line longer than 300 characters. Assert that the inbox line is `VERIFY <sha7> red ` followed by at most 200 characters, and that stdout still holds the full line. Optionally, also assert that a verdict containing `\\r` or ESC leaves a single inbox line.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "622",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: drop `!prs.is_empty()` and no test fails.",
+      "body": "**Test adequacy: nothing checks that the board stays silent about the watch when no PR is open.**\n\nNo test runs the screen `board` with no open PR and checks that `WATCH down` is absent. The existing no-PR tests filter rows or use `starts_with`, and `tests/board_status.rs` filters `WATCH ` lines out. So dropping `!prs.is_empty()` at [board.rs L622](https://github.com/AlexisBalayre/claude-code-config/blob/2e024a0d33ce692b0ae139770fc23a514d73c867/tools/hooks-rs/src/board.rs#L622) passes the suite.\n\nAdd a test in `tests/watch.rs` that serves no PRs, runs `board` with no beat, and asserts that stdout does not contain `WATCH`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "103-111",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`add_watch` kills any `watch` window whose beat is missing or stale, but `down()` cannot tell a starting watch from a dead one. A watch still in its first cycle, or one whose cycle takes more than about 2 x WATCH_SECS (the beat is written at the end of a cycle), or a read landing in `write_nofollow`'s truncate-then-write gap, reads as down. A second `workers` run then kills a healthy watch mid-cycle. Writing a beat at startup, or comparing against the window's start time, would avoid this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "54-59",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When `board --changes` exits 0, the watch drops its stderr. A PR whose state gh cannot read logs `board: <error>`, gets no actions, and still yields a fresh beat. A PR that keeps failing therefore reports nothing and never shows `WATCH down`. The old lead loop ran with `2>&1`, so these errors woke the lead. Printing `out.stderr` on success too would at least make them visible in the window.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "106-114",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`watch.lock` sits in the top of the state directory, which workers can read (only writes are denied). On Linux a read-only fd can take an exclusive flock, so a worker process holding it while no watch does (a hand-made tmux session, or the gap between kill-window and new-window) makes every new watch exit 0 silently, and `claude-hooks workers` cannot fix it. The harm is availability only and the board shows it. Moving the lock under `work/private`, which workers cannot read, closes it (common.rs:424-425 already names this pattern as a threat).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "74",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hook catalog in `.claude/hooks/README.md` lists every command file under `commands/`, but has no entry for the new `watch` (`commands/watch.md`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/watch.md",
+      "line": "6",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"It writes nothing else but `watch.beat` ... and its lock\" contradicts the line before it, which says the watch appends to the inbox, and leaves out the seen-state that `board --changes` writes. Reword it to \"itself writes nothing else but\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "103",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"has not run for three minutes\" is true only for the default: `down()` uses 3 x `WATCH_SECS` since the last beat, which board.md states correctly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/workers.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"its watch has stopped beating (`board` prints `WATCH down`)\" is not an exact equivalence: `board` prints that line only when a PR is open, while `workers` calls `watch::down` regardless. State the beat rule directly: no `watch.beat`, or one older than 3 x `WATCH_SECS`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "24-28",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`now()` duplicates `worker_tree.rs:15` byte for byte. Making that one `pub(crate)` and importing it saves about 5 lines and the `SystemTime`/`UNIX_EPOCH` imports.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "1-2, 106-114",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The raw `libc::flock` call under a file-level `#![allow(unsafe_code)]` duplicates `common::lock_within(&lock, Duration::ZERO)`, which already does the non-blocking lock and returns `Ok(false)` when it is held. Using it drops the unsafe block, the `AsRawFd` import and the allow.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "43-75",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `merge-poll` and `board` arms repeat the same `ok = false; eprint!(stderr)` pattern three times. One helper that runs a command and returns `Option<Output>` on success would save about 6 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "153-155",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`report`'s `let Some(work) = dir.parent() else { return }` guards a state that cannot occur (`dir` is always `work/verify-queue`). Passing `work` in directly removes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "59-95",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`appends_nothing_when_nothing_is_open_or_merged` overlaps the quiet second cycle already asserted in `appends_a_new_merge_and_a_new_action_once`. Also, `the_board_says_when_the_watch_is_down` and the first half of `an_old_beat_or_a_failing_cycle_leaves_the_watch_down` both assert `WATCH down` from the board and could merge.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board_status.rs",
+      "line": "474",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`notify_prints_no_watch_line_with_no_beat_or_a_stale_one` could be a single `!stdout.contains(\"WATCH\")` assertion added to the existing notify test, about 12 lines shorter.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "1-95",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Nothing asserts that `board --changes` and `board --inbox` print no `WATCH` line. Today that holds only because both return before board.rs L622, so a refactor that moved the print above them would put `WATCH down` into the inbox. A cheap pin: add `assert!(!after_first.contains(\"WATCH\"))` to the first watch test.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 11,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.965606300000001,
+  "duration_ms": 576201,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 28898,
+    "cache_read": 530485,
+    "cache_creation": 86005,
+    "total": 645406
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 238,
+      "output": 129593,
+      "cache_read": 4874778,
+      "cache_creation": 455717,
+      "cost_usd": 6.104367600000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 88,
+      "output": 25447,
+      "cache_read": 1111427,
+      "cache_creation": 198180,
+      "cost_usd": 0.8612387
+    }
+  ],
+  "permission_denials": []
+}
