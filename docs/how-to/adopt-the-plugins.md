@@ -151,15 +151,17 @@ Creates: `/etc/claude-code/managed-settings.json` on the runner, written by the 
 
 ## 6. `guards`
 
-`guards` runs the project's `.claude/bin/claude-hooks` from the hooks it ships, and the commands in `.claude/project.env`, outside the sandbox. Whoever can write those files controls what runs, so deny writes to them twice: with a sandbox deny, for the commands a session runs, and with an `Edit` deny, since the Edit and Write tools ignore the sandbox. Also deny the git directory, which holds the git hooks and the copy of the binary that each hook runs. In a linked worktree, deny the common git directory (`git rev-parse --git-common-dir`) too. The `denyWrite` entries apply only while the sandbox is on. In `.claude/settings.json`:
+`guards` runs the project's `.claude/bin/claude-hooks` from the hooks it ships, and the commands in `.claude/project.env`, outside the sandbox. Whoever can write those files controls what runs, so deny writes to them twice: with a sandbox deny, for the commands a session runs, and with an `Edit` deny, since the Edit and Write tools ignore the sandbox. Also deny the git directory, which holds the git hooks and the copy of the binary that each hook runs. In a linked worktree, `.git` is a file that names the git directory, so `Edit(/.git/**)` does not cover it: `Edit(/.git)` does. The hooks and the binary copy then live in the common git directory: take its absolute path `<abs>` from `git rev-parse --path-format=absolute --git-common-dir`, and in `.claude/settings.local.json` (the path is per machine) add `Edit(//<abs>)` and `Edit(//<abs>/**)` to `permissions.deny` (two leading slashes: one makes the path relative to the settings file) and `<abs>` to `sandbox.filesystem.denyWrite`. The `denyWrite` entries hold only while the sandbox is on and cannot be bypassed: `failIfUnavailable` makes a sandbox that cannot start stop the session instead of running unsandboxed, `allowUnsandboxedCommands` set to `false` stops a session retrying a command outside it, and a command in `sandbox.excludedCommands` (from any settings file) runs outside it, so leave `git` and your package manager off that list. In `.claude/settings.json`:
 
 ```json
 {
   "permissions": {
-    "deny": ["Edit(/.claude/bin/**)", "Edit(/.claude/project.env)", "Edit(/.git/**)"]
+    "deny": ["Edit(/.claude/bin/**)", "Edit(/.claude/project.env)", "Edit(/.git)", "Edit(/.git/**)"]
   },
   "sandbox": {
     "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
     "filesystem": {
       "denyWrite": ["./.claude/bin", "./.claude/project.env", "./.git"]
     }
@@ -171,7 +173,7 @@ These denies narrow the risk and do not close it. The hooks run content of the c
 
 Install `guards` at project scope only, and keep the binary out of git (add `.claude/bin/` to `.gitignore`). Trust notes: the [`guards` README](../../plugins/guards/README.md).
 
-Creates: the `permissions.deny` and `sandbox.filesystem.denyWrite` entries in `.claude/settings.json` (written) and the `.gitignore` line (written).
+Creates: the `permissions.deny` entries, the `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands` keys and the `sandbox.filesystem.denyWrite` entries in `.claude/settings.json` (written), the same two deny lists with the common git directory in `.claude/settings.local.json` for a linked worktree (written) and the `.gitignore` line (written).
 
 ## 7. What stays with you
 
