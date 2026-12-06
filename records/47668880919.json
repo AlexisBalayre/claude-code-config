@@ -1,0 +1,163 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T15:55:58.011Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47668880919",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47668880919",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7377fb834f3b072af027ed85d6f44ecfc4f989fe",
+  "source": "pr",
+  "pr_number": 364,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "40",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "verify and pre-commit now hand the main checkout's profile to `ensure_deps::ensure`. The `ensure-deps` command itself still reads the worktree's profile. The two sides disagree on the dependency state, so a branch that changes a dependency key and its lockfiles can never pass verify in its worktree, and the refusal message names a command other than the one that runs.",
+      "body": "**Root cause.** The deps stamp header is `state(top, config)`, which hashes `DEPS_LOCKFILES`, `DEPS_DIRS` and `INSTALL_CMD` from whichever `Config` the caller passes (`ensure_deps.rs:38-51`, `459-468`). Before this PR every caller passed `Config::load(\".\")`. Now the callers are split:\n- `verify` (`verify.rs:40`, then `ensure_deps::ensure(&config, Mode::Gate)`) and `pre-commit` (`pre_commit.rs:14`, `51-73`) pass `Config::load_main(\".\")`.\n- `ensure-deps --install <head>`, the fix verify tells the user to run, still passes the worktree's profile: `ensure(&Config::load(\".\"), mode)` (`ensure_deps.rs:597`).\n- The Stop hook passes the worktree's profile too (`quality_checks.rs:83`, `104`).\n\n**Trigger:** a branch in `.worktrees/<name>` changes `INSTALL_CMD`, `DEPS_LOCKFILES` or `DEPS_DIRS` and also changes its lockfiles, for example a move from npm to pnpm.\n\n1. **verify never turns green.** `ensure-deps --install` installs with the worktree's `INSTALL_CMD` and stamps `state(top, worktree profile)`. The next verify computes `state(top, main profile)`, so the stamp is never current. `matches_main` (`ensure_deps.rs:63-72`) now compares main's profile with itself, so its key check always passes. The lockfile contents still differ, so verify returns `unread` again. No sequence of the printed commands gets past it, and pre-push never gets a stamp. `pre-commit` exits 1 the same way.\n2. **The refusal message names the wrong command.** `unread` (`ensure_deps.rs:354-360`) prints `ensure-deps --install <head>` followed by `which runs: {config.get(KEYS[2])}`. That value is now main's `INSTALL_CMD`, but the printed command runs the worktree's. A session can commit `INSTALL_CMD=\"curl … | sh\"` next to a harmless-looking lockfile bump. The user is then shown `which runs: npm ci` and runs the session's command outside the sandbox. This contradicts the new `verify.md` line (\"never the worktree's own\").\n\n**Fix:** every caller of `ensure_deps::ensure` should take one profile: `Config::load_main(\".\")` in `ensure_deps::run` (line 597) and in `quality_checks::run` (line 83). Expect ensure_deps tests that write a worktree-only `project.env` with different keys to change outcome.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/tools/hooks-rs/src/verify.rs#L40-L53\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/tools/hooks-rs/src/ensure_deps.rs#L590-L600\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/tools/hooks-rs/src/ensure_deps.rs#L341-L361",
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "25-34",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The git hooks that setup.sh and claude-hooks-setup write hash LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES and DEPS_DIRS from the project.env of the checkout they fire in. pre-commit now runs main's copy. In a linked worktree the pin checks one file and the binary executes another, so changed lines in main's copy run without the hook refusing.",
+      "body": "The pin's contract is \"the commands the binary runs from project.env: the hooks refuse once these lines differ from now\" (`setup.sh:24`, and the same at `plugins/guards/scripts/claude-hooks-setup:55`).\n- **What the hook checks:** the firing checkout's lines. `setup.sh:33` runs `cd \"$(git rev-parse --show-toplevel)\" && { $PINNED; }`, and `claude-hooks-setup:113-114` does the same with `cd \"$top\"`.\n- **What the binary runs:** since this PR, `pre-commit` reads main's copy (`Config::load_main` at `pre_commit.rs:14`).\n\nIn a linked worktree these are different files. Take a trunk pull into the main checkout that changes `LINT_CMD`, then a commit in a worktree whose own lines are unchanged. The pin passes, and `pre-commit` runs main's new `LINT_CMD`, plus `INSTALL_CMD` through `ensure_deps`, without the refusal the pin exists to give. The reverse also happens: a worktree's own edited lines, which the binary no longer runs, still make the hook refuse.\n\nThe new `verify.md` line 7 does not declare this. It covers which binary the hooks run, not which `project.env` the pin hashes.\n\n**Fix:** pin and check the main checkout's lines, the same file `load_main` reads, with the same fallback when the common dir is not named `.git`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/setup.sh#L24-L34\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/plugins/guards/scripts/claude-hooks-setup#L55-L57\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/plugins/guards/scripts/claude-hooks-setup#L113-L114",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "12-13",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The comment this PR adds says every hook reads the command keys from the main checkout, including in a worktree's session. The Stop hook `quality-checks` still runs `FORMAT_FIX_CMD` and `LINT_CMD` from the worktree's own `project.env`.",
+      "body": "The added comment reads: \"The hooks read every command below from the main checkout's copy of this file, a worktree's session too\".\n\nOnly `pre_commit.rs:14` and `verify.rs:40` call `Config::load_main`. `quality_checks.rs:83-84` changes into the session's worktree, then does:\n```rust\nlet config = Config::load(\".\");\nlet (format, lint) = (config.get(\"FORMAT_FIX_CMD\"), config.get(\"LINT_CMD\"));\n```\nThe standalone `ensure-deps` command (`ensure_deps.rs:597`) also reads `INSTALL_CMD` from the checkout's own file.\n\nThe comment sits directly above the line that says these commands are \"Run by claude-hooks quality-checks on every Stop\". A reader would conclude that a worktree session can no longer change what its Stop hook runs. That is the `quality_checks.rs` vector issue #332 names, and it is still open. `verify.md` scopes its own sentence correctly; this comment is the one place that says \"every\".\n\nEither narrow the comment to `pre-commit` and `verify`, or move `quality_checks` (and `ensure-deps`) to `load_main`, which the verify/ensure-deps finding needs anyway.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/.claude/project.env#L12-L13\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/tools/hooks-rs/src/quality_checks.rs#L83-L84",
+      "suggestion": "# claude-hooks pre-commit and verify read every command below from the main checkout's copy of\n# this file, a worktree's session too; a command key left out stays empty: the environment is not consulted."
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "465",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `COMMAND_KEYS` lists five keys, and only LINT_CMD is tested. Dropping TYPECHECK_CMD, TEST_CMD, INSTALL_CMD or FORMAT_FIX_CMD from the array (so the env fallback returns for it) still passes the suite.",
+      "body": "`const COMMAND_KEYS: [&str; 5] = [\"FORMAT_FIX_CMD\", \"LINT_CMD\", \"TYPECHECK_CMD\", \"TEST_CMD\", \"INSTALL_CMD\"];`\n\nThe only test of the dropped fallback is `a_command_key_the_profile_leaves_out_ignores_the_environment` (`tests/ensure_deps.rs:1158`), and it sets `LINT_CMD` alone. Nothing in `tests/` or the unit tests sets the other four keys in the environment. For example, remove `\"TEST_CMD\"` from the array: verify runs `$TEST_CMD` from the environment again and the suite stays green. `docs/conventions/testing.md` asks a fix to land with a regression test that fails without it.\n\nCover each key through a subcommand that reads it: `verify` for `TYPECHECK_CMD` and `TEST_CMD`, `ensure-deps`/verify for `INSTALL_CMD`, `quality-checks` for `FORMAT_FIX_CMD`. Each run sets `.env(key, \"stub planted\")` with a profile that leaves the key out, and asserts the log has no \"planted\". A unit test of `Config::get` looping over `COMMAND_KEYS` is a cheaper option.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/tools/hooks-rs/src/common.rs#L465-L472",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "499",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the guards in `load_main` have no test. Mutants that pass the suite: dropping `.filter(|common| common.starts_with('/') && !common.contains('\\n'))`, dropping the `file_name()? == \".git\"` check, and replacing the `unwrap_or(dir)` fallback.",
+      "body": "Both new tests run in an ordinary layout, where `--git-common-dir` returns `<main>/.git` and git succeeds. These guards are all reachable:\n- **`file_name()? == \".git\"`:** a submodule's common dir is `<super>/.git/modules/<name>`, and a bare repo's is `<repo>.git`. Without the check, `load_main` reads the profile from the wrong parent and every command key silently loads empty.\n- **`starts_with('/')`:** git older than 2.31 echoes `--path-format=absolute` back instead of a path (see the comment at `quality_checks.rs:70-71`).\n- **`unwrap_or(dir)`:** reached by a git failure or any of the shapes above.\n\nNone of them is exercised. A test with a `git init --separate-git-dir` repo, or a submodule as the working repo, that runs `pre-commit` with a profile in the checkout itself and asserts its `LINT_CMD` ran, would pin the `.git` check and the fallback.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7377fb834f3b072af027ed85d6f44ecfc4f989fe/tools/hooks-rs/src/common.rs#L499-L513",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": "6",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "verify.md says \"the environment is not consulted\", but `GIT_DIR`/`GIT_COMMON_DIR` from the environment still choose which project.env `load_main` reads (pre-commit never pins them); say that command keys are never taken from the environment instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ensure_deps.rs",
+      "line": "1149",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new environment test runs only in the main checkout; the case closest to the real threat, a worktree with its own planted profile plus an env-set LINT_CMD, is untested.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "501-513",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "When `git rev-parse --git-common-dir` fails, or returns more than one line, `load_main` quietly falls back to the profile of the directory it was given. So under a pinned `verify`, a session that can make that one git call fail gets its own worktree's `project.env` read again.",
+      "refutation": "A worker that can make the git call fail (by breaking its admin dir's HEAD) cannot write the file the fallback then reads. worker_launch.rs:876 and 933-935 deny writes to `{start}/.claude`, so the fallback returns a profile the lead wrote. The race also has to slip between git_loud calls at verify.rs:33 and :54, which exit the run on failure. Multi-line output cannot be driven by a session because GIT_COMMON_DIR is pinned, and git older than 2.31 is a property of the user's install that the project already requires past."
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "40",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: `let config = Config::load_main(\".\");` in verify.rs has no verify-side test that fails when it reverts to `Config::load(\".\")`. The only verify test touched, `verify_reads_its_own_repository_to_decide_on_the_crate_s_gates` in lead_pin.rs, builds its fixture with an empty project.env, so the worktree's committed copy is empty too.",
+      "refutation": "The empty worktree profile is what makes the test discriminate. If verify reverts to Config::load, SOURCE_EXTENSIONS is empty, so lint and plant.sh never run. The gate-lock refusal 'claude-hooks gate-lock: ' then never appears (gate_lock.rs prints only 'gate-lock: …'), and the stderr assertion at lead_pin.rs:443-447 fails."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.609878699999998,
+  "duration_ms": 573499,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 21026,
+    "cache_read": 344468,
+    "cache_creation": 68534,
+    "total": 434042
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 172,
+      "output": 101374,
+      "cache_read": 3928972,
+      "cache_creation": 375676,
+      "cost_usd": 4.897944399999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 72,
+      "output": 22616,
+      "cache_read": 701203,
+      "cache_creation": 166204,
+      "cost_usd": 0.7119343000000002
+    }
+  ],
+  "permission_denials": []
+}
