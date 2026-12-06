@@ -543,18 +543,35 @@ fn starts_no_probe_with_under_a_second_of_budget_left() {
     assert!(!Path::new(&probed).exists(), "a probe started");
 }
 
-// With 6 s inherited the probe has 2 s. The 6 s bound sits between that and the whole budget.
+// With 6 s inherited the probe has 2 s. It would touch the late file at 5 s, 3 s past its cut,
+// so a cut at the whole 8 s budget, or no kill at all, leaves the file, and a cut at what is left
+// does not. The file is read once the probe's process has exited, which is the event.
 #[test]
 fn an_aged_hook_cuts_the_probe_at_what_is_left_of_the_budget() {
     let fixture = Fixture::new("budget-cut");
     fixture.repo("cut", "git@example.invalid:cut.git");
     let mut gate = fixture.gate();
-    gate.env("SECONDS", "6")
-        .env("GIT_SSH_COMMAND", "sleep 30 #");
-    let start = std::time::Instant::now();
+    let pid_file = fixture.at("probe-pid");
+    let late = fixture.at("probe-late");
+    gate.env("SECONDS", "6").env(
+        "GIT_SSH_COMMAND",
+        format!("echo $$ >'{pid_file}'; sleep 5; touch '{late}' #"),
+    );
     expect_decision(&mut gate, "ask", &fixture.at("cut"), PUSH_X, "feature/x");
-    let took = start.elapsed();
-    assert!(took.as_secs() < 6, "the probe ran {took:?}");
+    let pid = std::fs::read_to_string(&pid_file).expect("the probe ran");
+    // The kill is sent just before the hook answers and may take a moment to land.
+    let gone = (0..200).any(|_| {
+        let alive = Command::new("kill").args(["-0", pid.trim()]).output();
+        let dead = alive.is_ok_and(|out| !out.status.success());
+        if !dead {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        dead
+    });
+    assert!(gone, "the probe {} outlived the hook", pid.trim());
+    // The probe's shell exits when it has touched the file, so a probe the kill missed is gone
+    // here only after the touch, and the file shows it.
+    assert!(!Path::new(&late).exists(), "the probe outlived its cut");
 }
 
 #[test]
@@ -735,4 +752,18 @@ fn runs_no_remote_helper_the_url_names() {
             "ls-remote ran the helper of {url}"
         );
     }
+}
+
+// A kill timed from a detached thread can fire after the probe is reaped, when its group id may
+// belong to another process. No case can hold that gap open, so this pins the kill to the loop
+// that polls the probe.
+#[test]
+fn kills_the_probe_only_from_the_loop_that_polls_it() {
+    let src = include_str!("../src/push_gate.rs");
+    let body = &src[src.find("fn on_remote").expect("on_remote")..];
+    let body = &body[..body.find("\npub fn run").expect("the end of on_remote")];
+    assert!(!body.contains("thread::spawn"), "a detached killer");
+    let poll = body.find("try_wait()").expect("the poll");
+    let kill = body.find("libc::kill(").expect("the kill");
+    assert!(poll < kill);
 }

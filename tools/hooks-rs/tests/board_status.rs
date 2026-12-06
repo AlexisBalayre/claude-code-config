@@ -465,7 +465,26 @@ fn prints_no_notice_without_the_notify_flag() {
     let fixture = reviewed("notify-off");
     status(&fixture, "w5-1", &["09:59: #1 note"]);
     let out = fixture.board(&[]);
-    assert_eq!(out.stdout.lines().count(), 2, "{}", out.text());
+    // No beat: the screen says the watch is down, and prints no notice.
+    let lines = out.stdout.lines().filter(|l| !l.starts_with("WATCH "));
+    assert_eq!(lines.count(), 2, "{}", out.text());
+}
+
+#[test]
+fn notify_prints_no_watch_line_with_no_beat_or_a_stale_one() {
+    let fixture = reviewed("notify-no-watch-line");
+    status(&fixture, "w5-1", &["09:59: #1 note"]);
+    let beat = fixture.tmp.path().join("work/watch.beat");
+    for beat_text in [None, Some("1\n")] {
+        if let Some(text) = beat_text {
+            std::fs::write(&beat, text).expect("write the stale beat");
+        }
+        let sent = fixture.tmp.path().join("sent-watch");
+        let out = fixture.board(&["--notify", &sent.display().to_string()]);
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert!(!out.stdout.contains("WATCH"), "{}", out.text());
+        std::fs::remove_file(&sent).expect("reset the sent file");
+    }
 }
 
 #[test]

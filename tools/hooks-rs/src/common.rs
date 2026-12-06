@@ -83,6 +83,26 @@ pub fn read_nofollow(path: &Path) -> Option<String> {
     Some(text)
 }
 
+/// Append whole lines to `lead-inbox.txt` in `work`, after a newline when the file ends in a
+/// fragment an interrupted append left.
+pub fn append_inbox(work: &Path, lines: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::FileExt;
+    std::fs::create_dir_all(work)?;
+    let mut file = std::fs::File::options()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(work.join("lead-inbox.txt"))?;
+    let length = file.metadata()?.len();
+    let mut last = [b'\n'];
+    if length > 0 {
+        file.read_exact_at(&mut last, length - 1)?;
+    }
+    let start = if last[0] == b'\n' { "" } else { "\n" };
+    file.write_all(format!("{start}{lines}").as_bytes())
+}
+
 pub fn block(message: &str) -> ! {
     eprintln!("BLOCKED: {message}");
     exit(2)

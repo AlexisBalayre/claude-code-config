@@ -4,10 +4,10 @@
 //! `verify-queue/` of the state directory, which no worker can write. `run` keeps up to
 //! `GATE_SLOTS` verifies going.
 
-use crate::common::ensure_dir;
+use crate::common::{append_inbox, ensure_dir};
 use crate::gate_lock;
 use crate::lead_store::Lead;
-use crate::ready_check::sha7;
+use crate::ready_check::{clean, sha7};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
@@ -148,6 +148,19 @@ fn verdict(green: bool, stdout: &[u8], stderr: &[u8]) -> String {
     .to_owned()
 }
 
+/// Append a head's result to the lead's inbox, so a lead that is not reading this run's output
+/// still gets it. `dir` is `verify-queue/` of the state directory.
+fn report(dir: &Path, head: &str, green: bool, line: &str) {
+    let Some(work) = dir.parent() else { return };
+    let word = if green { "green" } else { "red" };
+    // The verdict line can hold text the branch's own checks printed: cap it.
+    let line: String = line.chars().take(200).collect();
+    let text = clean(&format!("VERIFY {} {word} {line}", sha7(head))) + "\n";
+    if let Err(error) = append_inbox(work, &text) {
+        eprintln!("verify-queue: lead-inbox.txt: {error}");
+    }
+}
+
 fn kill_group(pid: i32) {
     unsafe { libc::killpg(pid, libc::SIGTERM) };
 }
@@ -196,6 +209,7 @@ fn drain(dir: &Path, queue: &Path, slots: usize) -> ! {
                 .spawn();
             let Ok(child) = child else {
                 println!("{}: verify: red: could not start", sha7(head));
+                report(dir, head, false, "verify: red: could not start");
                 let _ = std::fs::remove_file(queue.join(head));
                 red = true;
                 continue;
@@ -224,6 +238,7 @@ fn drain(dir: &Path, queue: &Path, slots: usize) -> ! {
             };
             red |= !green;
             println!("{}: {line}", sha7(&head));
+            report(dir, &head, green, &line);
             let _ = std::fs::remove_file(queue.join(&head));
         }
     };

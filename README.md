@@ -162,7 +162,7 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule
    loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
    the skills and agents the project can't use (no database, no GitHub PR review...).
-   Re-run it whenever the project grows a new area.
+   Re-run it whenever the project grows a new area. The git hooks pin `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` as step 1 found them, so run `bash setup.sh` again in that worktree before the first commit, and in the main checkout after the merge.
    Then install the plugins you want, one line each, at project scope:
    ```bash
    claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project

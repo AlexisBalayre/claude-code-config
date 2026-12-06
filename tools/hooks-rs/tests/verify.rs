@@ -323,14 +323,16 @@ fn assert_crate_input(test: &str, path: &str) {
     assert!(listed, "the Hooks workflow's paths miss {path}");
 }
 
-// The crate's tests run setup.sh, read the settings, the guards plugin, the Hooks and review
-// workflows and the adopter guide as they run, and compile in files of .claude/worker/, so a change to one of these alone can
-// turn them red.
+// The crate's tests run setup.sh, read the settings, the shipped list, the move-to-the-plugins
+// page, the adopter guide and the Hooks and review workflows as they run, and compile in files of
+// .claude/worker/, so a change to one of these alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
         "setup.sh",
         "plugins/guards/PIN",
+        ".claude-plugin/shipped.txt",
+        "docs/how-to/move-to-the-plugins.md",
         ".claude/settings.json",
         ".claude/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",

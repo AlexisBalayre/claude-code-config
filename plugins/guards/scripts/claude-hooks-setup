@@ -52,6 +52,9 @@ case $want in
   *[!0-9a-f]*) want= ;;
 esac
 [ "${#want}" -eq 64 ] || { echo "claude-hooks-setup: could not hash $bin with $hashcmd: refusing to write hooks that cannot pin it" >&2; exit 1; }
+# The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
+pinned_cmd="LC_ALL=C grep -a -v '^[[:space:]]*#' .claude/project.env 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true"
+pin=$(eval "$pinned_cmd" | $hashcmd | cut -d' ' -f1)
 marker='# Installed by claude-hooks-setup.'
 hooks=$(git rev-parse --git-path hooks)
 case $hooks in /*) ;; *) hooks=$(pwd -P)/$hooks ;; esac
@@ -79,7 +82,7 @@ esac
 if [ -z "$inside" ]; then
   {
     echo "claude-hooks-setup: the binary is installed, but the git hooks path $hooks is not inside $gitdir: nothing was written there."
-    echo "Add these lines by hand to the pre-commit and pre-push hooks that path holds (they do not check the binary's hash, which the generated hooks do):"
+    echo "Add these lines by hand to the pre-commit and pre-push hooks that path holds (they check neither the binary's hash nor the project.env commands, which the generated hooks do):"
     echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-commit \"\$@\""
     echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-push \"\$@\""
   } >&2
@@ -107,6 +110,8 @@ run="\$dir/claude-hooks"
 cp "\$bin" "\$run" 2>/dev/null && chmod +x "\$run" || { echo "$hook: cannot copy \$bin: refusing to run it" >&2; exit 1; }
 got="\$($hashcmd <"\$run" | cut -d' ' -f1)"
 [ -n "\$got" ] && [ "\$got" = "$want" ] || { echo "$hook: \$bin is not the binary claude-hooks-setup installed (sha256 $want): refusing to run it; rerun claude-hooks-setup" >&2; exit 1; }
+pinned="\$(cd "\$top" && { $pinned_cmd; } | $hashcmd | cut -d' ' -f1)"
+[ "\$pinned" = "$pin" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since claude-hooks-setup: refusing to run them; read the diff, then rerun claude-hooks-setup in the checkout whose lines you read (the main checkout, once they are on the trunk): it pins that checkout's lines for every worktree" >&2; exit 1; }
 "\$run" $hook "\$@"
 HOOK
   chmod +x "$hooks/$hook"

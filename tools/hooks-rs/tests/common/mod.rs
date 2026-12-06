@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 /// A child forked while a file is open for writing holds that descriptor until it execs, and
@@ -29,9 +30,15 @@ pub fn writing_executable<T>(write: impl FnOnce() -> T) -> T {
 /// Own a scratch directory and remove it on drop.
 pub struct TempDir(PathBuf);
 
+/// Numbers each directory, so two tests in one process never share one, whatever their names.
+static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
 impl TempDir {
     pub fn new(name: &str) -> TempDir {
-        let path = std::env::temp_dir().join(format!("claude-hooks-{}-{name}", std::process::id()));
+        let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        // A short prefix: a unix socket path holds 103 bytes on macOS, and the tests that start a
+        // real tmux put one under this directory.
+        let path = std::env::temp_dir().join(format!("ch-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create the scratch directory");
         TempDir(path)
@@ -519,7 +526,7 @@ pub fn ready_pr(number: u64, head: &str) -> serde_json::Value {
         "mergeStateStatus": "CLEAN",
         "reviews": [review("2026-10-29T10:00:00Z", head)],
         "title": "feat: a change",
-        "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\nProof: test: it_works\n\n## Merge danger\n\nNone.\n",
+        "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\n## Merge danger\n\nNone.\n\nCloses #1\n\nProof: test: it_works\n",
     })
 }
 

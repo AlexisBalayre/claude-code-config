@@ -278,9 +278,14 @@ pub fn store(args: &[String]) {
 }
 
 /// Run `verify <head> --run` with its whole output in a log of the state directory, print the
-/// verdict line and the log's path, and exit with its status.
-fn run_logged(work: &Path, head: &str) -> ! {
-    let log = work.join("logs").join(format!("verify-{}.log", sha7(head)));
+/// verdict line and the log's path, and exit with its status. With `test`, the run is the fast
+/// lane: its log is `verify-<id>-test-<name>.log` and its green line is not a verify's verdict.
+fn run_logged(work: &Path, head: &str, test: Option<&str>) -> ! {
+    let test_args: Vec<&str> = test.map_or(Vec::new(), |name| vec!["--test", name]);
+    let name = test.map_or(String::new(), |name| format!("-test-{name}"));
+    let log = work
+        .join("logs")
+        .join(format!("verify-{}{name}.log", sha7(head)));
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
     };
@@ -295,6 +300,7 @@ fn run_logged(work: &Path, head: &str) -> ! {
     };
     let status = Command::new(exe)
         .args(["verify", head, "--run"])
+        .args(&test_args)
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
@@ -306,11 +312,17 @@ fn run_logged(work: &Path, head: &str) -> ! {
     let verdict = |prefix: &str| text.lines().rev().find(|line| line.starts_with(prefix));
     match status {
         Ok(status) if status.success() => {
-            println!(
-                "{}\nlog: {}",
-                verdict("verify: tree ").unwrap_or("verify: green"),
-                log.display()
-            );
+            // The fast lane's line does not start with `verify: `: nothing was stamped.
+            let line = match test {
+                Some(name) => format!(
+                    "fast lane: --test {name} passed on {}; not a verify, nothing stamped",
+                    sha7(head)
+                ),
+                None => verdict("verify: tree ")
+                    .unwrap_or("verify: green")
+                    .to_owned(),
+            };
+            println!("{line}\nlog: {}", log.display());
             exit(0)
         }
         status => {
@@ -331,31 +343,68 @@ fn run_logged(work: &Path, head: &str) -> ! {
 
 /// `verify <head>`. It runs itself again under the store's gate lock, with `--locked`, since each
 /// slot of that lock has one checkout and one build directory, both kept for its next run.
+/// `verify <head> --test <binary>` runs that one cargo test binary and nothing else, and never
+/// stamps a tree.
 pub fn verify(args: &[String]) {
-    let (head, locked, logged) = match args {
-        [head] => (head, false, false),
-        [head, flag] if flag == "--run" => (head, false, true),
-        [head, flag] if flag == "--locked" => (head, true, true),
-        _ => refuse("verify", "usage: claude-hooks verify [<commit id>]"),
+    let usage = "usage: claude-hooks verify [<commit id> [--test <test binary>]]";
+    // The ticket's order, `--test <binary> <commit id>`, is the same run.
+    let swapped;
+    let args = match args {
+        [flag, name, head] if flag == "--test" => {
+            swapped = [head.clone(), flag.clone(), name.clone()];
+            &swapped[..]
+        }
+        _ => args,
     };
+    let Some((head, flags)) = args.split_first() else {
+        refuse("verify", usage)
+    };
+    let (mut locked, mut logged, mut test) = (false, false, None);
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        match flag.as_str() {
+            "--run" => logged = true,
+            "--locked" => (locked, logged) = (true, true),
+            "--test" => {
+                // Not a leading `-`: cargo would read it as an option.
+                let name = flags.next().filter(|name| {
+                    name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                });
+                if test.is_some() || name.is_none() {
+                    refuse("verify", "--test takes the name of one cargo test binary")
+                }
+                test = name;
+            }
+            _ => refuse("verify", usage),
+        }
+    }
+    let test = test.map(String::as_str);
     if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
         refuse("verify", "name the head by its full commit id")
     }
     let lead = Lead::new("verify");
     if !logged {
-        run_logged(&lead.work, head)
+        run_logged(&lead.work, head, test)
     }
     let base = lead.base("verify", head);
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
     };
     if !locked {
-        let command = [
+        let mut command = vec![
             exe.display().to_string(),
             "verify".into(),
             head.clone(),
             "--locked".into(),
         ];
+        command.extend(
+            test.into_iter()
+                .flat_map(|name| ["--test", name])
+                .map(String::from),
+        );
         let label = format!("verify {}", sha7(head));
         let slots =
             gate_lock::slots(&lead.config).unwrap_or_else(|reason| refuse("verify", &reason));
@@ -393,7 +442,11 @@ pub fn verify(args: &[String]) {
             .args(["-c", &install])
             .status()
             .is_ok_and(|status| status.success());
-    let checked = if installed {
+    let checked = if let (true, Some(name)) = (installed, test) {
+        // The fast lane: one test binary, never a stamp.
+        let gate = format!("cd tools/hooks-rs && cargo test --release --locked --test {name}");
+        verify::run_steps(&exe, &[gate])
+    } else if installed {
         let stamps = lead.work.join("stamps");
         verify::gates(&exe, &lead.config, &base, head, &stamps)
             .and_then(|()| verify::record(&stamps, head))

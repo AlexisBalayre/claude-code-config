@@ -1,10 +1,9 @@
-use crate::common::{agent_work, git, grep, payload, project_dir, Config};
+use crate::common::{agent_work, append_inbox, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
 use crate::worker_reads::{known_reads, own_repository, read_only, status_append};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::exit;
@@ -1207,13 +1206,7 @@ pub fn run() {
                 ascii(&request.to_string()) + "\n",
             )
         })
-        .and_then(|()| {
-            std::fs::File::options()
-                .append(true)
-                .create(true)
-                .open(work.join("lead-inbox.txt"))
-        })
-        .and_then(|mut inbox| inbox.write_all(format!("GRANT? {worker} {id} {call}\n").as_bytes()));
+        .and_then(|()| append_inbox(&work, &format!("GRANT? {worker} {id} {call}\n")));
     if recorded.is_err() {
         deny("rule: request record. could not record the request");
     }

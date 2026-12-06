@@ -41,7 +41,7 @@ These ship from [`plugins/core`](../../plugins/core/README.md); install it once,
 
 | Skill | When to use | Invoke |
 | :---- | :---------- | :----- |
-| `pr-description` | Draft or rewrite a PR title and body (Goal, What changed, Done with its proof, Merge danger), then create or update the draft PR via `gh`. Other skills call it when they open PRs. | Auto or `/pr-description` |
+| `pr-description` | Draft or rewrite a PR title and body (Goal, What changed, Done, then Merge danger with the closing line after it and the Proof line last), then create or update the draft PR via `gh`. Other skills call it when they open PRs. | Auto or `/pr-description` |
 | `address-review-comments` | Triage, decide, challenge, and implement a PR's open review threads end to end, replying as you go, with a human in the loop. | Auto or `/address-review-comments` |
 | `resolve-merge-conflicts` | A merge, pull, rebase or cherry-pick stopped on a conflict, or a PR conflicts with its base. | Auto or `/resolve-merge-conflicts` |
 

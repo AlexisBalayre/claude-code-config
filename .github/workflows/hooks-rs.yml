@@ -13,6 +13,8 @@ on:
       - tools/hooks-rs/**
       - setup.sh
       - plugins/guards/**
+      - .claude-plugin/shipped.txt
+      - docs/how-to/move-to-the-plugins.md
       - .claude/settings.json
       - .claude/worker/**
       - .github/workflows/hooks-rs.yml

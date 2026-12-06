@@ -151,7 +151,7 @@ fn another_workers_trailer_fails() {
 #[test]
 fn the_body_is_audited_too() {
     let fixture = Fixture::new("round-body-audit");
-    let body = fixture.body(&format!("{BODY}ask me@example.org\n"));
+    let body = fixture.body(&BODY.replace("Closes #1", "ask me@example.org\n\nCloses #1"));
     let out = fixture.round(&["--body", body.to_str().unwrap()]);
     assert_eq!(out.code, 1, "{}", out.text());
     assert_eq!(last(&out), "FAIL: audit");
