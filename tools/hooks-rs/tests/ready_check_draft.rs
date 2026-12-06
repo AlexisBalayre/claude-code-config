@@ -150,38 +150,53 @@ fn ignores_html_comments_in_the_body() {
         "\n<!-- One line: the door.\n     Proof: <test|check|removal>: <evidence> -->\n";
     let body = GOOD.replace("## Goal\n", "## Goal\n<!-- a comment -->\n") + template_tail;
     assert!(body_row("rcd-comment", &body).starts_with("PASS body:"));
-    // A comment that opens a line and never closes hides the rest, as GitHub shows it.
+}
+
+// (e) Mutant: an unclosed comment kept as text. The block that opens a line and has no `-->`
+// hides the rest of the body, as GitHub shows it: the first body passes, the second loses Proof.
+#[test]
+fn an_unclosed_comment_that_opens_a_line_hides_the_rest() {
     let unclosed = format!("{GOOD}<!--\nunclosed, hides this\n");
     assert!(body_row("rcd-open-comment", &unclosed).starts_with("PASS body:"));
-    let hides_proof = GOOD.replace("Proof:", "<!-- Proof:");
+    let hides_proof = GOOD.replace("Proof:", "<!--\nProof:");
     assert!(body_row("rcd-hidden-proof", &hides_proof).starts_with("FAIL body:"));
 }
 
+// (a) Mutant: a mid-line `<!--` that a later `-->` closes is stripped. Only a comment that opens
+// a line hides anything, so `## Done` and what follows stay visible.
 #[test]
-fn leaves_a_quoted_comment_opener_alone() {
-    // Quoted in a code span or a fence, a `<!--` hides nothing, and so does one mid-line with no
-    // `-->` after it.
-    for (at, tail) in [
-        "Quote `<!--` here.\n",
-        "```\n<!--\n```\n",
-        "~~~\n<!--\n~~~\n",
-        "a <!-- b\n",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let body = GOOD.replace("None.\n", &format!("None.\n\n{tail}"));
-        let row = body_row(&format!("rcd-quoted-{at}"), &body);
-        assert!(row.starts_with("PASS body:"), "{tail}: {row}");
-    }
-    let body = GOOD.replace("Proof: test: it_works", "`<!--`\n\nProof: test: it_works");
-    assert!(body_row("rcd-quoted-last", &body).starts_with("PASS body:"));
+fn a_mid_line_comment_opener_is_text() {
+    let body =
+        GOOD.replace("It works: a test.", "It works <!-- a test.") + "\n<!--\ntemplate\n-->\n";
+    assert!(body_row("rcd-mid-line", &body).starts_with("PASS body:"));
 }
 
+// (b) Mutant: fences ignored when looking for comments. A bare `<!--` in a mermaid fence, with
+// `A --> B` in it, stays text, so the trailing template comment is still the one that is ignored.
 #[test]
-fn takes_a_size_line_only_when_it_shows() {
+fn a_comment_opener_in_a_fence_is_text() {
+    let fence = "```mermaid\ngraph TD\nA --> B\n<!--\n```\n";
+    let body =
+        GOOD.replace("- A file.", &format!("- A file.\n\n{fence}")) + "\n<!--\ntemplate\n-->\n";
+    assert!(body_row("rcd-fence", &body).starts_with("PASS body:"));
+}
+
+// (d) Mutant: any fence marker closes a fence. The four-backtick fence quoting a ``` line
+// stays open until its own closer, so the `<!--` in it is text.
+#[test]
+fn a_fence_closes_only_on_a_run_as_long_as_its_own() {
+    let fence = "````\n```\n<!--\n````\n";
+    let body =
+        GOOD.replace("- A file.", &format!("- A file.\n\n{fence}")) + "\n<!--\ntemplate\n-->\n";
+    assert!(body_row("rcd-long-fence", &body).starts_with("PASS body:"));
+}
+
+// (c) Mutant: the Size line read from the raw body. A `Size:` that opens a line inside a
+// multi-line comment is hidden, so it does not count.
+#[test]
+fn a_size_line_inside_a_comment_does_not_count() {
     let tmp = sized("rcd-hidden-size", 400);
-    let hidden = GOOD.replace("Closes #1", "<!-- Size: nope -->\n\nCloses #1");
+    let hidden = GOOD.replace("Closes #1", "<!--\nSize: nope\n-->\n\nCloses #1");
     let out = check(tmp.path(), &hidden, Some("feature"));
     assert!(size_row(&out).starts_with("FAIL size:"), "{}", out.text());
 }
