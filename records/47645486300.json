@@ -1,0 +1,101 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:48:37.772Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47645486300",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47645486300",
+  "actor": "AlexisBalayre",
+  "commit_sha": "343ce684b31219a39a958e9751fc299587e718fb",
+  "source": "pr",
+  "pr_number": 325,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "0769ea74994d9bc7bb55120efd4cb1a2b11e2c4c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154, 176",
+      "description": "The common-dir deny goes in `.claude/settings.local.json`. That file is gitignored and belongs to one checkout, so it is missing from every new linked worktree, including those `claude-hooks worktree-create` makes. A session in that worktree can then write the common git dir's hooks and binary copy.",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "159, 166",
+      "description": "Every deny is anchored to the session's root (`Edit(/.git)`, `./.git`, `./.claude/bin`, `./.claude/project.env`). The binary nests linked worktrees at `.worktrees/<name>` inside the main checkout, so a main-checkout session can still repoint `.worktrees/<name>/.git` and swap that tree's `.claude/bin/claude-hooks` and `project.env`. These are the files prior important 1 was about, reached through a second root.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The managed-settings advice for linked worktrees no longer says the paths must be absolute or how to write them. A natural single-slash `Edit(/abs/...)` rule is read relative to the project or settings file, so it silently denies nothing. A copied `./.git` or `Edit(/.git)` resolves to each session's own root (in a worktree session, the worktree's `.git` file), not the shared git directory. So the one fix the guide offers can be followed and still leave the gap open.",
+      "body": "**The only remedy offered for the declared worktree limit doesn't say how to write it.**\n\nThis round removed the `settings.local.json` steps. Those steps were also the guide's only explanation of absolute rule paths: getting `<abs>` from `git rev-parse --path-format=absolute --git-common-dir`, writing `Edit(//<abs>)` and `Edit(//<abs>/**)` (two leading slashes), and adding `<abs>` to `denyWrite`. All that is left is:\n\n> A project that runs sandboxed sessions in or next to linked worktrees sets those paths in managed settings (their location depends on the OS) or accepts that risk.\n\nThe sentence describes \"those paths\" (the linked worktrees, their `.git` files, the shared git directory) but never names them. Managed settings apply to every project on the machine, so the only form that works there is absolute. The two lists write absolute paths differently:\n\n- In `permissions.deny`, an absolute path needs `//`. A single-slash rule is read relative to the settings file. The repo says so itself in `tools/hooks-rs/src/worker_launch.rs:936` (\"A rule reads a path with one leading slash as relative to the settings file\"), and `.claude/settings.json:60` uses `Edit(//**/...)`. A path written the natural way, `Edit(/home/me/proj/.git/**)`, matches nothing, and nothing warns about it.\n- In `sandbox.filesystem.denyWrite`, `/path` is already absolute.\n\nThe only path examples in the guide are in the step 6 block just below (`Edit(/.git)`, `Edit(/.git/**)`, `./.git`, lines 159 and 166). Copied into managed settings, they resolve to each session's own root. In a worktree session that is the worktree's own `.git` file, not the shared git directory that holds the git hooks and the binary copy. Step 5's managed-settings JSON has no path-scoped rule to copy from either. So an adopter can follow the advice and still leave the gap open.\n\n**Fix.** Name the paths and how to write them. For example: \"…sets those paths in managed settings (their location depends on the OS) as absolute paths, or accepts that risk. Take the shared git directory `<abs>` from `git rev-parse --path-format=absolute --git-common-dir`. Add `Edit(//<abs>)` and `Edit(//<abs>/**)` to `permissions.deny`: two leading slashes make the path absolute, and one makes it relative to the settings file. Add `<abs>` to `sandbox.filesystem.denyWrite`. Do the same for the absolute path of the worktrees folder.\"\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/343ce684b31219a39a958e9751fc299587e718fb/docs/how-to/adopt-the-plugins.md#L154-L154>",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "25",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The delta turned the sentence into \"step 6 denies a session started in the main checkout writes to the git directory\". That reads as though step 6 denies the session itself. Reword it to \"step 6 denies writes to the git directory to a session started in the main checkout\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0146517000000002,
+  "duration_ms": 152267,
+  "num_turns": 9,
+  "tokens": {
+    "input": 10,
+    "output": 7457,
+    "cache_read": 217886,
+    "cache_creation": 42040,
+    "total": 267393
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 26,
+      "output": 16416,
+      "cache_read": 308850,
+      "cache_creation": 87394,
+      "cost_usd": 0.953284
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 1402,
+      "cache_read": 29207,
+      "cache_creation": 17766,
+      "cost_usd": 0.0613677
+    }
+  ],
+  "permission_denials": []
+}
