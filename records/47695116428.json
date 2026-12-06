@@ -1,0 +1,157 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T20:06:01.407Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47695116428",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47695116428",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dc02c83c03b04ee0902598b22c471ca7e7b0104e",
+  "source": "pr",
+  "pr_number": 367,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "5fb6a3b862de7909dba7072d71228b8d3a848ce7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "150",
+      "description": "Test adequacy: the `hasOwnVerdict(headReviewState(headSha))` guard in keepVerdict is wired in no test. Deleting line 150 leaves the suite green; only the pure `hasOwnVerdict` function is tested.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "89-91",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`headReview` mangles the state when the `claude-review` status has a null or empty description. jq then emits `\"success\\t\"`, and `gh()`'s `.trim()` strips the trailing tab, so `indexOf(\"\\t\")` returns -1. `line.slice(0, -1)` then gives `state: \"succes\"` (or `\"pendin\"`, `\"failur\"`), with the whole line as the description. In `hasOwnVerdict` this fails safe (the carry is refused). In `headReviewState` → `budgetDecision` (`preflight.utils.ts:107`) it does not: over budget, a real `success`/`failure` head gets `hold`, which posts `pending` over its verdict, instead of `keep`. No poster in this tree sends an empty description, so only an outside poster could trigger it. Fix: treat `tab < 0` as `{ state: line, description: \"\" }`, or emit the description before the state.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "126",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: the `if (!fetchBefore(before)) return false;` guard is wired in no test. `run` hardcodes `fetchBefore: () => true`, so deleting line 126 leaves every keepVerdict test green. Mutant: the carry posts a verdict without `before` having been fetched, and `samePush` then runs against a missing commit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "144-237",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers `before` with a non-success status, `gh` or `headReview` throwing, or a `failure` status whose description starts with this carry's prefix. Deleting the `verdict === null` check at line 125 is caught only indirectly: `keptDescription(before, null)` throws and the `catch` returns false. Deleting the `catch` or the `state === \"success\"` clause in `hasOwnVerdict` passes the suite. Add one test for each, e.g. `gh` returning `{ statuses: [{ context: \"claude-review\", state: \"failure\", description: \"x\" }] }` expects `kept` false, a `gh` that throws expects false, and `hasOwnVerdict(review(\"failure\", \"Verdict kept from 0123456; x\"), BEFORE)` expects true. `run` needs a `gh` or `status` override to do this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "82-95",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`headReview` parses the jq `state\\tdescription` line inline in the script, and no test reaches it. A wrong separator, `slice` or `// \"\"` default feeds `hasOwnVerdict` a wrong state or description, and the re-run exemption would then silently never match. Move the line parse into `kept-verdict.utils.ts` as `parseHeadReview(line: string): HeadReview | null`. Test it with `\"\"` giving null, `\"success\\tVerdict kept from 0123456; x\"` giving the pair, and `\"pending\\t\"` giving an empty description. The script then keeps only the `gh` call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "84",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `HeadReview` doc comment, \"A head's `claude-review` status.\", only restates the interface name and its two fields. Per \"Never paraphrase the symbol name\", delete it. The WHY already sits in the `hasOwnVerdict` doc.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "122",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The call-site comment \"never post over a head that already has a verdict of its own\" repeats the `hasOwnVerdict` doc (lines 91-95: \"a carry never overwrites it\"). The only fact the seam lacks is that a re-sent run replays its old event. Trim the comment to that, or fold it into the `hasOwnVerdict` doc and drop the comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "93-95",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"so a re-run of the run re-carries for free\" is loose. The exemption only matches a success status whose description starts with `Verdict kept from <before[0..7]>; `. A kept status from a different `before` still counts as the head's own verdict and blocks the carry. Say \"from this same `before`\" explicitly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "128-141",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "Test adequacy: the posted status fields are not asserted. The tests check only the `statuses/<head>` path and the `description=` argument, so dropping `state=success`, `context=claude-review` or the `target_url` still passes the suite. Mutant: the carry posts to the wrong context, or with no `state`, and nothing fails.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0858428,
+  "duration_ms": 124208,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 8657,
+    "cache_read": 270069,
+    "cache_creation": 51908,
+    "total": 330646
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 30,
+      "output": 14108,
+      "cache_read": 468906,
+      "cache_creation": 83816,
+      "cost_usd": 0.9508652
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 4879,
+      "cache_read": 35986,
+      "cache_creation": 33026,
+      "cost_usd": 0.1349776
+    }
+  ],
+  "permission_denials": []
+}
