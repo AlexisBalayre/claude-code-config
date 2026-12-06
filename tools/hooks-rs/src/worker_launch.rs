@@ -972,6 +972,41 @@ pub fn run(args: &[String]) {
     // the secrets tools it refuses are denied here as well.
     deny.extend(crate::worker_permission::deny_rules());
     extend(&mut settings, &["permissions", "deny"], deny);
+    // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
+    // missing file stops the launch: falling back to no server would hide the mistake.
+    let mcp_config = match config.get("WORKER_MCP_CONFIG").trim() {
+        "" => r#"{"mcpServers":{}}"#.to_owned(),
+        value if value.starts_with('{') => value.to_owned(),
+        value => {
+            let path = main.join(value);
+            if !path.is_file() {
+                refuse(&format!(
+                    "WORKER_MCP_CONFIG names {}, which is no file",
+                    path.display()
+                ));
+            }
+            path.display().to_string()
+        }
+    };
+    // `ask` beats any allow rule, so no call of a server in the config runs unasked: the
+    // PermissionRequest hook sees it, allows only the worker's own ticket and leaves the rest to
+    // the lead's grant.
+    let text = if mcp_config.starts_with('{') {
+        mcp_config.clone()
+    } else {
+        std::fs::read_to_string(&mcp_config).unwrap_or_default()
+    };
+    let servers: Vec<String> = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|parsed| {
+            parsed["mcpServers"]
+                .as_object()
+                .map(|map| map.keys().map(|name| format!("mcp__{name}")).collect())
+        })
+        .unwrap_or_default();
+    if !servers.is_empty() {
+        extend(&mut settings, &["permissions", "ask"], servers);
+    }
     // With no prompt to show, a call that would open one reaches this hook, and the lead
     // answers it. 30 s, not the 600 s default: a hung hook must not hold a worker's call.
     settings["hooks"]["PermissionRequest"] = json!([{
@@ -1046,22 +1081,6 @@ pub fn run(args: &[String]) {
         .filter(|dir| dir.join(".claude-plugin/plugin.json").is_file())
         .flat_map(|dir| ["--plugin-dir".to_owned(), dir.display().to_string()])
         .collect();
-    // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
-    // missing file stops the launch: falling back to no server would hide the mistake.
-    let mcp_config = match config.get("WORKER_MCP_CONFIG").trim() {
-        "" => r#"{"mcpServers":{}}"#.to_owned(),
-        value if value.starts_with('{') => value.to_owned(),
-        value => {
-            let path = main.join(value);
-            if !path.is_file() {
-                refuse(&format!(
-                    "WORKER_MCP_CONFIG names {}, which is no file",
-                    path.display()
-                ));
-            }
-            path.display().to_string()
-        }
-    };
     let opened = tmux()
         .args(["new-window", "-d", "-P", "-F", "#{pane_id}"])
         .args(["-t", &format!("={SESSION}:"), "-n", name, "-c", &start])

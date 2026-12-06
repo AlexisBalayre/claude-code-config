@@ -633,7 +633,7 @@ pub fn run_secrets() {
     // An MCP call has no shell, so only the user's own words and merges are looked for.
     if let Some(segment) = mcp_users_own(
         payload["tool_name"].as_str().unwrap_or_default(),
-        &ascii(&payload["tool_input"].to_string()),
+        &payload["tool_input"],
     ) {
         secrets_deny(
             &named(
@@ -933,12 +933,44 @@ fn names_merge(input: &str) -> Option<String> {
 }
 
 /// What in an MCP tool call keeps it the user's own, if anything: a review marker, `frozen-allow`
-/// or `size-waiver` in the tool name or the call's JSON (`shown`), `merge` or `enqueue` in the
-/// tool name, or in the input a merge mutation (`mergePullRequest`, `enablePullRequestAutoMerge`,
-/// `enqueuePullRequest`, `mergeBranch`) or a `/merge` path segment (`/pulls/1/merge`). Reads of
-/// `mergeable` or `mergeStateStatus` and prose such as "ready to merge" pass. There is no shell
-/// in the call, so no `gh` word and no token read to look for.
-pub fn mcp_users_own(tool: &str, shown: &str) -> Option<String> {
+/// or `size-waiver` in the tool name or in a key or string of the input, `merge` or `enqueue` in
+/// the tool name, or in the input a merge mutation name (`mergePullRequest`,
+/// `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch`, in any letter case). The
+/// input's strings are read decoded (a four-digit `\u` escape, also one a string itself holds,
+/// is its character) with a newline, tab or carriage
+/// return as a blank. Reads of `mergeable` or `mergeStateStatus` and prose such as "ready to
+/// merge" or `src/merge.rs` pass; a REST merge by path takes the grant route, which every MCP
+/// call but the own ticket's does. There is no shell in the call, so no token read to look for.
+pub fn mcp_users_own(tool: &str, input: &Value) -> Option<String> {
+    fn strings(value: &Value, out: &mut String) {
+        match value {
+            Value::String(text) => {
+                out.push_str(text);
+                out.push(' ');
+            }
+            Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+            Value::Object(map) => map.iter().for_each(|(key, item)| {
+                out.push_str(key);
+                out.push(' ');
+                strings(item, out);
+            }),
+            other => {
+                out.push_str(&other.to_string());
+                out.push(' ');
+            }
+        }
+    }
+    let mut shown = String::new();
+    strings(input, &mut shown);
+    // A string can hold the six characters of an escape, which a server or forge decodes again.
+    let shown = pattern(r"\\u([0-9a-fA-F]{4})")
+        .replace_all(&shown, |found: &regex_lite::Captures| {
+            u32::from_str_radix(&found[1], 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map_or_else(|| found[0].to_owned(), String::from)
+        })
+        .replace(['\n', '\t', '\r'], " ");
     if !tool.starts_with("mcp__") {
         return None;
     }
@@ -951,7 +983,7 @@ pub fn mcp_users_own(tool: &str, shown: &str) -> Option<String> {
         return Some("a review marker".to_owned());
     }
     pattern(
-        r"(?i)frozen-allow|size-waiver|mergePullRequest|enablePullRequestAutoMerge|enableAutoMerge|enqueuePullRequest|mergeBranch|/merge(\W|$)",
+        r"(?i)frozen-allow|size-waiver|mergePullRequest|enablePullRequestAutoMerge|enableAutoMerge|enqueuePullRequest|mergeBranch",
     )
     .find(&text.replace(['\\', '"', '\''], ""))
     .map(|found| found.as_str().to_owned())
@@ -1000,7 +1032,7 @@ pub fn run() {
     }
     // A tool of an MCP server is no shell or file tool, so `users_own` below skips it, and the
     // own-ticket allow comes before the grant route: the user's own words are refused first.
-    if let Some(segment) = mcp_users_own(tool, &shown) {
+    if let Some(segment) = mcp_users_own(tool, input) {
         let head = named(
             "an MCP call that merges or carries the user's own words",
             &segment,

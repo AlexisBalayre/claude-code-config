@@ -129,14 +129,36 @@ fn a_merge_in_an_mcp_input_is_refused_and_a_read_or_prose_is_not() {
         "mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }",
         "mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }",
         "mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }",
-        "PUT /o/repo/pulls/1/merge",
+        "MUTATION { MERGEPULLREQUEST }",
+        "mutation { enablepullrequestautomerge }",
     ] {
         let verdict = ticket.ask(TOOL, json!({"id": "12", "query": body}));
         assert_eq!(verdict.behavior, "deny", "{body}");
         assert!(verdict.id().is_empty(), "{body}: {}", verdict.message);
     }
+    // A REST merge is no name the rule reads: with a key the project lists no more than the own
+    // ticket's, it takes the grant route, where the lead reads it.
+    ticket.assert_grant_route(
+        TOOL,
+        json!({"method": "PUT", "path": "/o/repo/pulls/1/merge"}),
+    );
+    ticket.assert_grant_route(
+        TOOL,
+        json!({"method": "PUT", "path": "/o/repo/pulls/1/merges"}),
+    );
+    // An escaped marker is read decoded. The JSON is built here, so no file holds the marker.
+    // One backslash in the JSON text is decoded by the parser, two leave a string that itself
+    // holds the six characters of an escape, which a server decodes again.
+    for bs in ["\\", "\\\\"] {
+        let text = format!(r#"{{"id":"12","body":"review{bs}u002dcut{bs}u003a x"}}"#);
+        let verdict = ticket.ask(TOOL, serde_json::from_str(&text).expect("JSON"));
+        assert_eq!(verdict.behavior, "deny", "{text}");
+        assert!(verdict.id().is_empty(), "{}", verdict.message);
+    }
     for body in [
         "ready to merge once CI is green",
+        "see review/merge.",
+        "edit src/merge.rs",
         "query { pullRequest(number: 1) { mergeable mergeStateStatus } }",
     ] {
         let verdict = ticket.ask(TOOL, json!({"id": "12", "body": body}));

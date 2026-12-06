@@ -1546,6 +1546,34 @@ fn an_inline_mcp_config_is_passed_as_it_is() {
 }
 
 #[test]
+fn each_mcp_server_of_the_config_gets_an_ask_rule_and_no_config_gets_none() {
+    let fixture = Fixture::new("mcp-ask");
+    fixture.worktree("issue-1");
+    assert_eq!(
+        fixture.settings(&["w5-1"])["permissions"]["ask"],
+        Value::Null
+    );
+    write(
+        &fixture.repo.join("mcp.json"),
+        "{\"mcpServers\":{\"tracker\":{},\"docs\":{}}}\n",
+    );
+    fixture.project_env("WORKER_MCP_CONFIG=\"mcp.json\"\n");
+    let mut ask: Vec<String> = fixture.settings(&["w5-1"])["permissions"]["ask"]
+        .as_array()
+        .expect("an ask list")
+        .iter()
+        .map(|rule| rule.as_str().unwrap_or_default().to_owned())
+        .collect();
+    ask.sort();
+    assert_eq!(ask, ["mcp__docs", "mcp__tracker"]);
+    fixture.project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"t\":{}}}'\n");
+    assert_eq!(
+        fixture.settings(&["w5-1"])["permissions"]["ask"],
+        json!(["mcp__t"])
+    );
+}
+
+#[test]
 fn a_missing_mcp_config_file_stops_the_launch() {
     let fixture = Fixture::new("mcp-config-missing");
     fixture.worktree("issue-1");
