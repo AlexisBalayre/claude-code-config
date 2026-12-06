@@ -221,7 +221,8 @@ pub fn store(args: &[String]) {
 }
 
 /// Run `verify <head> --run` with its whole output in a log of the state directory, print the
-/// verdict line and the log's path, and exit with its status.
+/// verdict line and the log's path, and exit with its status. With `test`, the run is the fast
+/// lane: its log is `verify-<id>-test-<name>.log` and its green line is not a verify's verdict.
 fn run_logged(work: &Path, head: &str, test: Option<&str>) -> ! {
     let test_args: Vec<&str> = test.map_or(Vec::new(), |name| vec!["--test", name]);
     let name = test.map_or(String::new(), |name| format!("-test-{name}"));
@@ -285,8 +286,19 @@ fn run_logged(work: &Path, head: &str, test: Option<&str>) -> ! {
 
 /// `verify <head>`. It runs itself again under the store's gate lock, with `--locked`, since each
 /// slot of that lock has one checkout and one build directory, both kept for its next run.
+/// `verify <head> --test <binary>` runs that one cargo test binary and nothing else, and never
+/// stamps a tree.
 pub fn verify(args: &[String]) {
     let usage = "usage: claude-hooks verify [<commit id> [--test <test binary>]]";
+    // The ticket's order, `--test <binary> <commit id>`, is the same run.
+    let swapped;
+    let args = match args {
+        [flag, name, head] if flag == "--test" => {
+            swapped = [head.clone(), flag.clone(), name.clone()];
+            &swapped[..]
+        }
+        _ => args,
+    };
     let Some((head, flags)) = args.split_first() else {
         refuse("verify", usage)
     };
@@ -297,15 +309,17 @@ pub fn verify(args: &[String]) {
             "--run" => logged = true,
             "--locked" => (locked, logged) = (true, true),
             "--test" => {
-                test = flags.next().filter(|name| {
-                    !name.is_empty()
+                // Not a leading `-`: cargo would read it as an option.
+                let name = flags.next().filter(|name| {
+                    name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
                         && name
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                 });
-                if test.is_none() {
+                if test.is_some() || name.is_none() {
                     refuse("verify", "--test takes the name of one cargo test binary")
                 }
+                test = name;
             }
             _ => refuse("verify", usage),
         }

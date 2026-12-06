@@ -1336,6 +1336,17 @@ fn runs_one_test_binary_and_stamps_nothing_on_the_fast_lane() {
 #[test]
 fn refuses_a_test_binary_name_that_is_not_one() {
     let fixture = Fixture::new("lead-fast-lane-name");
-    let out = fast_lane(&fixture, "a b; rm", &[]);
-    fixture.assert_refused(&out, "--test takes the name of one cargo test binary");
+    for name in ["a b; rm", "--help", "-p", "--run"] {
+        let out = fast_lane(&fixture, name, &[]);
+        fixture.assert_refused(&out, "--test takes the name of one cargo test binary");
+    }
+    // The ticket's order is the same run.
+    let mut command = fixture.command(&fixture.main, "verify", "--test");
+    let out = run(command.args(["lead_verify", &fixture.head]), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.starts_with("fast lane: --test lead_verify"),
+        "{}",
+        out.stdout
+    );
 }
