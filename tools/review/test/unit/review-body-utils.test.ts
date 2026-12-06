@@ -366,6 +366,13 @@ describe("an earlier important still unresolved", () => {
     expect(openPriors(summary({ prior_importants: [resolved, open] }))).toEqual([open]);
   });
 
+  it("is not counted once the owner cut it to an issue or overruled it", () => {
+    const cut = { ...open, status: "resolved" as const, resolution: "cut" as const };
+    const overruled = { ...open, line: "11", status: "resolved" as const, resolution: "overruled" as const };
+    expect(openPriors(summary({ prior_importants: [cut, overruled, open] }))).toEqual([open]);
+    expect(bodyLines(summary({ prior_importants: [cut, overruled] }), null, [], 0).join("\n")).toContain("No issues found.");
+  });
+
   it("words the status in the form ready-check parses", () => {
     expect(outcomeDescription(2)).toBe("2 important finding(s)");
     expect(outcomeDescription(0)).toBe("no blocking issues");
