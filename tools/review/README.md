@@ -31,7 +31,7 @@ the model buys three guarantees a model-posted review cannot make:
 | `review-preflight.script.ts` | before the model | Asserts the tree is the PR's clean current head, resolves the merge base, and decides **full vs. incremental** against the prior record on `ci/review-metrics` (same-SHA retriggers skip; rebases, force-pushes, and deltas with a merge of anything but the base resolve to full, while a delta whose merges only bring the base in is reviewed from the prior head replayed onto the base; a quick or area-restricted review is never the prior). A push on a PR with `REVIEW_MAX_ROUNDS` (default 5) non-errored records skips the review and posts a pending `claude-review` status; a comment always runs. It also parses the depth and areas a `@claude review` comment asks for. |
 | `print-schema.script.ts` | before the model | Emits the structured-output contract as JSON Schema for `--json-schema`, generated from the zod source so the contract cannot drift. |
 | `post-review.script.ts` | after the model, `always()` | The review's only writer: posts one review with anchored inline comments (falling back to per-comment posting if the batch 422s), and pins the `claude-review` commit status. On a `@claude review` comment, it also picks the reaction the workflow leaves there. |
-| `review-metrics.script.ts` | after the poster, `always()` | Builds the normalized run record (findings, refutations, mode, requested depth and areas, reviewers returned, cost and its split by model, the orchestrator's tokens, the tool calls its permission rules refused, `is_error` with its `incomplete_reason`) from the model output + execution log + poster hand-off; the workflow's second job appends it to the `ci/review-metrics` orphan branch for the `tooling` skill's retro mode. |
+| `review-metrics.script.ts` | after the poster, `always()` | Builds the normalized run record (findings, refutations, mode, requested depth and areas, reviewers returned, cost and its split by model, the orchestrator's tokens, the tool calls its permission rules refused, `is_error` with its `incomplete_reason`) from the model output + execution log + poster hand-off; the workflow's fourth job appends it to the `ci/review-metrics` orphan branch for the `tooling` skill's retro mode. |
 
 ## Threat model, in short
 
@@ -45,9 +45,9 @@ every repo and skill grant and allow only read verbs, with no `git checkout`/`gi
 (which could revert that restore); its shell runs in a sandbox that cannot write outside the
 checkout or reach any host but GitHub's API; these scripts run from a copy of the base branch's
 `tools/review` (`git archive` of the base ref), never the PR's, so a PR cannot change the code
-that holds a write token; the model runs in a job with read scopes only, the gate (preflight)
-and the poster in jobs of their own, and the metrics branch in a fourth, so a write scope never
-coexists with model-driven steps; no pnpm cache is shared with the model's runs; and third-party actions are SHA-pinned because the workflow carries secrets
+that holds a write token; the model runs in a job whose own token has read scopes only (the
+action's OIDC app token is a known remaining gap), the gate (preflight) and the poster in jobs of
+their own, and the metrics branch in a fourth; no pnpm cache is shared with the model's runs; and third-party actions are SHA-pinned because the workflow carries secrets
 and a write token.
 
 ## Using it in your repo

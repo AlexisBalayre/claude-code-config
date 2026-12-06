@@ -52,8 +52,9 @@ jobs:
     # fully billed in-flight review, and without `synchronize` as a trigger a PR
     # can merge green having never been reviewed. GitHub keeps one pending run
     # per group, so a push burst collapses to a single queued follow-up on
-    # whatever the head is by then. On the gate only: it is the job that decides
-    # whether a run is paid for. Job-level, not workflow-level: a comment without
+    # whatever the head is by then. This group holds the gate; the model job has
+    # its own, so the next gate waits for a running model. Job-level, not
+    # workflow-level: a comment without
     # "@claude review" is skipped by the `if` above before it can enter this
     # group; workflow-level concurrency is acquired before the `if`, which makes
     # every review's own summary comment queue a phantom run.
@@ -114,7 +115,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           # No root package.json: the pnpm version lives in the tooling package.
-          package_json_file: ${{ env.REVIEW_TOOLING }}/package.json
+          package_json_file: ../review-tooling/package.json
 
       # No `cache: pnpm`: a cache entry saved by one run is restored by later
       # runs, so a cache the review restores is an input its own earlier runs
@@ -205,18 +206,29 @@ jobs:
 
   claude-review:
     needs: review-gate
-    if: needs.review-gate.outputs.skip != 'true'
+    # The owner check again: a re-run of this job alone keeps the gate's earlier
+    # success, so the gate's own `if` is not evaluated for whoever clicked.
+    if: |
+      needs.review-gate.outputs.skip != 'true' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    # Its own group, so a later run's gate waits for the running model instead
+    # of overlapping it: the preflight reads the records an earlier run writes
+    # at its end. A model job still waiting when a newer one queues is dropped,
+    # and its poster reports "not reviewed" for that older head.
+    concurrency:
+      group: claude-review-model-${{ github.event.pull_request.number || github.event.issue.number }}
     # Pinned: on the ubuntu-26.04 image the Bash sandbox cannot create its nested
     # user namespace, so every Bash call fails and no reviewer is spawned.
     runs-on: ubuntu-24.04
     # Generous headroom: a run cancelled at the timeout is a fully billed review
     # discarded for want of a few minutes.
     timeout-minutes: 40
-    # Read scopes only: this job runs the model, and nothing it is steered into
-    # writing can post to the PR or set a status. `id-token: write` stays
-    # because the action may mint its own token by OIDC; it grants no write to
-    # the repository, and dropping it needs the action's source read against the
-    # pinned version (an open follow-up).
+    # Read scopes for the job's own token. `id-token: write` stays because the
+    # action may mint its own token by OIDC, and a token minted that way carries
+    # the app's permissions, not these. Until the action runs on an explicit
+    # read token and this scope goes, what keeps the model from writing is the
+    # locked settings and the sandbox below (an open follow-up).
     permissions:
       contents: read
       pull-requests: read
@@ -486,7 +498,14 @@ jobs:
   # model; the record it reads is data, parsed against the schema.
   post-review:
     needs: [review-gate, claude-review]
-    if: always() && needs.review-gate.result == 'success' && needs.review-gate.outputs.skip != 'true'
+    # Whenever the gate ran, even when it failed: a failed preflight still owes
+    # the PR a "not reviewed" verdict. Owner check as on the model job.
+    if: |
+      always() &&
+      needs.review-gate.result != 'skipped' &&
+      needs.review-gate.outputs.skip != 'true' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -515,7 +534,7 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: ${{ env.REVIEW_TOOLING }}/package.json
+          package_json_file: ../review-tooling/package.json
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -528,14 +547,19 @@ jobs:
           chmod -R a-w "$REVIEW_TOOLING"
 
       # The poster anchors findings with a local `git diff` from the merge base,
-      # so it needs the head's commits. A PR that merged meanwhile only costs the
-      # anchoring: the findings fall back to the review body.
-      - name: Checkout PR head
+      # so it needs the very commit the model reviewed, not whatever the head is
+      # by now. When that commit cannot be had (a force-push, a deleted branch),
+      # the merge base below is emptied and every finding goes to the review body.
+      - name: Checkout the reviewed commit
+        id: head
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-        run: gh pr checkout "$PR_NUMBER"
+          GATE_SHA: ${{ needs.review-gate.outputs.sha }}
+        run: |
+          gh pr checkout "$PR_NUMBER"
+          git checkout --detach "$GATE_SHA"
 
       - name: Download the execution log
         id: download-exec
@@ -555,7 +579,7 @@ jobs:
           REVIEW_STEP_OUTCOME: ${{ needs.claude-review.outputs.outcome || 'skipped' }}
           REVIEW_PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
           REVIEW_COMMIT_SHA: ${{ needs.review-gate.outputs.sha }}
-          REVIEW_MERGE_BASE: ${{ needs.review-gate.outputs.merge_base }}
+          REVIEW_MERGE_BASE: ${{ steps.head.outcome == 'success' && needs.review-gate.outputs.merge_base || '' }}
           REVIEW_PARTIAL: ${{ needs.review-gate.outputs.partial }}
           # Minor findings the posted review lists; the rest are only counted.
           REVIEW_MAX_MINORS: "5"
@@ -620,7 +644,11 @@ jobs:
     needs: post-review
     # `result != 'skipped'` matters: issue_comment fires on every PR comment, and
     # without it `always()` would spin this job up for each one the gate skips.
-    if: always() && needs.post-review.result != 'skipped'
+    if: |
+      always() &&
+      needs.post-review.result != 'skipped' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
