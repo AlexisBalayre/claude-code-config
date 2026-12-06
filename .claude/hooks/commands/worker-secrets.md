@@ -4,6 +4,8 @@ Event: `PreToolUse`, matcher `Bash`
 
 Registered only in the settings `worker-launch` writes for a worker, never in the shared `.claude/settings.json`.
 
+It also denies, before the secrets check, a Bash call that carries a review marker (the word `review-cut` or `review-overrule` followed by a colon, in any letter case, quotes and backslashes dropped), which only the repository owner's own PR comment may carry: a plain `gh pr comment` never reaches `worker-permission`.
+
 Denies a Bash call that runs a secrets tool: the same check `worker-permission` applies (`op`, `vault`, macOS's `security`, `aws ssm` or `secretsmanager`, `gcloud secrets`, a script named for secrets), in any letter case (macOS's filesystem finds `SECURITY` as `security`) and behind the wrappers it unwraps (`env`, `sudo`, `exec`, `npx`, `bunx`, `pnpm|npm|yarn exec|dlx`).
 After a wrapper or a package runner, a secrets tool named anywhere later counts, so an option that takes a value (`pnpm exec --filter app op`, `env -P dir op`, `xargs -J % op`) hides nothing; a package script named `secrets*` counts behind any option (`npm --prefix x run secrets`).
 A call that only names a tool in an argument, a string or a heredoc gets no decision, unless it holds a construct listed below as unreadable.
