@@ -191,30 +191,36 @@ fn a_fence_closes_only_on_a_run_as_long_as_its_own() {
     assert!(body_row("rcd-long-fence", &body).starts_with("PASS body:"));
 }
 
-// Each row is a block put after `- A file.`, then a template comment after the Proof line. The
-// body passes only when the comment opening a line there is hidden and a `<!--` in the block
-// is text: a block that closes early or opens wrongly shows the tail comment, or hides the
-// Proof line, and the layout fails.
+// Each row is a block put after `- A file.` and a tail put after the Proof line. The body passes
+// only when both read as the rule says. A tail comment that opens a line must be hidden, or the
+// Proof line is not last. A block `<!--` that must stay text, with no `-->` after it, must not
+// hide the Proof line.
 #[test]
 fn a_fence_and_an_indent_keep_a_comment_in_its_place() {
+    const TAIL: &str = "\n<!--\ntemplate\n-->\n";
     let rows = [
-        // Mutant: a fence closes on any long-enough run, with text after it (```js).
-        ("```\n```js\n<!--\n```\n", "run-with-text"),
-        // Mutants: any mark closes a fence (the ``` line closes the ~~~ fence), and `~` opens no
-        // fence (the ``` line opens one that never closes).
-        ("~~~\n```\n<!--\n~~~\n", "other-mark"),
-        // Mutant: a run of 2 or more backticks opens a fence, so the tail comment is shown.
-        ("``\n", "two-backticks"),
-        // Mutant: the indent guard is always true, so 4 spaces still open a comment.
-        ("    <!-- code\n", "four-space-comment"),
-        // Mutant: the same, so 4 spaces still open a fence.
-        ("    ```\n", "four-space-fence"),
-        // Mutant: the indent limit is under 3, so 3 spaces do not open a comment.
-        ("   <!--\nhidden\n-->\n", "three-space-comment"),
+        // Mutant: a fence closes on any long-enough run, with text after it (```js). The `<!--`
+        // then opens a comment that hides the Proof line.
+        ("```\n```js\n<!--\n```\n", TAIL, "run-with-text"),
+        // Mutants: any mark closes a fence (the ``` line closes the ~~~ fence and the `<!--`
+        // hides the Proof line), and `~` opens no fence (the ``` line opens one that never
+        // closes, so the tail comment shows).
+        ("~~~\n```\n<!--\n~~~\n", TAIL, "other-mark"),
+        // Mutant: a run of 2 or more backticks opens a fence that never closes, so the tail
+        // comment shows.
+        ("``\n", TAIL, "two-backticks"),
+        // Mutant: the indent guard is always true, so 4 spaces open a comment that hides the
+        // Proof line.
+        ("    <!-- code\n", TAIL, "four-space-comment"),
+        // Mutant: the same guard, so 4 spaces open a fence that never closes and the tail
+        // comment shows.
+        ("    ```\n", TAIL, "four-space-fence"),
+        // Mutant: the indent limit is under 3, so a 3-space comment after the Proof line shows
+        // and the Proof line is not last.
+        ("", "\n   <!--\ntemplate\n-->\n", "three-space-comment"),
     ];
-    for (block, name) in rows {
-        let body =
-            GOOD.replace("- A file.", &format!("- A file.\n\n{block}")) + "\n<!--\ntemplate\n-->\n";
+    for (block, tail, name) in rows {
+        let body = GOOD.replace("- A file.", &format!("- A file.\n\n{block}")) + tail;
         let row = body_row(&format!("rcd-table-{name}"), &body);
         assert!(row.starts_with("PASS body:"), "{name}: {row}");
     }
