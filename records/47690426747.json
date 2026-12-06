@@ -1,0 +1,134 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T19:20:50.439Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47690426747",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47690426747",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5fb6a3b862de7909dba7072d71228b8d3a848ce7",
+  "source": "pr",
+  "pr_number": 367,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "5dd62cbcffc27e49d2e094768e951844f080694e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "141-151, 263-267",
+      "description": "carryMinorOnlyVerdict runs before the skip-duplicate check and never asks whether the new head already has its own review record, so a re-run of a synchronize event can overwrite that head's own important-finding verdict with the old head's 'no blocking issues'.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "140-152, 263-267",
+      "description": "Test adequacy: nothing in the suite runs `carryMinorOnlyVerdict` or `keepVerdict`, so a mutant that passes every test would post a kept success status on a head the diff did not clear.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "150",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `hasOwnVerdict(headReviewState(headSha))` guard in keepVerdict is wired in no test. Deleting line 150 leaves the suite green; only the pure `hasOwnVerdict` function is tested.",
+      "body": "**Test adequacy: the fix's own guard has no test.** This commit fixes the bug where a replayed synchronize run could post a kept verdict over a head that already had one. The guard that does it is `if (hasOwnVerdict(headReviewState(headSha))) return false;` in `keepVerdict`, and no test reaches it:\n\n- `kept-verdict-utils.test.ts` tests only the pure state→boolean mapping of `hasOwnVerdict`.\n- Nothing under `tools/review/test` imports or spawns `review-preflight.script.ts`.\n\nDelete line 150 and the suite stays green.\n\nOn the nit-only path, the head-record check in `minorOnlyPush` is a partial second layer. It reads the metrics record, though, not the head's status, so a head with a posted verdict but no persisted record yet still gets through. On the rebase-only path (`carryOverVerdict` → `isRebaseOnly`) nothing else stands between a replayed run and the `state=success` POST at L155-168.\n\nA harness for this already exists. `test/integration/comment-requested-review.test.ts` and `successful-step-without-a-verdict.test.ts` spawn sibling scripts through `tsx` with a stub `gh` on `PATH` and record its calls. The same pattern works here:\n- Set `REVIEW_BEFORE_SHA`/`REVIEW_AFTER_SHA`.\n- Have the stubbed `gh` answer `success` for the head's `claude-review` state.\n- Assert that no `POST repos/.../statuses/<head>` is recorded.\n- Run it on both a rebase-only push and a nit-only push.\n\nAnother option is to pull the decision body of `keepVerdict` into `kept-verdict.utils.ts` with the `gh`/fetch/POST calls injected, as was done for `minorOnlyPush`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5fb6a3b862de7909dba7072d71228b8d3a848ce7/tools/review/src/review-preflight.script.ts#L144-L173",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "150",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Re-running a run that already carried a verdict no longer re-carries for free. The head's kept `success` (with no record of its own) now trips hasOwnVerdict, so the run falls through to decideMode and, under budget, a paid round. On the rebase-only path that round is full, because ancestry from the old head is broken. Before this change both paths re-posted the same kept status. It is fail-safe (the review replaces the kept status with a real verdict), but it costs a paid round. To keep the re-run free, the guard could exempt a status whose description starts with `Verdict kept from <before>`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "139",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The test double does not distinguish `merge-base` and `rev-list` arguments. Swapping `before` and `head` in `merge-base --is-ancestor`, reversing the range to `${head}..${before}`, or dropping `--merges` all pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "134-139",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `carryMinorOnlyVerdict` doc comment (lines 134-139) now restates the contract that `minorOnlyPush` carries at `kept-verdict.utils.ts:94-100`: only a head with its own record is a base, a merge in the range, any doubt reviews as usual. The decision logic moved to `minorOnlyPush` but its description stayed here as well. Core.md §Comments seam-duplication test: 'the explanation lives at the seam'. Cut this block to the one fact `minorOnlyPush`'s doc does not state: a kept head never chains into another kept one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "87",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`hasOwnVerdict` is a one-line predicate with one production caller (`review-preflight.script.ts:150`); the tests are not a second caller. It is also inconsistent with `budgetDecision` (`preflight.utils.ts:107`), which counts only `success` or `failure` as a verdict, whereas `hasOwnVerdict` also counts `error`. Inline it at the call site, or reuse one shared definition of 'a verdict', so the two cannot drift. Core.md §Altitude: 'No new ... helper ... with a single caller, unless a second caller exists today'.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.3637984,
+  "duration_ms": 180165,
+  "num_turns": 13,
+  "tokens": {
+    "input": 20,
+    "output": 8664,
+    "cache_read": 447730,
+    "cache_creation": 51140,
+    "total": 507554
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 34,
+      "output": 16367,
+      "cache_read": 573084,
+      "cache_creation": 88792,
+      "cost_usd": 1.0394728
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 10453,
+      "cache_read": 332491,
+      "cache_creation": 74585,
+      "cost_usd": 0.32432559999999994
+    }
+  ],
+  "permission_denials": []
+}
