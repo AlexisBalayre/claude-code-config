@@ -545,7 +545,8 @@ fn starts_no_probe_with_under_a_second_of_budget_left() {
 
 // With 6 s inherited the probe has 2 s. It would touch the late file at 5 s, 3 s past its cut,
 // so a cut at the whole 8 s budget leaves the file, and one at what is left does not. The hook
-// answers only after the probe is gone, so the file check needs no wait.
+// answers after the kill is sent, and the touch is due 3 s after the cut, so the file check needs
+// no wait.
 #[test]
 fn an_aged_hook_cuts_the_probe_at_what_is_left_of_the_budget() {
     let fixture = Fixture::new("budget-cut");
