@@ -543,18 +543,22 @@ fn starts_no_probe_with_under_a_second_of_budget_left() {
     assert!(!Path::new(&probed).exists(), "a probe started");
 }
 
-// With 6 s inherited the probe has 2 s. Its process must be gone once the hook answers.
+// With 6 s inherited the probe has 2 s. It would touch the late file at 5 s, 3 s past its cut,
+// so a cut at the whole 8 s budget leaves the file, and one at what is left does not. The hook
+// answers only after the probe is gone, so the file check needs no wait.
 #[test]
 fn an_aged_hook_cuts_the_probe_at_what_is_left_of_the_budget() {
     let fixture = Fixture::new("budget-cut");
     fixture.repo("cut", "git@example.invalid:cut.git");
     let mut gate = fixture.gate();
     let pid_file = fixture.at("probe-pid");
+    let late = fixture.at("probe-late");
     gate.env("SECONDS", "6").env(
         "GIT_SSH_COMMAND",
-        format!("echo $$ >'{pid_file}'; exec sleep 30 #"),
+        format!("echo $$ >'{pid_file}'; sleep 5; touch '{late}' #"),
     );
     expect_decision(&mut gate, "ask", &fixture.at("cut"), PUSH_X, "feature/x");
+    assert!(!Path::new(&late).exists(), "the probe outlived its cut");
     let pid = std::fs::read_to_string(&pid_file).expect("the probe ran");
     // The kill is sent just before the hook answers and may take a moment to land.
     let gone = (0..200).any(|_| {
