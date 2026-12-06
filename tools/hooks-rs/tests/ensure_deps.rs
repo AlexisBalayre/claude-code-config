@@ -1050,7 +1050,7 @@ fn pre_commit_skips_lint_for_a_commit_of_dependency_files_alone() {
             "DEPS_LOCKFILES=lock",
             "DEPS_LOCKFILES='lock deps.json ./dots.json'",
         );
-    write(&fixture.wt.join(".claude/project.env"), &json);
+    write(&fixture.main.join(".claude/project.env"), &json);
     write(&fixture.wt.join("deps.json"), "{}\n");
     write(&fixture.wt.join("dots.json"), "{}\n");
     write(&fixture.wt.join("packages/a/package.json"), "{}\n");
@@ -1130,4 +1130,33 @@ fn pre_commit_warns_while_a_merge_or_a_cherry_pick_is_under_way() {
         );
         assert_eq!(fixture.log(), "lint\n");
     }
+}
+
+#[test]
+fn pre_commit_runs_the_command_of_the_main_checkout_not_the_worktrees() {
+    let fixture = Fixture::new("deps-main-profile");
+    let own = profile().replace("stub lint", "stub planted");
+    write(&fixture.wt.join(".claude/project.env"), &own);
+    write(&fixture.wt.join("a.ts"), "let a\n");
+    git(&fixture.wt, &["add", "a.ts"]);
+    let out = fixture.call(&fixture.wt, &["pre-commit"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!fixture.log().contains("planted"), "{}", fixture.log());
+    assert!(fixture.log().contains("lint"), "{}", fixture.log());
+}
+
+#[test]
+fn a_command_key_the_profile_leaves_out_ignores_the_environment() {
+    let fixture = Fixture::new("deps-no-env");
+    write(
+        &fixture.main.join(".claude/project.env"),
+        "SOURCE_EXTENSIONS=ts\n",
+    );
+    write(&fixture.main.join("a.ts"), "let a\n");
+    git(&fixture.main, &["add", "a.ts"]);
+    let mut command = fixture.command(&fixture.main, &["pre-commit"]);
+    command.env("LINT_CMD", "stub planted");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.log(), "");
 }
