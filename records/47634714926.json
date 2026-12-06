@@ -1,0 +1,140 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T09:48:46.330Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47634714926",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47634714926",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8653b52e3a930a3b4574560d1f49f27a9bff68e6",
+  "source": "pr",
+  "pr_number": 349,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "41e626cb1a7cfa065508ac79801b8ff50fa84492",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "82-88",
+      "description": "The Proof-last rule reads raw lines, so a hidden HTML comment left at the end of the body fails a body that renders correctly. The PR's own `.github/PULL_REQUEST_TEMPLATE.md` ends with exactly such a comment, under `## Merge danger`. So a body written from the template, with the author typing between the heading and that comment, now gets a FAIL from `ready-check <pr>`, the board and `audit-round`. Before this PR the same body passed.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "136-137",
+      "description": "The draft size check finds its merge base with the bare name `origin/<trunk>`. The pre-push hook and the PR size job both use `refs/remotes/origin/<trunk>`, and both say why in a comment: a local branch or tag named `origin/<trunk>` is resolved before the remote-tracking ref. If such a ref exists, `ready-check --body-file --branch` counts the lines against a different base than CI and the push do. The `size` verdict can then be wrong either way (a false PASS or a false FAIL), and nothing shows it, because `common::git` sends stderr to null and hides git's `refname is ambiguous` warning.",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/hooks/commands/audit-round.md",
+      "line": "12",
+      "description": "body_layout now also requires a closing line after `## Merge danger` and the Proof line as the last line. Three places that restate its rule still give only the old one: audit-round.md:12 (the doc is not in the diff), the PASS text of the `body` row in evaluate (ready_check.rs:486, printed by `ready-check <pr>` and the board), and .claude/skills/README.md:44 ('Done with its proof').",
+      "status": "unresolved"
+    },
+    {
+      "file": "plugins/core/skills/pr-description/SKILL.md",
+      "line": "144-150",
+      "description": "The new tracker rule says `Closes #N` makes 'the tracker move it to Done', but `#N` is a GitHub issue number, and this skill's tickets are `<KEY>-NNN` (Workflow step 2, the title's `(<KEY>-NNN)`). A tracker user has no correct closing line: `No issue` is false, and copying the ticket number as `Closes #2509` would close an unrelated GitHub issue or PR #2509.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "117-132",
+      "description": "Test adequacy: `check_draft` reads the file with `read_nofollow` and exits 2 on a link. No test passes a symlinked `--body-file`; `exits_2_on_a_missing_file_and_on_a_bad_form` only covers a missing file. Mutant: replace `read_nofollow(Path::new(file))` with `std::fs::read_to_string(file).ok()`. Every test in the suite still passes, so a link would be followed, which is a guard dropped.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "33-42",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "body_layout finds `<!--` as a raw substring. It ignores code spans and fences, and it treats any unclosed `<!--` as hiding the rest of the body. In GitHub Markdown only a `<!--` that opens a line hides text to the end; elsewhere it shows as plain text. So a body that quotes `<!--` gets a false FAIL (later headings, closing line and Proof vanish), and text after the Proof line that contains `<!--` gets a false PASS.",
+      "body": "**Root cause.** The new stripper treats every `<!--` as the start of a comment, whatever its Markdown context:\n\n```rust\nwhile let Some(open) = rest.find(\"<!--\") {\n    visible.push_str(&rest[..open]);\n    rest = rest[open..]\n        .find(\"-->\")\n        .map_or(\"\", |end| &rest[open + end + 3..]);\n}\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/8653b52e3a930a3b4574560d1f49f27a9bff68e6/tools/hooks-rs/src/ready_check.rs#L33-L42>\n\nGitHub renders a body differently (CommonMark/GFM):\n- In a code span or a fenced block, `<!--` shows as literal text.\n- Mid-line, `<!--` is a comment only when a `-->` closes it. Without one, it shows as plain text.\n- Only a `<!--` that opens a line (an HTML block) hides text to the end of the body when nothing closes it.\n\nThis repo's PRs often discuss the template's hidden comments, and this delta exists because of them. So a body that quotes the marker is a realistic case, for example one that describes this fix (\"an unclosed `` `<!--` `` hides the rest\").\n\n**What goes wrong:**\n1. **False FAIL.** An unclosed `` `<!--` `` in inline code or mid-line prose drops everything after it. The check then reports the headings, the closing line and the Proof line as missing, even though the rendered body is correct. A `` `<!--` `` and a later `` `-->` `` in two separate code spans do the same to everything between them. Before this delta, such a body passed.\n2. **False PASS.** Suppose the text after the Proof line contains an unclosed `<!--`. That text is stripped, the Proof line counts as last, and the \"Proof line is not the last line\" error never fires. The rendered body still has a paragraph after the Proof line.\n\n**Where it reaches.** All three callers share the stripped text:\n- `check_draft` (`--body-file`) at ready_check.rs L129\n- `evaluate` (`ready-check <pr>` and the board) at ready_check.rs L499\n- `audit_round.rs` L138 (`audit-round --body`)\n\nThe new test `ignores_html_comments_in_the_body` only covers a closed comment and an unclosed `<!--` that opens a line. Those are the forms where the substring scan agrees with how GitHub renders.\n\n**Fix.** Skip code spans and fenced blocks first. Then drop each `<!-- ... -->` span. Let an unclosed `<!--` hide the rest only when it opens a line (after at most 3 spaces of indent); anywhere else, keep it as text. If that is more than you want here, a narrower option is to strip only `<!--` that opens a line, which covers the template's own comments.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "157-160",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`check_draft` decides whether the body has a Size line (`noted`) from the raw body, but `body_layout` now judges the body with HTML comments removed. So a line starting `Size: ...` inside a multi-line `<!-- -->` comment meets the from-400 Size rule even though no reader sees it. The template's own `Size:` mention is indented, so it does not trigger this; an author leaving a commented-out Size line would. Checking `noted` on the same stripped text keeps the two in agreement.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "153-155",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: the unclosed-comment assertion in `ignores_html_comments_in_the_body` fails with or without the stripping, so it pins nothing. `GOOD.replace(\"Proof:\", \"<!-- Proof:\")` produces a line that no longer starts with `Proof:`, so `body_layout` reports a missing Proof line even if the strip is reverted. A case that passes only when the rest is hidden would pin it: `format!(\"{GOOD}<!--\\nunclosed, hides this\\n\")` expecting `PASS body:`. Without stripping, the trailing text fails the last-line rule. A heading inside a comment (`<!-- ## Done -->` must not count as the Done heading) is also untested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/PULL_REQUEST_TEMPLATE.md",
+      "line": "32",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The template still defines `No issue` as \"the PR has no ticket\". The rewritten pr-description Tracker rule now says `No issue` also covers a ticket that lives only in the tracker, with its key kept in the title. An author working from the template alone may think a tracker-only ticket rules `No issue` out. Aligning the template line with SKILL.md keeps the closing-line rule the same in both places.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4330833999999997,
+  "duration_ms": 210069,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 10911,
+    "cache_read": 350110,
+    "cache_creation": 53430,
+    "total": 414465
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 21811,
+      "cache_read": 642176,
+      "cache_creation": 108269,
+      "cost_usd": 1.2664662
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 4643,
+      "cache_read": 144757,
+      "cache_creation": 42267,
+      "cost_usd": 0.16661720000000002
+    }
+  ],
+  "permission_denials": []
+}
