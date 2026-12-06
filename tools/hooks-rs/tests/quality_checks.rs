@@ -160,13 +160,20 @@ fn sibling_repository_cwd_falls_back_to_the_main_checkout() {
     assert!(lints_in(&log, &fixture.main), "{log:?}");
 }
 
-#[test]
-fn planted_tree_with_a_matching_commondir_runs_none_of_its_commands() {
-    let fixture = Fixture::new("planted");
-    let git_dir = fixture.main.join(".git/planted");
+/// Plant a tree under the main checkout whose `.git` file names `git_dir`, with its own project.env,
+/// and assert the hook runs none of its commands and lints the main checkout instead.
+fn assert_planted_tree_is_refused(test: &str, git_dir: &str, commondir: &str, gitdir_file: bool) {
+    let fixture = Fixture::new(test);
+    let git_dir = fixture.main.join(".git").join(git_dir);
     write(&git_dir.join("HEAD"), "ref: refs/heads/main\n");
-    write(&git_dir.join("commondir"), "..\n");
+    write(&git_dir.join("commondir"), commondir);
     let nested = fixture.main.join("nested");
+    if gitdir_file {
+        write(
+            &git_dir.join("gitdir"),
+            &format!("{}/.git\n", nested.display()),
+        );
+    }
     write(
         &nested.join(".git"),
         &format!("gitdir: {}\n", git_dir.display()),
@@ -183,6 +190,17 @@ fn planted_tree_with_a_matching_commondir_runs_none_of_its_commands() {
     );
     assert!(!runs_in(&log, &nested), "ran in the planted tree: {log:?}");
     assert!(lints_in(&log, &fixture.main), "{log:?}");
+}
+
+#[test]
+fn planted_tree_with_a_matching_commondir_runs_none_of_its_commands() {
+    assert_planted_tree_is_refused("planted", "planted", "..\n", false);
+}
+
+#[test]
+fn planted_tree_in_the_linked_shape_is_refused_for_not_being_registered() {
+    // pinned::common_dir accepts this shape; only `git worktree list` tells it from a real one.
+    assert_planted_tree_is_refused("planted-linked", "worktrees/planted", "../..\n", false);
 }
 
 #[test]
