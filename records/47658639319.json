@@ -1,0 +1,153 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T14:11:40.474Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47658639319",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47658639319",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bb46fcb9c704afb2fcbf200267724b89c6b91051",
+  "source": "pr",
+  "pr_number": 362,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "154-165, 264-266, 282",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A PreToolUse `permissionDecision: \"ask\"` counts as no refusal, and it does not send the row on to the PermissionRequest hook. push-gate can only ever answer `ask`, so it can never fail this test. The approved-plan fixture and every gh/push row go unchecked against push-gate. Quote: `let denied = out.code != 0 || output[\"permissionDecision\"] == \"deny\" || output[\"decision\"][\"behavior\"] == \"deny\";`",
+      "body": "**push-gate can't fail this test, so the push and `gh pr` rows aren't really checked against it.**\n\nThe test only counts a nonzero exit or a `deny` as a refusal:\n\n```rust\nlet denied = out.code != 0\n    || output[\"permissionDecision\"] == \"deny\"\n    || output[\"decision\"][\"behavior\"] == \"deny\";\n```\n\nIt also decides whether a row reaches the PermissionRequest hook from the row alone:\n\n```rust\nif event == \"PermissionRequest\" && (!asks || allowed(&command)) {\n    continue;\n}\n```\n\nThe only output push-gate ever gives is `permissionDecision: \"ask\"` with exit 0 (`push_gate.rs` L14-19). Every one of its decisions goes through that (L701, 706, 718, 723, 730, 753). The project relies on an `ask` opening a permission request, and in a worker that request goes to `worker-permission` (`worker_launch.rs` L967: \"With no prompt to show, a call that would open one reaches this hook\"; `push_gate.rs` L709). The test handles neither step: it treats the `ask` as a pass, and the row still skips PermissionRequest because `Bash(git push*)` and `Bash(gh pr *)` allow it.\n\nTwo regressions that would pass the test but block a live worker:\n\n- **The approved-plans write is removed (L113-116).** push-gate asks at L753, and the test stays green. In a live worker, `worker-permission`'s lone-push branch needs `planned()` (L1081), finds no plan, and denies through the grant route (L1213). The comment at L262-263 counts that as a refusal.\n- **`gh_listed` stops accepting `--body-file`.** push-gate asks at L705-706, and the `gh pr create/edit/comment` rows still pass. In a live worker, `users_own` (`worker_permission.rs` L953-961) denies with no grant route.\n\nThe ready-check and cargo rows (`asks = false`) are in the same position: a hook `ask` on them would reach `worker-permission` too.\n\n**A related gap with the same cause:** `allowed()` (L154-165) reads only `permissions.allow`. It ignores the `ask` rules (`Bash(gh pr merge*)`, `Bash(gh pr *://*)`) and the `deny` rules, both of which win over an allow. No current row matches them, but a row added later could be wrongly skipped. The PR promises that adding a command is just one more row, so this matters.\n\n**Fix:** count a PreToolUse `ask` as a refusal, since a command the tooling hands a worker should never prompt. Or send a row on to the PermissionRequest hooks whenever any PreToolUse hook asks. Also make `allowed()` return false when an `ask` or `deny` rule matches too.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bb46fcb9c704afb2fcbf200267724b89c6b91051/tools/hooks-rs/tests/worker_commands.rs#L260-L289\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bb46fcb9c704afb2fcbf200267724b89c6b91051/tools/hooks-rs/src/push_gate.rs#L14-L19",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "241-257",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The test builds the hook environment by hand, and it differs from what a worker session gives its hooks. The launcher also passes `AGENT_GIT_COMMON_DIR={root}/.git` (worker_launch.rs:1048). Without it, main.rs:72-80 never pins GIT_COMMON_DIR and neutral config for git-safety, and `own_repository` (worker_reads.rs:291) always returns false, so worker-permission's known-reads allow (worker_permission.rs:1037-1044) can never fire in the test. The project settings `env` (`PUSH_GATE_REMOTES`) is also left out. No current row changes outcome: git-safety's pinned path only affects `on_trunk`, and no row relies on the read allow. Capturing the env the fake tmux hands `env ... claude`, instead of re-listing it, would end the drift. Quote: `.env(\"AGENT_APPROVED_PLANS\", format!(\"{}/approved-plans\", wiring.work)),`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "50-54",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`collect` keeps a hook group only when its matcher is `*` or a `|` list naming exactly `Bash`. Claude Code also treats an empty matcher as matching every tool and reads other matchers as regexes (`Bash.*`, `^Bash$`, `(Bash|Edit)`). Hooks with such matchers would be dropped silently, and nothing would flag it unless the count fell below 4. No such matcher exists today in `.claude/settings.json` or in the launcher's PreToolUse/PermissionRequest blocks (worker_launch.rs:969-987). Quote: `if matcher != \"*\" && !matcher.split('|').any(|name| name == \"Bash\") {`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "264-266",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A PermissionRequest hook that exits 0 with no decision counts as letting the call through. worker_permission.rs:17-18 says a worker session denies an undecided call, so live that is a refusal. Not reachable today: `worker-permission::run` returns silently only when AGENT_WORKER is empty (worker_permission.rs:879-881), and the test sets it. A regression that adds another silent return would pass. Quote: `let denied = out.code != 0 || output[\"permissionDecision\"] == \"deny\" || output[\"decision\"][\"behavior\"] == \"deny\";`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "204-208",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The ready-check row sends `claude-hooks ready-check --body-file ... --branch ...`. The worker prompt (`.claude/worker/worker-prompt.md`, Audit bullet) hands the worker `.claude/bin/claude-hooks ready-check ...`, so the row does not test the command a worker actually sends. The row only goes through PreToolUse hooks, and none of them reads the program path differently today. A hook that reacts to a `.claude` path (as worker-permission's settings regex does) would be missed. Quote: `format!(\"claude-hooks ready-check --body-file {body} --branch {BRANCH}\"),`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "276",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`wiring.hooks.len() >= 4` can be met by four hooks of the wrong kind. Losing worker-secrets and worker-permission (the two hooks behind #304 and #290) while gaining others would still pass. Asserting that each named hook is wired, and that at least one PermissionRequest hook is, would close that vacuous pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "232",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc comment on `refusal` reads \"Why `hook` refused the call, or None when it let it through\", but no parameter is named `hook`. The parameter is `hook_command`, and `hook` is the name of the helper imported from `common`, so the comment points at the wrong symbol.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "17",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`const WORKER: &str = \"w5-1\";` duplicates the public `common::WORKER` (common/mod.rs:227). The id is used only as an opaque worker name, so importing the shared constant would drop the local one, unless the branch or worktree name has to match this specific id.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.8661026000000005,
+  "duration_ms": 389340,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 14705,
+    "cache_read": 301291,
+    "cache_creation": 49187,
+    "total": 365197
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 142,
+      "output": 64250,
+      "cache_read": 3524518,
+      "cache_creation": 270877,
+      "cost_usd": 3.4924175999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 11045,
+      "cache_read": 378550,
+      "cache_creation": 90112,
+      "cost_usd": 0.373685
+    }
+  ],
+  "permission_denials": []
+}
