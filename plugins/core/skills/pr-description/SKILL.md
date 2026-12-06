@@ -141,9 +141,11 @@ Communicate *what changed and why* at a glance, specific enough that a reviewer 
 - **About 200 words of prose**, fenced code, tables, diagrams and headings excluded.
 - **400 production lines or more** (the PR Size warning, the first line `claude-hooks added-lines <base> <head>` prints): one line `Size: <why the change can't split>` before the closing line.
 - **No hardcoded hostnames/URLs.** Derive from config; link tracker issues by id/URL only.
-- **Tracker rule.** The title's `(<KEY>-NNN)` links the ticket. After `## Merge danger`, a blank line, then one line of its own with no period says what the merge does to it (`ready-check` accepts these two forms, with the issue number):
+- **Tracker rule.** The title's `(<KEY>-NNN)` links the ticket. After `## Merge danger`, a blank line, then one line of its own with no period says what the merge does to it (`ready-check` accepts these four forms, with the issue number):
   - `Closes #N` when the merge finishes the ticket: the tracker moves it to Done.
   - `Part of #N` when the ticket stays open after the merge (a dev check, a later PR) or for an epic: it links without closing.
+  - `Refs #N` for a ticket the PR only mentions.
+  - `No issue` when the PR has no ticket.
 
   Magic words work in the PR description only, not in a comment. Name a ticket id only on that line and in the title: a tracker integration attaches the PR to every id its text names, and a closing word before an id closes that ticket.
 - **No attribution footer and no model name.** Never add `Generated with Claude Code`, a robot line, or the name of the model to the PR body. The `Co-Authored-By` trailer on commits is the only attribution.

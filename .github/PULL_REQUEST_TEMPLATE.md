@@ -28,6 +28,8 @@
      (in the description only, never in a comment):
      Closes #N     the merge finishes the ticket.
      Part of #N    the ticket stays open after the merge.
+     Refs #N       the PR only mentions the ticket.
+     No issue      the PR has no ticket.
      Then a blank line and, last, the proof:
      Proof: <test|check|removal>: <evidence>
      test: a test that fails without the fix. check: a manual or browser check, required for

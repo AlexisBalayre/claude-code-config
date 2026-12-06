@@ -427,13 +427,26 @@ fn fails_a_footer_that_opens_with_an_emoji_and_ends_on_a_session_link() {
 
 #[test]
 fn passes_a_body_that_names_the_footer_inside_a_sentence() {
-    let rows = body_row_with_proof(
-        "rc-footer-prose",
-        "\nProof: test: x\n\n- The check reads a `Generated with` footer, not a table generated with a tool.\n",
-    );
+    let mut fixture = ReadyCheck::new("rc-footer-prose");
+    let body = fixture.pr["body"].as_str().expect("a body");
+    fixture.pr["body"] = json!(body.replace(
+        "- A file.",
+        "- The check reads a `Generated with` footer, not a table generated with a tool."
+    ));
     assert_eq!(
-        rows,
+        fixture.rows("body"),
         ["PASS body: the four headings and a Proof line are there, with no \"Generated with\" footer"]
+    );
+}
+
+#[test]
+fn fails_a_pr_whose_body_has_no_closing_line() {
+    let mut fixture = ReadyCheck::new("rc-no-closing");
+    let body = fixture.pr["body"].as_str().expect("a body");
+    fixture.pr["body"] = json!(body.replace("Closes #1\n\n", ""));
+    assert_eq!(
+        fixture.rows("body"),
+        ["FAIL body: no \"Closes #N\", \"Part of #N\", \"Refs #N\" or \"No issue\" line of its own, with no period, after the Merge danger heading"]
     );
 }
 

@@ -23,9 +23,10 @@ statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
 
 /// What is wrong with a PR body's layout, empty when it is right. The rule is written here and
-/// in the `pr-description` template: the four headings; after `## Merge danger`, `Closes #N` or
-/// `Part of #N` alone on its line with no period; a `Proof: <test|check|removal>: <evidence>`
-/// line after a blank line and after the closing line; no `Generated with` footer.
+/// in the `pr-description` template: the four headings; after `## Merge danger`, one of `Closes #N`,
+/// `Part of #N`, `Refs #N` or `No issue` alone on its line with no period; a
+/// `Proof: <test|check|removal>: <evidence>` line after a blank line, as the last line of the
+/// body; no `Generated with` footer.
 pub(crate) fn body_layout(body: &str) -> Vec<String> {
     let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
         .iter()
@@ -53,32 +54,37 @@ pub(crate) fn body_layout(body: &str) -> Vec<String> {
     let danger = lines
         .iter()
         .position(|line| line.trim_end() == "## Merge danger");
-    let closing = regex_lite::Regex::new(r"^(Closes|Part of) #[0-9]+$").ok();
-    let closed = danger.and_then(|danger| {
-        (danger + 1..lines.len()).find(|&at| {
-            closing
-                .as_ref()
-                .is_some_and(|closing| closing.is_match(lines[at].trim_end()))
-        })
-    });
+    let issue_line = |line: &str| {
+        let line = line.trim_end();
+        line == "No issue"
+            || ["Closes #", "Part of #", "Refs #"].iter().any(|word| {
+                line.strip_prefix(word)
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+    };
+    let closed =
+        danger.and_then(|danger| (danger + 1..lines.len()).find(|&at| issue_line(lines[at])));
     if danger.is_some() && closed.is_none() {
         wrong.push(
-            "no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading"
+            "no \"Closes #N\", \"Part of #N\", \"Refs #N\" or \"No issue\" line of its own, with no period, after the Merge danger heading"
                 .to_owned(),
         );
     }
-    if let Some(closed) = closed {
-        if !proofs.is_empty() && !proofs.iter().any(|&proof| proof > closed) {
-            wrong.push("the Proof line is not after the closing line".to_owned());
-        }
-    }
     // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
     // and the footer's last line is often a session link, so the last line is no test.
-    if lines.iter().any(|line| {
+    let footer = lines.iter().position(|line| {
         line.trim_start_matches(|c: char| c.is_whitespace() || !c.is_ascii())
             .starts_with("Generated with")
-    }) {
+    });
+    if footer.is_some() {
         wrong.push("a \"Generated with\" footer".to_owned());
+    }
+    // The Proof line closes the body, and so follows the closing line: nothing but a footer
+    // comes after it.
+    let end = footer.unwrap_or(lines.len());
+    let last = (0..end).rev().find(|&at| !lines[at].trim().is_empty());
+    if !proofs.is_empty() && !last.is_some_and(|last| proofs.contains(&last)) {
+        wrong.push("the Proof line is not the last line of the body".to_owned());
     }
     wrong
 }

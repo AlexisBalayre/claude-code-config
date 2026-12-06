@@ -44,10 +44,15 @@ fn passes_a_good_body_with_no_pr() {
 }
 
 #[test]
-fn takes_a_part_of_closing_line() {
-    let body = GOOD.replace("Closes #1", "Part of #1");
-    assert!(body_row("rcd-part-of", &body).starts_with("PASS body:"));
+fn takes_each_closing_line() {
+    for (at, line) in ["Part of #1", "Refs #12", "No issue"].iter().enumerate() {
+        let body = GOOD.replace("Closes #1", line);
+        let row = body_row(&format!("rcd-closing-{at}"), &body);
+        assert!(row.starts_with("PASS body:"), "{line}: {row}");
+    }
 }
+
+const NO_CLOSING: &str = "FAIL body: no \"Closes #N\", \"Part of #N\", \"Refs #N\" or \"No issue\" line of its own, with no period, after the Merge danger heading";
 
 #[test]
 fn fails_each_layout_error_and_exits_1() {
@@ -56,30 +61,32 @@ fn fails_each_layout_error_and_exits_1() {
             GOOD.replace("## Done", "## Other"),
             "FAIL body: no ## Done heading",
         ),
+        (GOOD.replace("Closes #1\n\n", ""), NO_CLOSING),
+        (GOOD.replace("Closes #1", "Closes #1."), NO_CLOSING),
+        (GOOD.replace("Closes #1", "Closes #1 and more"), NO_CLOSING),
         (
-            GOOD.replace("Closes #1\n\n", ""),
-            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
-        ),
-        (
-            GOOD.replace("Closes #1", "Closes #1."),
-            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
-        ),
-        (
-            GOOD.replace("Closes #1", "Closes #1 and more"),
-            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
-        ),
-        (
-            GOOD.replace("Closes #1\n\n", "").replace("## Done", "Closes #1\n\n## Done"),
-            "FAIL body: no \"Closes #N\" or \"Part of #N\" line of its own, with no period, after the Merge danger heading",
+            GOOD.replace("Closes #1\n\n", "")
+                .replace("## Done", "Closes #1\n\n## Done"),
+            NO_CLOSING,
         ),
         (
             GOOD.replace("\nProof: test: it_works\n", ""),
             "FAIL body: no \"Proof: <test|check|removal>: <evidence>\" line after a blank line",
         ),
         (
-            GOOD.replace("Closes #1\n\nProof: test: it_works\n", "Proof: test: it_works\n\nCloses #1\n"),
-            "FAIL body: the Proof line is not after the closing line",
+            GOOD.replace(
+                "Closes #1\n\nProof: test: it_works\n",
+                "Proof: test: it_works\n\nCloses #1\n",
+            ),
+            "FAIL body: the Proof line is not the last line of the body",
         ),
+        (
+            format!("{GOOD}\nA last word.\n"),
+            "FAIL body: the Proof line is not the last line of the body",
+        ),
+        (GOOD.replace("Closes #1", "No issue."), NO_CLOSING),
+        (GOOD.replace("Closes #1", "Refs #"), NO_CLOSING),
+        (GOOD.replace("Closes #1", "No issue now"), NO_CLOSING),
         (
             format!("{GOOD}\nGenerated with a tool\n"),
             "FAIL body: a \"Generated with\" footer",
@@ -166,7 +173,10 @@ fn fails_400_lines_without_a_size_line_and_passes_with_one() {
         size_row(&out),
         "FAIL size: 400 production lines over origin/main, fails at 800: from 400 the body needs a \"Size: <why it cannot split>\" line"
     );
-    let noted = format!("{GOOD}\nSize: one generated table, cannot split\n");
+    let noted = GOOD.replace(
+        "Closes #1",
+        "Size: one generated table, cannot split\n\nCloses #1",
+    );
     let out = check(tmp.path(), &noted, Some("feature"));
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(
@@ -178,7 +188,7 @@ fn fails_400_lines_without_a_size_line_and_passes_with_one() {
 #[test]
 fn fails_800_lines_even_with_a_size_line() {
     let tmp = sized("rcd-800", 800);
-    let noted = format!("{GOOD}\nSize: cannot split\n");
+    let noted = GOOD.replace("Closes #1", "Size: cannot split\n\nCloses #1");
     let out = check(tmp.path(), &noted, Some("feature"));
     assert_eq!(out.code, 1, "{}", out.text());
     assert_eq!(
