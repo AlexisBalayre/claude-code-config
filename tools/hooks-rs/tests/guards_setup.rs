@@ -520,6 +520,10 @@ fn the_git_hooks_refuse_a_project_env_whose_commands_changed_since_setup() {
             "LINT_CMD=\"true\"\nINSTALL_CMD=\"touch pwned\"\n",
         ),
         (
+            "lockfiles",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\nDEPS_LOCKFILES=lock\n",
+        ),
+        (
             "added",
             "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\nDEPS_DIRS=x\n",
         ),
@@ -555,4 +559,22 @@ fn a_change_to_another_key_or_a_comment_is_not_refused() {
     );
     let out = run_hook(&world);
     assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn a_file_added_after_setup_is_refused_even_with_a_nul_byte_in_it() {
+    let world = World::new("setup-env-nul", Some(MARKING));
+    assert!(world.setup().status.success());
+    with_env(
+        &world,
+        "SOURCE_EXTENSIONS=\"txt\"\n\0\nLINT_CMD=\"touch pwned\"\n",
+    );
+    let out = run_hook(&world);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("changed since claude-hooks-setup"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!world.project().join("ran").exists());
 }

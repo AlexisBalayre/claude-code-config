@@ -469,9 +469,21 @@ fn hooks_refuse_commands_in_project_env_that_changed_since_setup() {
     assert_eq!(repo.hooks_log(), "pre-commit\n", "an unrelated key changed");
 
     fs::remove_file(repo.path("hooks.log")).expect("clear the log");
-    fs::write(&env, "LINT_CMD=\"touch pwned\"\nGATE_SLOTS=3\n").expect("write project.env");
-    let out = repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
-    assert_ne!(out.code, 0, "{}", out.text());
-    assert!(out.text().contains("changed since setup"), "{}", out.text());
-    assert_eq!(repo.hooks_log(), "", "the binary ran");
+    for edit in [
+        "LINT_CMD=\"touch pwned\"\nGATE_SLOTS=3\n",
+        "LINT_CMD=\"true\"\nINSTALL_CMD=\"touch pwned\"\n",
+        "LINT_CMD=\"true\"\nDEPS_LOCKFILES=lock\n",
+        "LINT_CMD=\"true\"\nDEPS_DIRS=x\n",
+        "SOURCE_EXTENSIONS=x\n\0\nLINT_CMD=\"touch pwned\"\n",
+    ] {
+        fs::write(&env, edit).expect("write project.env");
+        let out = repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
+        assert_ne!(out.code, 0, "{edit}: {}", out.text());
+        assert!(
+            out.text().contains("changed since setup"),
+            "{edit:?}: {}",
+            out.text()
+        );
+        assert_eq!(repo.hooks_log(), "", "the binary ran for {edit:?}");
+    }
 }
