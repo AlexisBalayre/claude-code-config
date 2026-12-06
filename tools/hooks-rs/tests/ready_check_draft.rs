@@ -191,6 +191,35 @@ fn a_fence_closes_only_on_a_run_as_long_as_its_own() {
     assert!(body_row("rcd-long-fence", &body).starts_with("PASS body:"));
 }
 
+// Each row is a block put after `- A file.`, then a template comment after the Proof line. The
+// body passes only when the comment opening a line there is hidden and a `<!--` in the block
+// is text: a block that closes early or opens wrongly shows the tail comment, or hides the
+// Proof line, and the layout fails.
+#[test]
+fn a_fence_and_an_indent_keep_a_comment_in_its_place() {
+    let rows = [
+        // Mutant: a fence closes on any long-enough run, with text after it (```js).
+        ("```\n```js\n<!--\n```\n", "run-with-text"),
+        // Mutants: any mark closes a fence (the ``` line closes the ~~~ fence), and `~` opens no
+        // fence (the ``` line opens one that never closes).
+        ("~~~\n```\n<!--\n~~~\n", "other-mark"),
+        // Mutant: a run of 2 or more backticks opens a fence, so the tail comment is shown.
+        ("``\n", "two-backticks"),
+        // Mutant: the indent guard is always true, so 4 spaces still open a comment.
+        ("    <!-- code\n", "four-space-comment"),
+        // Mutant: the same, so 4 spaces still open a fence.
+        ("    ```\n", "four-space-fence"),
+        // Mutant: the indent limit is under 3, so 3 spaces do not open a comment.
+        ("   <!--\nhidden\n-->\n", "three-space-comment"),
+    ];
+    for (block, name) in rows {
+        let body =
+            GOOD.replace("- A file.", &format!("- A file.\n\n{block}")) + "\n<!--\ntemplate\n-->\n";
+        let row = body_row(&format!("rcd-table-{name}"), &body);
+        assert!(row.starts_with("PASS body:"), "{name}: {row}");
+    }
+}
+
 // (c) Mutant: the Size line read from the raw body. A `Size:` that opens a line inside a
 // multi-line comment is hidden, so it does not count.
 #[test]
