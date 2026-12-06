@@ -22,12 +22,15 @@ impl Bg {
         matches!(self.0.try_wait(), Ok(None))
     }
 
-    /// The exit code. A call still running after 30 s counts as hung.
+    /// The exit code, or minus the signal that ended it, so a failed assert names the signal. A
+    /// call still running after 30 s counts as hung.
     fn finish(&mut self) -> i32 {
         let start = Instant::now();
         loop {
             if let Some(status) = self.0.try_wait().expect("wait for the process") {
-                return status.code().unwrap_or(-1);
+                return status
+                    .code()
+                    .unwrap_or_else(|| -status.signal().unwrap_or(0));
             }
             assert!(start.elapsed() < Duration::from_secs(30), "the call hung");
             sleep(Duration::from_millis(50));
@@ -661,8 +664,7 @@ fn prints_no_notice_for_a_lock_with_no_pid_yet() {
     fs::create_dir(repo.lock()).expect("create the lock");
     let ran = repo.scratch("ran");
     let mut waiter = repo.waiter(&mut repo.gl(&["touch", &ran]));
-    repo.polled(&waiter);
-    sleep(Duration::from_millis(500));
+    repo.polled_twice(&waiter);
     fs::remove_dir(repo.lock()).expect("remove the lock");
     assert_eq!(waiter.finish(), 0);
     assert!(

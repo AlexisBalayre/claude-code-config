@@ -654,11 +654,22 @@ fn on_remote(url: &str, branch: &str, start: Instant) -> bool {
         return false;
     };
     let group = -(child.id() as i32);
-    std::thread::spawn(move || {
-        std::thread::sleep(left);
-        unsafe { libc::kill(group, libc::SIGKILL) };
-    });
-    child.wait().is_ok_and(|status| status.success())
+    // The kill goes out only while the probe is unreaped: once it is reaped its group id is free
+    // for another process, and a kill of it would hit that one.
+    let deadline = Instant::now() + left;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(None) => {
+                unsafe { libc::kill(group, libc::SIGKILL) };
+                return child.wait().is_ok_and(|status| status.success());
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 pub fn run() {
