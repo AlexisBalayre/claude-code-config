@@ -490,6 +490,31 @@ fn hooks_refuse_commands_in_project_env_that_changed_since_setup() {
 }
 
 #[test]
+fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
+    let repo = Repo::new("setup-env-pin-main", Some(0));
+    let main_env = repo.path("repo/.claude/project.env");
+    fs::write(&main_env, "LINT_CMD=\"true\"\n").expect("write project.env");
+    assert_eq!(repo.setup("fail", "fail").code, 0);
+    repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
+    repo.git("repo", &["worktree", "add", "-q", "-b", "x", "../wt"]);
+    executable(&repo.path("wt/.claude/bin/claude-hooks"), REFUSING_HOOKS);
+    // The worktree's own copy is not what the binary reads, so changing it moves no pin.
+    fs::write(
+        repo.path("wt/.claude/project.env"),
+        "LINT_CMD=\"touch pwned\"\n",
+    )
+    .expect("write the worktree's project.env");
+    repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
+    assert_eq!(repo.hooks_log(), "pre-commit\n");
+
+    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+    fs::write(&main_env, "LINT_CMD=\"touch pwned\"\n").expect("write project.env");
+    let out = repo.git("wt", &["commit", "--allow-empty", "-qm", "c"]);
+    assert!(out.text().contains("changed since setup"), "{}", out.text());
+    assert_eq!(repo.hooks_log(), "", "the binary ran after main's change");
+}
+
+#[test]
 fn the_hooks_check_the_pin_from_a_subdirectory() {
     let repo = Repo::new("setup-env-subdir", Some(0));
     let env = repo.path("repo/.claude/project.env");

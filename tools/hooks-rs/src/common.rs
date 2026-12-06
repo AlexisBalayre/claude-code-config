@@ -551,7 +551,14 @@ mod tests {
     #[test]
     fn a_command_key_left_out_of_the_profile_ignores_the_environment() {
         let empty = Config(HashMap::new());
-        for key in COMMAND_KEYS {
+        let keys = [
+            "FORMAT_FIX_CMD",
+            "LINT_CMD",
+            "TYPECHECK_CMD",
+            "TEST_CMD",
+            "INSTALL_CMD",
+        ];
+        for key in keys {
             std::env::set_var(key, "planted");
             assert_eq!(empty.get(key), "", "{key}");
             std::env::remove_var(key);
