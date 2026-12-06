@@ -137,7 +137,10 @@ fn check_draft(file: &str, branch: Option<&str>) -> ! {
             line.strip_prefix("Size:")
                 .is_some_and(|why| !why.trim().is_empty())
         });
+        // The user's waiver of a branch lifts the cap here as it does for the push and the PR.
+        let waived = waived_branches().iter().any(|waived| waived == branch);
         let (verdict, advice) = match (count.level, noted) {
+            ("fail", _) if waived => ("WARN", "over the cap, waived by the user"),
             ("fail", _) => ("FAIL", "over the cap, split the PR"),
             ("warn", false) => (
                 "FAIL",

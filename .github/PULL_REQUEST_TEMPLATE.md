@@ -33,4 +33,5 @@
      test: a test that fails without the fix. check: a manual or browser check, required for
      any visible change. removal: a pure-removal chore, green tests plus a search.
      From 400 production lines, a line `Size: <why it cannot split>` goes before the closing line.
-     `claude-hooks ready-check --body-file <file> --branch <b>` checks all of this. -->
+     `claude-hooks ready-check --body-file <file> --branch <b>` checks the layout and the size
+     (a Size line anywhere in the body counts). -->

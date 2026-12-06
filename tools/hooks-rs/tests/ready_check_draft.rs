@@ -16,8 +16,8 @@ fn check(dir: &Path, body: &str, branch: Option<&str>) -> Output {
     run(&mut command, "")
 }
 
-fn body_row(body: &str) -> String {
-    let tmp = TempDir::new("rcd-body");
+fn body_row(name: &str, body: &str) -> String {
+    let tmp = TempDir::new(name);
     let out = check(tmp.path(), body, None);
     out.stdout
         .lines()
@@ -46,7 +46,7 @@ fn passes_a_good_body_with_no_pr() {
 #[test]
 fn takes_a_part_of_closing_line() {
     let body = GOOD.replace("Closes #1", "Part of #1");
-    assert!(body_row(&body).starts_with("PASS body:"));
+    assert!(body_row("rcd-part-of", &body).starts_with("PASS body:"));
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn fails_each_layout_error_and_exits_1() {
         let tmp = TempDir::new("rcd-bad");
         let out = check(tmp.path(), &body, None);
         assert_eq!(out.code, 1, "{body}");
-        assert_eq!(body_row(&body), want, "{body}");
+        assert_eq!(body_row("rcd-bad-row", &body), want, "{body}");
         assert!(out.stdout.ends_with("VERDICT: FAIL\n"), "{}", out.stdout);
     }
 }
@@ -184,6 +184,18 @@ fn fails_800_lines_even_with_a_size_line() {
     assert_eq!(
         size_row(&out),
         "FAIL size: 800 production lines over origin/main, fails at 800: over the cap, split the PR"
+    );
+}
+
+#[test]
+fn warns_instead_of_failing_a_branch_the_user_waived() {
+    let tmp = sized("rcd-waived", 800);
+    write(&tmp.path().join(".git/size-waiver"), "feature\n");
+    let out = check(tmp.path(), GOOD, Some("feature"));
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        size_row(&out),
+        "WARN size: 800 production lines over origin/main, fails at 800: over the cap, waived by the user"
     );
 }
 
