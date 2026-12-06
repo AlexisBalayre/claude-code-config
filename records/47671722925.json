@@ -1,0 +1,174 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T16:21:11.454Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47671722925",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47671722925",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2b3fe85055966b37e55a681be319f6b1468e4028",
+  "source": "pr",
+  "pr_number": 365,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1085-1086",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "MCP merges and review markers now reach the grant route instead of being refused: the user's-own refusals (merge, review markers, frozen-allow, size-waiver) only apply to `guarded` tools (`Bash|Edit|Write|NotebookEdit`), so an `mcp__*` tool from a server `WORKER_MCP_CONFIG` now gives a worker (e.g. `mcp__github__merge_pull_request`, or `add_issue_comment` with a `review-overrule:` body) goes to the grant route, where a lead grant lets it through, contradicting worker-permission.md's 'Refuses, with no request and no grant, what stays the user's own: a merge ... and any other call that names frozen-allow, size-waiver or a review marker'.",
+      "body": "**The user's-own refusals don't cover MCP tools, and this PR is what gives workers MCP tools.**\n\n```rust\nlet guarded = matches!(tool, \"Bash\" | \"Edit\" | \"Write\" | \"NotebookEdit\");\nif let Some((rule, segment)) = guarded.then(users_own).flatten() {\n```\n\nThe `users_own` closure holds the refusals for a merge, a token read, a secrets tool, the settings path, and the `frozen-allow` / `size-waiver` / review-marker words. It only runs for those four tools. Any other tool skips it and lands on the grant route (L1230-1282), where a lead grant allows the call (L1254).\n\nBefore this PR that gap was harmless. Workers ran `--strict-mcp-config --mcp-config {\"mcpServers\":{}}`, neither bundled plugin ships an MCP server, and the only non-guarded tools (WebFetch and the like, pinned by `a_tool_that_is_no_shell_or_file_tool_takes_the_grant_route_whatever_it_names` in `tests/worker_permission_own.rs`) write nothing. With `WORKER_MCP_CONFIG`, a worker can now get a GitHub MCP server, which is the likely one given `AGENT_GH_REPO`. Then:\n\n- `mcp__github__add_issue_comment` on the PR with a body holding `review-overrule: <file:line>` is grantable, not refused. It posts with the server's token, and if that token is the owner's, the review pipeline reads it as an owner's overrule or cut.\n- `mcp__github__merge_pull_request` is grantable too, though the user's own word is that a merge stays theirs.\n- `frozen-allow` / `size-waiver` in an MCP input are not refused either.\n\nNo other hook catches these: the launch's PreToolUse matchers cover only the file tools (worker-fence), `SendMessage` and `Bash` (worker-secrets), and the deny list has no `mcp__` rule (worker_launch.rs L977-995).\n\nThe PR's `worker-permission.md` keeps \"Refuses, with no request and no grant, what stays the user's own: … and any other call that names `frozen-allow`, `size-waiver` or a review marker\", which no tool limits, so the hook now breaks its own doc.\n\nThe no-grant `own_ticket_write` allow doesn't widen this, because its ticket key must equal the worker's issue. The grant route is the gap.\n\n**Fix direction:** before the grant route, refuse any `mcp__*` call whose input text names a marker or waiver word (the `names_merge` word set), and any whose **tool name** names a merge. Matching the input alone won't catch a merge, since `shown` serializes only the input (`{\"owner\":…,\"pullNumber\":5}`). Then say in the `WORKER_MCP_CONFIG` docs which refusals cover MCP tools.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2b3fe85055966b37e55a681be319f6b1468e4028/tools/hooks-rs/src/worker_permission.rs#L1085-L1086",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "worker-launch.md still says 'No command is excluded from the sandbox: `claude-hooks verify` runs inside it.', which this PR made false: `WORKER_EXCLUDED_COMMANDS` now puts commands in `sandbox.excludedCommands`, where they run unsandboxed, as the paragraph the PR adds four lines later says.",
+      "body": "**This line is now false whenever `WORKER_EXCLUDED_COMMANDS` is set.**\n\nThe PR leaves this sentence untouched:\n\n> No command is excluded from the sandbox: `claude-hooks verify` runs inside it.\n\nBut `worker_launch.rs` L928-935 now writes the key's commands into `sandbox.excludedCommands` whenever the key is set, and the paragraph this PR adds at L25 says those commands \"run unsandboxed\". A reader who stops at L21 will conclude that nothing a worker runs leaves the sandbox. Make the sentence conditional.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2b3fe85055966b37e55a681be319f6b1468e4028/.claude/hooks/commands/worker-launch.md#L21",
+      "suggestion": "No command is excluded from the sandbox unless `WORKER_EXCLUDED_COMMANDS` lists it: `claude-hooks verify` runs inside it."
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1044-1059",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A missing WORKER_MCP_CONFIG file is refused only after the worktree, settings and prompt files exist. A direct launch leaves a new worktree behind, and a `--queue` launch at the cap says \"queued\" and then fails on every launch-tick. Moving the check up next to `cap(&config)` (~L627) would refuse before anything is created, as the other config checks do.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "955, 962-963",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "For an `mcp__*` call, `sandboxed` only means its input has no `dangerouslyDisableSandbox` key, since MCP calls run in the unconfined server. So worker-permission.md's \"a sandboxed `mcp__*` tool call\" suggests a confinement that doesn't exist. No wrong decision follows from it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "962",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"The key list is read from the project's .claude\" reads as the main checkout. It is actually the worker's own worktree `.claude` (`project_dir()` = `CLAUDE_PROJECT_DIR`), which the sandbox denies writes to. Say \"the worker's own worktree .claude\" to match the docs.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "962",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`tool.starts_with(\"mcp__\")` is checked both in `run()` and inside `own_ticket_write` (via `.filter`). Keep one: the `run()` check if you want to skip `Config::load` for other tools, else the one in the helper.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/.claude-plugin/plugin.json",
+      "line": "3",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "This bumps core's version to 1.0.10, but nothing under `plugins/core/`, and no file it links to, changes in this PR. `.claude/README.md` only asks for a bump when plugin content changes, so the bump makes an unchanged plugin look changed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_ticket.rs",
+      "line": "46-57",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins float or signed ids (`12.0`, `-12`), which are refused today only because `number.to_string()` renders them differently from the issue. One line in the guards test would close it: `ticket.assert_grant_route(TOOL, json!({\"id\": 12.0}))`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "218-244",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers an empty AGENT_GH_REPO. There an id-only own-ticket call is still allowed, and the `!want.is_empty()` guard against `owner: \"\"` goes untested. The launcher refuses a repo-less origin, so the case is unreachable today, but a test would pin the guard.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1518-1567",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Three launcher edge cases are untested: a whitespace-only `WORKER_MCP_CONFIG` (should act as empty through `.trim()`), an absolute config path, and a blank `WORKER_EXCLUDED_COMMANDS` (should leave `excludedCommands` absent, which is what the `!excluded.is_empty()` guard is for).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.629666799999999,
+  "duration_ms": 409725,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 17100,
+    "cache_read": 355054,
+    "cache_creation": 64958,
+    "total": 437126
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 166,
+      "output": 86191,
+      "cache_read": 3411542,
+      "cache_creation": 304917,
+      "cost_usd": 4.126251399999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 12903,
+      "cache_read": 507464,
+      "cache_creation": 129414,
+      "cost_usd": 0.5034154000000002
+    }
+  ],
+  "permission_denials": []
+}
