@@ -28,6 +28,7 @@ Per-area rules. Read the one for the area you are changing.
 
 ## Reference and explanation
 
+- [how-to/move-to-the-plugins.md](how-to/move-to-the-plugins.md): move a project that copied the template's skills, agents and hooks to the plugins
 - [how-to/test-the-hooks-crate.md](how-to/test-the-hooks-crate.md): run the crate's tests (nextest or cargo test) and mutation-test a file
 - [reference/architecture.md](reference/architecture.md) — components, layout, request/data flow, external dependencies, deployment
 - [explanation/security-model.md](explanation/security-model.md): trust boundaries, authn/authz, secrets, input validation (the `core:security-reviewer` spec)

@@ -50,7 +50,7 @@ jobs:
             if [ "$level" = fail ]; then
               echo "::error::This PR adds $added production lines over $BASE_REF; the cap fails at $fail_at. Split it; CI has no waiver."
             else
-              echo "::warning::This PR adds $added production lines over $BASE_REF; from 400, the PR body says why it can't split."
+              echo "::warning::This PR adds $added production lines over $BASE_REF; from 400, the PR body needs a Size: line saying why it can't split (claude-hooks ready-check --body-file checks it before the push)."
             fi
             {
               echo "### $added production lines over \`$BASE_REF\` ($level, fails at $fail_at)"
