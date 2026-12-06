@@ -493,3 +493,107 @@ fn a_pin_that_is_not_a_tag_is_refused() {
         stderr(&out)
     );
 }
+
+const MARKING: &str = "#!/bin/sh\ntouch ran\n";
+
+fn with_env(world: &World, text: &str) {
+    std::fs::create_dir_all(world.project().join(".claude")).unwrap();
+    std::fs::write(world.project().join(".claude/project.env"), text).unwrap();
+}
+
+#[test]
+fn a_fresh_setup_still_runs_the_binary_with_the_commands_in_project_env() {
+    let world = World::new("setup-env-fresh", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.project().join("ran").exists());
+}
+
+#[test]
+fn the_git_hooks_refuse_a_project_env_whose_commands_changed_since_setup() {
+    for (name, edit) in [
+        ("lint", "LINT_CMD=\"touch pwned\"\nINSTALL_CMD=\"true\"\n"),
+        (
+            "install",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"touch pwned\"\n",
+        ),
+        (
+            "lockfiles",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\nDEPS_LOCKFILES=lock\n",
+        ),
+        (
+            "added",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\nDEPS_DIRS=x\n",
+        ),
+    ] {
+        let world = World::new(&format!("setup-env-{name}"), Some(MARKING));
+        with_env(&world, "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\n");
+        assert!(world.setup().status.success());
+        with_env(&world, edit);
+        for hook in ["pre-commit", "pre-push"] {
+            let out = run_named_hook(&world, hook, &[]);
+            assert!(!out.status.success(), "{name} {hook}");
+            assert!(
+                stderr(&out).contains("changed since claude-hooks-setup"),
+                "{}",
+                stderr(&out)
+            );
+        }
+        assert!(
+            !world.project().join("ran").exists(),
+            "{name}: the binary ran"
+        );
+    }
+}
+
+#[test]
+fn a_change_to_another_key_or_a_comment_is_not_refused() {
+    let world = World::new("setup-env-other", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\nGATE_SLOTS=3\n");
+    assert!(world.setup().status.success());
+    with_env(
+        &world,
+        "# LINT_CMD was here\nLINT_CMD=\"true\"\nGATE_SLOTS=5\n",
+    );
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn a_file_added_after_setup_is_refused_even_with_a_nul_byte_in_it() {
+    let world = World::new("setup-env-nul", Some(MARKING));
+    assert!(world.setup().status.success());
+    with_env(
+        &world,
+        "SOURCE_EXTENSIONS=\"txt\"\n\0\nLINT_CMD=\"touch pwned\"\n",
+    );
+    let out = run_hook(&world);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("changed since claude-hooks-setup"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!world.project().join("ran").exists());
+}
+
+#[test]
+fn the_git_hooks_check_the_pin_from_a_subdirectory() {
+    let world = World::new("setup-env-subdir", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    std::fs::create_dir_all(world.project().join("sub")).unwrap();
+    for hook in ["pre-commit", "pre-push"] {
+        let out = Command::new(world.project().join(".git/hooks").join(hook))
+            .current_dir(world.project().join("sub"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{hook}: {}", stderr(&out));
+    }
+}
