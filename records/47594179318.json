@@ -1,0 +1,264 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:46:26.975Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47594179318",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47594179318",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d6bfde748989f728bed6adfaba1279730aeab3ab",
+  "source": "pr",
+  "pr_number": 346,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2e024a0d33ce692b0ae139770fc23a514d73c867",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "54-66",
+      "description": "`board --changes` updates `board-seen.txt` before it exits. The watch only appends the captured lines to `lead-inbox.txt` after that. If the append fails, or the watch is killed in between, those actions are never reported.",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "101-103",
+      "description": "The lead has no polling loop of its own any more, and the only signal that the watch is down is a line on the full `board` screen. The lead's routine never runs that screen. So a missing or dead watch leaves the lead silent and waiting forever.",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "101",
+      "description": "Lines the `tail -F` Monitor shows never move `lead-inbox.read`. So the `board --inbox` at each re-arm replays every line of the previous 30 minutes, not just the gap, and the skill says to act on each one.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "16-22, 31-36",
+      "description": "Three processes read `WATCH_SECS` with `std::env::var`, each in a different environment, and nothing ties them together. `.claude/project.env` is not read at all, unlike every other knob (`Config::load(main).get(..)`).",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "86-104",
+      "description": "The PR adds `common::append_inbox` and describes it as \"the one append both writers use\". It actually serves `watch` and `verify_queue`. `merge_poll` already has its own copy of the same logic: the `seen.ends_with('\\n')` fragment check, `create_dir_all`, and an append-mode open and write. The PR leaves it in place, so the codebase now holds two inbox appenders.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "40-83",
+      "description": "No test shows the loop appending a finished verify. The verify line appears only when someone runs `verify-queue run` in the foreground. The watch does not pick up verify results on its own.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "106-114",
+      "description": "Test adequacy: delete the `if flock(...) != 0 { exit(0) }` block and the suite still passes.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "103-111",
+      "description": "Test adequacy: three mutants all pass.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "102",
+      "description": "Test adequacy: replace `start` with `\"\"` and no test fails.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify_queue.rs",
+      "line": "157",
+      "description": "Test adequacy: delete `.chars().take(200)` and no test fails.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "622",
+      "description": "Test adequacy: drop `!prs.is_empty()` and no test fails.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "81",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The delta adds `\"watch-down.flag\"` to LEAD_ONLY. `board` treats the mere existence of that file as \"this outage was already reported\". The file is usually absent: `watch_notice` deletes it whenever the watch beats. Per the tree's own notes, the worker sandbox mounts `/dev/null` over a denied path that doesn't exist (`worker_launch.rs:861`, `ensure_deps.rs:213`), and that mount point is a real file on the host that the lead can later unlink (`tests/worker_launch.rs:968-969`). So while any worker's sandboxed command runs, an empty `watch-down.flag` exists, and `board --inbox` skips the `WATCH down` line.",
+      "body": "**A worker's sandbox can create a stub `watch-down.flag`, and that stub hides the outage notice.**\n\n`watch-down.flag` is a lead-only file that is usually absent, and the signal is whether it *exists*. [board.rs L441-454](https://github.com/AlexisBalayre/claude-code-config/blob/d6bfde748989f728bed6adfaba1279730aeab3ab/tools/hooks-rs/src/board.rs#L441-L454):\n```rust\nif marker.exists() || !has_workers(main) {\n    return;\n}\n```\n`worker-launch` turns every LEAD_ONLY entry into a write-denied path in the worker's sandbox (`worker_launch.rs:872`, then `denyWrite` at L901-905). The delta adds this one at [worker_launch.rs L81](https://github.com/AlexisBalayre/claude-code-config/blob/d6bfde748989f728bed6adfaba1279730aeab3ab/tools/hooks-rs/src/worker_launch.rs#L81).\n\nThe tree already records what happens to a denied path that does not exist:\n- `worker_launch.rs:861`: \"Linux binds /dev/null over a missing denied path\".\n- `ensure_deps.rs:213` says the same.\n- `tests/worker_launch.rs:968-969`: the launcher pre-creates the directories it denies \"so that none is a mount point the lead later unlinks\".\n\nOnly `handoffs`, `launch`, `private` and `logs` are pre-created (L654-658). So a sandboxed worker command run while the flag is absent leaves an empty `watch-down.flag` on the host.\n\n**What it reaches:**\n- `board.rs` L447: the lead's unsandboxed `board --inbox` sees the stub, returns early, and appends no `WATCH down` line. The notice only fires while worker worktrees exist, which is exactly when workers are running commands. At best the notice is delayed. If the stub outlives the command, the whole outage goes unreported, and the lead silently stops hearing from the watch, the failure this delta set out to fix.\n- `board.rs` L444: while the watch is alive, `remove_file` unlinks the worker's mount point every cycle.\n\n`watch.beat`, the other usually-absent entry, fails safe: an empty file parses as no beat, so the watch counts as down. `watch-down.flag` fails open.\n\n**Fix direction.** Test what the marker contains, not whether it exists (`write_nofollow` already writes `1\\n`). Or keep the marker under `private/`, which is pre-created and denied as a whole, and drop the LEAD_ONLY entry.\n\n(The stub's lifetime depends on the sandbox, which is not in the tree. The claim rests on the tree's own comments, hence medium confidence.)",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "15-39",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`cycle_secs(main)` still falls back to the calling process's own environment. The watch gets `workers`' resolved value (lead.rs:124), but the lead's `board` and `board --inbox` get the lead's environment. When project.env has no `WATCH_SECS` and the two environments differ, `down()` uses a threshold the watch does not run at. The new `watch_notice` turns that into one inbox wake-up per cycle.",
+      "body": "**The watch and the lead can still disagree on the cycle length, and the new inbox notice turns that into a false `WATCH down` every cycle.**\n\n[`cycle_secs`](https://github.com/AlexisBalayre/claude-code-config/blob/d6bfde748989f728bed6adfaba1279730aeab3ab/tools/hooks-rs/src/watch.rs#L15-L39) reads `Config::load(main).get(\"WATCH_SECS\")`. `Config::get` falls back to the *calling process's* environment (`common.rs:491-497`):\n```rust\nself.0.get(key).cloned().or_else(|| std::env::var(key).ok()).unwrap_or_default()\n```\n`add_watch` hands the value it resolved in the user's terminal to the watch window (`lead.rs:124`). `down(main, work)` then computes `3 * cycle_secs(main)` again in each reader's own process. For the lead's `board` and `board --inbox`, that is the lead's Claude session environment.\n\nTake project.env with no `WATCH_SECS`, and the user running `WATCH_SECS=300 claude-hooks workers`:\n- The watch beats about every 300 s. The lead's processes use `3 * 60 = 180` s.\n- [`watch_notice`](https://github.com/AlexisBalayre/claude-code-config/blob/d6bfde748989f728bed6adfaba1279730aeab3ab/tools/hooks-rs/src/board.rs#L441-L454), which is new in this delta, sees the beat as stale for about 120 s of each cycle. It appends `WATCH down: run claude-hooks workers ...` and sets the flag. The next fresh beat clears the flag, so a false notice wakes the lead every cycle while the watch is healthy.\n- The `board` screen (`board.rs:673-678`) shows `WATCH down` for part of every cycle.\n- Following the notice, a plain `claude-hooks workers` resolves 60, judges the healthy watch down (`lead.rs:104-110`), kills it, and restarts it at 60. The user's setting is silently dropped.\n- The reverse case, where the lead's environment holds the larger value, delays or hides a real outage.\n\nThe doc comment says \"The watch, `board` and `workers` all resolve it here, so they agree\". That holds only when project.env sets the key, yet board.md, watch.md and the doc comment all name the environment as a source.\n\n**Fix direction.** Have the watch record the period it actually runs in the beat (`\"<now> <secs>\\n\"`), and have `down` judge staleness from that number, falling back to `cycle_secs(main)` for a beat with no secs field. Or drop the environment fallback for this key and update the three docs.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "673-678",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test runs the `board` screen with a worker worktree, no open PR and a dead watch, so reducing the new screen condition back to `!prs.is_empty()` (dropping `|| has_workers(main)`) passes the suite.",
+      "body": "**Test adequacy: the screen's new `has_workers` branch is unpinned.**\n\nThe fix widened the screen condition at [board.rs L673-678](https://github.com/AlexisBalayre/claude-code-config/blob/d6bfde748989f728bed6adfaba1279730aeab3ab/tools/hooks-rs/src/board.rs#L673-L678) to `(!prs.is_empty() || has_workers(main)) && crate::watch::down(main, &work)`. Mutant: drop `|| has_workers(main)`. Every test still passes:\n- Every test that asserts `WATCH down` on the screen has an open PR (`tests/watch.rs` L68 and L206, `tests/board_status.rs` L469).\n- `a_dead_watch_reaches_the_inbox_once_per_outage` has a worker, but it only runs `board --inbox`, which goes through `watch_notice` and never reaches the screen branch.\n- `the_board_is_silent_about_the_watch_with_no_pr_and_no_worker` has no worker, so the original and the mutant both print nothing.\n- The worktree-without-PR tests in `board.rs`, `board_status.rs` and `board_overlap.rs` read single rows and never assert the `WATCH` line.\n\n(The `watch_notice` half of the same guard is covered: the exact-stdout tests in `tests/board_inbox.rs` run `--inbox` with no worktree and no beat.)\n\nAdd to `tests/watch.rs`:\n```rust\n#[test]\nfn a_worker_with_no_pr_still_sees_the_watch_down_on_screen() {\n    let fixture = LeadRepo::new(\"watch-worker-no-pr\");\n    fixture.serve(&[], &head_state(\"SUCCESS\", \"x\", &[]));\n    std::fs::create_dir_all(fixture.repo.join(\".worktrees/issue-1\")).expect(\"a worker\");\n    assert!(fixture.board(&[]).stdout.contains(\"WATCH down\"));\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "124",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: both `tests/lead.rs` assertions (the exact-match test and the replace-window test) only ever see `WATCH_SECS=60`, which is also the default. Two mutants still pass.",
+      "body": "**Test adequacy: nothing checks the `WATCH_SECS` value `add_watch` hands to the window.**\n\n[lead.rs L124](https://github.com/AlexisBalayre/claude-code-config/blob/d6bfde748989f728bed6adfaba1279730aeab3ab/tools/hooks-rs/src/lead.rs#L124) passes `WATCH_SECS={cycle_secs(main)}`. No `workers` test sets `WATCH_SECS`, in either project.env or the environment. The only assertions are `tests/lead.rs:326` (the literal `WATCH_SECS=60`) and `tests/lead.rs:386` (`contains(\"WATCH_SECS=60 \")`), and 60 is the default. Both of these pass the suite:\n- hard-coding `.arg(\"WATCH_SECS=60\")`;\n- an environment-only read that skips project.env.\n\n`the_cycle_length_comes_from_the_main_checkouts_project_env` covers `cycle_secs` through `board`, never through `add_watch`. The point of this change was that the window's cycle matches what `board` and `workers` use.\n\nAdd a variant of `with_watch_window` (or of the session-creation test) that writes `WATCH_SECS=1000\\n` to `<repo>/.claude/project.env` before running `workers`, and assert that the `new-window` call contains `WATCH_SECS=1000 `.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "550-552",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "With `--changes --append`, a failed inbox append is reported as `board: stdout: <error>` in the watch window, because `changed()` labels any writer error \"stdout\". The watch code it replaced named `lead-inbox.txt` (`watch: lead-inbox.txt: {error}`), so the window now points at the wrong file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "433-436",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`has_workers` counts any entry under `.worktrees/` as a worker. That includes a stray file, a leftover directory, or a worktree another tool owns (worktree_remove.rs:190 says other tools put theirs there). A lead that never started a `workers` session then sees `WATCH down` on every `board` screen and gets one `WATCH down` inbox line, even with no PR open. The previous screen condition required an open PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "3-6, 41",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The module header and the `cycle` doc comment still say the watch appends what `board --changes` prints to `lead-inbox.txt`. Since this delta it runs `board --changes --append` and appends nothing itself (L57-59), so the doc contract (core.md §Comments) is stale.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/board.md",
+      "line": "30",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"`--notify`, `--changes` and `--inbox` print no such line on stdout\" is false for `--inbox`: `inbox()` calls `watch_notice`, which appends the `WATCH down` line, and the same run prints it, as the doc's own \"Before it reads…\" paragraph says. Drop `--inbox` from the sentence.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "98",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "§7 still says the watch window \"runs `merge-poll` and `board --changes` every minute\". It now runs `board --changes --append`, which board.md treats as a distinct mode (\"no other caller should\"). Name the flag.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "111",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the environment fallback of `cycle_secs` is untested. The lock test's `WATCH_SECS=3600` changes nothing observable, so a `cycle_secs` that ignores the environment still passes. A `board` run with `.env(\"WATCH_SECS\",\"1000\")`, a 500-second-old beat and no project.env would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "118-123",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `a_second_watch_exits_at_once_and_leaves_the_first_running`, if the 60-second wait for the first beat fails its `assert!`, `first` is never killed (cleanup runs later), leaving an orphan looping watch process. Kill it before asserting, or use a drop guard.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "447",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `has_workers(main)` is the fix's new guard, and no test sees it fail. In `watch_notice` (line 447), dropping `|| !has_workers(main)` leaves every test green. Dropping `|| has_workers(main)` from the screen condition at line 674 does too.",
+      "refutation": "The `watch_notice` half is covered: tests in tests/board_inbox.rs (`shows_each_inbox_line_once`, `prints_nothing_without_an_inbox_and_reads_no_github`, and others) run `board --inbox` on a LeadRepo with no `.worktrees/` and no beat and assert exact stdout, so a mutant that drops `!has_workers(main)` would print `WATCH down` and fail them. Only the screen half (L673-678) survives; it is kept as a separate, re-scoped finding."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.3765730999999986,
+  "duration_ms": 354779,
+  "num_turns": 15,
+  "tokens": {
+    "input": 18,
+    "output": 20531,
+    "cache_read": 497807,
+    "cache_creation": 80952,
+    "total": 599308
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 126,
+      "output": 56868,
+      "cache_read": 1824539,
+      "cache_creation": 239449,
+      "cost_usd": 2.942872799999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 13018,
+      "cache_read": 440943,
+      "cache_creation": 103732,
+      "cost_usd": 0.43370030000000004
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cd /home/runner/work/claude-code-config/claude-code-config; git show origin/ci/review-metrics:records/47589618804.json | python3 -c \"import json,sys;d=json.load(sys.stdin);[print(json.dumps({k:f[k] fo"
+    }
+  ]
+}
