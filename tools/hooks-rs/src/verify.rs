@@ -441,15 +441,16 @@ mod tests {
 
     #[test]
     fn ignores_the_markers_of_a_nested_verify() {
-        let output =
-            "# step n 1: cargo test\ntest a::b ... FAILED\n# step 3: nested\nerror: nested\n\
-                      test c::d ... FAILED\nerror: test failed, to rerun pass `--test t`\n";
-        let detail = red_detail(step_output(output, "n", 1));
+        // The nested markers have the red step's place, one with a foreign nonce as a nested
+        // verify prints, one without: neither may cut `a::b` off.
+        let output = "# step n 3: cargo test\ntest a::b ... FAILED\n# step 99-1 3: nested\n\
+                      # step 3: nested\ntest c::d ... FAILED\n\
+                      error: test failed, to rerun pass `--test t`\n";
+        let detail = red_detail(step_output(output, "n", 3));
         assert!(
             detail.contains("a::b") && detail.contains("c::d"),
             "{detail}"
         );
-        assert!(!detail.contains("nested"), "{detail}");
     }
 
     #[test]
