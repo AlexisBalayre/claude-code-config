@@ -544,9 +544,8 @@ fn starts_no_probe_with_under_a_second_of_budget_left() {
 }
 
 // With 6 s inherited the probe has 2 s. It would touch the late file at 5 s, 3 s past its cut,
-// so a cut at the whole 8 s budget leaves the file, and one at what is left does not. The hook
-// answers after the kill is sent, and the touch is due 3 s after the cut, so the file check needs
-// no wait.
+// so a cut at the whole 8 s budget, or no kill at all, leaves the file, and a cut at what is left
+// does not. The file is read once the probe's process has exited, which is the event.
 #[test]
 fn an_aged_hook_cuts_the_probe_at_what_is_left_of_the_budget() {
     let fixture = Fixture::new("budget-cut");
@@ -559,7 +558,6 @@ fn an_aged_hook_cuts_the_probe_at_what_is_left_of_the_budget() {
         format!("echo $$ >'{pid_file}'; sleep 5; touch '{late}' #"),
     );
     expect_decision(&mut gate, "ask", &fixture.at("cut"), PUSH_X, "feature/x");
-    assert!(!Path::new(&late).exists(), "the probe outlived its cut");
     let pid = std::fs::read_to_string(&pid_file).expect("the probe ran");
     // The kill is sent just before the hook answers and may take a moment to land.
     let gone = (0..200).any(|_| {
@@ -571,6 +569,9 @@ fn an_aged_hook_cuts_the_probe_at_what_is_left_of_the_budget() {
         dead
     });
     assert!(gone, "the probe {} outlived the hook", pid.trim());
+    // The probe's shell exits when it has touched the file, so a probe the kill missed is gone
+    // here only after the touch, and the file shows it.
+    assert!(!Path::new(&late).exists(), "the probe outlived its cut");
 }
 
 #[test]
