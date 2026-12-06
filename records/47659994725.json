@@ -1,0 +1,87 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T14:21:04.337Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47659994725",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47659994725",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c539b075327882a636eb2004964a48b01f631282",
+  "source": "pr",
+  "pr_number": 361,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "33cde3dd307759acc4ff5a648f4a8f190135ddef",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/quality_checks.rs",
+      "line": "163-186",
+      "description": "Test adequacy: `.filter(|top| registered(&project, top))` in `tools/hooks-rs/src/quality_checks.rs` (line 79) is not pinned by any test. The planted fixture is already rejected by the new `pinned::common_dir(&cwd).is_ok()` gate.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/quality_checks.rs",
+      "line": "165, 171-176",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `gitdir_file: bool` parameter of `assert_planted_tree_is_refused` is dead code: both callers pass `false`, so the branch that writes `<git_dir>/gitdir` never runs. Passing `true` would build a tree that `git worktree list` lists, which is the out-of-scope case the PR body declares, and the helper's refusal assertions would then fail. Drop the parameter and the branch (AGENTS.md §Altitude).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2569965999999997,
+  "duration_ms": 131564,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 7171,
+    "cache_read": 251554,
+    "cache_creation": 42233,
+    "total": 300970
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 32,
+      "output": 22260,
+      "cache_read": 369382,
+      "cache_creation": 99438,
+      "cost_usd": 1.1430933999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 4183,
+      "cache_read": 70902,
+      "cache_creation": 25982,
+      "cost_usd": 0.11390319999999998
+    }
+  ],
+  "permission_denials": []
+}
