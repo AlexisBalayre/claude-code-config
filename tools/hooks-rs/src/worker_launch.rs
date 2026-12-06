@@ -996,14 +996,28 @@ pub fn run(args: &[String]) {
     } else {
         std::fs::read_to_string(&mcp_config).unwrap_or_default()
     };
-    let servers: Vec<String> = serde_json::from_str::<Value>(&text)
+    // A rule names a server as Claude Code names its tools, which this launcher does not guess:
+    // a name outside `[A-Za-z0-9_-]`, or with `__`, could leave a rule that matches nothing, so
+    // the launch stops. So does a config that does not parse or holds no `mcpServers` object.
+    let Some(map) = serde_json::from_str::<Value>(&text)
         .ok()
-        .and_then(|parsed| {
-            parsed["mcpServers"]
-                .as_object()
-                .map(|map| map.keys().map(|name| format!("mcp__{name}")).collect())
-        })
-        .unwrap_or_default();
+        .and_then(|parsed| parsed["mcpServers"].as_object().cloned())
+    else {
+        refuse("WORKER_MCP_CONFIG is no JSON with an mcpServers object");
+    };
+    for name in map.keys() {
+        if name.is_empty()
+            || name.contains("__")
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            refuse(&format!(
+                "WORKER_MCP_CONFIG names the server {name:?}, which is not made of letters, digits, `_` and `-`, or holds `__`"
+            ));
+        }
+    }
+    let servers: Vec<String> = map.keys().map(|name| format!("mcp__{name}")).collect();
     if !servers.is_empty() {
         extend(&mut settings, &["permissions", "ask"], servers);
     }

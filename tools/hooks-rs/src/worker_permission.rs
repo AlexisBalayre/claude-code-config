@@ -970,6 +970,9 @@ pub fn mcp_users_own(tool: &str, input: &Value) -> Option<String> {
                 .and_then(char::from_u32)
                 .map_or_else(|| found[0].to_owned(), String::from)
         })
+        // A backslash-newline is a continuation, as in a shell: it joins before a newline blanks.
+        .replace("\\\r\n", "")
+        .replace("\\\n", "")
         .replace(['\n', '\t', '\r'], " ");
     if !tool.starts_with("mcp__") {
         return None;

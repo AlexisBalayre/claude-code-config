@@ -1574,6 +1574,31 @@ fn each_mcp_server_of_the_config_gets_an_ask_rule_and_no_config_gets_none() {
 }
 
 #[test]
+fn an_mcp_config_the_ask_rules_cannot_name_stops_the_launch() {
+    let fixture = Fixture::new("mcp-config-names");
+    fixture.worktree("issue-1");
+    for (config, named) in [
+        (r#"{"mcpServers":{"my tracker":{}}}"#, "my tracker"),
+        (r#"{"mcpServers":{"a.b":{}}}"#, "a.b"),
+        (r#"{"mcpServers":{"a__b":{}}}"#, "a__b"),
+        (r#"{"mcpServers":{"":{}}}"#, "WORKER_MCP_CONFIG"),
+        (r#"{"mcpServers":[]}"#, "mcpServers"),
+        (r#"{"servers":{}}"#, "mcpServers"),
+        (r#"{"mcpServers":"#, "mcpServers"),
+    ] {
+        fixture.project_env(&format!("WORKER_MCP_CONFIG='{config}'\n"));
+        let out = fixture.launch(&["w5-1"]);
+        assert_eq!(out.code, 2, "{config}: {}", out.text());
+        assert!(out.text().contains(named), "{config}: {}", out.text());
+    }
+    fixture.project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"my-tracker_1\":{}}}'\n");
+    assert_eq!(
+        fixture.settings(&["w5-1"])["permissions"]["ask"],
+        json!(["mcp__my-tracker_1"])
+    );
+}
+
+#[test]
 fn a_missing_mcp_config_file_stops_the_launch() {
     let fixture = Fixture::new("mcp-config-missing");
     fixture.worktree("issue-1");
