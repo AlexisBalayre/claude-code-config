@@ -1,0 +1,85 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T12:00:09.427Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47646619715",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47646619715",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ffc01f56fa7c66b9a45ba3a11605431c7cd2948b",
+  "source": "pr",
+  "pr_number": 325,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "343ce684b31219a39a958e9751fc299587e718fb",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154",
+      "description": "The managed-settings advice for linked worktrees no longer says the paths must be absolute or how to write them. A natural single-slash `Edit(/abs/...)` rule is read relative to the project or settings file, so it silently denies nothing. A copied `./.git` or `Edit(/.git)` resolves to each session's own root (in a worktree session, the worktree's `.git` file), not the shared git directory. So the one fix the guide offers can be followed and still leave the gap open.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Step 6 says to find the `.worktrees` folder \"the same way, as an absolute path\", but `git rev-parse` has no option that prints it directly. The nearest one, `--show-toplevel`, prints the linked worktree's own root (`<main>/.worktrees/<name>`) when run from a linked worktree. An adopter who adds `/.worktrees` to that gets `<main>/.worktrees/<name>/.worktrees`, a path that does not exist, so the managed-settings deny for the worktrees folder silently protects nothing. Name the derivation outright, for example: \"the `.worktrees` folder is `<parent of the shared git directory>/.worktrees`\", or \"run `git rev-parse --path-format=absolute --show-toplevel` from the main checkout and add `/.worktrees`\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5825426000000001,
+  "duration_ms": 61723,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 3867,
+    "cache_read": 190654,
+    "cache_creation": 32143,
+    "total": 226674
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 6589,
+      "cache_read": 234924,
+      "cache_creation": 52736,
+      "cost_usd": 0.5389538
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 669,
+      "cache_read": 12633,
+      "cache_creation": 14251,
+      "cost_usd": 0.0435888
+    }
+  ],
+  "permission_denials": []
+}
