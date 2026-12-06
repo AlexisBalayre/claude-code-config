@@ -46,18 +46,30 @@ pub struct Audit {
 
 impl Audit {
     /// `terms` are names checked as whole words, case-insensitive.
+    #[cfg(test)]
     pub fn new(terms: &[String]) -> Audit {
+        Audit::labelled(terms, false)
+    }
+
+    /// As `new`; with `hide`, a term hit names the term by its place in `terms` (`term #2`),
+    /// never by the name.
+    pub fn labelled(terms: &[String], hide: bool) -> Audit {
         let mut rules: Vec<(String, Regex)> = LEAKS
             .iter()
             .filter_map(|(kind, pattern)| Some((kind.to_string(), Regex::new(pattern).ok()?)))
             .collect();
-        for term in terms {
+        for (at, term) in terms.iter().enumerate() {
             let pattern = format!(
                 r"(?i)(^|[^A-Za-z0-9_]){}($|[^A-Za-z0-9_])",
                 regex_lite::escape(term)
             );
             if let Ok(regex) = Regex::new(&pattern) {
-                rules.push((format!("term {term}"), regex));
+                let name = if hide {
+                    format!("#{}", at + 1)
+                } else {
+                    term.clone()
+                };
+                rules.push((format!("term {name}"), regex));
             }
         }
         Audit {
