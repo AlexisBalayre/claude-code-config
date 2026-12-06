@@ -10,8 +10,10 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
-/// A background process, killed on drop so a failed assertion leaves none behind.
-struct Bg(Child);
+/// A background process, killed on drop so a failed assertion leaves none behind. It runs in
+/// its own process group, so a kill aimed at the test runner's group cannot reach it, and it
+/// keeps its pgid to name in a report if it dies of SIGKILL, which nothing here sends it.
+struct Bg(Child, u32);
 
 impl Bg {
     fn pid(&self) -> String {
@@ -27,6 +29,14 @@ impl Bg {
         let start = Instant::now();
         loop {
             if let Some(status) = self.0.try_wait().expect("wait for the process") {
+                assert_ne!(
+                    status.signal(),
+                    Some(libc::SIGKILL),
+                    "pid {} (pgid {}) was SIGKILLed by a sender outside this suite; test process {}",
+                    self.0.id(),
+                    self.1,
+                    std::process::id()
+                );
                 return status.code().unwrap_or(-1);
             }
             assert!(start.elapsed() < Duration::from_secs(30), "the call hung");
@@ -55,8 +65,12 @@ fn start(command: &mut Command, stderr: Stdio) -> Bg {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr)
-        .spawn();
-    Bg(child.expect("spawn the process"))
+        .process_group(0)
+        .spawn()
+        .expect("spawn the process");
+    // Its own group leads with its own pid.
+    let pgid = child.id();
+    Bg(child, pgid)
 }
 
 fn sleeper() -> Bg {
