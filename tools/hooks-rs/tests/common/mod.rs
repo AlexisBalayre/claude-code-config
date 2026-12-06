@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 /// A child forked while a file is open for writing holds that descriptor until it execs, and
@@ -29,9 +30,15 @@ pub fn writing_executable<T>(write: impl FnOnce() -> T) -> T {
 /// Own a scratch directory and remove it on drop.
 pub struct TempDir(PathBuf);
 
+/// Numbers each directory, so two tests in one process never share one, whatever their names.
+static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
 impl TempDir {
     pub fn new(name: &str) -> TempDir {
-        let path = std::env::temp_dir().join(format!("claude-hooks-{}-{name}", std::process::id()));
+        let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        // A short prefix: a unix socket path holds 103 bytes on macOS, and the tests that start a
+        // real tmux put one under this directory.
+        let path = std::env::temp_dir().join(format!("ch-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create the scratch directory");
         TempDir(path)

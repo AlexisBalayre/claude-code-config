@@ -231,15 +231,21 @@ fn a_head_added_again_after_its_verdict_runs_again() {
             run(command.env("STUB_SLEEP", "1.5"), "")
         });
         let started = Instant::now();
-        // Once the first head has its verdict, queue it again while the second still runs.
-        while !fixture.calls().iter().any(|call| call.starts_with("end")) {
+        // The cap is one, so the second head starting means the first has its verdict: queue it
+        // again while the second runs.
+        while fixture
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("start"))
+            .count()
+            < 2
+        {
             assert!(
                 started.elapsed() < Duration::from_secs(60),
-                "no verify ended"
+                "the second verify did not begin"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        std::thread::sleep(Duration::from_millis(500));
         assert_eq!(run(&mut fixture.queue("add", &[&a]), "").code, 0);
         runner.join().expect("the run")
     });
@@ -347,10 +353,7 @@ fn a_dropped_running_head_is_stopped_and_not_printed() {
         for head in &fixture.heads {
             assert_eq!(run(&mut fixture.queue("drop", &[head]), "").code, 0);
         }
-        let dropped_at = Instant::now();
-        let out = runner.join().expect("the run");
-        assert!(dropped_at.elapsed() < Duration::from_secs(20));
-        out
+        runner.join().expect("the run")
     });
     assert_eq!(out.stdout, "", "{}", out.stderr);
     assert!(

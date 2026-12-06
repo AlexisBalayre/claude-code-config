@@ -10,6 +10,7 @@ The crate's cargo gates are skipped when the stamps file holds a green tree of a
 A stamp counts only when its tree is the tree of its commit.
 `check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD` still run, and the run prints `crate gates skipped: only docs changed since green tree <tree>.`, a line that does not start with `verify: `, so a red run's verdict is never that line.
 Any other path in that diff, no stamped ancestor, or a stamps file that cannot be read runs the cargo gates.
+A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing: <names>` when the gate's output names a failure: the failing cargo test binaries and, after a colon, up to three failing tests (`+N more` for the rest), else the first `error` or `Diff in` line of the output, else its first line, cut to 160 characters.
 
 # `verify <commit id>`
 
@@ -24,7 +25,23 @@ A checkout whose `.git` is not an entry this store made is made again from scrat
 There it runs `INSTALL_CMD`, then the gates of `verify`; a green tree is stamped in `stamps` in the state directory, which `pre-push` accepts as it does a worktree's `verify-stamp`.
 To clear the folders, delete `verify` in the state directory with no verify running; the next run builds from scratch.
 A worker's sandbox cannot write them.
-The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`) and `log: <path>` on stderr, with the status of the run.
+The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.
 The log opens without following a link and is refused when it has another hard link, and `logs` is refused when it is a link: a refusal exits 2 with `cannot write the log`, before any gate runs.
 The branch's code (install scripts, build script, tests) runs with the lead's rights, outside any sandbox.
 It refuses as `store` does.
+
+Each locked gate step is announced by a `# step <nonce> <n>: <command>` line in the output, the nonce unique to the run, and the detail comes from the text after the red step's own marker, so a green step's output never names a red one and the markers of a nested verify in a step's output are ignored.
+The detail has no control character and at most 160 characters.
+
+# `verify <commit id> --test <binary>`
+
+Event: run by the lead, as a fast lane
+
+`verify --test <binary> <commit id>` is the same run.
+
+Runs one cargo test binary on the commit, as `verify <commit id>` does up to `INSTALL_CMD` (the same checkout, gate lock and refusals), then `cargo test --release --locked --test <binary>` in `tools/hooks-rs` and nothing else: no `check-agent-config`, no lint, no other gate.
+`<binary>` is a name of letters, digits, `_` and `-`; any other is refused with exit 2 before a gate runs.
+It never stamps a tree and never touches `stamps` or what `pre-push` reads: only the full `verify` does.
+Its output goes to `logs/verify-<first 7 of the id>-test-<binary>.log`, so a full verify's log stays.
+A green run prints `fast lane: --test <binary> passed on <first 7 of the id>; not a verify, nothing stamped` and `log: <path>` on stdout, a line that does not start with `verify: `, so nobody reads it as a verify's verdict.
+A red run prints `verify: red: <the cargo command> -- failing: <names>` and `log: <path>` on stderr, with the status of the run.
