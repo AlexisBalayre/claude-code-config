@@ -1,0 +1,85 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:25:04.863Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47643508180",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47643508180",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b5b3b82d6a67b9938a75ad7c276e0383622cde5a",
+  "source": "pr",
+  "pr_number": 357,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "34e7004040d44c1a80057e7f3ee1be4c3430f48a",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "106",
+      "description": "The runner's new SIGTERM/SIGINT/SIGHUP handler replaces a signal the caller set to ignored (a background job's SIGINT, nohup's SIGHUP). The runner now dies on that signal and SIGKILLs every child, and children spawned after the first one stop inheriting the ignore. gate-lock's own handler explicitly avoids this.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "98",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment \"Before the first spawn, so every child inherits the same dispositions\" gives a weak reason for the ordering. exec resets a caught handler to default in every child, wherever the install sits. A child only inherits an ignored signal as ignored, and that is the same before and after this move. The ordering does close a real window: a SIGTERM that arrives after the first spawn but before the handler is installed would kill the runner and leave that child's group alive.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6854904,
+  "duration_ms": 78022,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 3979,
+    "cache_read": 192664,
+    "cache_creation": 33025,
+    "total": 229678
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 7821,
+      "cache_read": 263874,
+      "cache_creation": 69257,
+      "cost_usd": 0.6546348
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 873,
+      "cache_read": 18651,
+      "cache_creation": 8101,
+      "cost_usd": 0.030855599999999997
+    }
+  ],
+  "permission_denials": []
+}
