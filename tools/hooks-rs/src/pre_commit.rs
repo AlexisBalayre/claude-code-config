@@ -11,7 +11,7 @@ pub fn run(_args: &[String]) {
     if std::env::set_current_dir(&root).is_err() {
         exit(1)
     }
-    let config = Config::load(".");
+    let config = Config::load_main(".");
     // --diff-filter=d: removing a tracked file is always allowed.
     let staged = ["diff", "--cached", "--diff-filter=d", "--name-only"];
 
