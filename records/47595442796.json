@@ -1,0 +1,81 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:56:20.097Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47595442796",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47595442796",
+  "actor": "AlexisBalayre",
+  "commit_sha": "67eadd3a00363489ac61bd5c77a2a5e5afb1ee4a",
+  "source": "pr",
+  "pr_number": 331,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "f36696b31777dd304894ed790ab6f6de8cd8a946",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "103-110",
+      "description": "The generated hooks now run a temporary copy that is deleted when the hook exits. The binary prints its own path (`current_exe()`) in the pre-commit \"Dependencies are not ready\" error, so it now tells the user to run a path that no longer exists.",
+      "status": "resolved"
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "106-110",
+      "description": "Test adequacy: nothing checks that the hook runs the hashed copy and not `$bin`. The mutant is `\"\\$bin\" $hook \"\\$@\"` at line 110, still preceded by the copy and the hash of `$run`. Every test in `guards_setup.rs` still passes, and the check-then-run race the change was written to close comes straight back.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8983983,
+  "duration_ms": 88330,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 5314,
+    "cache_read": 250469,
+    "cache_creation": 39668,
+    "total": 295463
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 32,
+      "output": 9953,
+      "cache_read": 458711,
+      "cache_creation": 71737,
+      "cost_usd": 0.7686192
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 3657,
+      "cache_read": 125741,
+      "cache_creation": 32238,
+      "cost_usd": 0.12977909999999998
+    }
+  ],
+  "permission_denials": []
+}
