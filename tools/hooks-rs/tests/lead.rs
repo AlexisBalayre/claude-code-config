@@ -21,6 +21,8 @@ case $1 in
   has-session) [ -f "$FAKE/session" ] ;;
   new-session) [ -z "${NEW_SESSION_FAIL:-}" ] && : > "$FAKE/session" ;;
   source-file) [ -z "${SOURCE_FAIL:-}" ] ;;
+  list-windows) if [ -f "$FAKE/watch-window" ]; then echo watch; fi ;;
+  kill-window|new-window) exit 0 ;;
   attach-session|switch-client) exit 0 ;;
   *) exit 1 ;;
 esac
@@ -319,6 +321,16 @@ fn workers_creates_the_session_with_the_templates_look_then_attaches() {
                     repo.display()
                 ),
                 format!("unset|unset|source-file {}", filled.display()),
+                "unset|unset|list-windows -t =workers -F #W".to_owned(),
+                format!(
+                    "unset|unset|new-window -d -t =workers: -n watch -c {} env AGENT_WORK={} WATCH_SECS=60 {} watch",
+                    repo.display(),
+                    work.display(),
+                    Path::new(env!("CARGO_BIN_EXE_claude-hooks"))
+                        .canonicalize()
+                        .expect("the binary")
+                        .display()
+                ),
                 "unset|C.UTF-8|attach-session -t =workers".to_owned(),
             ]
         );
@@ -332,19 +344,83 @@ fn workers_creates_the_session_with_the_templates_look_then_attaches() {
     }
 }
 
+/// Open session with a window named `watch`, and a beat `age` seconds old.
+fn with_watch_window(test: &str, age: u64) -> (Fixture, Vec<String>) {
+    let fixture = Fixture::new(test);
+    write(&fixture.root.join("session"), "");
+    write(&fixture.root.join("watch-window"), "");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    write(
+        &fixture.work.join("watch.beat"),
+        &format!("{}\n", now - age),
+    );
+    let out = fixture.run(&fixture.repo, &["workers"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let calls = fixture.tmux_calls(&fixture.work);
+    (fixture, calls)
+}
+
+#[test]
+fn workers_keeps_a_watch_window_that_is_beating() {
+    let (_fixture, calls) = with_watch_window("workers-keep-watch", 10);
+    assert_eq!(
+        calls,
+        [
+            "unset|unset|has-session -t =workers",
+            "unset|unset|list-windows -t =workers -F #W",
+            "unset|C.UTF-8|attach-session -t =workers",
+        ]
+    );
+}
+
+#[test]
+fn workers_replaces_a_watch_window_that_stopped_beating() {
+    let (_fixture, calls) = with_watch_window("workers-replace-watch", 1000);
+    assert_eq!(calls.len(), 5, "{calls:?}");
+    assert_eq!(calls[1], "unset|unset|list-windows -t =workers -F #W");
+    assert_eq!(calls[2], "unset|unset|kill-window -t =workers:=watch");
+    assert!(
+        calls[3].contains("new-window -d -t =workers: -n watch")
+            && calls[3].contains("WATCH_SECS=60 "),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn workers_hands_the_window_the_cycle_from_project_env() {
+    let fixture = Fixture::new("workers-secs");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "WATCH_SECS=1000\n",
+    );
+    let out = fixture.run(&fixture.repo, &["workers"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let calls = fixture.tmux_calls(&fixture.work);
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.contains("new-window") && call.contains("WATCH_SECS=1000 ")),
+        "{calls:?}"
+    );
+}
+
 #[test]
 fn workers_only_attaches_to_a_session_that_is_open() {
     let fixture = Fixture::new("workers-attach");
     write(&fixture.root.join("session"), "");
     let out = fixture.run(&fixture.repo.join(".worktrees/issue-1"), &["workers"]);
     assert_eq!(out.code, 0, "{}", out.text());
-    assert_eq!(
-        fixture.tmux_calls(&fixture.work),
-        [
-            "unset|unset|has-session -t =workers",
-            "unset|C.UTF-8|attach-session -t =workers",
-        ]
+    let calls = fixture.tmux_calls(&fixture.work);
+    assert_eq!(calls[0], "unset|unset|has-session -t =workers");
+    assert_eq!(calls[1], "unset|unset|list-windows -t =workers -F #W");
+    assert!(
+        calls[2].contains("new-window -d -t =workers: -n watch"),
+        "{calls:?}"
     );
+    assert_eq!(calls[3], "unset|C.UTF-8|attach-session -t =workers");
+    assert_eq!(calls.len(), 4, "{calls:?}");
 }
 
 #[test]

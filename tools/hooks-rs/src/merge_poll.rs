@@ -1,8 +1,8 @@
-use crate::common::{agent_work, main_pin, Config};
+use crate::common::{agent_work, append_inbox, main_pin, Config};
 use crate::pinned;
 use crate::ready_check::{clean, gh_json};
 use serde_json::Value;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::process::exit;
 
@@ -58,24 +58,8 @@ fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
         return Ok(());
     }
     new.sort();
-    let start = if seen.is_empty() || seen.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    let lines: String = std::iter::once(start.to_owned())
-        .chain(new.into_iter().map(|(_, line)| line))
-        .collect();
-    std::fs::create_dir_all(work)
-        .map_err(|error| format!("{}: {error}", work.display()))
-        .and_then(|()| {
-            std::fs::File::options()
-                .append(true)
-                .create(true)
-                .open(&path)
-                .and_then(|mut inbox| inbox.write_all(lines.as_bytes()))
-                .map_err(failed)
-        })
+    let lines: String = new.into_iter().map(|(_, line)| line).collect();
+    append_inbox(work, &lines).map_err(failed)
 }
 
 pub fn run(args: &[String]) {

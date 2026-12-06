@@ -155,6 +155,13 @@ fn runs_one_verify_at_a_time_with_one_slot() {
     }
     let out = run(&mut fixture.queue("list", &[]), "");
     assert_eq!(out.stdout, "");
+    // Each result is also a line of the lead's inbox, once.
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    assert_eq!(inbox.lines().count(), 3, "{inbox}");
+    for head in &fixture.heads {
+        let want = format!("VERIFY {} green verify: tree ", &head[..7]);
+        assert!(inbox.contains(&want), "{want}: {inbox}");
+    }
 }
 
 /// The entries of every `gate-lock.queue` folder under `dir`: the verifies waiting for a slot.
@@ -259,6 +266,8 @@ fn a_head_dropped_as_its_verify_ends_is_not_printed() {
     let mut command = fixture.queue("run", &[]);
     let out = run(command.env("STUB_DROP", &queue), "");
     assert_eq!((out.code, out.stdout.as_str()), (0, ""), "{}", out.stderr);
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    assert_eq!(inbox, "", "a dropped head writes no line");
 }
 
 #[test]
@@ -281,6 +290,34 @@ fn a_red_head_prints_its_verdict_and_fails_the_run() {
     let out = run(&mut fixture.queue("run", &[]), "");
     assert_eq!(out.code, 1, "{}", out.stderr);
     assert_eq!(lines(&out), [format!("{}: verify: red: false", &head[..7])]);
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    let want = format!("VERIFY {} red verify: red: false\n", &head[..7]);
+    assert_eq!(inbox, want);
+}
+
+#[test]
+fn a_long_verdict_reaches_the_inbox_cut_to_200_characters() {
+    let fixture = Fixture::new("vq-long", "1");
+    // The step's own text is in its red line: 300 characters of it.
+    let step = format!("false #{}", "x".repeat(300));
+    write(
+        &fixture.main.join(".claude/project.env"),
+        &format!("{ENV}GATE_SLOTS=\"1\"\nTEST_CMD=\"{step}\"\n"),
+    );
+    let head = &fixture.heads[0];
+    assert_eq!(run(&mut fixture.queue("add", &[head]), "").code, 0);
+    let out = run(&mut fixture.queue("run", &[]), "");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stdout.contains(&step),
+        "the screen holds the whole line"
+    );
+    let inbox = fs::read_to_string(fixture.root().join("work/lead-inbox.txt")).unwrap_or_default();
+    let prefix = format!("VERIFY {} red ", &head[..7]);
+    let line = inbox.strip_suffix('\n').expect("one whole line");
+    let verdict = line.strip_prefix(&prefix).expect("the VERIFY prefix");
+    assert!(!line.contains('\n'), "{line}");
+    assert_eq!(verdict.chars().count(), 200, "{line}");
 }
 
 #[test]

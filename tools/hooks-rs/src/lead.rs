@@ -89,6 +89,47 @@ pub fn lead(args: &[String]) {
     exit(1)
 }
 
+/// Give the session a window named `watch` that runs `claude-hooks watch`. A window whose watch
+/// has stopped beating (a hung or dead one) is replaced. A failure only warns: the session is
+/// whole without it, and `board` says when the watch is down.
+fn add_watch(main: &Path, work: &Path, tmux: impl Fn() -> Command) {
+    let listed = tmux()
+        .args(["list-windows", "-t", "=workers", "-F", "#W"])
+        .stderr(Stdio::null())
+        .output();
+    let Ok(listed) = listed.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()) else {
+        return;
+    };
+    if listed.lines().any(|name| name == "watch") {
+        if !crate::watch::down(main, work) {
+            return;
+        }
+        let _ = tmux()
+            .args(["kill-window", "-t", "=workers:=watch"])
+            .stderr(Stdio::null())
+            .status();
+    }
+    let Ok(exe) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else {
+        eprintln!("claude-hooks workers: no watch window: cannot find the binary");
+        return;
+    };
+    // Separate arguments: tmux runs them with no shell, and `env` hands the watch the state
+    // directory and the cycle length this run resolved, not whatever the server's environment
+    // holds.
+    let started = tmux()
+        .args(["new-window", "-d", "-t", "=workers:", "-n", "watch", "-c"])
+        .arg(main)
+        .args(["env"])
+        .arg(format!("AGENT_WORK={}", work.display()))
+        .arg(format!("WATCH_SECS={}", crate::watch::cycle_secs(main)))
+        .arg(exe)
+        .arg("watch")
+        .status();
+    if !started.is_ok_and(|status| status.success()) {
+        eprintln!("claude-hooks workers: tmux started no watch window");
+    }
+}
+
 /// Attach to the tmux session `workers`, creating it with the template's look when there is
 /// none.
 pub fn workers(args: &[String]) {
@@ -149,6 +190,7 @@ pub fn workers(args: &[String]) {
             eprintln!("claude-hooks workers: no worker status line or key bindings: {why}");
         }
     }
+    add_watch(&main, &work, tmux);
     let error = Tmux { socket }.attach().exec();
     eprintln!("claude-hooks workers: cannot run tmux: {error}");
     exit(1)

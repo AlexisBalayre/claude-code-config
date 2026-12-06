@@ -411,9 +411,54 @@ impl Board {
     }
 }
 
+/// A sink for `changed` that appends to the lead's inbox: the lines are in the inbox when
+/// `flush` returns, so `changed` moves its record only after they are durable.
+struct InboxWriter<'a>(&'a Path, Vec<u8>);
+
+impl Write for InboxWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.1.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if !self.1.is_empty() {
+            crate::common::append_inbox(self.0, &String::from_utf8_lossy(&self.1))?;
+            self.1.clear();
+        }
+        Ok(())
+    }
+}
+
+/// Whether a worker worktree exists, which is when a dead watch costs the lead a wake-up.
+fn has_workers(main: &Path) -> bool {
+    std::fs::read_dir(main.join(".worktrees")).is_ok_and(|mut dir| dir.next().is_some())
+}
+
+/// Put one `WATCH down` line in the inbox per outage: a marker file is set with the line and
+/// cleared when a fresh beat is seen. In the inbox, the line reaches a lead tailing it, one
+/// running `board --inbox`, and the mod that delivers the inbox alike. The marker lives in
+/// `logs/`, which the launcher creates and denies a worker, so a worker cannot plant one.
+fn watch_notice(main: &Path, work: &Path) {
+    let marker = work.join("logs/watch-down");
+    if !crate::watch::down(main, work) {
+        let _ = std::fs::remove_file(&marker);
+        return;
+    }
+    if marker.exists() || !has_workers(main) {
+        return;
+    }
+    let line = "WATCH down: run claude-hooks workers to restart its window\n";
+    let _ = std::fs::create_dir_all(work.join("logs"));
+    if crate::common::append_inbox(work, line).is_ok() {
+        let _ = crate::common::write_nofollow(&marker, b"1\n");
+    }
+}
+
 /// Print each whole inbox line past the offset `lead-inbox.read` holds, then move that offset
 /// past them.
-fn inbox(work: &Path) -> Result<(), String> {
+fn inbox(main: &Path, work: &Path) -> Result<(), String> {
+    watch_notice(main, work);
     let path = work.join("lead-inbox.txt");
     let text = match std::fs::read(&path) {
         Ok(text) => text,
@@ -516,13 +561,16 @@ pub fn run(args: &[String]) {
         eprintln!("board: {message}");
         exit(2)
     };
-    let (sent_file, inbox_only, changes) = match args {
-        [] => (None, false, false),
-        [flag, file] if flag == "--notify" => (Some(file), false, false),
-        [flag] if flag == "--inbox" => (None, true, false),
-        [flag] if flag == "--changes" => (None, false, true),
+    let (sent_file, inbox_only, changes, to_inbox) = match args {
+        [] => (None, false, false, false),
+        [flag, file] if flag == "--notify" => (Some(file), false, false, false),
+        [flag] if flag == "--inbox" => (None, true, false, false),
+        [flag] if flag == "--changes" => (None, false, true, false),
+        [flag, append] if flag == "--changes" && append == "--append" => (None, false, true, true),
         _ => {
-            eprintln!("usage: claude-hooks board [--notify <sent-file> | --inbox | --changes]");
+            eprintln!(
+                "usage: claude-hooks board [--notify <sent-file> | --inbox | --changes [--append]]"
+            );
             exit(2)
         }
     };
@@ -541,7 +589,7 @@ pub fn run(args: &[String]) {
         agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".to_owned()))
     };
     if inbox_only {
-        return inbox(&work()).unwrap_or_else(|error| fail(error));
+        return inbox(main, &work()).unwrap_or_else(|error| fail(error));
     }
     let trunk = Some(Config::load(main).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
@@ -593,7 +641,12 @@ pub fn run(args: &[String]) {
             .zip(pr_rows)
             .map(|(pr, (_, _, _, found))| (pr["number"].as_u64().unwrap_or_default(), found))
             .collect();
-        return changed(&work, &found, &mut std::io::stdout()).unwrap_or_else(|error| fail(error));
+        let done = if to_inbox {
+            changed(&work, &found, &mut InboxWriter(&work, Vec::new()))
+        } else {
+            changed(&work, &found, &mut std::io::stdout())
+        };
+        return done.unwrap_or_else(|error| fail(error));
     }
     let prefix = Some(Config::load(main).get("WORKTREE_BRANCH_PREFIX"))
         .filter(|prefix| !prefix.is_empty())
@@ -618,6 +671,13 @@ pub fn run(args: &[String]) {
     }
 
     println!("INFO trunk: origin/{trunk} {}", sha7(&board.trunk));
+    // On the screen only: the lines `--notify` prints go to workers as they are.
+    if sent_file.is_none()
+        && (!prs.is_empty() || has_workers(main))
+        && crate::watch::down(main, &work)
+    {
+        println!("WATCH down: run claude-hooks workers to restart its window");
+    }
     for (row, _, _, _) in &pr_rows {
         println!("{}", clean(row));
     }
