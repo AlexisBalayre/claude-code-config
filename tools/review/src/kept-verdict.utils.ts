@@ -1,3 +1,5 @@
+import { ownMinors, type PriorRecord } from "./preflight.utils";
+
 /** The most lines one nit may span for its round to be a base for a kept verdict. */
 const MAX_MINOR_LINES = 20;
 
@@ -76,4 +78,36 @@ export function onlyMinorLines(diff: string, minors: MinorRange[]): boolean {
     }
   }
   return true;
+}
+
+/**
+ * True when the head's `claude-review` state is already a verdict (anything but
+ * unset or `pending`, which is only a wait): a carry never overwrites it.
+ */
+export function hasOwnVerdict(state: string | null): boolean {
+  return state !== null && state !== "pending";
+}
+
+/**
+ * True when the push `before..head` only rewrites the lines of the nits of
+ * `before`'s own round: `before` has a clean record with no important, `head`
+ * has no record of its own, `before` is an ancestor with no merge in the range,
+ * and the zero-context diff stays inside the nit ranges. Any doubt answers false.
+ */
+export function minorOnlyPush(args: {
+  before: string;
+  head: string;
+  records: PriorRecord[];
+  git: (...args: string[]) => string;
+  gitOk: (...args: string[]) => boolean;
+}): boolean {
+  const { before, head, records, git, gitOk } = args;
+  if (records.some((record) => record.commit_sha === head)) return false;
+  const minors = ownMinors(records, before);
+  if (minors === null) return false;
+  if (!gitOk("merge-base", "--is-ancestor", before, head) || git("rev-list", `${before}..${head}`, "--merges") !== "") {
+    return false;
+  }
+  // --no-renames: a rename shows as a delete and an add, which no nit range covers.
+  return onlyMinorLines(git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", before, head), minors);
 }

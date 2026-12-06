@@ -1,4 +1,5 @@
-import { keptDescription, minorRanges, onlyMinorLines } from "@src/kept-verdict.utils";
+import { hasOwnVerdict, keptDescription, minorOnlyPush, minorRanges, onlyMinorLines } from "@src/kept-verdict.utils";
+import type { PriorRecord } from "@src/preflight.utils";
 import { describe, expect, it } from "vitest";
 
 const BEFORE = "0123456789abcdef0123456789abcdef01234567";
@@ -107,5 +108,86 @@ describe("onlyMinorLines", () => {
 
   it("refuses a hunk header it cannot read", () => {
     expect(onlyMinorLines("diff --git a/a.ts b/a.ts\n@@ garbage @@\n", minors)).toBe(false);
+  });
+});
+
+describe("hasOwnVerdict", () => {
+  it("is true for a head with a success, failure or error claude-review state", () => {
+    expect(hasOwnVerdict("success")).toBe(true);
+    expect(hasOwnVerdict("failure")).toBe(true);
+    expect(hasOwnVerdict("error")).toBe(true);
+  });
+
+  it("is false for a pending state or none", () => {
+    expect(hasOwnVerdict("pending")).toBe(false);
+    expect(hasOwnVerdict(null)).toBe(false);
+  });
+});
+
+describe("minorOnlyPush", () => {
+  const HEAD = "fedcba9876543210fedcba9876543210fedcba98";
+  const NIT_ONLY = "diff --git a/a.ts b/a.ts\n@@ -4 +4 @@\n-old\n+new\n";
+  const record = (extra: Partial<PriorRecord> = {}): PriorRecord => ({
+    path: "records/1.json",
+    commit_sha: BEFORE,
+    timestamp: "2026-08-01T00:00:00.000Z",
+    is_error: false,
+    partial: false,
+    minors: [{ file: "a.ts", from: 4, to: 4 }],
+    ...extra,
+  });
+  const run = (opts: { records?: PriorRecord[]; ancestor?: boolean; merges?: string; diff?: string } = {}) => {
+    const calls: string[][] = [];
+    const answer = minorOnlyPush({
+      before: BEFORE,
+      head: HEAD,
+      records: opts.records ?? [record()],
+      git: (...args) => {
+        calls.push(args);
+        return args[0] === "rev-list" ? (opts.merges ?? "") : (opts.diff ?? NIT_ONLY);
+      },
+      gitOk: (...args) => {
+        calls.push(args);
+        return opts.ancestor ?? true;
+      },
+    });
+    return { answer, calls };
+  };
+
+  it("accepts a fast-forward push that rewrites only the nit lines", () => {
+    expect(run().answer).toBe(true);
+  });
+
+  it("reads the diff with no context, no renames and no external diff", () => {
+    const diff = run().calls.find((call) => call[0] === "diff");
+    expect(diff).toEqual(["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", BEFORE, HEAD]);
+  });
+
+  it("refuses a push that touches a line outside the nits", () => {
+    expect(run({ diff: "diff --git a/a.ts b/a.ts\n@@ -9 +9 @@\n-x\n+y\n" }).answer).toBe(false);
+    expect(run({ diff: "diff --git a/b.ts b/b.ts\n@@ -4 +4 @@\n-x\n+y\n" }).answer).toBe(false);
+  });
+
+  it("refuses a merge in the range", () => {
+    expect(run({ merges: "aaaaaaa" }).answer).toBe(false);
+  });
+
+  it("refuses when the old head is not an ancestor of the head", () => {
+    expect(run({ ancestor: false }).answer).toBe(false);
+  });
+
+  it("refuses without a record of the old head's own", () => {
+    expect(run({ records: [] }).answer).toBe(false);
+    expect(run({ records: [record({ commit_sha: "other" })] }).answer).toBe(false);
+  });
+
+  it("refuses when the old head's round was partial, errored or listed an important", () => {
+    expect(run({ records: [record({ partial: true })] }).answer).toBe(false);
+    expect(run({ records: [record({ is_error: true })] }).answer).toBe(false);
+    expect(run({ records: [record({ minors: null })] }).answer).toBe(false);
+  });
+
+  it("refuses when the head has a record of its own", () => {
+    expect(run({ records: [record(), record({ commit_sha: HEAD, minors: [] })] }).answer).toBe(false);
   });
 });

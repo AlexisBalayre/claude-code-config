@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { hasOwnVerdict, keptDescription, minorOnlyPush, minorRanges } from "./kept-verdict.utils";
 import {
   budgetDecision,
   decideMode,
   generatedPathsRegex,
   isPartialReview,
   newestCleanRecord,
-  ownMinors,
   type PriorRecord,
   parseReviewRequest,
   porcelainPaths,
@@ -15,7 +15,6 @@ import {
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
-import { keptDescription, minorRanges, onlyMinorLines } from "./kept-verdict.utils";
 import { isRebaseOnly, replayOnTrunk, successVerdict } from "./rebase-only.utils";
 
 /**
@@ -139,15 +138,7 @@ function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): 
  * merge in the range, a force-push or any doubt reviews as usual.
  */
 function carryMinorOnlyVerdict(headSha: string, records: PriorRecord[]): boolean {
-  return keepVerdict(headSha, (before) => {
-    const minors = ownMinors(records, before);
-    if (minors === null) return false;
-    if (!gitOk("merge-base", "--is-ancestor", before, headSha) || git("rev-list", `${before}..${headSha}`, "--merges") !== "") {
-      return false;
-    }
-    // --no-renames: a rename shows as a delete and an add, which no nit range covers.
-    return onlyMinorLines(git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", before, headSha), minors);
-  });
+  return keepVerdict(headSha, (before) => minorOnlyPush({ before, head: headSha, records, git, gitOk }));
 }
 
 function keepVerdict(headSha: string, samePush: (before: string) => boolean): boolean {
@@ -155,6 +146,8 @@ function keepVerdict(headSha: string, samePush: (before: string) => boolean): bo
   const repository = process.env.GITHUB_REPOSITORY ?? "";
   if (!/^[0-9a-f]{40}$/.test(before) || before === headSha || process.env.REVIEW_AFTER_SHA !== headSha) return false;
   try {
+    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
+    if (hasOwnVerdict(headReviewState(headSha))) return false;
     const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
     if (verdict === null) return false;
     if (!gitOk(...GH_CREDENTIAL, "fetch", "origin", before)) return false;
