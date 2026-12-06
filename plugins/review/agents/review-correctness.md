@@ -18,7 +18,7 @@ Think wrong behavior on realistic inputs, contract mismatches that type-check fi
 
 Do not flag purely theoretical issues with no plausible trigger in real use.
 
-**One root cause, every path it reaches.** When you find a defect, name its root cause (the state, invariant, or contract that is wrong), then Grep for every reader, writer, and sibling path of that state in the tree, changed or not, and report each reachable consequence inside the same finding: its `body` lists them all, each with its location. Stopping at the first symptom is how a review passes a fix whose second symptom is already in the tree; a later round then finds it and the PR pays another round.
+**One root cause, every path it reaches.** When you find a defect, name its root cause (the state, invariant, or contract that is wrong), then Grep for every reader, writer, and sibling path of that state in the tree, changed or not, and report each reachable consequence inside the same finding: its `body` lists them all, each with its location. Stopping at the first symptom is how a review passes a fix whose second symptom is already in the tree; a later round then finds it and the PR pays another round. When the changed code recognises inputs by listing forms (a deny-list, an allow-list, a pattern set) and one form gets past it, the list is the root cause: name the class, enumerate its members from the grammar (quoting, escapes, option clusters, separators, case, aliases) in the one finding, and say what closed rule ends it. A `suggestion` never adds one more entry.
 
 Whether a test would catch the change breaking is `qa`'s (its Test adequacy); leave it to that reviewer.
 

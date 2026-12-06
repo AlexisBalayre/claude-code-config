@@ -12,7 +12,7 @@ What a review round asks of the author and when a PR is ready to merge. `pr-ci-r
 
 ## 2. Importants block
 
-- An `important` is fixed before merge, never deferred to a follow-up.
+- An `important` is fixed before merge, never deferred to a follow-up. The fix lands with the test that fails without it.
 - An author who holds a finding wrong challenges it with code evidence, in its thread or in one PR comment: the file and line that show the claim does not hold. The next round reads that answer, but only a fix on the head resolves the finding in the record.
 - The user decides a challenge the evidence does not settle. Their 👎 on the bot's comment is the record of a finding ruled wrong.
 

@@ -2017,11 +2017,12 @@ fn a_checkout_with_no_worktree_yet_denies_only_the_guarded_paths() {
 }
 
 #[test]
-fn a_missing_template_refuses_and_names_the_file() {
+fn an_unreadable_template_refuses_and_names_the_file() {
     let fixture = Fixture::new("no-template");
     fixture.worktree("issue-1");
-    std::fs::remove_file(fixture.repo.join(".claude/worker/worker-settings.json"))
-        .expect("remove the template");
+    let path = fixture.repo.join(".claude/worker/worker-settings.json");
+    std::fs::remove_file(&path).expect("remove the template");
+    std::fs::create_dir(&path).expect("a directory in its place");
     let out = fixture.launch(&["w5-1"]);
     refused(&fixture, &out);
     assert!(
@@ -2119,7 +2120,9 @@ fn bindings_that_cannot_load_warn_and_the_launch_succeeds() {
             }
             _ => {
                 let template = fixture.repo.join(".claude/worker/workers.tmux.conf");
-                std::fs::remove_file(template).expect("remove the template");
+                // A missing file falls back to the built-in, so only an unreadable one fails.
+                std::fs::remove_file(&template).expect("remove the template");
+                std::fs::create_dir(template).expect("a directory in its place");
             }
         }
         let out = run(&mut command, "");
@@ -3269,4 +3272,92 @@ fn each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule() {
         let hit = deny.iter().find(|rule| rule_matches(rule, command));
         assert!(hit.is_none(), "{hit:?} denies {command:?}");
     }
+}
+
+/// What the launcher wrote into the state directory's `launch/`, read back.
+fn written(fixture: &Fixture, file: &str) -> String {
+    fixture.record(&fixture.work.join("launch").join(file))
+}
+
+#[test]
+fn a_checkout_without_worker_templates_launches_from_the_built_in_ones() {
+    let fixture = Fixture::new("builtin");
+    std::fs::remove_dir_all(fixture.repo.join(".claude/worker")).expect("remove the templates");
+    let settings = fixture.settings(&["w5-1"]);
+    assert!(settings.get("sandbox").is_some(), "{settings}");
+    let prompt = written(&fixture, "w5-1.prompt.md");
+    assert!(prompt.contains("w5-1"), "{prompt}");
+    let bindings = written(&fixture, "workers.tmux.conf");
+    assert!(
+        !bindings.is_empty()
+            && !bindings.contains("@AGENT_WORK@")
+            && !bindings.contains("@CLAUDE_HOOKS@"),
+        "{bindings}"
+    );
+    assert!(fixture
+        .tmux_log()
+        .iter()
+        .any(|call| call.contains("source-file")));
+}
+
+// The binary embeds the repository's own files, so a launch with none in the checkout writes what
+// a launch with them does.
+#[test]
+fn the_built_in_templates_launch_what_this_repositorys_worker_files_launch() {
+    let with = Fixture::new("builtin-same-with");
+    let without = Fixture::new("builtin-same-without");
+    std::fs::remove_dir_all(without.repo.join(".claude/worker")).expect("remove the templates");
+    with.settings(&["w5-1"]);
+    without.settings(&["w5-1"]);
+    for file in ["w5-1.prompt.md", "w5-1.settings.json", "workers.tmux.conf"] {
+        let (a, b) = (written(&with, file), written(&without, file));
+        // The two fixtures differ only in their paths, so compare with those taken out.
+        let plain = |text: String, fixture: &Fixture| {
+            text.replace(&fixture.root.display().to_string(), "ROOT")
+        };
+        assert_eq!(plain(a, &with), plain(b, &without), "{file}");
+    }
+}
+
+#[test]
+fn a_checkouts_own_worker_template_wins_over_the_built_in_one() {
+    let fixture = Fixture::new("own-template");
+    write(
+        &fixture.repo.join(".claude/worker/worker-prompt.md"),
+        "OWN PROMPT\n",
+    );
+    write(
+        &fixture.repo.join(".claude/worker/workers.tmux.conf"),
+        "# OWN BINDINGS @AGENT_WORK@\n",
+    );
+    fixture.settings(&["w5-1"]);
+    assert!(written(&fixture, "w5-1.prompt.md").contains("OWN PROMPT"));
+    let bindings = written(&fixture, "workers.tmux.conf");
+    assert!(
+        bindings.contains("# OWN BINDINGS")
+            && bindings.contains(&fixture.work.display().to_string()),
+        "{bindings}"
+    );
+}
+
+#[test]
+fn a_template_that_exists_but_cannot_be_read_refuses_instead_of_falling_back() {
+    let fixture = Fixture::new("unreadable-template");
+    let path = fixture.repo.join(".claude/worker/worker-prompt.md");
+    std::fs::remove_file(&path).expect("remove the prompt");
+    std::fs::create_dir(&path).expect("a directory in its place");
+    let out = fixture.launch(&["w5-1"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.started_in(), "", "claude started");
+}
+
+#[test]
+fn a_dangling_link_in_place_of_a_template_refuses_instead_of_falling_back() {
+    let fixture = Fixture::new("dangling-template");
+    let path = fixture.repo.join(".claude/worker/worker-prompt.md");
+    std::fs::remove_file(&path).expect("remove the prompt");
+    symlink("gone.md", &path).expect("plant the link");
+    let out = fixture.launch(&["w5-1"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(fixture.started_in(), "", "claude started");
 }

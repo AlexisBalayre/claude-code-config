@@ -5,6 +5,16 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{exit, Command, Stdio};
 
+/// The subagent type to dispatch: Claude Code sets CLAUDE_PLUGIN_ROOT for a plugin's hook, and the
+/// plugin's agent is then namespaced; a project's own hook names it bare.
+fn agent_name() -> &'static str {
+    if std::env::var_os("CLAUDE_PLUGIN_ROOT").is_some_and(|root| !root.is_empty()) {
+        "guards:comment-pruner"
+    } else {
+        "comment-pruner"
+    }
+}
+
 fn is_space(byte: u8) -> bool {
     byte == b' ' || (b'\t'..=b'\r').contains(&byte)
 }
@@ -173,7 +183,10 @@ pub fn run(args: &[String]) {
     }
     let files: BTreeSet<&String> = tracked.iter().chain(&untracked).collect();
     eprintln!("\ncomment-pruner: {count} net-new comment line(s) added this session.");
-    eprintln!("Dispatch the comment-pruner subagent (Agent tool, subagent_type: comment-pruner) to prune the");
+    eprintln!(
+        "Dispatch the comment-pruner subagent (Agent tool, subagent_type: {}) to prune the",
+        agent_name()
+    );
     eprintln!("comments ADDED versus HEAD in the files below, then run from the repo root:");
     eprintln!("  .claude/bin/claude-hooks comment-pruner seal\n\nFiles:");
     for file in files {

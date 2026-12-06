@@ -75,6 +75,8 @@ fn the_plugin_runs_the_hooks_this_repository_wires() {
     );
 }
 
+/// The match is on the text `"<name>" =>` in the pinned `main.rs`, not on the release's real
+/// command table: a name in a comment or another match arm would pass too.
 #[test]
 fn the_plugin_names_only_commands_the_pinned_release_ships() {
     if is_a_copy() {
@@ -89,7 +91,7 @@ fn the_plugin_names_only_commands_the_pinned_release_ships() {
         .output()
         .expect("run git");
     if !shown.status.success() {
-        // The template's CI fetches every tag. A local verify checkout fetches none, and a copy's
+        // The template's CI fetches the pinned tag. A local verify checkout fetches none, and a copy's
         // CI has none to fetch: both skip.
         let missing = format!(
             "the pinned tag {tag} (plugins/guards/PIN) is not in this checkout: fetch tags, or if {tag} is not a release, pick an existing one: {}",
