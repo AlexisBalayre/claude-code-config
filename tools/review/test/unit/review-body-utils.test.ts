@@ -1,5 +1,5 @@
 import { bodyLines, collapsedSections, commentBody, findingLine, openPriors, outcomeDescription } from "@src/review-body.utils";
-import type { Finding, ReviewSummary } from "@src/review-metrics.schemas";
+import { reviewSummarySchema, type Finding, type ReviewSummary } from "@src/review-metrics.schemas";
 import { describe, expect, it } from "vitest";
 
 function finding(overrides: Partial<Finding> = {}): Finding {
@@ -364,6 +364,13 @@ describe("an earlier important still unresolved", () => {
     const resolved = { ...open, status: "resolved" as const };
     expect(bodyLines(summary({ prior_importants: [resolved] }), null, [], 0).join("\n")).toContain("No issues found.");
     expect(openPriors(summary({ prior_importants: [resolved, open] }))).toEqual([open]);
+  });
+
+  it("is not counted once the owner cut it to an issue or overruled it", () => {
+    const cut = { ...open, status: "resolved" as const, resolution: "cut" as const };
+    const overruled = { ...open, line: "11", status: "resolved" as const, resolution: "overruled" as const };
+    expect(openPriors(summary({ prior_importants: [cut, overruled, open] }))).toEqual([open]);
+    expect(reviewSummarySchema.parse(summary({ prior_importants: [cut] })).prior_importants[0]?.resolution).toBe("cut");
   });
 
   it("words the status in the form ready-check parses", () => {

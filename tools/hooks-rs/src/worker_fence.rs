@@ -46,6 +46,25 @@ pub fn run() {
     .collect();
     let payload = payload().unwrap_or_else(|| deny("unreadable request"));
     let input = &payload["tool_input"];
+    // Only the text the call writes, so an edit that removes a marker still works.
+    let written: Vec<&str> = [
+        &input["content"],
+        &input["new_string"],
+        &input["new_source"],
+    ]
+    .into_iter()
+    .chain(
+        input["edits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|edit| &edit["new_string"]),
+    )
+    .filter_map(serde_json::Value::as_str)
+    .collect();
+    if crate::worker_permission::names_review_marker(&written.join("\n")) {
+        deny("a review marker is the repository owner's own to type in a PR comment; a worker may not write one. Name it without the colon.");
+    }
     let Some(named) = input["file_path"]
         .as_str()
         .or(input["notebook_path"].as_str())

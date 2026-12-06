@@ -52,7 +52,11 @@ const priorImportantSchema = z.object({
     .string()
     .nullable()
     .describe("What the prior finding said, copied from the prior record (its finding, or its carried entry), so a later round can still judge it."),
-  status: z.enum(["resolved", "unresolved"]).describe("Whether the current head resolves the prior finding."),
+  status: z.enum(["resolved", "unresolved"]).describe("Whether the prior finding is closed: the head fixed it, or the repository owner cut it to an issue or overruled it."),
+  resolution: z
+    .enum(["fixed", "cut", "overruled"])
+    .nullish()
+    .describe("How a resolved entry closed. Null when unresolved."),
 });
 
 const findingSchema = z.object({

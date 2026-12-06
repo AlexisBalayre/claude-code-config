@@ -609,6 +609,13 @@ pub fn run_secrets() {
     {
         return;
     }
+    if names_review_marker(command) {
+        secrets_deny(
+            "a review marker, which only the repository owner's own PR comment may carry",
+            false,
+        );
+        return;
+    }
     // A newline ends a command, but a backslash-newline is a continuation, which `shell_words`
     // drops only if it still sees it: a backslash that an earlier backslash escapes is none.
     let mut flat = String::new();
@@ -808,6 +815,20 @@ pub fn run_secrets() {
     secrets_deny(&named("a secrets tool", &shown), true);
 }
 
+/// Whether `text` carries a review marker (`review-cut:` or `review-overrule:`), in any letter
+/// case. Only the repository owner's own PR comment may carry one, so `worker-secrets` and
+/// `worker-fence` refuse it in any worker call or file write: `names_merge` runs only for a
+/// call that asks permission, and a plain `gh pr comment` never does.
+pub fn names_review_marker(text: &str) -> bool {
+    pattern(r"(?i)review-(cut|overrule):")
+        .is_match(&join_continuations(text).replace(['\\', '"', '\''], ""))
+}
+
+/// A backslash-newline is nothing in the shell: raw in a command, spelt `\\\n` in JSON text.
+fn join_continuations(text: &str) -> String {
+    text.replace("\\\n", "").replace(r"\\\n", "")
+}
+
 fn secrets_deny(shown: &str, own: bool) {
     let advice = if own {
         " A secrets tool is the user's own to run: give the lead the exact command for the user."
@@ -824,8 +845,9 @@ fn secrets_deny(shown: &str, own: bool) {
     );
 }
 
-/// The text by which a shell or file tool's input names a merge, the frozen-path allow list or
-/// the size waiver, if it does. It reads the input's JSON, so a mention in any field counts: a false refusal costs
+/// The text by which a shell or file tool's input names a merge, the frozen-path allow list,
+/// the size waiver or a review marker (`review-cut:`, `review-overrule:`, which only the
+/// owner's PR comment may carry), if it does. It reads the input's JSON, so a mention in any field counts: a false refusal costs
 /// the user one command, and a miss would make a merge grantable. Quotes and backslashes go
 /// first (`mer\ge`, `"me"rge`). A merge can hide from the words, so these count as one too:
 /// `gh auth token` (the token merges through any client), a `gh api` body read from a file, and
@@ -836,7 +858,7 @@ fn names_merge(input: &str) -> Option<String> {
     // as a carriage return, and a backslash-newline is nothing, as in the shell. A real
     // newline, tab or carriage return is a blank, so a `merge` that ends a line keeps its
     // word boundary.
-    let mut joined = input.replace(r"\\\n", "").replace(r"\\", "");
+    let mut joined = join_continuations(input).replace(r"\\", "");
     // The patterns anchored before `gh` also run on a copy where a backslash-newline and a
     // spelt-out `\n` leave a blank, since joining can put a letter before `gh`.
     let mut spaced = input.to_owned();
@@ -847,7 +869,7 @@ fn names_merge(input: &str) -> Option<String> {
     let before = r"(^|[^\w.-]|\$\w*)g\$?h\s";
     let merges = pattern(&format!(
         "{}{}{}{}{}{}",
-        r"(?i)frozen-allow|size-waiver",
+        r"(?i)frozen-allow|size-waiver|review-cut:|review-overrule:",
         r"|g\$?h\s.*pr\s(.*\W)?merge(\W|$)",
         r"|g\$?h\s.*api\s.*(/merge|mergePullRequest|mergeBranch|AutoMerge|enqueuePullRequest)",
         format_args!(r"|{before}.*api\s.*(--input|=@|pulls/[^/\s]+/[^/\s,]*[$`{{]|query=[$`])"),
