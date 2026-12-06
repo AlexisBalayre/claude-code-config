@@ -24,8 +24,6 @@
       "Bash(.claude/bin/claude-hooks board *)",
       "Bash(.claude/bin/claude-hooks ready-check *)",
       "Bash(.claude/bin/claude-hooks grant show *)",
-      "Bash(.claude/bin/claude-hooks check-dashes *)",
-      "Bash(.claude/bin/claude-hooks added-lines *)",
       "Bash(.claude/bin/claude-hooks worker-tmux list)",
       "Bash(.claude/bin/claude-hooks worker-tmux read *)",
       "Bash(git add*)",

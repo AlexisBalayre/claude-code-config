@@ -1229,6 +1229,20 @@ fn a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it
 }
 
 #[test]
+fn the_lead_verbs_are_denied_by_each_spelling_a_settings_file_allows() {
+    let fixture = Fixture::new("lead-verb-spellings");
+    fixture.worktree("issue-1");
+    let deny = strings(&fixture.settings(&["w5-1"])["permissions"]["deny"]);
+    for rule in [
+        "Bash(.claude/bin/claude-hooks worker-tmux *)",
+        "Bash(./.claude/bin/claude-hooks grant *)",
+        "Bash(.claude/bin/claude-hooks board *)",
+    ] {
+        assert!(deny.contains(&rule.to_owned()), "{rule} missing: {deny:?}");
+    }
+}
+
+#[test]
 fn a_would_be_prompt_is_denied_and_goes_to_the_permission_hook_alone() {
     let fixture = Fixture::new("hook");
     fixture.worktree("issue-1");
