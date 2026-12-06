@@ -1,0 +1,145 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T09:39:15.755Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47633910569",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47633910569",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3f63f3c4a5935746654ebb2101323ee4a8b178cc",
+  "source": "pr",
+  "pr_number": 346,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d6bfde748989f728bed6adfaba1279730aeab3ab",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "81",
+      "description": "The delta adds `\"watch-down.flag\"` to LEAD_ONLY. `board` treats the mere existence of that file as \"this outage was already reported\". The file is usually absent: `watch_notice` deletes it whenever the watch beats. Per the tree's own notes, the worker sandbox mounts `/dev/null` over a denied path that doesn't exist (`worker_launch.rs:861`, `ensure_deps.rs:213`), and that mount point is a real file on the host that the lead can later unlink (`tests/worker_launch.rs:968-969`). So while any worker's sandboxed command runs, an empty `watch-down.flag` exists, and `board --inbox` skips the `WATCH down` line.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "15-39",
+      "description": "`cycle_secs(main)` still falls back to the calling process's own environment. The watch gets `workers`' resolved value (lead.rs:124), but the lead's `board` and `board --inbox` get the lead's environment. When project.env has no `WATCH_SECS` and the two environments differ, `down()` uses a threshold the watch does not run at. The new `watch_notice` turns that into one inbox wake-up per cycle.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "673-678",
+      "description": "Test adequacy: no test runs the `board` screen with a worker worktree, no open PR and a dead watch, so reducing the new screen condition back to `!prs.is_empty()` (dropping `|| has_workers(main)`) passes the suite.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "124",
+      "description": "Test adequacy: both `tests/lead.rs` assertions (the exact-match test and the replace-window test) only ever see `WATCH_SECS=60`, which is also the default. Two mutants still pass.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "45",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: the `.filter(|secs| *secs > 0)` guard has no failing test. Delete it and a beat `<now> 0` parses as secs=0, so `3 * 0` makes the watch read as down 1 s after every beat. No test writes a beat with a zero or garbage secs field. `tests/board.rs:55` writes `<now>\\n` (no secs field) and `tests/watch.rs:222-225` write `300`. All of these pass with the filter removed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "452-454",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "watch_notice makes the marker's folder with a bare `let _ = std::fs::create_dir_all(work.join(\"logs\"))`, but the other code that writes into logs/ (lead_store.rs:230, worker_merge.rs:616) uses `crate::common::ensure_dir`. That helper exists for exactly one case: a missing logs/ that a sandbox left behind as an empty file (commit 035a7fa, \"A missing logs directory the sandbox left as an empty file makes way\"). It also refuses a link. If logs/ is ever that empty file, create_dir_all fails without a word and append_inbox still succeeds. Then `write_nofollow(&marker, ...)` fails with ENOTDIR, also without a word, so no marker is ever set. The result is that every `board --inbox` run (each Monitor poll or mod delivery) appends another `WATCH down` line for the whole outage, which is the repeat the marker is there to stop. It is not reachable today: worker_launch.rs:653 creates logs/ before any worker sandbox exists, and no code removes it. Using `crate::common::ensure_dir(&work.join(\"logs\"))` would keep this path in line with the other logs/ writers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/watch.md",
+      "line": "6",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"a beat with no length counts the default of the reader\" undersells the fallback: `watch.rs:44-46` falls back to `cycle_secs(main)`, which reads the main checkout's `project.env`, then the environment, then 60. Suggested wording: \"a beat with no length counts the reader's own `WATCH_SECS`, else 60\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "226",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `the_beat_carries_the_writers_cycle_so_the_reader_environment_cannot_split_them`, the second half (a beat 1000 s old with secs `300`) reads as down whether or not the beat's secs field is used, so it adds no coverage. Only the first half (200 s old, secs 300, against a default 60) pins the field.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "206",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_stub_flag_a_worker_plants_does_not_hide_the_notice` guards only the old `watch-down.flag` name: a regression that read another worker-plantable path (e.g. `work/watch-down`) would pass it, and no test asserts that `logs/` is denied to a worker, which the new `watch_notice` doc comment relies on.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9093835000000006,
+  "duration_ms": 187895,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 10775,
+    "cache_read": 218345,
+    "cache_creation": 74164,
+    "total": 303294
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 48,
+      "output": 24658,
+      "cache_read": 659603,
+      "cache_creation": 163924,
+      "cost_usd": 1.6673846
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 8089,
+      "cache_read": 205699,
+      "cache_creation": 56190,
+      "cost_usd": 0.24199889999999996
+    }
+  ],
+  "permission_denials": []
+}
