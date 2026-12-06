@@ -1,0 +1,168 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:00:22.755Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47640996825",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47640996825",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2132c1a49b1eefa1b4503e598f57595ca00c839c",
+  "source": "pr",
+  "pr_number": 349,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "71ab225b48cf09671fb553932cd7e3f269ec973e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "59-70",
+      "description": "A mid-line `<!--` with no `-->` on its own line counts as a comment if `-->` appears anywhere later in the body: past blank lines, inside fenced blocks, inside code spans. GitHub hides an inline comment only when it closes inside the same paragraph. Otherwise `<!--` shows as plain text. So the stripper hides headings, the closing line or the Proof line that GitHub shows.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "182-187",
+      "description": "Test adequacy: the hidden line is `<!-- Size: nope -->`. It starts with `<!--`, so `strip_prefix(\"Size:\")` rejects it even on the raw body. Revert line 204 to `body.lines()` and the test still passes, because the size row stays FAIL either way. The revert is `visible_body(&body).lines()` back to `body.lines()`.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "161-179",
+      "description": "Test adequacy: delete the `` starts_with('`') `` branch (lines 55-58). Both code-span cases still pass, because `` `<!--` `` is mid-line with no `-->` later in the body. The mid-line lookahead already leaves it literal.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "45",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `rest[closing..].trim().is_empty()` check on the closing fence has no test. Deleting it passes the whole suite.",
+      "body": "**Test adequacy (fix commit).** No test covers the check that a closing fence has nothing after its run. Change the condition to `if closing >= open { fence = None; }` and the whole suite still passes.\n\nWhy it survives: the only fence lines in `ready_check_draft.rs` are bare closers (`` ``` ``, ```` ```` ````) and the `` ```mermaid `` opener. Inside test (d), the `` ``` `` line is rejected by the length check alone. No test has a line inside an open fence that starts with a long enough run followed by text.\n\nIn practice, a fenced block that quotes an info-string line (`` ```js ``) would close early, and a `<!--` line after it would hide the rest of the body. `docs/conventions/testing.md` asks that a fix land with a regression test that fails without it.\n\nA test that kills the mutant (checked by the validator: PASS on the real code, FAIL on the mutant):\n\n```rust\n#[test]\nfn a_closing_fence_run_with_text_after_it_does_not_close() {\n    let fence = \"```\\n```js\\n<!--\\n```\\n\";\n    let body =\n        GOOD.replace(\"- A file.\", &format!(\"- A file.\\n\\n{fence}\")) + \"\\n<!--\\ntemplate\\n-->\\n\";\n    assert!(body_row(\"rcd-info-closer\", &body).starts_with(\"PASS body:\"));\n}\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/2132c1a49b1eefa1b4503e598f57595ca00c839c/tools/hooks-rs/src/ready_check.rs#L43-L47>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "48",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test uses a tilde fence, and none mixes fence characters. Three mutants pass: closing on either mark instead of the opener's mark, dropping `'~'` from the opener list, and lowering the `>= 3` open threshold.",
+      "body": "**Test adequacy (fix commit).** These three mutants of the fence rule pass the whole suite:\n\n1. Close on any mark (for example `run('`').max(run('~'))`) instead of the opener's mark.\n2. Drop `'~'` from `['`', '~']`, so `~~~` never opens a fence.\n3. Lower `run(mark) >= 3` to `>= 2`.\n\nThe tilde cases were in the old `leaves_a_quoted_comment_opener_alone` table, which this commit deleted. Every remaining fence in `ready_check_draft.rs` is made of backticks and is at least 3 long, and no test line starts with exactly two backticks. That leaves the documented rule (\"closes on a run of the same character\", in `ready-check.md` and the `visible_body` doc comment) without a pin.\n\nCases that would pin it: a `~~~` fence that holds a `` ``` `` line and a `<!--` line (the `<!--` must stay text), and a `` `` `` line followed by a line-opening comment (the comment must still be hidden).\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/2132c1a49b1eefa1b4503e598f57595ca00c839c/tools/hooks-rs/src/ready_check.rs#L43-L49>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "42",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `indent <= 3` guard has no test. No test line has an indent of 1 to 4 before `<!--` or a fence, so removing the guard passes the suite.",
+      "body": "**Test adequacy (fix commit).** Replace `if indent <= 3 {` with `if true {` and the whole suite still passes.\n\nThe only line with an indent of 4 or more in the tests is the 5-space `     Proof: ...` line in `template_tail`. That line sits inside a hidden comment, so the hidden branch (L35-38) drops it before `indent` is ever computed. Neither boundary is tested: 3 spaces then `<!--` must hide, and 4 spaces then `<!--` is indented code and must stay text. Without the guard, a 4-space `    <!-- x` line would hide the rest of the body, and a 4-space `` ``` `` line would open a fence.\n\nCases that would pin it: a body with `\\n\\n    <!-- code\\n` in a section (it must stay visible), and one with a `   <!--` (3 spaces) comment (it must be hidden).\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/2132c1a49b1eefa1b4503e598f57595ca00c839c/tools/hooks-rs/src/ready_check.rs#L39-L54>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "35-37, 50-52",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "visible_body drops the whole line that holds `-->`, including any text after it. In CommonMark that line belongs to the HTML block, and GitHub shows the trailing text (spec example `<!-- foo -->*bar*`). So `<!-- end --> Generated with ...` after the Proof line passes the footer and Proof-last rules while GitHub shows it. The previous commit kept that text. Neither template writes text after a `-->`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "48",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A backtick fence opens even when its info string contains a backtick. CommonMark does not treat ```` ```x``` ```` as a fence, so a line-opening `<!--` after such a line stays text until a later run of 3+ backticks closes the false fence. For a backtick mark, also require `!rest[run('`')..].contains('`')`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "161",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `hides_proof` assertion is still vacuous. A `<!--` line directly above `Proof:` already fails the check, because Proof needs a blank line before it, whether or not the unclosed comment is hidden.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "152",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`ignores_html_comments_in_the_body` and tests (a), (b) and (d) share the same trailing-template-comment oracle. Fold them into one table-driven test, like `fails_each_layout_error_and_exits_1`, when the missing fence and indent cases are added.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "156-199",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new test comments open with `(e) Mutant:`, `(a) Mutant:` and similar labels, in the order e, a, b, d, c. The letters point at a review round's mutant list that is not in the repo, and most of each comment restates the test name. Per core.md §Comments, keep only the WHY, such as the mermaid `A --> B` and the four-backtick fence quoting a ``` line.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4085374999999998,
+  "duration_ms": 240162,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 10313,
+    "cache_read": 267421,
+    "cache_creation": 45946,
+    "total": 323692
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 30,
+      "output": 22867,
+      "cache_read": 442334,
+      "cache_creation": 81844,
+      "cost_usd": 1.0929848000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 12197,
+      "cache_read": 164392,
+      "cache_creation": 70835,
+      "cost_usd": 0.3155527
+    }
+  ],
+  "permission_denials": []
+}
