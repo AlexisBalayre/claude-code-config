@@ -6,7 +6,7 @@ A project that has no copy yet starts from the plugins instead: see the plugin R
 
 ## 1. Install the plugins
 
-Install each plugin you want at project scope. The commands are in the READMEs: [core](../../plugins/core/README.md), [review](../../plugins/review/README.md) and [guards](../../plugins/guards/README.md). Install the `guards` binary first: its blocking hooks refuse every call until `.claude/bin/claude-hooks` exists. The plugin's setup script installs it, and the git `pre-commit` and `pre-push` hooks with it; the guards README gives the command. Pick one installer first (see "The installer" in step 2), and if your copy ran `setup.sh`, delete its git hooks before you run the plugin's setup script: that script leaves a hook it did not write alone, and the ones `setup.sh` wrote carry the line `# Installed by setup.sh.`, run the binary with no hash check, and sit in `$(git rev-parse --git-common-dir)/hooks`, or in the folder `core.hooksPath` names.
+Install each plugin you want at project scope. The commands are in the READMEs: [core](../../plugins/core/README.md), [review](../../plugins/review/README.md) and [guards](../../plugins/guards/README.md). Install the `guards` binary first: its blocking hooks refuse every call until `.claude/bin/claude-hooks` exists. The plugin's setup script installs it, and the git `pre-commit` and `pre-push` hooks with it; the guards README gives the command. Pick one installer first (see "The installer" in step 2). If your copy ran its `setup.sh`, delete the git hooks it wrote before you run the plugin's setup script, because that script leaves a hook it did not write alone and reports it as "not ours". A template hook is any `pre-commit` or `pre-push` in the hooks folder (`git rev-parse --git-path hooks`) that lacks the line `# Installed by claude-hooks-setup.` and that your project did not write itself (a hook of a manager such as husky or lefthook stays). The ones `setup.sh` wrote carry `# Installed by setup.sh.` or, in an older copy, `# Installed by scripts/setup.sh`, and sit in `$(git rev-parse --git-common-dir)/hooks`, which is the hooks folder unless `core.hooksPath` moves it. Every version of `setup.sh` wrote such hooks, and none of them checks the binary's hash.
 
 ## 2. Delete the local copies
 
@@ -14,16 +14,26 @@ Delete only what a plugin now ships. Your own skills and agents stay. Delete a d
 
 ### The installer
 
-A copy that took `tools/` holds a second installer for the same binary. With the `guards` plugin, its setup script is the installer, so delete the copy's:
+Every copy holds a second installer for the same binary: the README quickstart copies `setup.sh`, and only `tools/` is optional. With the `guards` plugin, its setup script is the installer, so every copy deletes its `setup.sh` (at the root, or under `scripts/` in an older copy), and a copy that took `tools/` deletes the crate too:
 
 | Local path | Replaced by |
 | --- | --- |
-| `tools/hooks-rs/` | the pinned release the plugin's setup script installs |
 | `setup.sh` | the plugin's setup script |
+| `tools/hooks-rs/` | the pinned release the plugin's setup script installs |
 
-Keeping both has costs. `source-check` compares the binary with the project's `tools/hooks-rs` and warns at every session start when they differ. Running `setup.sh` as that warning says can replace the binary with a release or a build of that copy, leaves `.claude/bin/claude-hooks.tag` naming the old pin, and overwrites the plugin's git hooks with ones that do not check the binary's hash. A project that develops the hooks crate itself keeps both, and does not run the plugin's setup script.
+Keeping `setup.sh` has costs. It overwrites the plugin's git hooks with ones that do not check the binary's hash, with no warning. Where the binary is missing, as in a fresh clone, it fetches the latest release, not the pinned one. A copy that took `tools/` also gets the `source-check` warning at every session start when the binary and `tools/hooks-rs` differ, and running `setup.sh` as it says replaces the binary and leaves `.claude/bin/claude-hooks.tag` naming the old pin. A project that develops the hooks crate itself keeps both, and does not run the plugin's setup script.
 
-Deleting `tools/hooks-rs/` also breaks each workflow that builds the crate in place: `.github/workflows/quality.yml`, `pr-size.yml` and `hooks-rs.yml` (and `release.yml` and `plugin-release-check.yml`, if you took them). Delete those workflows or drop their crate steps in the same change.
+`setup.sh` also did two things the plugin's setup script does not. `bash setup.sh --shortcuts` wrote the `lead` and `workers` shell functions, and from the main checkout it printed the `claudeMdExcludes` line for `.claude/settings.local.json`. Shortcuts you already installed keep working. For a new clone, write the functions by hand (`<repo>/.claude/bin/claude-hooks lead "$@"`, and the same for `workers`) and add `"claudeMdExcludes": ["**/.worktrees/**"]` to `settings.local.json`.
+
+Kept files still tell a reader to run `setup.sh`. Find them and point each at the plugin's setup script:
+
+```bash
+grep -rln 'setup\.sh' AGENTS.md CLAUDE.md .claude docs
+```
+
+The hits include `AGENTS.md` ("After cloning", which every fresh clone follows: a stale line leaves that clone with unhashed hooks or a failing command), `.claude/README.md`, `.claude/hooks/README.md`, `.claude/hooks/commands/source-check.md`, `docs/workflow.md`, and the `lead` and `adapt-to-project` skills if you kept them (the latter's verify step `bash -n setup.sh` fails once the file is gone). The binary's own messages (the `worktree-create` and `main` ones) still say `bash setup.sh`, and this page cannot change them: read them as the plugin's setup script.
+
+Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate in place, in `.github/workflows/quality.yml`, `pr-size.yml` and `hooks-rs.yml` (and `release.yml` and `plugin-release-check.yml`, if you took them). Delete `hooks-rs.yml` and the two release workflows. In `quality.yml` and `pr-size.yml`, drop only the crate steps: `quality.yml` also runs your own install, lint, typecheck and test steps, and a ruleset may require its check by name.
 
 ### core
 
@@ -86,7 +96,7 @@ Keep the rest. A plugin cannot carry `.github/workflows/`, permissions, the sand
 1. `/plugin`: each plugin you installed shows as enabled, at project scope.
 2. `/hooks`: each hook in the table above is listed once, from the plugin, and none from `.claude/settings.json`.
 3. The skill and agent listing (`/skills`, `/agents`): each shipped name appears once, with its plugin prefix. A bare name beside a prefixed one is a copy you left behind.
-4. The git hooks: `pre-commit` and `pre-push` in the hooks folder (`git rev-parse --git-path hooks`) each carry the line `# Installed by claude-hooks-setup.`, and none carries `# Installed by setup.sh.`.
+4. The git hooks: `pre-commit` and `pre-push` in the hooks folder (`git rev-parse --git-path hooks`) each carry the line `# Installed by claude-hooks-setup.`. A hook without it is a template hook (step 1): delete it and run the plugin's setup script again, unless you wrote it yourself.
 5. A search for leftovers:
 
    ```bash
