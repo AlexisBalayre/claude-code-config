@@ -1,0 +1,179 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T19:13:46.809Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47689308306",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47689308306",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cf6a155d9721e1a427414f873120f4c87f11f894",
+  "source": "pr",
+  "pr_number": 365,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "962-978",
+      "description": "names_merge, a shell-text matcher, now runs on every mcp__* call's flattened JSON before own_ticket_write. Ordinary status prose on the worker's own ticket (\"Went through the review; the PR is ready to merge.\") matches its unanchored `g\\$?h\\s.*pr\\s(.*\\W)?merge(\\W|$)` alternative, because `gh` matches the end of `through`. The call is denied with no grant route. Before a80fa1a it was allowed, and the shell form of the same comment is still allowed by tracker_call.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "962-978",
+      "description": "The MCP refusal runs only in the `PermissionRequest` hook. Any `mcp__*` call that the worker's inherited user, project or local settings already allow never reaches it, and no `PreToolUse` hook covers `mcp__*` calls.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "966-970, 907-911",
+      "description": "An MCP call merges without being refused unless its tool name contains \"merge\". Every merge pattern in `names_merge` needs a `gh ... api` text in front of it, and MCP input never has one, so a GraphQL or REST passthrough tool reaches the grant route.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_ticket.rs",
+      "line": "97-125",
+      "description": "Test adequacy: both new tests only send calls that would otherwise be allowed (own ticket, listed keys, sandboxed). No test shows the refusal also holds on the grant-route path, which is the shape of the prior hole. The mutant is to gate the refusal at src/worker_permission.rs L966 with `if sandboxed && tool.starts_with(\"mcp__\")`, or to fold it into the own-ticket condition. Every new test and every other test in the suite still passes, yet an MCP call with a marker that is not an own-ticket write is then back on the grant route, where the lead can approve it. Candidates: an unlisted key, another ticket, or `dangerouslyDisableSandbox: true`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "953-957",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The MCP merge refusal is a list of GitHub spellings: REST `POST /repos/o/r/merges` (merge a branch straight into the trunk) gets past `/merge(\\W|$)` because `s` is a word character, and GitLab GraphQL `mergeRequestAccept` matches no entry, so both reach the grant route or, when auto-allowed, run.",
+      "body": "**Some MCP merges still get past the new closed rule.**\n\n`mcp_users_own` checks the input against a fixed list:\n\n```rust\nr\"(?i)frozen-allow|size-waiver|mergePullRequest|enablePullRequestAutoMerge|enableAutoMerge|enqueuePullRequest|mergeBranch|/merge(\\W|$)\",\n```\n\nIt runs on `text.replace(['\\\\', '\"', '\\''], \"\")`. These forms of the same class pass both hooks:\n\n- **GitHub REST \"merge a branch\"**, `POST /repos/{o}/{r}/merges` with `{base, head}`. After `/merge` comes `s`, a word character, so `(\\W|$)` fails. The rule lists this endpoint's GraphQL twin, `mergeBranch`.\n- **GitLab merge trains**, `/projects/:id/merge_trains/merge_requests/:iid`. `_` is a word character too. The rule lists `enqueuePullRequest`, the GraphQL counterpart.\n- **GitLab GraphQL `mergeRequestAccept`**, which matches no entry.\n- **A `/merge` path followed by a newline the server trims.** It serializes as `/merge\\n`, and stripping the backslash leaves `/mergen`. The removed `names_merge` turned `\\n`/`\\t`/`\\r` into blanks before matching.\n\n**Trace.** Say `WORKER_MCP_CONFIG` gives the worker a REST passthrough tool `mcp__gh__api`, and the user has an allow rule for `mcp__gh__*`. The worker sends `{\"method\":\"POST\",\"path\":\"/repos/o/r/merges\",\"base\":\"main\",\"head\":\"feature/issue-12\"}`.\n1. The tool name contains no `merge` or `enqueue`.\n2. The stripped text matches nothing, so `mcp_users_own` returns `None`.\n3. `run_secrets` returns at the `tool_name != \"Bash\"` check.\n4. The allow rule runs the call, and the branch is merged into `main`.\n\nWithout the allow rule, `run()` (L1003) sends the call to the grant route. The PR's own docs say a merge never gets there: `worker-permission.md` L17 and `worker-launch.md` (\"a merge mutation or `/merge` path in the input\").\n\nThis gap is not new in this delta: the previous `names_merge` path needed a `gh ... api` text, so it missed `/merges` too. But all MCP handling is new in this PR, and this delta claims to close the class.\n\n**Fix direction.** Fix this together with the false-positive finding on the same regex alternative. Anchor the path match on API path shape rather than a bare `/merge`:\n- a `/<digits>/merge` segment;\n- `merges` and `merge_trains` segments in a slash-joined path with no blank before them;\n- `\\n`/`\\t`/`\\r` escapes turned into blanks before backslashes are stripped.\n\nAlso add `mergeRequestAccept`, or a rule that refuses any identifier glued to `merge` except the read names. Then make the docs list what is refused.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf6a155d9721e1a427414f873120f4c87f11f894/tools/hooks-rs/src/worker_permission.rs#L941-L958",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "956",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`/merge(\\W|$)` refuses ordinary prose in a worker's own-ticket write: \"ready for review/merge.\", \"squash/merge\", or a path like `src/merge.rs`. Each is refused with no grant route by both the `PreToolUse` hook and worker-permission, though the docs say prose passes.",
+      "body": "**The `/merge` alternative refuses ordinary prose and file paths.**\n\n`/merge(\\W|$)` has no path shape. Any `/merge` followed by a non-word character matches, in any field. Quotes are stripped first, so a `/merge` at the end of a JSON string matches too.\n\n**Trace.** The worker sends an own-ticket write `mcp__tracker__update` with `{\"id\":\"12\",\"body\":\"Rebased; ready for review/merge.\"}`, and `WORKER_TRACKER_OWN_KEYS=\"id body\"`.\n- The stripped text contains `review/merge.`. `.` is `\\W`, so the regex matches.\n- `run_secrets` (L634-646) denies the call in `PreToolUse`.\n- When the call is asked, `run()` (L1003) denies it with \"Refused with no grant route\", before the own-ticket allow at L1011.\n\nOther triggers that match the same way:\n- \"squash/merge\"\n- `src/merge.rs`, `docs/merge-policy.md`, `git/merge.c` in a changed-file list\n- `/merge-base`\n- a link ending in `/merge/...`\n\nThe old `names_merge` path matched `/merge` only after `gh ... api`, so these are new refusals. They contradict the doc comment at L939 and `worker-permission.md` L17 (\"prose such as 'ready to merge' pass\"). The result is the same kind of fault as the prior round's prose finding: a routine status comment sent to the user.\n\nNo test pins the boundary in either direction. The only read in the new test, `mergeable`, has no `/` before it. So a mutant that drops `(\\W|$)`, and with it refuses `/mergeable`, passes the suite.\n\n**Fix direction.** Use the path-shape anchor described in the companion finding on L953-957, and pin both sides with a test. For example:\n\n```rust\n#[test]\nfn a_path_or_prose_that_only_names_merge_is_not_a_merge() {\n    let ticket = Ticket::new(\"wpt-merge-path\", Some(\"id body\"));\n    for body in [\"ready for review/merge.\", \"see src/merge.rs\", \"GET /o/repo/pulls/1/mergeable\"] {\n        let verdict = ticket.ask(TOOL, json!({\"id\": \"12\", \"body\": body}));\n        assert_eq!(verdict.behavior, \"allow\", \"{body}: {}\", verdict.message);\n    }\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf6a155d9721e1a427414f873120f4c87f11f894/tools/hooks-rs/src/worker_permission.rs#L951-L957",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "949-957",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The MCP refusal strips backslashes instead of decoding escapes, so a review marker, `frozen-allow` or `size-waiver` written with a `-` or `:` escape inside a GraphQL string literal or a JSON-in-string request body passes both hooks, and the server decodes it into the real marker posted under the user's account.",
+      "body": "**An escaped marker inside a nested string gets past both MCP hooks.**\n\n`names_review_marker(&text)` and the word regex both match the serialized input after backslashes are stripped. Stripping is fine for text that lands as written. It is wrong for text the MCP server or the forge decodes once more, such as a GraphQL string literal or a request body that is itself a JSON string.\n\n**Trace.**\n1. The worker calls `mcp__gh__graphql` with a query whose comment body holds `review-cut: finding 3`.\n2. serde serializes the input as `review\\\\u002dcut:`. Stripping the backslashes leaves `reviewu002dcut:`.\n3. That matches neither `review-(cut|overrule):` nor the word list, so `worker-secrets` (`PreToolUse`) gives no decision. An auto-allow rule then runs the call; otherwise it reaches the grant route or the own-ticket allow.\n4. GraphQL decodes `-`, so the PR gets a `review-cut:` comment from the owner's account.\n\n`frozen-allow` and `size-waiver` pass the same way. Merge mutation names cannot be hidden like this, because GraphQL names take no escapes. A top-level escape in the tool input is not a way past either: Claude Code decodes it, and `to_string` writes back a plain `-`.\n\nThe Bash side has the same class of gap: `$'review\\x2dcut:'` passes `names_review_marker` too. But the MCP surface, and the `mcp__.*` `PreToolUse` hook that relies on this check, are new in this PR. Whether GitHub's GraphQL decodes `\\uXXXX` in string literals is server behavior; the GraphQL spec allows it (medium confidence).\n\n**Fix direction.** Decode `\\uXXXX` escapes, at any backslash depth, until the text stops changing, and only then match. Both callers share `mcp_users_own`, so one fix covers `run` (L1003) and `run_secrets` (L634).\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf6a155d9721e1a427414f873120f4c87f11f894/tools/hooks-rs/src/worker_permission.rs#L949-L957",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "3, 13-14",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "worker-secrets.md still says \"Event: `PreToolUse`, matcher `Bash`\" and \"Any other tool gets no decision\", which this PR made false: the hook now also runs on `mcp__.*` and denies an MCP call that carries a review marker, `frozen-allow` or `size-waiver`, a merge or enqueue tool name, or a merge mutation or `/merge` path.",
+      "body": "**The hook's own doc now says the opposite of what the hook does.**\n\nThis delta changes the `worker-secrets` hook in two ways:\n- `worker_launch.rs` registers `worker-secrets` on matcher `mcp__.*`.\n- `run_secrets` calls `mcp_users_own` before its `tool_name != \"Bash\"` return, and denies on a hit.\n\nThe PR's copy of `worker-secrets.md` still says:\n- L3: \"Event: `PreToolUse`, matcher `Bash`\"\n- L13-14: \"Any other tool gets no decision.\"\n\nThe doc never mentions MCP. `worker-permission.md` and `worker-launch.md` both link to it as the hook's doc, so a reader who follows either link gets a wrong account of the MCP refusal.\n\n**Fix:** make the header \"matcher `Bash` and `mcp__.*`\". Replace \"Any other tool gets no decision\" with a sentence on the MCP denial: it is the same closed check as `worker-permission`'s MCP refusal, run here so that an auto-allowed MCP call is covered, and no secrets-tool check runs on an MCP call.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf6a155d9721e1a427414f873120f4c87f11f894/.claude/hooks/commands/worker-secrets.md#L1-L14",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "953-955",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: dropping `enableAutoMerge`, `mergeBranch` or `(?i)` from the mcp_users_own regex passes every shipped test (no test input contains `mergeBranch` or `enableAutoMerge` in the input, none uses another letter case in the input)",
+      "body": "**Three parts of the fix's regex are untested.**\n\nThis is a fix commit, and the suite passes every one of these mutants of the regex it adds:\n\n- **Drop `|mergeBranch`.** `mergeBranch` appears in the tests only in Bash `gh api` commands (`push_gate_gh.rs`, `worker_permission_own.rs`), and those go through the shell pattern. No MCP input carries it.\n- **Drop `|enableAutoMerge`.** The only `EnableAutoMerge` in the tests is the tool name `mcp__tracker__EnableAutoMerge`. The `contains(\"merge\")` name check at L946 catches it before the regex runs.\n- **Drop `(?i)`.** Every MCP input uses the exact-case spelling. `names_review_marker` has its own `(?i)`, and tool names are lower-cased separately.\n\n**Missing cases.** Add these to the first loop of `a_merge_in_an_mcp_input_is_refused_and_a_read_or_prose_is_not` (`tests/worker_permission_ticket.rs`):\n\n```rust\n\"mutation { mergeBranch(input: {}) { clientMutationId } }\",\n\"mutation { enableAutoMerge(input: {}) { clientMutationId } }\",\n\"mutation { MERGEPULLREQUEST(input: {}) { clientMutationId } }\",\n\"add it to FROZEN-ALLOW\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf6a155d9721e1a427414f873120f4c87f11f894/tools/hooks-rs/src/worker_permission.rs#L951-L957",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "935-940",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment of `mcp_users_own` and worker-permission.md list the merge mutations as `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch`, but the regex also refuses `enableAutoMerge`; list it or drop it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "946",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A tool name containing `merge` or `enqueue` is refused whatever it does (a read-only `mcp__x__list_merge_queue`, a job-queue `mcp__jobs__enqueue_job`), and no test pins whether that is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "31-52",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The worker-secrets MCP test covers only a marker, a merge-named tool and `mergePullRequest`: no case for `frozen-allow` or `size-waiver` on the PreToolUse path, none for the quote/backslash stripping, and none that a Bash call with MCP-style text (`echo mergePullRequest`) is left to the shell rules, so dropping the `starts_with(\"mcp__\")` guard passes.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.7822905999999996,
+  "duration_ms": 386969,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 18719,
+    "cache_read": 394399,
+    "cache_creation": 73584,
+    "total": 486716
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 72,
+      "output": 57288,
+      "cache_read": 960683,
+      "cache_creation": 186213,
+      "cost_usd": 2.4900016
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 11273,
+      "cache_read": 115385,
+      "cache_creation": 67189,
+      "cost_usd": 0.292289
+    }
+  ],
+  "permission_denials": []
+}
