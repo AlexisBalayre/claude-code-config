@@ -199,7 +199,7 @@ fn planted_tree_with_a_matching_commondir_runs_none_of_its_commands() {
 
 #[test]
 fn planted_tree_in_the_linked_shape_is_refused_for_not_being_registered() {
-    // pinned::common_dir accepts this shape; only `git worktree list` tells it from a real one.
+    // The shape of a linked worktree's git dir: only `git worktree list` tells it from a real one.
     assert_planted_tree_is_refused("planted-linked", "worktrees/planted", "../..\n", false);
 }
 

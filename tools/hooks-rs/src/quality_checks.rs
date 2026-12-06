@@ -74,7 +74,6 @@ pub fn run() {
     let top = git(&project, &COMMON_DIR)
         .filter(|common| !cwd.is_empty() && common.starts_with('/') && !common.contains('\n'))
         .filter(|common| git(&cwd, &COMMON_DIR).as_ref() == Some(common))
-        .filter(|_| crate::pinned::common_dir(&cwd).is_ok())
         .and_then(|_| git(&cwd, &["rev-parse", "--show-toplevel"]))
         .filter(|top| registered(&project, top));
     if std::env::set_current_dir(top.unwrap_or(project)).is_err() {
