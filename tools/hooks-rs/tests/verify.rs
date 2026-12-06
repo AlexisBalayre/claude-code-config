@@ -425,6 +425,9 @@ fn second_run(test: &str, files: &[(&str, &str)]) -> (Repo, Output, Vec<String>)
     repo.commit(&[
         ("tools/hooks-rs/Cargo.toml", "[package]\n"),
         ("tools/hooks-rs/src/a.rs", "fn a() {}\n"),
+        // The files the docs-only check reads: without them it declines before any stamp.
+        ("tools/hooks-rs/build.rs", "fn main() {}\n"),
+        ("tools/hooks-rs/tests/t.rs", "#[test]\nfn t() {}\n"),
     ]);
     let first = repo.verify(&[]);
     assert_eq!(first.code, 0, "{}", first.stderr);
