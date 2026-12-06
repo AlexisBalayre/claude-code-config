@@ -1,0 +1,196 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:52:32.303Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47594600432",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47594600432",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2596a40ec8b26a7f086026770fcef843fadd1487",
+  "source": "pr",
+  "pr_number": 350,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "223-233",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`step_output` takes the *last* `# step <n>: ` marker in the captured tail. When the crate's own `cargo test` step fails, the step's output can hold a nested verify's markers, and the failing test names are lost.",
+      "body": "`step_output` looks for the **last** `\\n# step <n>: ` in the kept output:\n\n```rust\nlet from = output\n    .rfind(&format!(\"\\n{marker}\"))\n```\n\nThe marker is the same in every verify, nested ones included (`echo \"# step $i: $step\"`, L242). Since this PR, `tee` copies all of the gate script's output to stderr (L205). So a nested verify's stderr now contains `# step 3: cd tools/hooks-rs && cargo test --release --locked`.\n\n**How it is reached in this repo:**\n- `.claude/project.env` leaves `TYPECHECK_CMD`/`TEST_CMD` empty, so the real step 3 is `cd tools/hooks-rs && cargo test --release --locked`.\n- The `tests/verify.rs` fixtures that commit `tools/hooks-rs/Cargo.toml` run the same crate steps. Their assertions print the nested stderr when they fail, for example `assert_eq!(out.code, 0, \"{}\", out.stderr)` in `runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_the_crate`, `assert_crate_input` and `runs_the_crate_gates_when_the_stamp_cannot_be_trusted`.\n- libtest prints the `test <name> ... FAILED` lines first and the `---- <name> stdout ----` dumps after them. So `rfind` lands on the nested marker inside a dump, after every real FAILED line.\n- In what is left, `red_detail` matches only cargo's `error: test failed, to rerun pass `--test verify``. The trailing `failures:` list is indented, so it does not match.\n\n**Result:** `verify: red: cd tools/hooks-rs && cargo test --release --locked -- failing: verify`, with the failing tests missing. The verdict, exit code and step name are still correct. But this breaks the promise in `verify.md` that the detail comes from the text after the red step's own marker, and it hits exactly the case #337 targets: a red crate test in this repo.\n\n**Fix:** make the marker unique to the run. For example, pass a per-run token such as `std::process::id()` as the script's first argument, echo `# step $i of <token>: $step`, and search for that exact string. Taking the *first* match instead is weaker, because it fails once the 1 MiB trim drops the real marker.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2596a40ec8b26a7f086026770fcef843fadd1487/tools/hooks-rs/src/verify.rs#L223-L233",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "411-417",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the unlinked-file design of `tee` exists so a leftover background process cannot hang verify, but the only test, `keeps_the_output_of_a_step_that_leaves_a_process_behind`, passes on a pipe-based `tee` too.",
+      "body": "`tee` reads from an unlinked file with `read_at` (L195-220) so that a process a step leaves behind cannot hold verify open. That is the stated reason for the design in the PR body. The only test of it, `keeps_the_output_of_a_step_that_leaves_a_process_behind`, checks just the exit status (`Some(3)`) and that the output contains `out` and `err`.\n\nSuppose `tee` were changed back to a pipe, either through `Command::output()` with merged streams or by swapping `spawn_captured` for a pipe. The `(sleep 20 &)` child would keep the write end open, so the read would block for about 20 s. It would then return the same status and text, and every assertion would still pass. Plain `cargo test` has no per-test timeout, and no other test in `tools/hooks-rs` leaves a background process behind. So the suite would accept the very hang this change was written to remove.\n\nA time bound in the existing test pins the design:\n\n```rust\nlet start = std::time::Instant::now();\nlet (status, output) = tee(/* ... as now ... */).unwrap();\n// existing assertions\nassert!(start.elapsed() < std::time::Duration::from_secs(10), \"tee waited for the leftover process\");\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2596a40ec8b26a7f086026770fcef843fadd1487/tools/hooks-rs/src/verify.rs#L411-L417",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "242",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "When the step before the red one ends its output without a trailing newline, the red step's `# step n:` marker sticks to that line and is never found. `step_output` then falls back to the whole kept output, so the ` -- failing:` detail can come from a green step's text. Printing the marker with a leading newline (`printf '\\n# step %s: %s\\n'`) fixes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "203-208",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The inner `read_at` loop reads until it reaches the end of the file, including after the child has exited. A leftover process that writes faster than verify copies can therefore keep `tee` open and keep its buffer growing, despite the doc's 'cannot hold this call open'. Reading only up to the file length taken right after `try_wait` would close this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "130-139",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new lint-red suffix (`lint_detail = red_detail(...)` and `failing(&lint_detail)`) has no test, so dropping `lint_detail` passes the suite. Add a lead_verify/verify test where the stub fails `lint` with output such as `error: bad style`, and assert the red line ends in `-- failing: error: bad style`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "323-327",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The 160-character cut is tested with ASCII only, and the 1 MiB tail (`KEPT` and the `drain` arithmetic) is not tested at all. Add a multibyte `red_detail` test (`\"é\".repeat(300)` gives 160 chars, no panic) and a `tee` test that writes 3 MB followed by `error: last`, asserting the tail is kept and stays at most 1 MiB.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "254-263",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers a `run_steps` failure that is not a red step, such as a gate-lock refusal exiting 2 or a signal. That code must come back raw with no step named. No test covers a `step_output` call whose marker is missing either.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "278",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `red_detail` doc comment says 'the failing cargo test binaries and tests, at most `SHOWN` of them', but `SHOWN` caps only the tests (`tests.truncate(SHOWN)`), never the binaries. Suggested wording: 'the failing cargo test binaries and at most `SHOWN` failing tests'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "388",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`// The fast lane: one test binary, never a stamp.` repeats the `verify` doc comment ('runs that one cargo test binary and nothing else, and never stamps a tree'). That is a call-site duplicate under core.md §Comments' seam-duplication test, so delete it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "246, 346-350, 390",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Both `run_logged` and `verify()` turn `Option<&str>` into `[\"--test\", name]`, one of them through an intermediate `Vec`. `.args(test.into_iter().flat_map(|n| [\"--test\", n]))` does it inline (about -4 +1 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "279-323",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `red_detail`, the tuple-array dedup loop over binaries and tests is more machinery than needed, since cargo prints each failing test once and only binaries need dedup. The `names` join can also be shorter (about -6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "400-430",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`reads_only_the_red_step_s_output` repeats `red_detail` assertions that `names_the_first_error_line_of_another_gate` already makes. Its `red_detail(step_output(output, 2))` and `\"plain\"` fallback lines can go (-2 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.071595600000001,
+  "duration_ms": 456351,
+  "num_turns": 19,
+  "tokens": {
+    "input": 20,
+    "output": 23447,
+    "cache_read": 430626,
+    "cache_creation": 62080,
+    "total": 516173
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 126,
+      "output": 82067,
+      "cache_read": 2073894,
+      "cache_creation": 278978,
+      "cost_usd": 3.637752800000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 12414,
+      "cache_read": 275353,
+      "cache_creation": 112835,
+      "cost_usd": 0.43384280000000003
+    }
+  ],
+  "permission_denials": []
+}
