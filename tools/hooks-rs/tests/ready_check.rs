@@ -20,7 +20,7 @@ fn passes_a_reviewed_green_mergeable_pr() {
              PASS importants: no blocking important in the head's verdict\n\
              PASS threads: 0 of 0 threads unresolved\n\
              PASS merge-state: CLEAN\n\
-             PASS body: the four headings and a Proof line are there, with no \"Generated with\" footer\n\
+             PASS body: the four headings, the closing line and the Proof line are there, with no \"Generated with\" footer\n\
              PASS dashes: no U+2014 or U+2013 in the title or body\n\
              VERDICT: PASS\n"
         ),
@@ -435,7 +435,7 @@ fn passes_a_body_that_names_the_footer_inside_a_sentence() {
     ));
     assert_eq!(
         fixture.rows("body"),
-        ["PASS body: the four headings and a Proof line are there, with no \"Generated with\" footer"]
+        ["PASS body: the four headings, the closing line and the Proof line are there, with no \"Generated with\" footer"]
     );
 }
 

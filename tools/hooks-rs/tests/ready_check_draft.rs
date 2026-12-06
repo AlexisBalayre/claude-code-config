@@ -150,9 +150,40 @@ fn ignores_html_comments_in_the_body() {
         "\n<!-- One line: the door.\n     Proof: <test|check|removal>: <evidence> -->\n";
     let body = GOOD.replace("## Goal\n", "## Goal\n<!-- a comment -->\n") + template_tail;
     assert!(body_row("rcd-comment", &body).starts_with("PASS body:"));
-    // An unclosed comment hides the rest, the Proof line included.
-    let open = GOOD.replace("Proof:", "<!-- Proof:");
-    assert!(body_row("rcd-open-comment", &open).starts_with("FAIL body:"));
+    // A comment that opens a line and never closes hides the rest, as GitHub shows it.
+    let unclosed = format!("{GOOD}<!--\nunclosed, hides this\n");
+    assert!(body_row("rcd-open-comment", &unclosed).starts_with("PASS body:"));
+    let hides_proof = GOOD.replace("Proof:", "<!-- Proof:");
+    assert!(body_row("rcd-hidden-proof", &hides_proof).starts_with("FAIL body:"));
+}
+
+#[test]
+fn leaves_a_quoted_comment_opener_alone() {
+    // Quoted in a code span or a fence, a `<!--` hides nothing, and so does one mid-line with no
+    // `-->` after it.
+    for (at, tail) in [
+        "Quote `<!--` here.\n",
+        "```\n<!--\n```\n",
+        "~~~\n<!--\n~~~\n",
+        "a <!-- b\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let body = GOOD.replace("None.\n", &format!("None.\n\n{tail}"));
+        let row = body_row(&format!("rcd-quoted-{at}"), &body);
+        assert!(row.starts_with("PASS body:"), "{tail}: {row}");
+    }
+    let body = GOOD.replace("Proof: test: it_works", "`<!--`\n\nProof: test: it_works");
+    assert!(body_row("rcd-quoted-last", &body).starts_with("PASS body:"));
+}
+
+#[test]
+fn takes_a_size_line_only_when_it_shows() {
+    let tmp = sized("rcd-hidden-size", 400);
+    let hidden = GOOD.replace("Closes #1", "<!-- Size: nope -->\n\nCloses #1");
+    let out = check(tmp.path(), &hidden, Some("feature"));
+    assert!(size_row(&out).starts_with("FAIL size:"), "{}", out.text());
 }
 
 #[test]

@@ -22,23 +22,70 @@ statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
 
+/// The body as GitHub shows it, less its hidden comments. A comment is a `<!--` that opens a
+/// line (an HTML block, which hides the rest of the body when unclosed), or a mid-line `<!--`
+/// with a `-->` after it. Nothing inside a fenced block or an inline code span is a comment.
+pub(crate) fn visible_body(body: &str) -> String {
+    let mut out = String::new();
+    let (mut fenced, mut hidden, mut at) = (false, false, 0);
+    while at < body.len() {
+        let end = body[at..].find('\n').map_or(body.len(), |n| at + n + 1);
+        let line = &body[at..end];
+        at = end;
+        let mut keep = 0;
+        if hidden {
+            let Some(close) = line.find("-->") else {
+                continue;
+            };
+            (hidden, keep) = (false, close + 3);
+        } else {
+            let opener = line.trim_start();
+            if opener.starts_with("```") || opener.starts_with("~~~") {
+                fenced = !fenced;
+                out.push_str(line);
+                continue;
+            }
+            if fenced {
+                out.push_str(line);
+                continue;
+            }
+        }
+        let mut i = keep;
+        while i < line.len() {
+            if line[i..].starts_with('`') {
+                let run = line[i..].bytes().take_while(|&b| b == b'`').count();
+                let span = line[i + run..].find(&"`".repeat(run));
+                i += run + span.map_or(0, |n| n + run);
+            } else if line[i..].starts_with("<!--") {
+                let block = i <= 3 && line[..i].trim().is_empty();
+                let close = line[i + 4..].find("-->").map(|n| i + 4 + n + 3);
+                if close.is_none() && !block && !body[at - line.len() + i + 4..].contains("-->") {
+                    i += 4;
+                    continue;
+                }
+                out.push_str(&line[keep..i]);
+                match close {
+                    Some(close) => (keep, i) = (close, close),
+                    None => (hidden, keep, i) = (true, line.len(), line.len()),
+                }
+            } else {
+                i += line[i..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        out.push_str(&line[keep..]);
+    }
+    out
+}
+
 /// What is wrong with a PR body's layout, empty when it is right. The rule is written here and
 /// in the `pr-description` template: the four headings; after `## Merge danger`, one of `Closes #N`,
 /// `Part of #N`, `Refs #N` or `No issue` alone on its line with no period; a
 /// `Proof: <test|check|removal>: <evidence>` line after a blank line, as the last line of the
 /// body; no `Generated with` footer.
 pub(crate) fn body_layout(body: &str) -> Vec<String> {
-    // An HTML comment does not render, so it is no part of the layout: the template's own
-    // trailing comment must not count as text after the Proof line.
-    let mut visible = String::new();
-    let mut rest = body;
-    while let Some(open) = rest.find("<!--") {
-        visible.push_str(&rest[..open]);
-        rest = rest[open..]
-            .find("-->")
-            .map_or("", |end| &rest[open + end + 3..]);
-    }
-    visible.push_str(rest);
+    // A comment does not render, so it is no part of the layout: the template's own trailing
+    // comment must not count as text after the Proof line.
+    let visible = visible_body(body);
     let body = visible.as_str();
     let mut wrong: Vec<String> = ["## Goal", "## What changed", "## Done", "## Merge danger"]
         .iter()
@@ -154,7 +201,7 @@ fn check_draft(file: &str, branch: Option<&str>) -> ! {
             exit(2)
         });
         let count = crate::added_lines::count(&base, branch).unwrap_or_else(|code| exit(code));
-        let noted = body.lines().any(|line| {
+        let noted = visible_body(&body).lines().any(|line| {
             line.strip_prefix("Size:")
                 .is_some_and(|why| !why.trim().is_empty())
         });
@@ -498,7 +545,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
 
     let wrong = body_layout(&body);
     let detail = if wrong.is_empty() {
-        "the four headings and a Proof line are there, with no \"Generated with\" footer".to_owned()
+        "the four headings, the closing line and the Proof line are there, with no \"Generated with\" footer".to_owned()
     } else {
         wrong.join(", ")
     };
