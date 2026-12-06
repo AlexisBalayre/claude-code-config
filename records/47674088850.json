@@ -1,0 +1,206 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T16:45:20.549Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47674088850",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47674088850",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5dd62cbcffc27e49d2e094768e951844f080694e",
+  "source": "pr",
+  "pr_number": 367,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "141-151, 263-267",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "carryMinorOnlyVerdict runs before the skip-duplicate check and never asks whether the new head already has its own review record, so a re-run of a synchronize event can overwrite that head's own important-finding verdict with the old head's 'no blocking issues'.",
+      "body": "**The new carry never checks whether the new head already has a verdict of its own.** `carryMinorOnlyVerdict` looks only at the old head's record (`ownMinors(records, before)`). `main` calls it at L263-267, before `decideMode` reaches `skip-duplicate` (L292). Before this PR, `skip-duplicate` was the check that kept a re-sent synchronize run off a head that already had a record.\n\n**How it happens:**\n1. Head B gets a round that lists only nits, and its status is `success` / `no blocking issues`.\n2. The author pushes H, which edits only B's nit lines. H's run misses the carry. Two things can cause that:\n   - `persist-metrics` runs outside the `claude-review-<PR>` concurrency group, so B's record may not be written yet. The 30 s retry at L255-261 fires only when there are zero records.\n   - A transient `gh` or fetch error, which `keepVerdict` swallows.\n3. H gets a real round, finds an important, and H's status becomes `success` / `1 important finding(s)`. H now has its own record.\n4. The owner re-runs H's synchronize run. A re-run replays `github.event`, so `REVIEW_BEFORE_SHA` is still B and `REVIEW_AFTER_SHA` is still H. B's record is persisted by then, so the carry posts `Verdict kept from <B>; no blocking issues` over H's own status.\n5. `ready-check` reads the count after the last `; ` and sees 0 importants on a head whose own round found one.\n\nForce-pushing back to B and then re-pushing H reaches the same path.\n\nThe rebase-only carry (`carryOverVerdict`, L243) has the same ordering, but that predates this PR. Since both carries now go through `keepVerdict`, the same guard could protect both.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5dd62cbcffc27e49d2e094768e951844f080694e/tools/review/src/review-preflight.script.ts#L141-L151\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5dd62cbcffc27e49d2e094768e951844f080694e/tools/review/src/review-preflight.script.ts#L263-L267",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "140-152, 263-267",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: nothing in the suite runs `carryMinorOnlyVerdict` or `keepVerdict`, so a mutant that passes every test would post a kept success status on a head the diff did not clear.",
+      "body": "**Test adequacy.** Only the pure helpers have tests (`onlyMinorLines`, `minorRanges`, `ownMinors`, `keptDescription`). Nothing under `tools/review/test` imports or runs `review-preflight.script.ts`. Yet the composition in the script is where the safety property actually holds: a `success` status is POSTed only when every check passes. None of these checks has a test:\n- the `ownMinors` null check;\n- `merge-base --is-ancestor`;\n- `rev-list --merges`;\n- the `-U0 --no-renames` diff arguments;\n- the `keepVerdict` guards.\n\nEach of these mutants passes the whole suite and writes a kept `success` on a head no one cleared:\n- replacing the `samePush` callback's last line with `return true`;\n- dropping the ancestor or merges check;\n- dropping `-U0`.\n\nThe script's `import.meta.url` guard already lets tests import it without side effects. Another option is to move the `samePush` body into an exported function in `kept-verdict.utils.ts` that takes injected `git`/`gitOk`. Then cover accept-on-linear-nit-only, refuse-on-merge, refuse-on-non-ancestor and refuse-without-a-record.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5dd62cbcffc27e49d2e094768e951844f080694e/tools/review/src/review-preflight.script.ts#L140-L152",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "16-20, 346-349",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "ready-check trusts any `claude-review` status without checking its creator, so any token with `statuses: write` can set the verdict; this PR also lets a forged `Verdict kept from x; no blocking issues` pass the `review` row on any earlier bot review.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "497",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`.unwrap_or(&description)` after `rsplit(\"; \").next()` can never run: `rsplit` always yields at least one item, so the fallback is an unreachable guard (core.md §Altitude).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "124-131",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`ownMinors` has one caller (`carryMinorOnlyVerdict`); inlining `newestCleanRecord(records.filter(...))?.minors ?? null` there drops the export, import and doc block (~-9 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "58-63",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "With the only caller passing `--no-renames`, the `paths[1] !== paths[2]` check and the `rename |copy |similarity ` regex alternatives in `onlyMinorLines` cannot fire; optional cut, since the fail-closed parser comment is a real WHY.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/pr-state-labels.yml",
+      "line": "121-125",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment says only `setCommitStatus` in post-review writes the `claude-review` description; the preflight's `keepVerdict` now writes `Verdict kept from <sha>; <count>` too (the end-anchored regex still parses it correctly).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "121",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Item 1 still says a rebase-only push \"copies that status\", but both carry paths now post the rewritten `Verdict kept from <sha>; <count text>` description, not the old one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/.claude-plugin/plugin.json",
+      "line": "4",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The core plugin bump 1.0.9→1.0.10 has no content change behind it: ready-check.md lives in `.claude/hooks/commands/`, outside `plugins/core/`, and ADR 0001 ties a bump to a change under `plugins/<p>/`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "96-98",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The test titled \"refuses a hunk in a second file\" concatenates two `a.ts` diffs, and no test accepts several in-range hunks across two files, so a parser that stops after the first accepted hunk or loses `file` between headers goes uncaught.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "17",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `Verdict kept from ` prefix is a hand-written literal on both the TypeScript producer and the Rust consumer (`ready_check.rs` `starts_with`), and no test pins them together, so a rename on one side passes both suites.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "57-77",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test shows that `onlyMinorLines` ignores `\\ No newline at end of file` and content lines that look like headers (e.g. `-new file ...`), so a later strict-unknown-line branch would go unnoticed.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "65-75",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The kept-verdict check limits a nit-only push by line count only, not by content, so one nit line can be replaced with any amount of new code, or a guard inside a nit range deleted, and the head still gets CI's `success` with no review.",
+      "refutation": "The mechanics are accurate: `onlyMinorLines` reads only hunk headers, and an equal-or-shrinking hunk inside a nit range passes. But keeping the verdict on a push that changes only a round's minor lines, with no review of their content, is the behaviour ticket #356 approves. Checking content would need the round the feature exists to skip. The code adds bounds on top of that: no growing hunks, no nit range over 20 lines, renames, new files and mode changes refused, and only owner-triggered runs. What remains is wording: the PR body's \"cannot smuggle new code\" overstates the guarantee."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.957905100000001,
+  "duration_ms": 450619,
+  "num_turns": 18,
+  "tokens": {
+    "input": 18,
+    "output": 20673,
+    "cache_read": 479303,
+    "cache_creation": 78796,
+    "total": 578790
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 160,
+      "output": 88899,
+      "cache_read": 2984031,
+      "cache_creation": 360604,
+      "cost_usd": 4.4148342
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 18167,
+      "cache_read": 448049,
+      "cache_creation": 126592,
+      "cost_usd": 0.5430709
+    }
+  ],
+  "permission_denials": []
+}
