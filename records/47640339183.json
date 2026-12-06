@@ -1,0 +1,123 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T10:54:15.272Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47640339183",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47640339183",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e54dea095d552a7dafd5f478adf750ba9581eda6",
+  "source": "pr",
+  "pr_number": 325,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d8d1bc23ae0e3c15a05ce7d850a701a53a8b23b0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "26",
+      "description": "Step 2 says the `pre-push` hook runs `claude-hooks verify`. It does not: `pre_push.rs` only looks for a green verify stamp for the pushed tree and blocks the push when there is none. Following the guide, an adopter finds that every first push is blocked, and the guide never tells them to run verify themselves.",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "28, 140-152",
+      "description": "Step 2 says guards runs FORMAT_FIX_CMD/LINT_CMD 'and the config files they load, outside the sandbox', then offers only the project.env deny as the fix. Step 6's two-path deny block does not cover the code those commands load (eslint.config.*, package.json, node_modules/.bin) or the git directory where the guards git hooks copy and hash-check the binary. A sandboxed session can still get code run unsandboxed at the next Stop or the user's next commit or push.",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "3, 9-13, 138-165",
+      "description": "The step order leaves the adopter locked out. Step 1 turns on `guards`, whose blocking hooks refuse every call until the binary exists, but the binary is installed only at the end of step 6, and line 161 says to run the setup script from Claude Code. Done in a session, steps 2 to 6 have their Edit, Write and Bash calls refused, and so does the setup script itself.",
+      "status": "resolved"
+    },
+    {
+      "file": null,
+      "line": null,
+      "description": "The PR closes #314 with `Closes #314`, so every Done-when item is claimed. Its `## Done` list leaves this item out, and the PR body names no one who ran the guide on a clean repository. The only proof it gives is the drift test. No changed file can meet the item, because the proof lives outside the repo. The PR body should say who ran the guide and on which repository, or change the closing line to `Refs #314`.",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154-170",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "In a linked worktree `.git` is a file (`gitdir: <path>`). `Edit(/.git/**)` matches paths under `.git/`, not the file `.git` itself, and the new worktree sentence only adds the common git directory. So with Edit/Write allowed, a session can point the worktree's `.git` at a fake git directory it wrote, holding a `config` with `core.fsmonitor` or `diff.external`. The Stop hooks run `git diff`/`ls-files` outside the sandbox even when both commands are empty, and the user's own `git diff`/`git commit` (the guide's 'read the diff first') then runs the planted command with the user's rights. This breaks the guide's claim that emptying the commands is enough for a session you do not trust.",
+      "body": "**Concern.** This change adds `Edit(/.git/**)` to protect the git hooks and the binary copy they run. For a linked worktree, it says to deny only the common git directory. But in a linked worktree, `.git` is a **file** that tells git where its git directory is. With gitignore-style matching, `/.git/**` covers what is inside a `.git/` directory, not the path `.git` itself. The guide itself says the Edit and Write tools ignore the sandbox, so the `./.git` `denyWrite` entry does not stop them. A session can therefore rewrite `.git` to `gitdir: <somewhere it wrote>`, and that fake git directory can hold a `config` with `core.fsmonitor = <cmd>`.\n\n**What runs it, outside the sandbox:**\n- The guards `comment-pruner` Stop hook runs `git diff HEAD --name-only` and `git ls-files --others` whether `FORMAT_FIX_CMD`/`LINT_CMD` are set or not. It needs only `SOURCE_EXTENSIONS`, which the guide's minimum sets (`tools/hooks-rs/src/comment_pruner.rs`, around lines 113-127). `convention-spot-check` makes the same calls once `.claude/spot-checks.tsv` holds rules (`convention_spot_check.rs:74-76`). `quality-checks` returns early when both commands are empty, so it is not affected.\n- The user's own `git diff` / `git commit`, which step 6 now tells them to run after reading the diff. There `diff.external` and `core.fsmonitor` from the planted config run with the user's rights.\n\nThe repository already treats this route as real. `quality_checks.rs:50-51` names \"a repointed .git file\", and `tests/board.rs:845-858` plants a `gitdir:` file with `core.fsmonitor` and asserts the command ran.\n\nSo \"If you do not trust a session, leave both commands empty for it\" is not enough. That sentence and `Edit(/.git/**)` are both new in this change. This finding rests on how Claude Code matches permission paths, hence medium confidence.\n\n**Fix.** Add `\"Edit(/.git)\"` beside `\"Edit(/.git/**)\"`. In the linked-worktree sentence, say to deny each worktree's `.git` file as well as the common git directory, for both Edit and `denyWrite`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/e54dea095d552a7dafd5f478adf750ba9581eda6/docs/how-to/adopt-the-plugins.md#L154-L170>",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154-167",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The sandbox block now sets `\"enabled\": true` and says the `denyWrite` entries apply only while the sandbox is on, but it leaves `allowUnsandboxedCommands` at its default (true). A session can then rerun a command with `dangerouslyDisableSandbox`, which goes through the ordinary permission rules. Under an allow rule such as this template's `Bash(cp *)` / `Bash(mv *)`, it runs with no prompt and no `denyWrite`. One `cp` overwrites `.claude/bin/claude-hooks`, which the Stop hooks run directly with no hash check, or writes into the newly denied `.git`.",
+      "body": "**Concern.** Step 6 now enables the sandbox explicitly (`\"enabled\": true`) and adds: \"The `denyWrite` entries apply only while the sandbox is on.\" It does not set `allowUnsandboxedCommands`, which defaults to `true`. With that default, a session can retry a Bash call with `dangerouslyDisableSandbox`. The retry goes through the ordinary permission rules, and `denyWrite` does not apply to it.\n\nThis template's `.claude/settings.json` allows `Bash(cp *)` and `Bash(mv *)`. An adopter with allow rules like those gets that retry with no prompt. It can then write to every `denyWrite` path:\n- `.claude/bin/claude-hooks`. The session hooks run it directly (`\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks …`); only the git hooks check its sha256. Overwriting it takes over every hook and defeats the \"leave both commands empty\" advice.\n- `.claude/project.env`.\n- The newly denied `.git`.\n\nThe repository already closes this route elsewhere: section 5's managed settings and `.claude/worker/worker-settings.json:20` both set `\"allowUnsandboxedCommands\": false`. Without a matching allow rule, the retry asks the user first, so the silent case needs an allow list like the template's. This finding rests on how Claude Code handles the escape hatch, hence medium confidence.\n\n**Fix.** Add `\"allowUnsandboxedCommands\": false,` under `\"enabled\": true,` in the step 6 block. Say in the prose that the denies hold only with it set.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/e54dea095d552a7dafd5f478adf750ba9581eda6/docs/how-to/adopt-the-plugins.md#L154-L167>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "326-328",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewrapped comment above the crate-inputs test leaves line 327 at about 130 characters, against about 100 for its neighbours, and line 328 is a two-word orphan. Rewrap the three lines to about 100 columns.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6537270999999996,
+  "duration_ms": 321643,
+  "num_turns": 10,
+  "tokens": {
+    "input": 14,
+    "output": 9487,
+    "cache_read": 320288,
+    "cache_creation": 46441,
+    "total": 376230
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 52,
+      "output": 31225,
+      "cache_read": 807112,
+      "cache_creation": 128865,
+      "cost_usd": 1.5697783999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 1925,
+      "cache_read": 65562,
+      "cache_creation": 23249,
+      "cost_usd": 0.08394869999999999
+    }
+  ],
+  "permission_denials": []
+}
