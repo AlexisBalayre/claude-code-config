@@ -1,0 +1,194 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T10:46:46.564Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47639508663",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47639508663",
+  "actor": "AlexisBalayre",
+  "commit_sha": "640904e9190e7375e31548a17911fa69dfa79dcd",
+  "source": "pr",
+  "pr_number": 351,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "34",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Both setups take the pin from the `.claude/project.env` of the worktree they run in. The refusal message and the README both say a rerun \"re-pins every worktree\", which tells the user that location doesn't matter. The README Quickstart has the user run `bash setup.sh` in the main checkout, then `/adapt-to-project` in a separate worktree, which fills `LINT_CMD`, `INSTALL_CMD`, `DEPS_*`. So the first adaptation commit is always refused, and the obvious recovery (rerunning setup in the main checkout) refuses again.",
+      "body": "**The refusal tells users to rerun setup but not where, and rerunning in the documented place doesn't clear it.**\n\nThe pin is taken from the `.claude/project.env` of the checkout setup runs in:\n- `setup.sh` does `cd \"$(git rev-parse --show-toplevel)\"` (line 20), then computes `PIN` (lines 25-26).\n- `claude-hooks-setup` requires the cwd to be the worktree top (line 24), then computes `pin` (lines 56-57).\n\nBut every message makes it sound as if location doesn't matter:\n- `setup.sh:34`: \"run bash setup.sh (it re-pins every worktree)\"\n- `plugins/guards/scripts/claude-hooks-setup:114`: \"rerun claude-hooks-setup (it re-pins every worktree of this repository)\"\n- `plugins/guards/README.md:5`: \"A rerun of the setup re-pins every worktree of the repository.\"\n\n**The template's own onboarding flow runs into this:**\n1. README Quickstart step 1 (`README.md:152`) runs `bash setup.sh` in the main checkout. The template's `.claude/project.env` has `LINT_CMD=\"\"`, `INSTALL_CMD=\"\"`, `DEPS_LOCKFILES=\"\"` and `DEPS_DIRS=\"\"`, and those are the lines that get pinned.\n2. Step 2 (`README.md:160`) runs `/adapt-to-project` in a worktree. That skill fills those keys (`.claude/skills/adapt-to-project/SKILL.md` §4.1) and then commits (§9).\n3. pre-commit refuses the commit, which is what the ticket asked for.\n4. The user reruns `bash setup.sh` in the main checkout, where the README told them to run it. That pins the same empty lines again, so the next commit is refused too. Only a rerun inside the adapt worktree clears it.\n\nThe PR body says \"A rerun re-pins every worktree to the lines of the checkout it ran in\", but the user-facing text drops the part about which checkout. The procedure the body declares only covers branches that still hold the old lines after a trunk change. It doesn't cover the branch that makes the change.\n\n**Fix:**\n- Say in both messages and in the guards README that the rerun pins the lines of the checkout it runs in.\n- Add a step to the adapt skill / Quickstart: rerun setup in that worktree after reading the diff.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/640904e9190e7375e31548a17911fa69dfa79dcd/setup.sh#L33-L34\nhttps://github.com/AlexisBalayre/claude-code-config/blob/640904e9190e7375e31548a17911fa69dfa79dcd/plugins/guards/scripts/claude-hooks-setup#L113-L114",
+      "suggestion": "[ \"\\$pinned\" = \"$PIN\" ] || { echo \"$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since setup: refusing to run them; read the diff of the whole file (setup.sh sources it), then run bash setup.sh in this checkout (it pins this checkout's lines for every worktree)\" >&2; exit 1; }"
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "114",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The plugin hook's refusal says a rerun \"re-pins every worktree of this repository\" without saying the pin comes from the checkout the rerun happens in; same root cause as the setup.sh:34 finding.",
+      "body": "Same root cause as the finding on `setup.sh:34`: setup computes the pin from the project.env of the checkout it runs in (lines 56-57, after the git-root check at line 24). The message, and `plugins/guards/README.md:5` (\"A rerun of the setup re-pins every worktree of the repository\"), don't say so. So a user who reruns setup in a different checkout than the one holding the new lines gets refused again. Name the checkout in both places.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/640904e9190e7375e31548a17911fa69dfa79dcd/plugins/guards/scripts/claude-hooks-setup#L113-L114",
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "20",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The row no longer says the binary runs the checkout's `project.env` commands unpinned. That is still true outside the git hooks.",
+      "body": "The PR removes \"the binary runs the checkout's `.claude/project.env` commands, which the hash does not cover\" and replaces it with a refusal that only applies to the git hooks.\n\nThis row covers the binary that **the guards plugin's hooks** run, and the plugin's session hooks still run it outside the sandbox, reading the checkout's project.env with no pin:\n- `plugins/guards/hooks/hooks.json` runs `claude-hooks quality-checks` on `Stop`.\n- `tools/hooks-rs/src/quality_checks.rs:69-70` loads the checkout's config. Line 90 runs `ensure_deps` (which runs `INSTALL_CMD`), and lines 96/101 run `FORMAT_FIX_CMD` and `LINT_CMD`. None of these checks a hash.\n\nSo a Claude session opened on a hostile branch still runs that branch's `FORMAT_FIX_CMD` / `LINT_CMD` / `INSTALL_CMD`. Closing the plain-`git commit` path is what #348 asked for. But the row now reads as if the commands are covered, and the README's \"Other keys may change freely\" points the same way, even though `FORMAT_FIX_CMD`, `TYPECHECK_CMD` and `TEST_CMD` are executed too. Keep a clause for the session path.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/640904e9190e7375e31548a17911fa69dfa79dcd/docs/explanation/security-model.md#L20-L20",
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "25",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test fails if the comment filter is removed from `setup.sh`.",
+      "body": "**Test adequacy.** `PINNED` at `setup.sh:25` first drops comment lines (`grep -a -v '^[[:space:]]*#'`). If that grep is deleted, no test fails:\n- `tools/hooks-rs/tests/setup.rs` `hooks_refuse_commands_in_project_env_that_changed_since_setup` (lines 459-489) only changes `GATE_SLOTS` in its not-refused step.\n- None of its edits contains a `#` line.\n- The comment case (`# LINT_CMD was here`) exists only in `guards_setup.rs`, which drives `claude-hooks-setup`, not `setup.sh`.\n\nWithout the filter, a comment that mentions a pinned key would trigger false refusals in this repo's own hooks.\n\nFix: make the not-refused step's write at `setup.rs:467` include a comment naming a pinned key, e.g. `\"# LINT_CMD old\\nLINT_CMD=\\\"true\\\"\\nGATE_SLOTS=5\\n\"`, and keep the `hooks_log() == \"pre-commit\\n\"` assertion.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/640904e9190e7375e31548a17911fa69dfa79dcd/tools/hooks-rs/tests/setup.rs#L459-L489",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "113",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no test fails if the `cd` is dropped.",
+      "body": "**Test adequacy.** Both hooks `cd` to the top level before hashing: `cd \"$top\" &&` here, and `cd \"$(git rev-parse --show-toplevel)\" &&` at `setup.sh:33`. No test fails if either `cd` is removed:\n- `run_named_hook` in `guards_setup.rs` runs the hook with `current_dir(world.project())`, the root.\n- `setup.rs` commits through `repo.git(\"repo\", ...)`, also from the root.\n- setup.rs's only linked-worktree commit stops at the missing-binary check before it reaches the pin check.\n\nImpact is limited: git itself runs `pre-commit`/`pre-push` at the worktree top, so a real `git commit` from a subdirectory behaves the same either way. The `cd` matters only when a tool or a person runs the hook from a subdirectory. Still, the line the fix relies on isn't covered.\n\nFix: after a setup with a pinned project.env, run the hook from a subdirectory (`current_dir(world.project().join(\"sub\"))`) and assert success. Add the same for setup.sh's hook.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/640904e9190e7375e31548a17911fa69dfa79dcd/plugins/guards/scripts/claude-hooks-setup#L113-L114",
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "23",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "setup.sh falls back to `HASH=sha256sum` without checking it exists, so on a host with neither `shasum` nor `sha256sum` setup now aborts under `set -euo pipefail` with a bare 'command not found'. Before this PR it needed neither, and claude-hooks-setup (lines 18-21) refuses this case with a clear message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "111",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The documented rerun triggers don't include the newly pinned keys: the lead skill's post-merge step reruns `bash setup.sh` only when `tools/hooks-rs` or `setup.sh` changed, and setup.sh's header says to rerun only after a pull that changes tools/hooks-rs. After a merge that changes LINT_CMD/INSTALL_CMD/DEPS_*, every worktree's next commit is refused until someone reruns setup. Add the four project.env keys to both lists.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "468, 480",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The setup.sh test exercises only pre-commit. Both hooks come from one heredoc loop, so a pre-commit-only regression is unlikely, but one `git push` refusal assertion (reusing the remote from `installs_hooks_that_run_the_binary_of_the_checkout_they_fire_in`) would cover pre-push the way guards_setup.rs does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "505-513",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`a_fresh_setup_still_runs_the_binary_with_the_commands_in_project_env` is mostly covered by `a_change_to_another_key_or_a_comment_is_not_refused`, which also runs setup over a project.env with LINT_CMD and asserts the hook succeeds. The only thing the fresh test adds is the `ran`-marker check (about -10 lines if it's folded in).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "56",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`|| true` in `pinned_cmd` is never needed in claude-hooks-setup (`set -eu` without pipefail, so the pipeline's status is `cut`'s) or in its generated `#!/bin/sh` hook. Only setup.sh's copy, under pipefail, needs it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "5",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new README sentences could be shorter: \"Other keys may change freely\" is already implied by the line before it, the re-pin sentence repeats the hook messages, and the two \"deny sandboxed sessions writes to ...\" sentences can be merged into one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "31-35",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "setup.sh's hooks still run `$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks` without a hash check. `.claude/bin/` is only gitignored, so a branch can force-commit its own binary and a plain `git commit` on it runs that binary, which bypasses the new project.env pin for this repository. #331 closed this for the plugin only.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.546778600000002,
+  "duration_ms": 444878,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 20430,
+    "cache_read": 346870,
+    "cache_creation": 65598,
+    "total": 432912
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 136,
+      "output": 84903,
+      "cache_read": 2639642,
+      "cache_creation": 314880,
+      "cost_usd": 3.997726400000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 60,
+      "output": 17211,
+      "cache_read": 555122,
+      "cache_creation": 128524,
+      "cost_usd": 0.5490522000000001
+    }
+  ],
+  "permission_denials": []
+}
