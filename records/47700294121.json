@@ -1,0 +1,103 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T20:56:47.227Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47700294121",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47700294121",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7192549254076dc6c909f9f6350b06b458ab3312",
+  "source": "pr",
+  "pr_number": 370,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "0a7d80be9d2697e8c26775aa671d7a955c7009f4",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/settings.json",
+      "line": "23-30",
+      "description": "Root cause: the new allow rules use the cwd-relative program `.claude/bin/claude-hooks`. A worker loads its worktree's own `.claude/settings.json`, so the rules apply to workers too. The launcher denied the lead-only verbs to workers in only two spellings (`{exe} {verb} *` and `claude-hooks {verb} *`). Together with a user `excludedCommands` entry, a worker could run `worker-tmux read`/`list` or `grant show` unsandboxed and with no prompt, or plant `sub/.claude/bin/claude-hooks` and escape the sandbox. `board` had the same root cause.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".claude-plugin/marketplace.json",
+      "line": null,
+      "description": "The ticket says \"Ship it as a fourth marketplace plugin, `lead`, with its test.\" Its Done line says \"Done when a clone, after `bash setup.sh` and `/plugin install lead@claude-code-config`, has all three.\" The PR closes the ticket with \"Closes #369\", which claims every item. `.claude-plugin/marketplace.json` lists only `core`, `review` and `guards`, so `lead@claude-code-config` does not resolve and the Done condition is not met. The PR body gives a reason for leaving the plugin out. It says a marketplace plugin would run in every non-lead session and drain the inbox there. But the owner's ticket asked for the plugin, so `Closes #369` overclaims. Either use `Refs #369` and leave the plugin question open, or have the owner amend the ticket's item 1 and Done line.",
+      "status": "unresolved",
+      "resolution": null
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1231-1243",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new test checks three hard-coded deny strings and never reads `.claude/settings.json`. If a lead verb or a new program spelling is later added to that allow list without a matching worker deny, the suite still passes, and this PR's own comment warns about exactly that drift. A test that `include_str!`s the checked-in settings (as line 19 already does for `worker-settings.json`) and checks that every allowed non-worker claude-hooks verb has a matching `Bash(<prefix>claude-hooks <verb> *)` deny would keep the two lists in step. It would also force a decision on `ready-check *`, which is allowed but not in the deny loop.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not read docs/conventions/testing.md, the ci-and-agent-config skill, or .claude/README.md (where it was asked to look for prose listing the denied verbs or spellings). Its stale-docs check therefore covered only a grep for check-dashes/added-lines."
+    },
+    {
+      "component": "qa",
+      "description": "The qa reviewer did not read docs/conventions/testing.md. Its suggested test follows the sibling tests in the file rather than the doc."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2714629000000002,
+  "duration_ms": 188368,
+  "num_turns": 10,
+  "tokens": {
+    "input": 14,
+    "output": 6711,
+    "cache_read": 259013,
+    "cache_creation": 43950,
+    "total": 309688
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 19628,
+      "cache_read": 607023,
+      "cache_creation": 97662,
+      "cost_usd": 1.1342846000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 4987,
+      "cache_read": 57388,
+      "cache_creation": 32615,
+      "cost_usd": 0.13717830000000003
+    }
+  ],
+  "permission_denials": []
+}
