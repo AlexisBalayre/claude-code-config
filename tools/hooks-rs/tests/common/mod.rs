@@ -526,7 +526,7 @@ pub fn ready_pr(number: u64, head: &str) -> serde_json::Value {
         "mergeStateStatus": "CLEAN",
         "reviews": [review("2026-10-29T10:00:00Z", head)],
         "title": "feat: a change",
-        "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\nProof: test: it_works\n\n## Merge danger\n\nNone.\n",
+        "body": "## Goal\n\nShip it.\n\n## What changed\n\n- A file.\n\n## Done\n\n- [x] It works: a test.\n\n## Merge danger\n\nNone.\n\nCloses #1\n\nProof: test: it_works\n",
     })
 }
 
