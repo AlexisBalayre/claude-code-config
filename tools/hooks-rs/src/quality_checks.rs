@@ -46,6 +46,20 @@ pub fn xargs(cmd: &str, files: &[String]) -> (bool, Vec<u8>) {
     (ok, output)
 }
 
+/// Whether `top` is the project's main checkout or a worktree git registered for it. A tree a
+/// session built beside them, its `.git` and `commondir` pointed back here, is neither, and its
+/// project.env is the session's to write.
+fn registered(project: &str, top: &str) -> bool {
+    let Ok(top) = Path::new(top).canonicalize() else {
+        return false;
+    };
+    git(project, &["worktree", "list", "--porcelain"]).is_some_and(|list| {
+        list.lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .any(|path| Path::new(path).canonicalize().is_ok_and(|path| path == top))
+    })
+}
+
 pub fn run() {
     // A hook runs outside a worker's sandbox, and these commands, like git in its tree, load
     // what the worker can write (a lint config, a build script, a repointed .git file).
@@ -61,7 +75,7 @@ pub fn run() {
         .filter(|common| !cwd.is_empty() && common.starts_with('/') && !common.contains('\n'))
         .filter(|common| git(&cwd, &COMMON_DIR).as_ref() == Some(common))
         .and_then(|_| git(&cwd, &["rev-parse", "--show-toplevel"]))
-        .filter(|top| !top.is_empty());
+        .filter(|top| registered(&project, top));
     if std::env::set_current_dir(top.unwrap_or(project)).is_err() {
         exit(1)
     }
