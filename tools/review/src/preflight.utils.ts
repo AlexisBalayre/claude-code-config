@@ -1,3 +1,4 @@
+import type { MinorRange } from "./kept-verdict.utils";
 import { REVIEW_DEPTHS, REVIEWER_AREAS, type ReviewDepth, type ReviewerArea } from "./review-metrics.schemas";
 
 /**
@@ -17,6 +18,8 @@ export interface PriorRecord {
   is_error: boolean;
   /** A quick or area-restricted review, which left the rest of its head unreviewed. */
   partial: boolean;
+  /** The nit ranges of a record that listed no important (`minorRanges`); null when it is no base for a kept verdict. */
+  minors?: MinorRange[] | null;
 }
 
 /**
@@ -116,6 +119,15 @@ export function newestCleanRecord(records: PriorRecord[]): PriorRecord | null {
     if (newest === null || record.timestamp > newest.timestamp) newest = record;
   }
   return newest;
+}
+
+/**
+ * The nit ranges of the newest complete record of exactly the head `before`, or
+ * null when it has none, which is also what a head whose verdict was only kept
+ * has (a kept head posts no record), so a kept verdict never chains.
+ */
+export function ownMinors(records: PriorRecord[], before: string): MinorRange[] | null {
+  return newestCleanRecord(records.filter((record) => record.commit_sha === before))?.minors ?? null;
 }
 
 export type ModeDecision =
