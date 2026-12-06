@@ -1,0 +1,114 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:17:22.880Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47642767676",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47642767676",
+  "actor": "AlexisBalayre",
+  "commit_sha": "74b80f1c7254fdfda4d061ec94613a4fa8e0a770",
+  "source": "pr",
+  "pr_number": 351,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "640904e9190e7375e31548a17911fa69dfa79dcd",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "setup.sh",
+      "line": "34",
+      "description": "Both setups take the pin from the `.claude/project.env` of the worktree they run in. The refusal message and the README both say a rerun \"re-pins every worktree\", which tells the user that location doesn't matter. The README Quickstart has the user run `bash setup.sh` in the main checkout, then `/adapt-to-project` in a separate worktree, which fills `LINT_CMD`, `INSTALL_CMD`, `DEPS_*`. So the first adaptation commit is always refused, and the obvious recovery (rerunning setup in the main checkout) refuses again.",
+      "status": "resolved"
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "114",
+      "description": "The plugin hook's refusal says a rerun \"re-pins every worktree of this repository\" without saying the pin comes from the checkout the rerun happens in; same root cause as the setup.sh:34 finding.",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "20",
+      "description": "The row no longer says the binary runs the checkout's `project.env` commands unpinned. That is still true outside the git hooks.",
+      "status": "resolved"
+    },
+    {
+      "file": "setup.sh",
+      "line": "25",
+      "description": "Test adequacy: no test fails if the comment filter is removed from `setup.sh`.",
+      "status": "resolved"
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "113",
+      "description": "Test adequacy: no test fails if the `cd` is dropped.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "582-599",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `the_git_hooks_check_the_pin_from_a_subdirectory` test rebuilds the same hook `Command` (`env_clear`, `PATH`, `GIT_CONFIG_*`) that `run_named_hook` (line 272) already builds. A `cwd` parameter on `run_named_hook` would remove the duplication.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read docs/conventions/core.md despite the brief, so the delta's prose was not checked against §Comments. The delta adds no code comments, so the impact is small."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6973841999999999,
+  "duration_ms": 76824,
+  "num_turns": 10,
+  "tokens": {
+    "input": 10,
+    "output": 6169,
+    "cache_read": 221332,
+    "cache_creation": 46333,
+    "total": 273844
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 6169,
+      "cache_read": 221332,
+      "cache_creation": 46333,
+      "cost_usd": 0.5383504
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 4680,
+      "cache_read": 123813,
+      "cache_creation": 39925,
+      "cost_usd": 0.1590338
+    }
+  ],
+  "permission_denials": []
+}
