@@ -220,8 +220,8 @@ fn tee(command: &mut Command) -> std::io::Result<(ExitStatus, String)> {
 }
 
 /// What step `place` printed, after its marker line: `output` holds every step's.
-fn step_output(output: &str, place: usize) -> &str {
-    let marker = format!("# step {place}: ");
+fn step_output<'a>(output: &'a str, nonce: &str, place: usize) -> &'a str {
+    let marker = format!("# step {nonce} {place}: ");
     let from = output
         .rfind(&format!("\n{marker}"))
         .map(|at| at + 1)
@@ -239,10 +239,18 @@ pub fn run_steps(exe: &Path, steps: &[String]) -> Result<(), i32> {
         return Ok(());
     }
     // A red step exits 100 plus its place, so the lock's own failures and signals stay apart.
-    let script = r##"i=0; for step in "$@"; do i=$((i+1)); echo "# step $i: $step"; bash -c "$step" || exit $((100 + i)); done"##;
+    // The markers carry a nonce, so a nested verify's own markers in a step's output are not read.
+    let nonce = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos())
+    );
+    let script = r##"nonce=$1; shift; i=0; for step in "$@"; do i=$((i+1)); echo "# step $nonce $i: $step"; bash -c "$step" || exit $((100 + i)); done"##;
     let mut command = Command::new(exe);
     command
-        .args(["gate-lock", "bash", "-c", script, "_"])
+        .args(["gate-lock", "bash", "-c", script, "_", &nonce])
         .args(steps);
     let (status, output) = tee(&mut command).map_err(|err| {
         eprintln!("verify: red: could not run the gates: {err}");
@@ -261,7 +269,7 @@ pub fn run_steps(exe: &Path, steps: &[String]) -> Result<(), i32> {
             .code()
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
     };
-    let detail = red_detail(step_output(&output, place));
+    let detail = red_detail(step_output(&output, &nonce, place));
     eprintln!("verify: red: {step}{}", failing(&detail));
     Err(1)
 }
@@ -410,22 +418,38 @@ mod tests {
     #[test]
     fn keeps_the_output_of_a_step_that_leaves_a_process_behind() {
         let mut command = Command::new("sh");
-        command.args(["-c", "(sleep 20 &) ; echo out; echo err >&2; exit 3"]);
+        command.args(["-c", "(sleep 60 &) ; echo out; echo err >&2; exit 3"]);
+        let start = std::time::Instant::now();
         let (status, output) = tee(&mut command).expect("run the step");
+        // A generous bound: a reader held open by the leftover sleep would wait the whole 60 s.
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
         assert_eq!(status.code(), Some(3));
         assert!(output.contains("out") && output.contains("err"), "{output}");
     }
 
     #[test]
     fn reads_only_the_red_step_s_output() {
-        let output = "# step 1: mypy .\nSuccess: no issues\n# step 2: pytest\nFAILED x\n";
-        assert_eq!(step_output(output, 2), "FAILED x\n");
+        let output = "# step n 1: mypy .\nSuccess: no issues\n# step n 2: pytest\nFAILED x\n";
+        assert_eq!(step_output(output, "n", 2), "FAILED x\n");
         assert_eq!(
-            step_output(output, 1),
-            "Success: no issues\n# step 2: pytest\nFAILED x\n"
+            step_output(output, "n", 1),
+            "Success: no issues\n# step n 2: pytest\nFAILED x\n"
         );
-        assert_eq!(red_detail(step_output(output, 2)), "FAILED x");
-        assert_eq!(step_output("plain", 3), "plain");
+        assert_eq!(red_detail(step_output(output, "n", 2)), "FAILED x");
+        assert_eq!(step_output("plain", "n", 3), "plain");
+    }
+
+    #[test]
+    fn ignores_the_markers_of_a_nested_verify() {
+        let output =
+            "# step n 1: cargo test\ntest a::b ... FAILED\n# step 3: nested\nerror: nested\n\
+                      test c::d ... FAILED\nerror: test failed, to rerun pass `--test t`\n";
+        let detail = red_detail(step_output(output, "n", 1));
+        assert!(
+            detail.contains("a::b") && detail.contains("c::d"),
+            "{detail}"
+        );
+        assert!(!detail.contains("nested"), "{detail}");
     }
 
     #[test]
