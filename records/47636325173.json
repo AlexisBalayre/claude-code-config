@@ -1,0 +1,91 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T10:04:33.796Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47636325173",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47636325173",
+  "actor": "AlexisBalayre",
+  "commit_sha": "54b2541da78a12b8123a7a6186ea0725ac0e7bfd",
+  "source": "pr",
+  "pr_number": 347,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "0aa0f34e111938d055f066d25792d77f565b84ef",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/push_gate.rs",
+      "line": "562-573",
+      "description": "The late-file check runs right after the hook answers, which is about 3 s before the probe would touch the file. The `kill -0` poll runs for up to 10 s, which is longer than the probe's natural 5 s life. So a probe that was never killed still passes both checks.",
+      "status": "resolved"
+    },
+    {
+      "file": null,
+      "line": null,
+      "description": "The PR body says \"Part of #333\" and \"#333 closes with #344's fix\". Ticket #333's Done-when still includes \"the verify_queue, gate_lock and push_gate tests pass 20 runs in a row with three copies running in parallel\", and the PR itself says that criterion is unmet. The commit's body still says `Closes #333`. GitHub closes an issue from a closing keyword in any commit that reaches the default branch. That covers a merge commit or a rebase merge. A squash merge's default message lists the branch's commit messages, so it would carry the keyword too. Merging as it stands can therefore close #333 early, against the PR's own declaration.",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/push_gate.rs",
+      "line": "548",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test's header comment ends with \"which is the event\", but nothing earlier in the comment says what \"the event\" is. The likely meaning is that the check waits for the probe's exit instead of a fixed delay. Say that, for example \"so the check waits for the exit itself, not a fixed delay\", or drop the clause.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.4747422,
+  "duration_ms": 50687,
+  "num_turns": 6,
+  "tokens": {
+    "input": 8,
+    "output": 3777,
+    "cache_read": 143245,
+    "cache_creation": 32468,
+    "total": 179498
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 8,
+      "output": 3777,
+      "cache_read": 143245,
+      "cache_creation": 32468,
+      "cost_usd": 0.363965
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 3068,
+      "cache_read": 57977,
+      "cache_creation": 29707,
+      "cost_usd": 0.11077719999999999
+    }
+  ],
+  "permission_denials": []
+}
