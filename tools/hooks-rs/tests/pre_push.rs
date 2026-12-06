@@ -433,6 +433,17 @@ fn path_matching_generated_paths_regex_does_not_count() {
 }
 
 #[test]
+fn path_matching_size_skip_paths_regex_does_not_count() {
+    let sized = Sized::new("size-skip-key");
+    write(
+        &sized.repo().join(".claude/project.env"),
+        "SIZE_SKIP_PATHS_REGEX='(^|/)collections/'\n",
+    );
+    sized.branch(&[(5000, "src/collections/api.json"), (700, "src/a.ts")]);
+    assert_pushed(&sized.claude_push("size-skip-key"));
+}
+
+#[test]
 fn nested_lockfile_does_not_count() {
     let sized = Sized::new("size-lock");
     sized.branch(&[
@@ -487,7 +498,8 @@ fn claude_push_the_size_cap_cannot_count_is_refused() {
     let out = sized.claude_push("size-no-count");
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(
-        out.text().contains("the size cap could not count"),
+        out.text().contains("the size cap could not count")
+            && out.text().contains("SIZE_SKIP_PATHS_REGEX"),
         "{}",
         out.text()
     );
