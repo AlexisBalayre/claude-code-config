@@ -232,7 +232,7 @@ fn the_install_flag_with_an_empty_install_command_runs_nothing_and_stamps_nothin
     let fixture = Fixture::new("deps-empty-install");
     let empty = profile().replace(INSTALL, "");
     assert_ne!(empty, profile(), "the profile names no install command");
-    write(&fixture.wt.join(".claude/project.env"), &empty);
+    write(&fixture.main.join(".claude/project.env"), &empty);
     write(&fixture.wt.join("lock"), "v2\n");
     git(&fixture.wt, &["commit", "-qam", "empty install"]);
     let read = head(&fixture.wt);
@@ -515,7 +515,7 @@ fn a_worktree_install_checks_every_folder_before_it_clears_the_first() {
         "node_modules/\n.cache\n.worktrees/\n",
     );
     let text = profile().replace("DEPS_DIRS=node_modules", "DEPS_DIRS=node_modules .cache");
-    write(&fixture.wt.join(".claude/project.env"), &text);
+    write(&fixture.main.join(".claude/project.env"), &text);
     let read = commit_lock(&fixture.wt, "v2\n");
     write(&fixture.wt.join("node_modules/planted"), "x\n");
     symlink(&outside, fixture.wt.join(".cache")).expect("link");
@@ -537,7 +537,7 @@ fn a_failed_clear_leaves_the_installing_stamp_over_the_half_cleared_folders() {
         "node_modules/\n.cache\n.worktrees/\n",
     );
     let text = profile().replace("DEPS_DIRS=node_modules", "DEPS_DIRS=node_modules .cache");
-    write(&fixture.wt.join(".claude/project.env"), &text);
+    write(&fixture.main.join(".claude/project.env"), &text);
     let read = commit_lock(&fixture.wt, "v2\n");
     write(&fixture.wt.join("node_modules/planted"), "x\n");
     // A folder git can list but whose content cannot be removed: the second clear fails.
@@ -860,7 +860,7 @@ fn a_linked_lockfile_in_a_worktree_is_not_a_match() {
 }
 
 #[test]
-fn a_worktree_that_changes_the_keys_is_not_a_match() {
+fn a_worktree_that_changes_the_keys_is_read_as_the_main_checkout_has_them() {
     let fixture = Fixture::new("deps-keys");
     for (key, value) in [
         ("echo installed", "echo other"),
@@ -868,9 +868,10 @@ fn a_worktree_that_changes_the_keys_is_not_a_match() {
     ] {
         let text = profile().replace(key, value);
         write(&fixture.wt.join(".claude/project.env"), &text);
-        refused(&fixture.ensure(&fixture.wt), "commit them first");
+        fixture.green(&fixture.wt);
     }
-    assert_eq!(fixture.log(), "");
+    assert_eq!(pkg(&fixture.wt), fixture.matched());
+    assert!(!fixture.log().contains("other"), "{}", fixture.log());
 }
 
 #[test]
@@ -939,7 +940,7 @@ fn a_main_checkout_without_the_folder_installs() {
 fn unset_keys_do_nothing() {
     let fixture = Fixture::new("deps-unset");
     write(
-        &fixture.wt.join(".claude/project.env"),
+        &fixture.main.join(".claude/project.env"),
         "DEPS_DIRS=node_modules\nINSTALL_CMD='touch installed'\n",
     );
     fixture.green(&fixture.wt);
@@ -949,7 +950,7 @@ fn unset_keys_do_nothing() {
 
 fn with_dirs(fixture: &Fixture, dirs: &str) -> Output {
     let text = profile().replace("DEPS_DIRS=node_modules", &format!("DEPS_DIRS={dirs}"));
-    write(&fixture.wt.join(".claude/project.env"), &text);
+    write(&fixture.main.join(".claude/project.env"), &text);
     fixture.ensure(&fixture.wt)
 }
 
@@ -1159,4 +1160,59 @@ fn a_command_key_the_profile_leaves_out_ignores_the_environment() {
     let out = run(&mut command, "");
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.log(), "");
+}
+
+#[test]
+fn a_branch_changing_the_install_command_and_lockfile_stamps_what_the_gates_read() {
+    let fixture = Fixture::new("deps-split-profile");
+    let own = profile().replace("echo installed", "echo planted");
+    write(&fixture.wt.join(".claude/project.env"), &own);
+    let read = commit_lock(&fixture.wt, "v2\n");
+    let out = fixture.call(&fixture.wt, &["ensure-deps", "--install", &read]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(pkg(&fixture.wt), "installed\n");
+    fixture.clear_log();
+    for command in ["ensure-deps", "pre-commit"] {
+        write(&fixture.wt.join("a.ts"), "let a\n");
+        git(&fixture.wt, &["add", "a.ts"]);
+        let out = fixture.call(&fixture.wt, &[command]);
+        assert_eq!(out.code, 0, "{command}: {}", out.text());
+        assert!(!fixture.log().contains("install"), "{}", fixture.log());
+    }
+}
+
+#[test]
+fn a_repository_whose_git_directory_is_elsewhere_reads_its_own_profile() {
+    let tmp = TempDir::new("deps-separate-git-dir");
+    let root = tmp.path().canonicalize().expect("resolve the scratch dir");
+    executable(&root.join("bin/stub"), STUB);
+    let repo = root.join("repo");
+    git(
+        &root,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            "gitdir",
+            "repo",
+        ],
+    );
+    write(
+        &repo.join(".claude/project.env"),
+        "SOURCE_EXTENSIONS=ts\nLINT_CMD='stub lint'\n",
+    );
+    write(&repo.join("a.ts"), "let a\n");
+    git(&repo, &["add", "-A"]);
+    let mut command = hook("pre-commit");
+    command
+        .current_dir(&repo)
+        .env("PATH", path_with(&[&root.join("bin")]))
+        .env("LOG", root.join("log"))
+        .env("AGENT_WORK", root.join("work"));
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let log = fs::read_to_string(root.join("log")).unwrap_or_default();
+    assert_eq!(log, "lint\n");
 }

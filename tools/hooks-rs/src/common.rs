@@ -549,6 +549,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_command_key_left_out_of_the_profile_ignores_the_environment() {
+        let empty = Config(HashMap::new());
+        for key in COMMAND_KEYS {
+            std::env::set_var(key, "planted");
+            assert_eq!(empty.get(key), "", "{key}");
+            std::env::remove_var(key);
+        }
+        std::env::set_var("WATCH_SECS", "7");
+        assert_eq!(empty.get("WATCH_SECS"), "7");
+        std::env::remove_var("WATCH_SECS");
+    }
+
+    #[test]
     fn ensure_dir_replaces_only_an_empty_file() {
         let root = std::env::temp_dir().join(format!("ensure-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

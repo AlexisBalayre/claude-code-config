@@ -80,7 +80,7 @@ pub fn run() {
         exit(1)
     }
 
-    let config = Config::load(".");
+    let config = Config::load_main(".");
     let (format, lint) = (config.get("FORMAT_FIX_CMD"), config.get("LINT_CMD"));
     if format.is_empty() && lint.is_empty() {
         return;
