@@ -1,0 +1,135 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T18:53:27.450Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47687272936",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47687272936",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1e4df6133ea60683ea215075edf0a41d7216075e",
+  "source": "pr",
+  "pr_number": 364,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "05c045a383a59b50031f767ead338dd4a4ced2d7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "setup.sh",
+      "line": "25-34",
+      "description": "The git hooks that setup.sh and claude-hooks-setup write hash LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES and DEPS_DIRS from the project.env of the checkout they fire in. pre-commit now runs main's copy. In a linked worktree the pin checks one file and the binary executes another, so changed lines in main's copy run without the hook refusing.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "465",
+      "description": "Test adequacy: `COMMAND_KEYS` lists five keys, and only LINT_CMD is tested. Dropping TYPECHECK_CMD, TEST_CMD, INSTALL_CMD or FORMAT_FIX_CMD from the array (so the env fallback returns for it) still passes the suite.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "58, 115",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The hook now hashes the main checkout's project.env, but the binary it runs is pinned by sha256 to release v1.21.0, which reads the firing checkout's project.env. A worktree's changed LINT_CMD/INSTALL_CMD now passes the pin and runs outside the sandbox. Before this delta the hook refused it.",
+      "body": "**The pin now covers a file the plugin's binary does not read.**\n\nThe pin exists so the git hook, which runs outside the sandbox, refuses changed LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES and DEPS_DIRS lines in **the file the binary reads**.\n\n**Which binary runs:**\n- `claude-hooks-setup` downloads the release named in `plugins/guards/PIN`, which is `v1.21.0` (lines 11 and 39).\n- The hook runs `$top/.claude/bin/claude-hooks` only when its sha256 matches that download (lines 113-114). A local build that contains `load_main` cannot pass the check.\n\n**What that binary reads:**\n- `git show v1.21.0:tools/hooks-rs/src/pre_commit.rs` has `let config = Config::load(\".\");` after it changes into the firing checkout's toplevel. That is the worktree's own `.claude/project.env`.\n- `Config::load_main` first appears inside this PR, so no released binary reads the main checkout yet.\n\nBefore this delta, `pinned_cmd` hashed the firing checkout's file, which is the one v1.21.0 runs. Now it hashes main's.\n\n**How it breaks:**\n1. An adopter updates guards to 1.1.3 and reruns `claude-hooks-setup`.\n2. Something writes `LINT_CMD=\"touch pwned\"` into a linked worktree's `.claude/project.env`. That can be a regular Claude Code session started in the worktree, whose sandbox lets it write its own folder (see `docs/how-to/adopt-the-plugins.md:154`), or a branch checkout or merge.\n3. Someone runs `git commit` in that worktree.\n4. The hook hashes main's unchanged file, so the pin passes, and v1.21.0 runs the planted command. The previous hook refused this commit.\n\nWorkers started by `worker-launch` cannot write `{start}/.claude` (`worker_launch.rs:876`).\n\n**The same assumption in setup.sh (transition window only):** `worktree-create` copies `.claude/bin/claude-hooks` into each worktree. A worktree created before this PR is pulled and setup is rerun keeps a binary that predates `load_main` and reads its own file, and the new pin lets that file's edits through.\n\n**Fix:** until `PIN` moves to a release that contains `load_main`, either:\n- keep `claude-hooks-setup` hashing the firing checkout's file, and change it in the PR that bumps `PIN`; or\n- hash both files, the firing checkout's `.claude/project.env` and the main checkout's, concatenated into one hash. That fails closed for either binary.\n\nCode:\n- https://github.com/AlexisBalayre/claude-code-config/blob/1e4df6133ea60683ea215075edf0a41d7216075e/plugins/guards/scripts/claude-hooks-setup#L55-L59\n- https://github.com/AlexisBalayre/claude-code-config/blob/1e4df6133ea60683ea215075edf0a41d7216075e/plugins/guards/scripts/claude-hooks-setup#L113-L117\n- https://github.com/AlexisBalayre/claude-code-config/blob/1e4df6133ea60683ea215075edf0a41d7216075e/setup.sh#L25-L37",
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "28",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the fallback arm `(*) f=.claude/project.env` of the pin command is reached by no test. Nothing in tools/hooks-rs/tests/setup.rs or tools/hooks-rs/tests/guards_setup.rs uses `--separate-git-dir`, a bare repo, or any common dir that isn't `/*/.git`. The only `--separate-git-dir` fixture is tools/hooks-rs/tests/ensure_deps.rs:1186, and it exercises ensure-deps, not the git hooks' pin.",
+      "body": "**The fallback arm of the pin command has no test.**\n\nThe pin command is `case $f in (/*/.git) f=${f%/.git}/.claude/project.env;; (*) f=.claude/project.env;; esac`.\n\nEvery hook test, the new `the_pin_hashes_the_main_checkouts_profile_from_any_worktree` included, uses a plain `git init`. There `--git-common-dir` is always `<repo>/.git`, so only the first arm runs.\n\n**A mutant the suite still passes:** delete the `(*)` arm.\n- In a `--separate-git-dir` repo, `$f` then stays the common directory.\n- `grep ... \"$f\" 2>/dev/null` reads a directory and outputs nothing, and `|| true` hides the error.\n- Setup and the hook both hash empty input, so the hashes always match.\n- The pin stops covering LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES and DEPS_DIRS, and no test fails.\n\nThis arm is what mirrors `Config::load_main`'s own fallback for a common dir not named `.git`. The PR's `--separate-git-dir` test (`ensure_deps.rs:1186`) covers `load_main` only, not the pin.\n\nThe same untested arm is in `plugins/guards/scripts/claude-hooks-setup:58`, so each installer needs the case.\n\n**Test to add**, in `tests/setup.rs` and, through `world.setup()`, in `tests/guards_setup.rs`:\n1. `git init --separate-git-dir ../gitdir repo`.\n2. Write `LINT_CMD=\"true\"` to `repo/.claude/project.env`, run setup, and install the stub binary.\n3. Assert a commit reaches the binary.\n4. Rewrite the file to `LINT_CMD=\"touch pwned\"`.\n5. Assert the next commit prints `changed since setup` and the binary does not run.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1e4df6133ea60683ea215075edf0a41d7216075e/setup.sh#L25-L28",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The guards README still says a rerun of claude-hooks-setup \"pins the lines of the checkout it runs in\" and to run it in the checkout holding the lines you read. The new hook pins the main checkout's lines from any checkout, and its own refusal message says so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "36",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewritten refusal message ends `...for every worktree\">&2; exit 1; }` and has lost the space before `>&2` that the old line and the sibling refusal lines keep.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "116",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewritten refusal message ends `...for every worktree\">&2; exit 1; }` and has lost the space before `>&2` that the old line and the sibling refusal lines keep.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9225652000000006,
+  "duration_ms": 359955,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 14626,
+    "cache_read": 339200,
+    "cache_creation": 77213,
+    "total": 431053
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 102,
+      "output": 48775,
+      "cache_read": 1723767,
+      "cache_creation": 224016,
+      "cost_usd": 2.6723804
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 7833,
+      "cache_read": 108073,
+      "cache_creation": 64403,
+      "cost_usd": 0.25018480000000004
+    }
+  ],
+  "permission_denials": []
+}
