@@ -233,7 +233,43 @@ fn a_file_write_carrying_a_review_marker_is_denied() {
         "deny"
     );
     assert_eq!(
+        call(format!("{} a:1\n", concat!("review\\-", "cut:"))),
+        "deny"
+    );
+    assert_eq!(
+        call(format!("{}\n: a:1\n", concat!("review-", "cut\\"))),
+        "deny"
+    );
+    assert_eq!(
         call("name the review-cut marker without the colon\n".to_owned()),
         "none"
+    );
+}
+
+#[test]
+fn an_edit_that_removes_a_review_marker_is_allowed() {
+    let fence = Fence::new("wf-marker-old");
+    let path = fence.tree.join("f");
+    let old = format!("{} a:1", concat!("review-", "cut:"));
+    assert_eq!(
+        fence.call(
+            "Edit",
+            json!({"file_path": &path, "old_string": old, "new_string": "the cut marker"})
+        ),
+        "none"
+    );
+    assert_eq!(
+        fence.call(
+            "Edit",
+            json!({"file_path": &path, "old_string": "x", "new_string": old})
+        ),
+        "deny"
+    );
+    assert_eq!(
+        fence.call(
+            "MultiEdit",
+            json!({"file_path": &path, "edits": [{"old_string": "x", "new_string": old}]})
+        ),
+        "deny"
     );
 }

@@ -820,7 +820,13 @@ pub fn run_secrets() {
 /// `worker-fence` refuse it in any worker call or file write: `names_merge` runs only for a
 /// call that asks permission, and a plain `gh pr comment` never does.
 pub fn names_review_marker(text: &str) -> bool {
-    pattern(r"(?i)review-(cut|overrule):").is_match(&text.replace(['\\', '"', '\''], ""))
+    pattern(r"(?i)review-(cut|overrule):")
+        .is_match(&join_continuations(text).replace(['\\', '"', '\''], ""))
+}
+
+/// A backslash-newline is nothing in the shell: raw in a command, spelt `\\\n` in JSON text.
+fn join_continuations(text: &str) -> String {
+    text.replace("\\\n", "").replace(r"\\\n", "")
 }
 
 fn secrets_deny(shown: &str, own: bool) {
@@ -852,7 +858,7 @@ fn names_merge(input: &str) -> Option<String> {
     // as a carriage return, and a backslash-newline is nothing, as in the shell. A real
     // newline, tab or carriage return is a blank, so a `merge` that ends a line keeps its
     // word boundary.
-    let mut joined = input.replace(r"\\\n", "").replace(r"\\", "");
+    let mut joined = join_continuations(input).replace(r"\\", "");
     // The patterns anchored before `gh` also run on a copy where a backslash-newline and a
     // spelt-out `\n` leave a blank, since joining can put a letter before `gh`.
     let mut spaced = input.to_owned();

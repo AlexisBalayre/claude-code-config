@@ -12,7 +12,7 @@ What a review round asks of the author and when a PR is ready to merge. `pr-ci-r
 
 ## 2. Importants block
 
-- An `important` is fixed before merge. Only the repository owner (`authorAssociation` `OWNER`) may cut it to a follow-up issue or overrule it, in a conversation comment with a line `review-cut: <file:line> #<issue>` or `review-overrule: <file:line>`; the PR says so. The fix lands with the test that fails without it.
+- An `important` is fixed before merge. Only the repository owner (`authorAssociation` `OWNER`) may cut it to a follow-up issue or overrule it, in a conversation comment with a line `review-cut: <file:line> #<issue>` or `review-overrule: <file:line>`; the PR says so. A cut counts on an incremental round only: a full round raises the finding again, so the owner cuts it again or uses /approve. The fix lands with the test that fails without it.
 - An author who holds a finding wrong challenges it with code evidence, in its thread or in one PR comment: the file and line that show the claim does not hold. The next round reads that answer, but only a fix on the head, or the owner's cut or overrule above, resolves the finding in the record.
 - The user decides a challenge the evidence does not settle. Their 👎 on the bot's comment is the record of a finding ruled wrong.
 

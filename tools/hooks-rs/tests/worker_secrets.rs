@@ -403,6 +403,22 @@ fn a_review_marker_in_a_bash_call_is_denied() {
         format!("gh pr comment 5 --body '{cut} src/a.ts:10 #400'"),
         format!("gh issue comment 7 -R o/r --body '{overrule} src/a.ts:10'"),
         format!("gh pr comment 5 --body \"x\n{cut} a:1 #2\""),
+        format!(
+            "gh pr comment 5 --body {}",
+            concat!("review\\-", "cut: a:1")
+        ),
+        format!(
+            "gh pr comment 5 --body {}",
+            concat!("review-\"cut", "\": a:1")
+        ),
+        format!(
+            "gh pr comment 5 --body {}",
+            concat!("rev''iew-", "cut: a:1")
+        ),
+        format!(
+            "gh pr comment 5 --body \"{}\n: a:1\"",
+            concat!("review-", "cut\\")
+        ),
     ] {
         assert_eq!(decision(&command), "deny", "{command}");
     }
