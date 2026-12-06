@@ -95,6 +95,20 @@ impl Drop for Bg {
 }
 
 fn start(command: &mut Command, stderr: Stdio) -> Bg {
+    // Before the first spawn, so every child inherits the same dispositions.
+    HANDLER.call_once(|| {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            // SAFETY: the handler only calls async-signal-safe functions.
+            unsafe {
+                let handler = end_children as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                // A signal the runner was told to ignore (SIGINT in a background job, SIGHUP
+                // under nohup) stays ignored, as a shell trap leaves it.
+                if libc::signal(sig, handler) == libc::SIG_IGN {
+                    libc::signal(sig, libc::SIG_IGN);
+                }
+            }
+        }
+    });
     let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -102,17 +116,6 @@ fn start(command: &mut Command, stderr: Stdio) -> Bg {
         .process_group(0)
         .spawn()
         .expect("spawn the process");
-    HANDLER.call_once(|| {
-        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-            // SAFETY: the handler only calls async-signal-safe functions.
-            unsafe {
-                libc::signal(
-                    sig,
-                    end_children as extern "C" fn(libc::c_int) as libc::sighandler_t,
-                )
-            };
-        }
-    });
     // Its own group leads with its own pid.
     let slot = NEXT_SLOT.fetch_add(1, Ordering::Relaxed) % GROUPS.len();
     GROUPS[slot].store(child.id() as i32, Ordering::Relaxed);
