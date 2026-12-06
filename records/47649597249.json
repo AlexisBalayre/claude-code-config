@@ -1,0 +1,259 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T12:39:01.883Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47649597249",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47649597249",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d",
+  "source": "pr",
+  "pr_number": 359,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "50",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "SKILL.md trusts an OWNER comment because \"the worker guard refuses both words, so only a human types them\". The guard does not do that for the direct route. `names_merge` runs only in the `PermissionRequest` hook. A sandboxed `gh pr comment <n> --body 'review-cut: f:10 #1'` is a shape push-gate lists, so it never asks and runs unasked under `autoAllowBashIfSandboxed`. The comment is posted through the owner's account and the orchestrator accepts it as an owner cut.",
+      "body": "**The marker guard sits in a hook that the posting call never reaches.**\n\nThe new trust rule rests on this claim:\n\n> `review-cut: <file:line> #<issue>` or `review-overrule: <file:line>` (the worker guard refuses both words, so only a human types them)\n\nThe only check on the markers is `names_merge` ([worker_permission.rs#L849-L851](https://github.com/AlexisBalayre/claude-code-config/blob/c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d/tools/hooks-rs/src/worker_permission.rs#L849-L851)). Its only caller is `users_own` in `worker-permission`, which is the `PermissionRequest` hook. A worker's plain `gh pr comment` / `gh pr edit` never produces a permission request:\n\n- `.claude/settings.json` (HEAD) allows `Bash(gh pr *)`. Its only `gh pr` ask rules are `gh pr merge*` and `gh pr *://*`.\n- `push-gate` lists `pr comment` and `pr edit` in `gh_calls_ok` (`tools/hooks-rs/src/push_gate.rs` L447-459), so it returns no ask.\n- `.claude/worker/worker-settings.json` sets `autoAllowBashIfSandboxed: true`. The unchanged line 19 of the PR's own `worker-permission.md` says such a call \"never reaches this hook\".\n- No `PreToolUse` hook checks the markers: not `worker-secrets`, `push-gate`, or `worker-fence` on Write/Edit.\n\nOther routes that skip the check:\n\n- **The worker's own issue.** `tracker_call` returns `allow()` at [L904-L906](https://github.com/AlexisBalayre/claude-code-config/blob/c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d/tools/hooks-rs/src/worker_permission.rs#L904-L906), before `names_merge` runs, so `gh issue comment <own> --body 'review-cut: …'` passes.\n- **A body file.** A `Write` inside the worktree is auto-allowed under `acceptEdits`, so `--body-file`/`-F` content is never checked.\n\nThe new test `a_pr_comment_carrying_a_review_marker_has_no_grant_route` calls the `PermissionRequest` hook directly. It shows the regex matches, not that a posting call ever reaches the hook.\n\nThis is not the declared limit (\"only a word split across shell pieces gets past\"): the marker is written out in plain text on the main route. The secrets check had the same gap, and `worker-secrets` closed it as a `PreToolUse` hook that sees every Bash call.\n\n**Fix:** run the marker check where every worker call passes. Put it in the `worker-secrets` `PreToolUse` hook for Bash and in `worker-fence` for Write/Edit content, and move it ahead of the `tracker_call` allow. Also refuse a non-inline body on a `gh` comment or body write. If none of that lands, drop \"only a human types them\" from SKILL.md and stop treating an OWNER comment as proof that a human wrote it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d/plugins/review/skills/pr-ci-review/SKILL.md#L50-L50",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "55, 98, 122",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A cut is tied only to a `file:line`, not to the finding it waived or to a commit. Reviewers are told \"do not raise a finding there, on any round\", and consolidation drops \"any finding at a `file:line` an owner cut names ... on a full round too\". After one cut, a defect committed later at that line is suppressed on every round, including the full round that sets `claude-review`.",
+      "body": "**One cut turns a location into a permanent no-review zone.**\n\n- [L98](https://github.com/AlexisBalayre/claude-code-config/blob/c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d/plugins/review/skills/pr-ci-review/SKILL.md#L98-L98), the reviewer brief: \"the `file:line` of each owner cut (do not raise a finding there, on any round)\"\n- [L122](https://github.com/AlexisBalayre/claude-code-config/blob/c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d/plugins/review/skills/pr-ci-review/SKILL.md#L122-L122), consolidation: \"Drop … any finding at a `file:line` an owner cut names (§3), on a full round too.\"\n- [L55](https://github.com/AlexisBalayre/claude-code-config/blob/c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d/plugins/review/skills/pr-ci-review/SKILL.md#L55-L55) resolves a prior important by `file:line` alone too.\n\nThe marker `review-cut: <file:line> #<issue>` names no finding and no commit. On a full round `prior_importants` is empty, so this location filter is the cut's only effect. It breaks in both directions:\n\n- **Fails open.** The follow-up issue concerns that code, so the author is likely to edit exactly there. Any new important at that `file:line` is never raised and is dropped in consolidation if it is. The status goes green on a defect the owner never saw. A contributor can also use this on purpose.\n- **Fails closed.** Lines drift. After a rebase `decideMode` returns full (`tools/review/src/preflight.utils.ts:149`), the cut finding comes back at a shifted line, and it blocks again until the owner re-cuts it.\n\nOn incremental rounds L55 is already enough: a `resolved` entry is not carried into the next round's priors.\n\n**Fix:** tie a cut to the finding, not the location.\n\n- A cut resolves only the posted prior important at that `file:line`.\n- Carry that entry forward as `resolved`/`cut` with its description.\n- On a full round, drop only a finding that restates it (the same root cause as the carried description), never another finding that merely shares the line.\n- Brief reviewers with the waived finding's description, not with a \"do not raise a finding there\" zone.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "55",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new `resolved` bullet says \"Put the issue number in the description\", but an overrule has no issue. The marker is `review-overrule: <file:line>`, with no `#<issue>`. The bullet covers both `cut` and `overruled`, so the orchestrator is told to supply a number that does not exist for an overrule.",
+      "body": "Line 50 defines the markers as `review-cut: <file:line> #<issue>` and `review-overrule: <file:line>`, so an overrule carries no issue number. The bullet at line 55 covers both outcomes and ends with an unconditional \"Put the issue number in the description;\". For an `overruled` entry, the orchestrator must either invent a number or break the format. Later rounds copy that description as their only record of the finding (§3, \"Copy each entry's `description` from the prior record\"). Limit the instruction to `cut`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d/plugins/review/skills/pr-ci-review/SKILL.md#L55-L55",
+      "suggestion": "  - `resolved` with `resolution` `cut` or `overruled` when an owner cut (above) names this finding's `file:line`. Only the owner counts, never a collaborator's word. For a cut, put the issue number in the description; for an overrule, say the owner overruled it;"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "950-951, 1020",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new review markers now hit the `names_merge` refusal, but its text was not updated. The rule label still says \"merge, token read or waiver words\". The message still lists only \"frozen-allow or size-waiver\". Its remedy, \"write that text to a file with the Write tool and pass the file (--body-file, -F)\", is also refused for a marker: the new test at `tools/hooks-rs/tests/worker_permission_own.rs:168-172` asserts that a Write containing `review-cut:` is denied. So a worker whose PR body or doc edit quotes a marker is pointed at a route that refuses it too. Name the review markers in the label and message, and say they have no file route either.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The merge rule exempts only \"one the user ruled wrong or the owner cut to an issue\". §2 (lines 15-16) and SKILL.md §3 (line 55) also let an owner `review-overrule:` resolve an important, and the poster then stops counting it. So the readiness rule and the status disagree on overruled findings; add \"or overruled\" here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"the PR says so\" is not defined anywhere. It could mean the PR body, which SKILL §3 says is never the source because workers write it. It could also mean the PR record or the comment itself. SKILL.md excludes the body, so this sentence contradicts it or is a leftover. Suggested fix: drop it, or write \"the comment is the record\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "50",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Owner cuts require the comment's `authorAssociation` to be `OWNER`. As I understand GitHub (not checked in-tree), people commenting on an organization-owned repo show up as `MEMBER`, never `OWNER`. The review plugin is shipped for other projects, so in an org-owned repo the cut and overrule feature can never fire. It fails closed, with nothing in the prose saying so. Either document that it only works on user-owned repos, or accept the org owner's association.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "50",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The cut is read from `gh pr view --json reviews,comments,author`, and the text never says that `reviews` entries are excluded. A review has `authorAssociation` but, as far as I recall gh's review struct, no `includesCreatedEdit`. If the LLM takes an OWNER review body as a \"conversation comment\", the edit check does not apply. Add \"never a review body\" next to \"never the PR body\". This claim about gh's JSON fields is capped at medium. I believe `includesCreatedEdit` is a real field on gh's comment objects (also medium).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "851",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The guard matches only the exact ASCII text `review-cut:` / `review-overrule:` (case-insensitive), but the LLM orchestrator would likely accept close variants that pass the regex: a space before the colon, `review cut:`/`review_cut:`, a Unicode hyphen or fullwidth colon, or a zero-width character. This matters on an asked call only, a further case of the declared \"lead bound by policy only\" limit. A closed rule ends the class: the SKILL accepts only the exact ASCII bytes at line start, and the guard matches `(?i)review[\\W_]*(cut|overrule)` after escaping.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "56-60",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `resolution` description says \"Null when unresolved\", but the field is `.nullish()`, so it may also be omitted. Separately, the SKILL §3 bullet \"`resolved` when the head fixes it\" never says to set `resolution` `fixed`. §9 says a resolved entry carries `fixed`, `cut` or `overruled`, and the bullets only name the latter two. State `fixed` in the first bullet, or say \"Omit or null when unresolved or fixed\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "56-59",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `resolution` enum is never read by any code. The only references outside the schema are the new test lines. `openPriors` filters on `status` alone, and the existing \"resolved\" test already covers that. `status: \"resolved\"` plus the reworded description already carries \"owner cut it or overruled it\", and the review prose records which of the two it was. Drop the field, and the second outcome `overruled` vs `cut` goes with it, since nothing branches on it. The delta is -4 lines in the schema (keep the `status` description edit), plus -1 in the test below. If the field has a downstream consumer such as metrics or ready-check parsing, I found none in `tools/review`. Keep it only if you can name that consumer.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/review-body-utils.test.ts",
+      "line": "369-374",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "This test duplicates the existing \"resolved is not counted\" case at line ~366. `openPriors` ignores `resolution`, so the `cut` and `overruled` entries exercise the same path as `resolved`. The `reviewSummarySchema.parse(...)` assertion only checks that zod keeps a field you added. It also forces the new value import on line 2 of the test file. Delete the test and revert the import to `import type`, for -8 +1. If you do cut item 1, this goes with it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "228-245",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test is over-built. The file's own `a_call_naming_the_frozen_allow_list_or_the_size_waiver_has_no_grant_route` covers the same regex alternation. The new test uses three shell commands and a separate `Write` case, but the change is two literals in one regex. The `Write` case duplicates input-JSON scanning that the existing test already exercises. One `review-cut:` and one `review-overrule:` command, or two extra entries in the existing test's list, would cover it. The saving is about -10 lines. The `names_merge` regex edit and its doc comment stay, because they are the real guard.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_own.rs",
+      "line": "168-172",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Write case uses `/outside/body.md`; if a path outside the worktree is denied on its own, the `contains(NO_ROUTE)` assertion could pass without the new regex. Use a path inside the worktree such as `lead.tmp.path().join(\"body.md\")`; `review-overrule:` is also never sent through the Write tool.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/.claude-plugin/plugin.json",
+      "line": "3",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No file under `plugins/core/` or `plugins/guards/` changes in this PR. `docs/adr/0001-ship-the-library-as-plugins.md:45` says \"`check-plugins` fails a PR that changes `plugins/<p>/` without raising that version\". `check_plugins.rs:257-265` checks the folder `plugins/{plugin}/` the same way. Neither bump is therefore required. The earlier core bump (db540b5) shows this PR follows an existing habit, but I found no written rule behind it. `worker-permission.md` and `hooks-rs` live outside every plugin, and guards ships the binary tag only through `PIN`. If the bumps are deliberate, the PR needs a WHY. Otherwise they are churn, and the ADR's \"two open PRs on one plugin must pick different versions\" rule makes spurious bumps a cost.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "827-830",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new doc-comment text \"(`review-cut:`, `review-overrule:`, which only the owner's PR comment may carry)\" is a useful WHY. The edit leaves a very long line, \"…if it does. It reads the input's JSON, so a mention in any field counts: a false refusal costs\", in the middle of the block. Re-wrap it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "15",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The ticket asks only that the user may cut an important to an issue (\"the user may cut an important to an issue\"). The change also adds an owner `review-overrule:` channel and an `overruled` resolution, plus worker-guard changes in tools/hooks-rs, and the PR body gives no reason for them.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "56-59",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Old records without `resolution` are never parsed. The mutant is `.nullish()` becoming required, or `.enum([...])` with no `.optional()`. Every pre-existing record, which has no `resolution`, would then fail `reviewSummarySchema.parse`, and the suite still passes.",
+      "refutation": "`tools/review/test/integration/comment-requested-review.test.ts:117` builds a prior important with no `resolution` and runs it through `REVIEW_STRUCTURED_OUTPUT`. Both `post-review.script.ts` and `review-metrics.script.ts` parse that with `reviewSummarySchema.safeParse`. If `resolution` were required, the parse would fail and the assertions at lines 121-146 (the important count, `src/a.ts:10`, and the record carrying `[open]`) would fail. So old-record parsing is already pinned."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.710440099999997,
+  "duration_ms": 485961,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 22243,
+    "cache_read": 359294,
+    "cache_creation": 89945,
+    "total": 471496
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 174,
+      "output": 82040,
+      "cache_read": 3334415,
+      "cache_creation": 326073,
+      "cost_usd": 4.208578999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 62,
+      "output": 14378,
+      "cache_read": 504221,
+      "cache_creation": 123014,
+      "cost_usd": 0.5018611000000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 359 -- plugins/review tools/review"
+    }
+  ]
+}
