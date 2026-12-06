@@ -1,0 +1,142 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T10:27:14.584Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47637940226",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47637940226",
+  "actor": "AlexisBalayre",
+  "commit_sha": "71ab225b48cf09671fb553932cd7e3f269ec973e",
+  "source": "pr",
+  "pr_number": 349,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "8653b52e3a930a3b4574560d1f49f27a9bff68e6",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "33-42",
+      "description": "body_layout finds `<!--` as a raw substring. It ignores code spans and fences, and it treats any unclosed `<!--` as hiding the rest of the body. In GitHub Markdown only a `<!--` that opens a line hides text to the end; elsewhere it shows as plain text. So a body that quotes `<!--` gets a false FAIL (later headings, closing line and Proof vanish), and text after the Proof line that contains `<!--` gets a false PASS.",
+      "status": "resolved"
+    },
+    {
+      "file": ".claude/hooks/commands/audit-round.md",
+      "line": "12",
+      "description": "body_layout now also requires a closing line after `## Merge danger` and the Proof line as the last line. Three places that restate its rule still give only the old one: audit-round.md:12 (the doc is not in the diff), the PASS text of the `body` row in evaluate (ready_check.rs:486, printed by `ready-check <pr>` and the board), and .claude/skills/README.md:44 ('Done with its proof').",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "59-70",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A mid-line `<!--` with no `-->` on its own line counts as a comment if `-->` appears anywhere later in the body: past blank lines, inside fenced blocks, inside code spans. GitHub hides an inline comment only when it closes inside the same paragraph. Otherwise `<!--` shows as plain text. So the stripper hides headings, the closing line or the Proof line that GitHub shows.",
+      "body": "**The `-->` search is too wide.** A mid-line `<!--` counts as a comment if `-->` appears *anywhere* later in the raw body:\n\n```rust\nif close.is_none() && !block && !body[at - line.len() + i + 4..].contains(\"-->\") {\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/71ab225b48cf09671fb553932cd7e3f269ec973e/tools/hooks-rs/src/ready_check.rs#L59-L70>\n\nOnce `hidden` is set, the hidden branch (L36-40) drops every line, headings and fence lines included, until the first `-->`. In CommonMark/GFM an inline comment is parsed inside one paragraph. When nothing closes it before a blank line, a heading or a fence, `<!--` shows as plain text.\n\n**Realistic triggers:**\n- **Template closers left in.** `.github/PULL_REQUEST_TEMPLATE.md` ends each section's comment with a `-->`. Write a bare `- strip <!-- comments` under `## What changed`, and everything up to the Done comment's `-->` is hidden, `## Done` included. The result is `FAIL body: ... ## Done` while GitHub shows the heading.\n- **Mermaid arrows.** `pr-description` asks for a mermaid diagram, and its arrows contain `-->` (`A --> B`, `Daemon-->>UI` in `plugins/core/skills/pr-description/VIEWS.md`). A bare `<!--` earlier in the prose hides everything up to the arrow.\n- **Fence state goes wrong.** In the mermaid case the opening fence line is dropped without flipping `fenced`. The closing fence then sets `fenced = true`, so every later comment counts as visible. A trailing template comment after the Proof line then fails `the Proof line is not the last line`.\n- **False PASS too.** Text after the Proof line, or a `Generated with` footer, that sits between a bare `<!--` and a later `-->` is hidden.\n\n**Where it reaches:** `body_layout` (so `ready-check <pr>` via `evaluate` and `--body-file` via `check_draft`), `audit-round --body` (`tools/hooks-rs/src/audit_round.rs:138`), and the `Size:` lookup in `check_draft` (L204).\n\n**Fix:** look for the closer only up to the end of the paragraph: the following lines until the first blank line or fence line. The wording in `.claude/hooks/commands/ready-check.md` (\"a mid-line one with a `-->` after it\") and in `audit-round.md` should then say the same.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "182-187",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the hidden line is `<!-- Size: nope -->`. It starts with `<!--`, so `strip_prefix(\"Size:\")` rejects it even on the raw body. Revert line 204 to `body.lines()` and the test still passes, because the size row stays FAIL either way. The revert is `visible_body(&body).lines()` back to `body.lines()`.",
+      "body": "**Test adequacy.** `takes_a_size_line_only_when_it_shows` hides the Size line as `<!-- Size: nope -->`. That line never begins with `Size:`, so the raw body already rejects it, and stripping comments changes nothing here. If `ready_check.rs:204` is reverted from `visible_body(&body).lines()` to `body.lines()`, the size row is still `FAIL` and the test passes.\n\nTo tell the two apart, put the `Size:` line at the start of a line inside a multi-line comment. Then only stripping hides it.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/71ab225b48cf09671fb553932cd7e3f269ec973e/tools/hooks-rs/tests/ready_check_draft.rs#L182-L187>",
+      "suggestion": "    let hidden = GOOD.replace(\"Closes #1\", \"<!--\\nSize: nope\\n-->\\n\\nCloses #1\");"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "161-179",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: delete the `` starts_with('`') `` branch (lines 55-58). Both code-span cases still pass, because `` `<!--` `` is mid-line with no `-->` later in the body. The mid-line lookahead already leaves it literal.",
+      "body": "**Test adequacy.** No body in `leaves_a_quoted_comment_opener_alone` has a `-->` anywhere after its quoted `<!--`. Because of that, two branches of `visible_body` are never exercised:\n\n1. **The code-span skip** (`ready_check.rs` L55-58). Delete it and both code-span cases still pass, because the mid-line lookahead already keeps `` `<!--` `` as text when no `-->` follows. The length matching of backtick runs and the unclosed-backtick path are not covered either.\n2. **The positive side of the mid-line lookahead** (`ready_check.rs` L62). Replace `!body[...].contains(\"-->\")` with `true`, so a mid-line opener without a same-line close is never a comment, and every test still passes. The only multi-line comment in the tests opens a line, so the lookahead is never consulted for it.\n\nThe missing cases are a code-span `<!--` with a real comment later in the same paragraph (it must stay visible), and a mid-line `text <!-- start` whose `-->` is on a later line of the same paragraph (it must hide what lies between).\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/71ab225b48cf09671fb553932cd7e3f269ec973e/tools/hooks-rs/tests/ready_check_draft.rs#L161-L179>\n<https://github.com/AlexisBalayre/claude-code-config/blob/71ab225b48cf09671fb553932cd7e3f269ec973e/tools/hooks-rs/src/ready_check.rs#L55-L65>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "42-47",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Fence tracking flips `fenced` on any line that trims to ``` or ~~~, whatever character and length opened the fence, even with an info string or a 4+ space indent. GitHub closes a fence only with the same character, at least as long, and no info string. Markdown quoted inside a four-backtick fence therefore leaves `fenced` true for the rest of the body, so a later trailing comment counts as visible (failing the Proof-last rule) and a commented `Size:` line counts in `check_draft`. Record the opener's character and run length and close only on a matching run.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "143-187",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: two `visible_body` mutants survive. One sets `keep = line.len()` on the line where a hidden block closes, which drops the text after `-->`. The other sets `(keep, i) = (close, line.len())`, which stops scanning after the first comment on a line. A body line such as `<!-- a --> kept <!-- b -->` would pin both. The `hides_proof` assertion is also vacuous: `<!-- Proof: ...` fails the Proof rule even unstripped.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "156-157",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `<!-- Proof: test: it_works` has no line starting with `Proof:` even unstripped, so the row is FAIL whether or not `visible_body` hides anything.",
+      "refutation": "The assertion on its own is vacuous, but the revert it implies (`visible_body` hiding nothing) is caught in the same test: the `template_tail` case (L149-152) and the unclosed case (L154-155) both expect PASS and would FAIL unstripped, because the comment text would be the last line. A mutant that leaks hidden lines is caught the same way. So no hiding mutant survives the suite. The vacuous assertion is kept as part of a nit."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7774014999999999,
+  "duration_ms": 313026,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 11826,
+    "cache_read": 282803,
+    "cache_creation": 54129,
+    "total": 348770
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 38,
+      "output": 31192,
+      "cache_read": 570149,
+      "cache_creation": 117291,
+      "cost_usd": 1.4868638
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 12892,
+      "cache_read": 88627,
+      "cache_creation": 61086,
+      "cost_usd": 0.2905377
+    }
+  ],
+  "permission_denials": []
+}
