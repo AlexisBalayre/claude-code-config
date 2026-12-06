@@ -1,0 +1,95 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T13:03:50.883Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47652593443",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47652593443",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c90fbaa6089c460537c2740995db82605c31402f",
+  "source": "pr",
+  "pr_number": 325,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "4502a9b996d49691f75471c7e446dfff5d8f1396",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "17-44",
+      "description": "Step 1 runs `claude-hooks-setup` before step 2 creates `.claude/project.env`. The git hooks that the setup writes record a hash of the project.env lines that name `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS`, so filling step 2 makes them refuse every commit and push. The guide never says to rerun the setup after step 2.",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154, 172",
+      "description": "A sandboxed session started in the main checkout can make the `Stop` hook run a command it chose, outside the sandbox, even when the root `.claude/project.env` leaves `FORMAT_FIX_CMD` and `LINT_CMD` empty. It does this by faking a linked worktree in a subdirectory that carries its own `project.env`.",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "17",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The section sits under step 1 but now says to run the script \"after step 2\". That contradicts the intro at L3 (\"Do the steps in order\"). The same sentence still says the blocking hooks refuse every call \"including those you make in steps 2 to 7\", which is no longer accurate because the binary is now installed after step 2. Only step 2 happens before the binary exists, which is why the delta says to edit in an editor. The binary also lands before steps 3 to 7. Suggested fix: write \"including step 2's and any you make before it\", or tell the reader up front that this subsection is done after step 2. Quote from L17: \"install the binary before you use Claude Code in the project, but after step 2\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer said it did not read docs/conventions/core.md or plugins/guards/README.md, even though its brief named both. So the 2-line delta was checked against the setup script only, not against the written conventions."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.4379705,
+  "duration_ms": 48332,
+  "num_turns": 5,
+  "tokens": {
+    "input": 8,
+    "output": 3465,
+    "cache_read": 149300,
+    "cache_creation": 34392,
+    "total": 187165
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 8,
+      "output": 3465,
+      "cache_read": 149300,
+      "cache_creation": 34392,
+      "cost_usd": 0.374328
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 1175,
+      "cache_read": 12770,
+      "cache_creation": 20243,
+      "cost_usd": 0.06364249999999999
+    }
+  ],
+  "permission_denials": []
+}
