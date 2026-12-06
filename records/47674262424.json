@@ -1,0 +1,155 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T16:46:15.806Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47674262424",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47674262424",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2",
+  "source": "pr",
+  "pr_number": 365,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2b3fe85055966b37e55a681be319f6b1468e4028",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1085-1086",
+      "description": "MCP merges and review markers now reach the grant route instead of being refused: the user's-own refusals (merge, review markers, frozen-allow, size-waiver) only apply to `guarded` tools (`Bash|Edit|Write|NotebookEdit`), so an `mcp__*` tool from a server `WORKER_MCP_CONFIG` now gives a worker (e.g. `mcp__github__merge_pull_request`, or `add_issue_comment` with a `review-overrule:` body) goes to the grant route, where a lead grant lets it through, contradicting worker-permission.md's 'Refuses, with no request and no grant, what stays the user's own: a merge ... and any other call that names frozen-allow, size-waiver or a review marker'.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "21",
+      "description": "worker-launch.md still says 'No command is excluded from the sandbox: `claude-hooks verify` runs inside it.', which this PR made false: `WORKER_EXCLUDED_COMMANDS` now puts commands in `sandbox.excludedCommands`, where they run unsandboxed, as the paragraph the PR adds four lines later says.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "962-978",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "names_merge, a shell-text matcher, now runs on every mcp__* call's flattened JSON before own_ticket_write. Ordinary status prose on the worker's own ticket (\"Went through the review; the PR is ready to merge.\") matches its unanchored `g\\$?h\\s.*pr\\s(.*\\W)?merge(\\W|$)` alternative, because `gh` matches the end of `through`. The call is denied with no grant route. Before a80fa1a it was allowed, and the shell form of the same comment is still allowed by tracker_call.",
+      "body": "**A shell-text matcher now refuses ordinary MCP ticket prose, with no grant route.**\n\nThe new block runs `names_merge(&shown)` on every `mcp__*` call, before the own-ticket allow. `names_merge` was written for shell text. Two of its properties make it wrong for an MCP body:\n\n- serde_json escapes newlines, so the whole input is one line, and `names_merge` turns `\\n` back into blanks. A `.*` therefore spans the whole body.\n- The pr-merge alternative `g\\$?h\\s.*pr\\s(.*\\W)?merge(\\W|$)` (L907) is not word-anchored on `gh`, unlike the `{before}` alternatives. So any word ending in `gh` (`through`, `though`, `enough`, `high`), followed later by `pr ` and then `merge`, matches. The match ignores case.\n\nTraced with `WORKER_TRACKER_OWN_KEYS=\"id body\"`:\n\n- `{\"id\":\"12\",\"body\":\"Went through the review; the PR is ready to merge.\"}` is denied with no grant route. At 2b3fe85 `own_ticket_write` allowed it.\n- `{\"id\":\"12\",\"body\":\"Opened it with gh pr create; waiting for the lead to merge.\"}` is denied too.\n- `{\"id\":\"12\",\"body\":\"Ran gh auth status, the token is valid\"}` is denied by the `auth\\s+([^;&|]*\\s)?token` alternative.\n\nThe shell form of the same comment, `gh issue comment 12 -R o/r --body \"...ready to merge.\"`, is still allowed by `tracker_call` at L959. So the worker is told an ordinary status note is \"the user's own\". A shell caller can switch to `--body-file`, but an MCP caller has no file option. MCP calls that carry prose off the own-ticket path (a PR body with the `Merge danger` heading, for example) used to take the grant route, and now they are refused outright.\n\n**Fix direction:** before the own-ticket allow, check only what is really the user's own over MCP: a tool whose name says merge, and a review marker in the text (`names_review_marker`, which `worker-secrets` and `worker-fence` already use for this). Run the broader `names_merge` only on calls that are not own-ticket writes.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/src/worker_permission.rs#L962-L978\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/src/worker_permission.rs#L903-L912",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "962-978",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The MCP refusal runs only in the `PermissionRequest` hook. Any `mcp__*` call that the worker's inherited user, project or local settings already allow never reaches it, and no `PreToolUse` hook covers `mcp__*` calls.",
+      "body": "**Auto-allowed MCP calls skip the new refusal.**\n\nThe refusal for merges and the user's own words in an MCP call lives only in `worker-permission`, the `PermissionRequest` hook. Claude Code fires that hook only when it would otherwise prompt.\n\nThe launch passes `--settings <file> --strict-mcp-config --mcp-config` and no `--setting-sources` (worker_launch.rs L1079-1081). So the user's, project's and local `permissions.allow` still apply. The launcher says so itself at L953: \"excludedCommands entries in the user's settings, which every worker reads too\". `--strict-mcp-config` limits which servers load, not which tools are allowed.\n\nExample: a user has `mcp__github` in `~/.claude/settings.json`, and the project sets `WORKER_MCP_CONFIG` with a server named `github`. The worker can then run `mcp__github__merge_pull_request`, or `add_issue_comment` on the PR with a `review-overrule:` line, without being asked, and no hook runs. The MCP server runs outside the sandbox with that server's credentials.\n\nThe launch's `PreToolUse` matchers cover only `Edit|Write|MultiEdit|NotebookEdit`, `SendMessage` and `Bash` (worker_launch.rs L981-995). Bash already has a fix for this exact gap: deny rules plus `worker-secrets` as a `PreToolUse` hook, because \"a sandboxed call that auto-allow runs never reaches worker-permission\". MCP has neither. Before this PR workers loaded no MCP server, so this PR is what opens the path. `worker-permission.md` now says an `mcp__*` call \"first meets the refusals\", with no caveat for auto-allowed calls.\n\n**Fix direction:** run the MCP refusal as a `PreToolUse` hook too, with matcher `mcp__.*` in the launch settings, the way `worker-secrets` covers Bash. Alternatively, write `mcp__` deny rules for merge-named tools into the launch settings.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/src/worker_permission.rs#L962-L978\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/src/worker_launch.rs#L977-L995",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "966-970, 907-911",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "An MCP call merges without being refused unless its tool name contains \"merge\". Every merge pattern in `names_merge` needs a `gh ... api` text in front of it, and MCP input never has one, so a GraphQL or REST passthrough tool reaches the grant route.",
+      "body": "**A merge in an MCP input is refused only when the tool's name says merge.**\n\nThe delta refuses an MCP merge in one of two ways: the tool name contains `merge`, or `names_merge(&shown)` matches. But every merge alternative in `names_merge` is anchored on a shell `gh`:\n\n```rust\nr\"|g\\$?h\\s.*pr\\s(.*\\W)?merge(\\W|$)\",\nr\"|g\\$?h\\s.*api\\s.*(/merge|mergePullRequest|mergeBranch|AutoMerge|enqueuePullRequest)\",\nformat_args!(r\"|{before}.*api\\s.*(--input|=@|pulls/[^/\\s]+/[^/\\s,]*[$`{{]|query=[$`])\"),\n```\n\nAn MCP call's JSON contains no `gh ... api` text, so on MCP input only the four literal words can match. These calls take the grant route instead of the no-grant refusal:\n\n- `mcp__<srv>__graphql` with `{\"query\":\"mutation{mergePullRequest(...)}\"}`, or with `enablePullRequestAutoMerge`, `enqueuePullRequest` or `mergeBranch`\n- a REST passthrough tool with `{\"method\":\"PUT\",\"path\":\"/repos/o/r/pulls/1/merge\"}`\n\nThe PR's `worker-permission.md` says \"a merge or token read ... in any field are the user's own and are refused with no grant route\". That holds only for a merge-named tool. Whether this is reachable depends on the server `WORKER_MCP_CONFIG` names.\n\n**Fix direction:** for `mcp__*` calls, refuse on a closed rule that has no `gh` anchor. One option: a case-insensitive `merge` or `enqueue` in the tool name or in the serialized input, except the reads `mergeable` and `mergeStateStatus`. If that would refuse too much, keep the API patterns but drop their `gh ... api` prefix for MCP input. Either way, make the doc match what is refused.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/src/worker_permission.rs#L903-L912\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/src/worker_permission.rs#L962-L978",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_ticket.rs",
+      "line": "97-125",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: both new tests only send calls that would otherwise be allowed (own ticket, listed keys, sandboxed). No test shows the refusal also holds on the grant-route path, which is the shape of the prior hole. The mutant is to gate the refusal at src/worker_permission.rs L966 with `if sandboxed && tool.starts_with(\"mcp__\")`, or to fold it into the own-ticket condition. Every new test and every other test in the suite still passes, yet an MCP call with a marker that is not an own-ticket write is then back on the grant route, where the lead can approve it. Candidates: an unlisted key, another ticket, or `dangerouslyDisableSandbox: true`.",
+      "body": "**The new tests don't cover the path the prior hole was on.**\n\nThe refusal at [worker_permission.rs L962-978](https://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/src/worker_permission.rs#L962-L978) runs for any `mcp__*` call. Both new tests send `{\"id\":\"12\", ...}` with keys `id body`, which is a sandboxed own-ticket write. Without the refusal that call would be allowed, not sent to the grant route. Nothing pins the refusal for calls that would otherwise take the grant route, and that is the route the prior round's finding was about. So narrowing the refusal to sandboxed calls or to own-ticket calls passes the whole suite.\n\nMissing test, in the style of the sibling tests:\n\n```rust\n#[test]\nfn the_refusal_holds_off_the_own_ticket_write_path_too() {\n    let ticket = Ticket::new(\"wpt-refuse-off-path\", Some(\"id body\"));\n    let marker = format!(\"review-cut{} nothing\", ':');\n    for input in [\n        json!({\"id\": \"13\", \"body\": marker}),\n        json!({\"id\": \"12\", \"state\": marker}),\n        json!({\"id\": \"12\", \"body\": \"size-waiver\", \"dangerouslyDisableSandbox\": true}),\n    ] {\n        let verdict = ticket.ask(TOOL, input.clone());\n        assert_eq!(verdict.behavior, \"deny\", \"{input}\");\n        assert!(verdict.id().is_empty(), \"{input}: {}\", verdict.message);\n    }\n    let verdict = ticket.ask(\n        \"mcp__tracker__merge_pull_request\",\n        json!({\"id\": \"12\", \"dangerouslyDisableSandbox\": true}),\n    );\n    assert_eq!(verdict.behavior, \"deny\");\n    assert!(verdict.id().is_empty());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bc71dfaf3fc1b7b00c6fa6a8945e670f6ff9b7f2/tools/hooks-rs/tests/worker_permission_ticket.rs#L97-L125",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-permission.md",
+      "line": "17",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new MCP sentence lists \"a merge or token read, frozen-allow, size-waiver and a review marker in any field\" but understates what names_merge refuses over the JSON: any `gh` followed by a word with `$`, a backtick or `{`, and `gh ... api` with `--input`/`=@`. It also doesn't say that the secrets-tool and `.claude/settings*.json` refusals in the paragraph below don't cover MCP calls.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_ticket.rs",
+      "line": "98-112",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The MCP marker tests never try `review-overrule:`, `gh pr merge`, an upper-case marker (`Size-Waiver`, `FROZEN-ALLOW`, which pins the `(?i)`), or a marker in a non-body key or nested value (`{\"id\":\"12\",\"title\":\"size-waiver\"}`). Those matter because the refusal reads the whole `input.to_string()`, not just the listed keys.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "906, 951, 966-970",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The marker check matches only ASCII `review-(cut|overrule):`. A marker with a zero-width char, soft hyphen, Unicode hyphen (U+2011), fullwidth colon or Cyrillic look-alike gets past it, because `ascii()` turns each into `\\uXXXX` text. Here the miss only reaches the lead's grant route. The same gap already exists in `names_review_marker` (L856), where a sandboxed `gh pr comment` runs unasked.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.0026830999999996,
+  "duration_ms": 421544,
+  "num_turns": 14,
+  "tokens": {
+    "input": 18,
+    "output": 17289,
+    "cache_read": 402230,
+    "cache_creation": 63947,
+    "total": 483484
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 114,
+      "output": 59926,
+      "cache_read": 1654285,
+      "cache_creation": 205027,
+      "cost_usd": 2.746809
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 9386,
+      "cache_read": 218261,
+      "cache_creation": 56048,
+      "cost_usd": 0.2558741
+    }
+  ],
+  "permission_denials": []
+}
