@@ -28,6 +28,9 @@ fi
 ";
 const CARGO: &str = "#!/bin/bash
 echo \"cargo $1 ${GATE_LOCK_HELD:+locked }in $PWD to ${CARGO_TARGET_DIR:-nowhere}\" >>\"$STUB_CALLS\"
+echo \"$*\" >>\"$STUB_CALLS.args\"
+# With STUB_SAY, the step that fails prints it first.
+[ \"cargo $1\" = \"${STUB_FAIL:-}\" ] && printf '%b\\n' \"${STUB_SAY:-}\"
 [ \"cargo $1\" != \"${STUB_FAIL:-}\" ]
 ";
 
@@ -1273,4 +1276,66 @@ fn store_refuses_a_branch_that_is_not_there() {
     assert_eq!(out.code, 2, "{}", out.text());
     assert!(out.stderr.contains("no branch"), "{}", out.stderr);
     assert_eq!(out.stdout, "");
+}
+
+const SAY: &str = "test x::y ... FAILED\\nerror: test failed, to rerun pass `--test lead_verify`";
+
+#[test]
+fn names_the_failing_test_on_the_red_line() {
+    let fixture = Fixture::new("lead-red-names");
+    let out = fixture.verify(
+        &fixture.head,
+        &[("STUB_FAIL", "cargo test"), ("STUB_SAY", SAY)],
+    );
+    assert_ne!(out.code, 0, "{}", out.text());
+    let line = out.stderr.lines().next().expect("the verdict");
+    assert_eq!(
+        line,
+        "verify: red: cd tools/hooks-rs && cargo test --release --locked -- failing: lead_verify: x::y"
+    );
+    assert_eq!(fixture.stamps(), "");
+}
+
+fn fast_lane(fixture: &Fixture, binary: &str, stub: &[(&str, &str)]) -> Output {
+    let mut command = fixture.command(&fixture.main, "verify", &fixture.head);
+    run(
+        command.args(["--test", binary]).envs(stub.iter().copied()),
+        "",
+    )
+}
+
+#[test]
+fn runs_one_test_binary_and_stamps_nothing_on_the_fast_lane() {
+    let fixture = Fixture::new("lead-fast-lane");
+    let out = fast_lane(&fixture, "lead_verify", &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let id = &fixture.head[..7];
+    assert!(
+        out.stdout.starts_with(&format!(
+            "fast lane: --test lead_verify passed on {id}; not a verify, nothing stamped\nlog: "
+        )),
+        "{}",
+        out.stdout
+    );
+    let calls = fixture.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].starts_with("install "), "{calls:?}");
+    let args = fs::read_to_string(fixture.root().join("calls.args")).expect("cargo's arguments");
+    assert_eq!(args, "test --release --locked --test lead_verify\n");
+    assert_eq!(fixture.stamps(), "");
+    fixture.assert_no_worktree_stamp();
+
+    let stub = [("STUB_FAIL", "cargo test"), ("STUB_SAY", SAY)];
+    let out = fast_lane(&fixture, "lead_verify", &stub);
+    assert_ne!(out.code, 0, "{}", out.text());
+    let line = out.stderr.lines().next().expect("the verdict");
+    assert!(line.ends_with("-- failing: lead_verify: x::y"), "{line}");
+    assert_eq!(fixture.stamps(), "");
+}
+
+#[test]
+fn refuses_a_test_binary_name_that_is_not_one() {
+    let fixture = Fixture::new("lead-fast-lane-name");
+    let out = fast_lane(&fixture, "a b; rm", &[]);
+    fixture.assert_refused(&out, "--test takes the name of one cargo test binary");
 }
