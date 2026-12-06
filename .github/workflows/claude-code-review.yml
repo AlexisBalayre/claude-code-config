@@ -1,8 +1,9 @@
 # The CI review pipeline (plugins/review/skills/pr-ci-review):
 # a deterministic preflight resolves the head/mode, the model reviews and emits
 # a structured record, and a poster script renders that record to the PR (the
-# model itself has no write channel). Each run's record is appended to the
-# `ci/review-metrics` orphan branch for the `tooling` skill's retro mode to mine.
+# model itself has no write channel, and runs in a job with read scopes only).
+# Each run's record is appended to the `ci/review-metrics` orphan branch for the
+# `tooling` skill's retro mode to mine.
 #
 # Setup for your repo (App install, secret, metrics branch): the commands live
 # once, under "The CI review pipeline" in README.md.
@@ -22,7 +23,18 @@ env:
   NODE_VERSION: "22"
 
 jobs:
-  claude-review:
+  # Three jobs, so that no job holds both the model and a write scope:
+  #   review-gate   no model: the preflight, which pins the pending status, and
+  #                 the schema. `statuses: write`, nothing else.
+  #   claude-review the model, with read scopes only. Whatever it is steered into
+  #                 writing has no token that can post to the PR.
+  #   post-review   no model: renders the model's record to the PR and the
+  #                 status. The only job with `pull-requests: write`.
+  # The record crosses from the model job to the poster as a job output, which
+  # the poster reads as data and parses against the schema, never as code.
+  # The gate and the poster run the review tooling out of the base branch (see
+  # "Stage the review tooling"), never the PR's copy.
+  review-gate:
     # Owner-only: the review bills the owner's Claude subscription, so a PR
     # opened, pushed to, or `@claude review`-commented by anyone else is skipped.
     # `actor` is the PR opener/pusher or the commenter. A re-run keeps the
@@ -34,49 +46,46 @@ jobs:
         (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
         (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude review'))
       )
-    # Pinned: on the ubuntu-26.04 image the Bash sandbox cannot create its nested
-    # user namespace, so every Bash call fails and no reviewer is spawned.
     runs-on: ubuntu-24.04
-    # Generous headroom: a run cancelled at the timeout is a fully billed review
-    # discarded for want of a few minutes.
-    timeout-minutes: 40
+    timeout-minutes: 10
     # Queue, never cancel: with cancel-in-progress a second trigger discards a
     # fully billed in-flight review, and without `synchronize` as a trigger a PR
     # can merge green having never been reviewed. GitHub keeps one pending run
-    # per group: the running review always completes and posts, and a push burst
-    # collapses to a single queued follow-up on whatever the head is by then.
-    # Job-level, not workflow-level: a comment without "@claude review" is
-    # skipped by the `if` above before it can enter this group; workflow-level
-    # concurrency is acquired before the `if`, which makes every review's own
-    # summary comment queue a phantom run.
+    # per group, so a push burst collapses to a single queued follow-up on
+    # whatever the head is by then. On the gate only: it is the job that decides
+    # whether a run is paid for. Job-level, not workflow-level: a comment without
+    # "@claude review" is skipped by the `if` above before it can enter this
+    # group; workflow-level concurrency is acquired before the `if`, which makes
+    # every review's own summary comment queue a phantom run.
     concurrency:
       group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
     permissions:
       contents: read
-      pull-requests: write
-      # For the reactions on a `@claude review` comment, nothing else: a PR
-      # comment's reactions live on the issues API.
-      issues: write
-      id-token: write
-      # For the poster's claude-review commit status, nothing else.
+      pull-requests: read
+      # For the preflight's claude-review commit status, nothing else.
       statuses: write
     outputs:
       skip: ${{ (steps.pr-head.outputs.skip == 'true' || steps.preflight.outputs.skip == 'true') && 'true' || 'false' }}
+      sha: ${{ steps.preflight.outputs.sha }}
+      merge_base: ${{ steps.preflight.outputs.merge_base }}
+      depth: ${{ steps.preflight.outputs.depth }}
+      areas: ${{ steps.preflight.outputs.areas }}
+      mode_line: ${{ steps.preflight.outputs.mode_line }}
+      changed_line: ${{ steps.preflight.outputs.changed_line }}
+      skipped_line: ${{ steps.preflight.outputs.skipped_line }}
+      partial: ${{ steps.preflight.outputs.partial }}
+      schema: ${{ steps.gen-schema.outputs.schema }}
     env:
-      # Where "Set the review tooling aside" copies it, and the working directory
-      # of every script step: node and tsx read the working directory's
-      # package.json and tsconfig before the script runs, and from the checkout
-      # on the checkout is the PR head. A package.json naming tsx's own dist
-      # directory with an `exports` map swaps tsx's preload for the PR's code,
-      # and the scrub-mode stub (an empty one) stops node outright.
+      # Where "Stage the review tooling" writes it, and the working directory of
+      # every script step: node and tsx read the working directory's package.json
+      # and tsconfig before the script runs, and from the checkout on the
+      # checkout is the PR head. A package.json naming tsx's own dist directory
+      # with an `exports` map swaps tsx's preload for the PR's code, and the
+      # scrub-mode stub (an empty one) stops node outright.
       REVIEW_TOOLING: ${{ github.workspace }}/../review-tooling
-      # Strips credential-shaped variables (the Claude OAuth token, this job's
-      # token) from the shell the model drives: `gh --jq '$ENV.X'` prints any
-      # variable, and the record it could land in is posted to the PR. GH_TOKEN
-      # stays for gh; it is the app token the action revokes before the poster
-      # runs. Job-level because that is where the action reads it from.
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
-
+      # The PR's base branch on a pull_request event, the default branch for a
+      # comment (whose payload names no base).
+      BASE_REF: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
     steps:
       # Full history, not depth-1: `gh pr diff` rejects a path filter, so a scoped
       # slice needs a merge base (`git diff <merge-base>..HEAD -- <path>`). Shallow,
@@ -84,65 +93,44 @@ jobs:
       # silently reviews only the last commit of a multi-commit PR.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        # persist-credentials off: this job's token never lands in .git, rather
-        # than relying on the action to strip checkout's header before the model
-        # starts, which it does best-effort (a failure is logged and the run goes
-        # on). .git is not credential-free during the review: the action writes
-        # its app token, the GH_TOKEN above, into origin's URL. The git calls
-        # before the action borrow gh's credential instead.
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # Toolchain ahead of the PR-head checkout: the metrics step runs on
-      # `always()` but still needs the installed tooling, so a failure before
-      # the install would take the record down with it (a review that died at
-      # checkout would leave no artifact at all, invisible to the retro's mining).
+      # The tooling comes out of the base branch's object store, never from the
+      # checkout: on a pull_request event the checkout is the PR's merge ref, so
+      # a copy of its tools/review would run PR-controlled scripts with this
+      # job's token. Staged before the toolchain setup so that setup reads the
+      # staged package.json too. `git archive` of `<ref>:<path>` puts the
+      # directory's contents at the archive root.
+      - name: Stage the review tooling
+        run: |
+          mkdir -p "$REVIEW_TOOLING"
+          git archive "refs/remotes/origin/$BASE_REF:tools/review" | tar -x -C "$REVIEW_TOOLING"
+
       - name: Set up pnpm
         # Pinned to a full SHA: this workflow carries secrets + a write token, so
         # third-party actions are pinned, not floated on a mutable tag.
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           # No root package.json: the pnpm version lives in the tooling package.
-          package_json_file: tools/review/package.json
+          package_json_file: ${{ env.REVIEW_TOOLING }}/package.json
 
+      # No `cache: pnpm`: a cache entry saved by one run is restored by later
+      # runs, so a cache the review restores is an input its own earlier runs
+      # wrote. The install is small; a cold one is cheap.
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: tools/review/pnpm-lock.yaml
 
       - name: Install review tooling
-        run: pnpm install --dir tools/review --frozen-lockfile
-
-      # Every script step below runs this copy, never the tree's: from the next
-      # step on the tree is the PR head, and on a `@claude review` comment that
-      # can be anyone's fork, whose own tools/review would otherwise run with
-      # this job's token and its OIDC grant. The copy comes from the trigger's
-      # checkout: the default branch for a comment, the owner's merge ref for a
-      # pull_request event.
-      - name: Set the review tooling aside
         run: |
-          cp -a tools/review "$REVIEW_TOOLING"
+          pnpm install --dir "$REVIEW_TOOLING" --frozen-lockfile
           # Belt and braces behind the sandbox: nothing writes here after the
           # install (tsx caches under the system temp, the scripts write to
           # runner.temp), so a write that reaches the copy fails.
           chmod -R a-w "$REVIEW_TOOLING"
-
-      # The reviewers and the orchestrator are the review plugin, not files the
-      # action restores from the base: it restores `.claude/`, not `plugins/`,
-      # so a PR could rewrite the reviewers that judge it. Written out of the
-      # default branch (git archive, never a copy of the working tree: the
-      # checkout is the PR's merge ref on a pull_request event) into the
-      # runner's temp, which no later step writes, and loaded with
-      # --plugin-dir below.
-      - name: Set the review plugin aside
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          git archive "origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
-          chmod -R a-w "$RUNNER_TEMP/plugins/review"
 
       # Land on the PR head, not the default refs/pull/N/merge ref that the
       # pull_request checkout leaves behind. Reviewers, inline-comment line
@@ -153,7 +141,7 @@ jobs:
       # A PR can merge, auto-deleting its branch, between the trigger and this
       # checkout; that race would red-fail the run over a review nobody needs.
       # Only an open PR turns a checkout failure into a real error; otherwise
-      # the `skip` output short-circuits the rest of the job.
+      # the `skip` output short-circuits the rest of the run.
       - name: Checkout PR head
         id: pr-head
         env:
@@ -211,9 +199,84 @@ jobs:
         run: |
           schema=$(node node_modules/tsx/dist/cli.mjs src/print-schema.script.ts)
           # Escape single quotes so the schema embeds safely in the single-quoted
-          # --json-schema token below, whatever its descriptions contain.
+          # --json-schema token of the model job, whatever its descriptions contain.
           schema=${schema//\'/\'\\\'\'}
           echo "schema=$schema" >> "$GITHUB_OUTPUT"
+
+  claude-review:
+    needs: review-gate
+    if: needs.review-gate.outputs.skip != 'true'
+    # Pinned: on the ubuntu-26.04 image the Bash sandbox cannot create its nested
+    # user namespace, so every Bash call fails and no reviewer is spawned.
+    runs-on: ubuntu-24.04
+    # Generous headroom: a run cancelled at the timeout is a fully billed review
+    # discarded for want of a few minutes.
+    timeout-minutes: 40
+    # Read scopes only: this job runs the model, and nothing it is steered into
+    # writing can post to the PR or set a status. `id-token: write` stays
+    # because the action may mint its own token by OIDC; it grants no write to
+    # the repository, and dropping it needs the action's source read against the
+    # pinned version (an open follow-up).
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+    outputs:
+      structured_output: ${{ steps.claude-review.outputs.structured_output }}
+      outcome: ${{ steps.claude-review.outcome }}
+      execution_file: ${{ steps.exec.outputs.found }}
+    env:
+      # Strips credential-shaped variables (the Claude OAuth token, this job's
+      # token) from the shell the model drives: `gh --jq '$ENV.X'` prints any
+      # variable, and the record it could land in is posted to the PR. GH_TOKEN
+      # stays for gh; it is the app token the action revokes before the poster
+      # runs. Job-level because that is where the action reads it from.
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+
+    steps:
+      # Full history: see the gate's checkout.
+      # persist-credentials off: this job's token never lands in .git, rather
+      # than relying on the action to strip checkout's header before the model
+      # starts, which it does best-effort (a failure is logged and the run goes
+      # on). .git is not credential-free during the review: the action writes
+      # its app token, the GH_TOKEN above, into origin's URL. The git calls
+      # before the action borrow gh's credential instead.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The reviewers and the orchestrator are the review plugin, not files the
+      # action restores from the base: it restores `.claude/`, not `plugins/`,
+      # so a PR could rewrite the reviewers that judge it. Written out of the
+      # default branch (git archive, never a copy of the working tree: the
+      # checkout is the PR's merge ref on a pull_request event) into the
+      # runner's temp, which no later step writes, and loaded with
+      # --plugin-dir below.
+      - name: Set the review plugin aside
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git archive "origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
+          chmod -R a-w "$RUNNER_TEMP/plugins/review"
+
+      # The PR head, as the gate resolved it: see the gate's checkout. A head
+      # that moved since the gate ran is a different review than the gate's
+      # preflight decided on, so the run stops and the next trigger reviews it.
+      - name: Checkout PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          GATE_SHA: ${{ needs.review-gate.outputs.sha }}
+        run: |
+          gh pr checkout "$PR_NUMBER"
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$GATE_SHA" ]; then
+            echo "::error::the head moved from $GATE_SHA to $head since the preflight"
+            exit 1
+          fi
 
       # AGENTS.md is startup-read config like CLAUDE.md (which imports it), but
       # the action's SENSITIVE_PATHS list predates it: it restores CLAUDE.md,
@@ -224,12 +287,10 @@ jobs:
       # .claude-pr/: the action clears that directory before the model starts.
       # The snapshot is written from the object store into a directory made
       # fresh here, never copied through a path: the head can commit the
-      # destination as a symlink into the tooling copy, and a `cp` onto it
-      # overwrites the poster that later runs with the job's token.
+      # destination as a symlink, and a `cp` onto it writes through the link.
       - name: Restore AGENTS.md from base
-        if: steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
         env:
-          MERGE_BASE: ${{ steps.preflight.outputs.merge_base }}
+          MERGE_BASE: ${{ needs.review-gate.outputs.merge_base }}
         run: |
           rm -rf .claude-pr-agents
           mkdir .claude-pr-agents
@@ -247,7 +308,6 @@ jobs:
       # setup only when `allowed_non_write_users` is set, which this workflow
       # never sets, and without it failIfUnavailable fails every review.
       - name: Install the Bash sandbox
-        if: steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
         run: |
           for attempt in 1 2 3; do
             sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
@@ -272,7 +332,7 @@ jobs:
       # mode, which CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces, and in dontAsk, the
       # mode set here for a run without the scrub; auto mode, whose classifier
       # approves commands no rule names, is off either way. None of the verbs
-      # writes: the poster below is the review's only writer, so a PR whose diff
+      # writes: the poster job is the review's only writer, so a PR whose diff
       # tells the reviewer to post something has no channel to do it through.
       # `gh api` stays out because no deny pattern can hold it read-only: gh
       # bundles short flags (`-if body=x` is a POST). `git fetch` and `git
@@ -289,13 +349,12 @@ jobs:
       # the scp form `git@github.com:owner%2Frepo`, whose `/` gh decodes itself,
       # so `@` is refused too; no protocol call passes either to gh. The sandbox
       # confines what an allowed call can still reach: no write outside the
-      # checkout (the runner's $GITHUB_ENV and the tooling copy among them) and
-      # no host but GitHub's API; failIfUnavailable makes a sandbox that cannot
-      # start fail the run, never run it unsandboxed. allowManagedHooksOnly
-      # turns off the project's hooks: they call .claude/bin/claude-hooks, which
-      # the runner never builds, and they would run outside the sandbox.
+      # checkout (the runner's $GITHUB_ENV among them) and no host but GitHub's
+      # API; failIfUnavailable makes a sandbox that cannot start fail the run,
+      # never run it unsandboxed. allowManagedHooksOnly turns off the project's
+      # hooks: they call .claude/bin/claude-hooks, which the runner never builds,
+      # and they would run outside the sandbox.
       - name: Lock the review's permissions
-        if: steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
         run: |
           sudo mkdir -p /etc/claude-code
           sudo tee /etc/claude-code/managed-settings.json >/dev/null <<'EOF'
@@ -347,9 +406,8 @@ jobs:
           EOF
 
       - name: Run Claude Code Review
-        if: steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
         id: claude-review
-        # SHA-pinned (secrets + write token); the tag comment tracks the version.
+        # SHA-pinned (secrets); the tag comment tracks the version.
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         # The reviewer manifests keep their `opus` / `sonnet` aliases; these pin
         # the aliases to exact ids, so a Claude Code bump cannot move a tier
@@ -363,12 +421,12 @@ jobs:
             /review:pr-ci-review
 
             Pull request: #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }}
-            ${{ steps.preflight.outputs.mode_line }}
-            Merge base: ${{ steps.preflight.outputs.merge_base }}
-            Depth: ${{ steps.preflight.outputs.depth }}
-            Areas: ${{ steps.preflight.outputs.areas }}
-            ${{ steps.preflight.outputs.changed_line }}
-            ${{ steps.preflight.outputs.skipped_line }}
+            ${{ needs.review-gate.outputs.mode_line }}
+            Merge base: ${{ needs.review-gate.outputs.merge_base }}
+            Depth: ${{ needs.review-gate.outputs.depth }}
+            Areas: ${{ needs.review-gate.outputs.areas }}
+            ${{ needs.review-gate.outputs.changed_line }}
+            ${{ needs.review-gate.outputs.skipped_line }}
           # Background tasks off: recent Claude Code runs a subagent in the
           # background unless the model asks otherwise, and the action keeps the
           # first `result` a run emits and stops reading. With reviewers still
@@ -394,32 +452,116 @@ jobs:
           # naming Glob and Grep here is what puts them in the tool set on Linux.
           claude_args: |
             --model "claude-opus-5-5"
-            ${{ steps.preflight.outputs.depth == 'deep' && '--effort high' || '' }}
+            ${{ needs.review-gate.outputs.depth == 'deep' && '--effort high' || '' }}
             --allowedTools "Glob,Grep"
             --plugin-dir "${{ runner.temp }}/plugins/review"
-            --json-schema '${{ steps.gen-schema.outputs.schema }}'
+            --json-schema '${{ needs.review-gate.outputs.schema }}'
 
-      # The review's only writer. Ahead of the metrics step because the record's
-      # comment count is this step's hand-off, and on `always()` because a run
-      # that died still owes the PR a verdict: a green check on an untouched PR
-      # is exactly what a clean review looks like. Unlike the model it replaced,
-      # this step fails red when it cannot post, so its silence is never
-      # mistaken for a clean bill.
+      # The execution log is too large for a job output, so it crosses to the
+      # poster's metrics step as an artifact. Short retention: the metrics
+      # record is the durable copy.
+      - name: Keep the execution log for the metrics step
+        id: exec
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.claude-review.outputs.execution_file }}
+        run: |
+          if [ -n "$EXECUTION_FILE" ] && [ -f "$EXECUTION_FILE" ]; then
+            cp "$EXECUTION_FILE" "$RUNNER_TEMP/execution.json"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the execution log
+        if: always() && steps.exec.outputs.found == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-execution
+          path: ${{ runner.temp }}/execution.json
+          retention-days: 1
+
+  # The review's only writer. On `always()` because a run that died still owes
+  # the PR a verdict: a green check on an untouched PR is exactly what a clean
+  # review looks like. Unlike the model it replaced, this job fails red when it
+  # cannot post, so its silence is never mistaken for a clean bill. It runs no
+  # model; the record it reads is data, parsed against the schema.
+  post-review:
+    needs: [review-gate, claude-review]
+    if: always() && needs.review-gate.result == 'success' && needs.review-gate.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      # For the reactions on a `@claude review` comment, nothing else: a PR
+      # comment's reactions live on the issues API.
+      issues: write
+      # For the poster's claude-review commit status, nothing else.
+      statuses: write
+    env:
+      REVIEW_TOOLING: ${{ github.workspace }}/../review-tooling
+      BASE_REF: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stage the review tooling
+        run: |
+          mkdir -p "$REVIEW_TOOLING"
+          git archive "refs/remotes/origin/$BASE_REF:tools/review" | tar -x -C "$REVIEW_TOOLING"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ env.REVIEW_TOOLING }}/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install review tooling
+        run: |
+          pnpm install --dir "$REVIEW_TOOLING" --frozen-lockfile
+          chmod -R a-w "$REVIEW_TOOLING"
+
+      # The poster anchors findings with a local `git diff` from the merge base,
+      # so it needs the head's commits. A PR that merged meanwhile only costs the
+      # anchoring: the findings fall back to the review body.
+      - name: Checkout PR head
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: gh pr checkout "$PR_NUMBER"
+
+      - name: Download the execution log
+        id: download-exec
+        if: always() && needs.claude-review.outputs.execution_file == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-execution
+          path: ${{ runner.temp }}/review-execution
+
       - name: Post review
         id: post
-        if: always() && steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
+        if: always()
         env:
-          REVIEW_STRUCTURED_OUTPUT: ${{ steps.claude-review.outputs.structured_output }}
-          REVIEW_STEP_OUTCOME: ${{ steps.claude-review.outcome }}
+          REVIEW_STRUCTURED_OUTPUT: ${{ needs.claude-review.outputs.structured_output }}
+          # A model job that never reached the action reports no outcome.
+          REVIEW_STEP_OUTCOME: ${{ needs.claude-review.outputs.outcome || 'skipped' }}
           REVIEW_PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          REVIEW_COMMIT_SHA: ${{ steps.preflight.outputs.sha }}
-          REVIEW_MERGE_BASE: ${{ steps.preflight.outputs.merge_base }}
-          REVIEW_PARTIAL: ${{ steps.preflight.outputs.partial }}
+          REVIEW_COMMIT_SHA: ${{ needs.review-gate.outputs.sha }}
+          REVIEW_MERGE_BASE: ${{ needs.review-gate.outputs.merge_base }}
+          REVIEW_PARTIAL: ${{ needs.review-gate.outputs.partial }}
           # Minor findings the posted review lists; the rest are only counted.
           REVIEW_MAX_MINORS: "5"
           GH_TOKEN: ${{ github.token }}
           # Under the runner's temp, never the checkout: a fork can commit
-          # posted.json as a symlink into the tooling copy, and the write follows it.
+          # posted.json as a symlink, and the write follows it.
           REVIEW_POSTED_OUTPUT: ${{ runner.temp }}/posted.json
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/post-review.script.ts
@@ -444,17 +586,17 @@ jobs:
             gh api --method DELETE "$REACTIONS/$old"
           done
 
+      # No record for a merged-PR or already-reviewed skip: this job does not
+      # run then, and an is_error record for a review that never ran would
+      # pollute the retro's outage signal.
       - name: Emit review metrics
-        # No record for a merged-PR or already-reviewed skip: a review that never
-        # ran is not an errored run, and an is_error record for it would pollute
-        # the retro's outage signal.
-        if: always() && steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
+        if: always()
         env:
-          REVIEW_EXECUTION_FILE: ${{ steps.claude-review.outputs.execution_file }}
-          REVIEW_STRUCTURED_OUTPUT: ${{ steps.claude-review.outputs.structured_output }}
-          REVIEW_STEP_OUTCOME: ${{ steps.claude-review.outcome }}
+          REVIEW_EXECUTION_FILE: ${{ steps.download-exec.outcome == 'success' && format('{0}/review-execution/execution.json', runner.temp) || '' }}
+          REVIEW_STRUCTURED_OUTPUT: ${{ needs.claude-review.outputs.structured_output }}
+          REVIEW_STEP_OUTCOME: ${{ needs.claude-review.outputs.outcome || 'skipped' }}
           REVIEW_PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          REVIEW_COMMIT_SHA: ${{ steps.preflight.outputs.sha }}
+          REVIEW_COMMIT_SHA: ${{ needs.review-gate.outputs.sha }}
           REVIEW_POSTED_INPUT: ${{ runner.temp }}/posted.json
           REVIEW_COMMENT: ${{ github.event.comment.body }}
           REVIEW_METRICS_OUTPUT: ${{ runner.temp }}/review-metrics.json
@@ -462,7 +604,7 @@ jobs:
         run: node node_modules/tsx/dist/cli.mjs src/review-metrics.script.ts
 
       - name: Upload review metrics
-        if: always() && steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-metrics
@@ -475,10 +617,10 @@ jobs:
   # review steps above. `always()` because an errored run's record is the retro's
   # outage signal.
   persist-metrics:
-    needs: claude-review
+    needs: post-review
     # `result != 'skipped'` matters: issue_comment fires on every PR comment, and
-    # without it `always()` would spin this job up for each one claude-review skips.
-    if: always() && needs.claude-review.result != 'skipped' && needs.claude-review.outputs.skip != 'true'
+    # without it `always()` would spin this job up for each one the gate skips.
+    if: always() && needs.post-review.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

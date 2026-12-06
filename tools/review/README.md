@@ -43,10 +43,11 @@ behaving: claude-code-action restores startup-read config (`.claude/`, `CLAUDE.m
 the model's permissions come from managed settings written before it starts, which discard
 every repo and skill grant and allow only read verbs, with no `git checkout`/`git fetch`
 (which could revert that restore); its shell runs in a sandbox that cannot write outside the
-checkout or reach any host but GitHub's API; these scripts run from a copy set aside before the
-PR head is checked out, so a fork cannot swap in the code that holds the job's token; the
-metrics branch is written by a separate job so `contents: write` never coexists with
-model-driven steps; and third-party actions are SHA-pinned because the workflow carries secrets
+checkout or reach any host but GitHub's API; these scripts run from a copy of the base branch's
+`tools/review` (`git archive` of the base ref), never the PR's, so a PR cannot change the code
+that holds a write token; the model runs in a job with read scopes only, the gate (preflight)
+and the poster in jobs of their own, and the metrics branch in a fourth, so a write scope never
+coexists with model-driven steps; no pnpm cache is shared with the model's runs; and third-party actions are SHA-pinned because the workflow carries secrets
 and a write token.
 
 ## Using it in your repo
@@ -55,7 +56,7 @@ Follow the setup comment at the top of the workflow: add the OAuth token secret 
 `ci/review-metrics` orphan branch. The package is deliberately
 standalone (no workspace, no shared config) so it drops into any repo layout and any stack: the
 workflow installs Node and pnpm for this tool alone, whatever the host project builds with. Keep
-it standalone even in a pnpm workspace: the workflow runs a copy of `tools/review`, whose
+it standalone even in a pnpm workspace: the workflow runs a copy of the base branch's `tools/review`, whose
 `node_modules` links must resolve inside it.
 
 Verify locally with `pnpm --dir tools/review test` and `pnpm --dir tools/review typecheck`.
