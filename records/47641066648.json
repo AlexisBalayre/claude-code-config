@@ -1,0 +1,150 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:01:38.231Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47641066648",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47641066648",
+  "actor": "AlexisBalayre",
+  "commit_sha": "34e7004040d44c1a80057e7f3ee1be4c3430f48a",
+  "source": "pr",
+  "pr_number": 357,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "106",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The runner's new SIGTERM/SIGINT/SIGHUP handler replaces a signal the caller set to ignored (a background job's SIGINT, nohup's SIGHUP). The runner now dies on that signal and SIGKILLs every child, and children spawned after the first one stop inheriting the ignore. gate-lock's own handler explicitly avoids this.",
+      "body": "**Root cause:** `start` installs `end_children` with `libc::signal` and throws away the old setting. A runner that was started with a signal ignored now catches it. In this project that happens to SIGINT when the runner runs as a background job; the test at L548 says so: \"A runner started as a background job ignores SIGINT\". It happens to SIGHUP under `nohup`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/34e7004040d44c1a80057e7f3ee1be4c3430f48a/tools/hooks-rs/tests/gate_lock.rs#L105-L115\n\nWhat this causes:\n\n1. **The runner dies on a signal it was told to ignore.** A Ctrl-C or interrupt sent to the group of a backgrounded `cargo test`, or a hangup after `nohup cargo test &`, used to leave the run alone. Now `end_children` SIGKILLs every live child group (L23-30), resets the signal to default and raises it again (L32-35). The whole run is lost. Before this PR, the runner and the children it shared a group with all inherited the ignore and lived.\n2. **Children inherit different signal settings depending on timing.** An ignored signal survives `exec`, but a caught one goes back to default. `HANDLER.call_once` runs only after the first `spawn`. So in a runner that ignores SIGINT, the first child spawned in the process inherits the ignore, and every later child gets the default. Which test spawns first changes from run to run under parallel threads. As a result, whether the gate-lock under test runs `on_signal` (`src/gate_lock.rs:419-428`) or keeps SIGINT ignored also changes from run to run. That is the path `holds_the_lock_through_an_interrupt_until_the_command_ends` (L532-542) exercises. It passes either way, but it no longer tests one fixed setup.\n\nThe code under test already has the rule this handler breaks: `src/gate_lock.rs:419-428`, \"A signal the caller ignores stays ignored, as a shell trap leaves it.\" The fix is to keep that rule here too: put `SIG_IGN` back when `signal` returns it as the previous setting.",
+      "suggestion": "    HANDLER.call_once(|| {\n        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {\n            // A signal the caller ignores stays ignored, as gate-lock's own handler leaves it.\n            // SAFETY: the handler only calls async-signal-safe functions.\n            unsafe {\n                if libc::signal(\n                    sig,\n                    end_children as extern \"C\" fn(libc::c_int) as libc::sighandler_t,\n                ) == libc::SIG_IGN\n                {\n                    libc::signal(sig, libc::SIG_IGN);\n                }\n            }\n        }\n    });"
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "48",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Bg::alive` calls `try_wait`, which reaps a child that has exited, but it leaves the child's pid in its GROUPS slot. Until `finish` or `Drop` clears it, `end_children` could `killpg` that pid after another process has reused it. src/push_gate.rs:657-658 warns about exactly this. The window is small: every `alive()` call is asserted true, so the reap only happens in a test that is already failing, and `Drop` runs during that unwind. A related gap is at L98-118: the slot is written only after `spawn` and `call_once`, so a signal in between leaves that child out of the handler. Clearing the slot in `alive()` when `try_wait` returns `Some` closes the first gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "20-22, 102",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Since `process_group(0)`, a runner killed by a signal it can't catch or doesn't handle (SIGKILL to its group, e.g. `timeout -s KILL`, or SIGQUIT) leaves its children orphaned. Before, they shared its group and died with it. Most children end soon on their own: `sleep 30`, and holders that stop polling after 20 s. But the waiters in `keeps_waiting_for_a_live_holder_it_may_not_signal` and `keeps_the_place_of_a_fresh_entry_whose_pid_it_may_not_signal` wait on a fake lock or queue entry owned by pid 1. Those keep polling the never-deleted temp repo for up to the two-hour takeover window. The PR's design accepts this, but its comment at L20-22 claims \"The runner ends the groups itself before it dies\", which is only true for SIGTERM, SIGINT and SIGHUP.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "116",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment `// Its own group leads with its own pid.` sits above the slot allocation and the `GROUPS[slot].store(child.id() ...)` line. It states what the code does and not why. The non-obvious WHY is that `process_group(0)` makes the child's pid its pgid, so storing the pid is enough for `killpg`. If the comment stays, say that. Otherwise delete it, per docs/conventions/core.md §Comments: \"A comment explains WHY (invariant, unit, ordering, gotcha), never WHAT. A comment whose removal wouldn't confuse a future reader should not exist.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "15",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment `// The groups of the live children, for the handler that ends them when the runner is stopped.` mostly restates the name `GROUPS` and the handler beside it (core.md §Comments: \"never WHAT\"). Two real WHYs are missing. `GROUPS` is a fixed array of atomics because the handler may only use async-signal-safe operations, and 0 means an empty slot. `NEXT_SLOT` wraps with `% GROUPS.len()`, so a run that starts more than 1024 children could overwrite a live slot. Naming these would earn the comment its place.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "88",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Drop re-spells `matches!(self.0.try_wait(), Ok(None))`, which is the body of `Bg::alive()` (line 47-49). Use `if self.alive() {` to drop the duplicate expression. Delta -0 +0 lines, one expression less; behavior is identical since `drop` has `&mut self`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "117",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `% GROUPS.len()` wrap guards a ring overflow no test run reaches. This suite starts well under 1024 children per binary run. Dropping the `%` would make an overflow panic loudly instead of silently reusing a live slot, and costs nothing (-0 +0 lines, one token less). Skip it if you want the ring to stay safe for future growth.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/gate_lock.rs",
+      "line": "51-54",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `finish` doc comment (4 lines) and the 4-line assert message both say who may send a SIGKILL. Keeping the assert message (it names the pid and the test process, which is the point of the change) and cutting the doc comment to its first line saves about -2 lines. The 'drop never reaches finish' remark is the only non-obvious part.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.5765254000000002,
+  "duration_ms": 287621,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 9937,
+    "cache_read": 247377,
+    "cache_creation": 40724,
+    "total": 298050
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 42,
+      "output": 30576,
+      "cache_read": 595735,
+      "cache_creation": 104546,
+      "cost_usd": 1.375737
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 5757,
+      "cache_read": 85024,
+      "cache_creation": 53872,
+      "cost_usd": 0.20078840000000003
+    }
+  ],
+  "permission_denials": []
+}
