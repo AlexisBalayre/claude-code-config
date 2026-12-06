@@ -344,6 +344,21 @@ fn the_git_hooks_pass_on_the_binarys_exit_code_and_arguments() {
 }
 
 #[test]
+fn the_git_hooks_run_a_copy_not_the_installed_path() {
+    let world = World::new(
+        "setup-hash-copy",
+        Some("#!/bin/sh\necho \"$0\" >&2\nexit 0\n"),
+    );
+    assert!(world.setup().status.success());
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("/.git/claude-hooks.run."), "{err}");
+    assert!(!err.contains(".claude/bin/claude-hooks"), "{err}");
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
 fn the_git_hooks_say_so_when_the_binary_is_missing() {
     let world = World::new("setup-hash-missing", Some(GOOD));
     assert!(world.setup().status.success());
