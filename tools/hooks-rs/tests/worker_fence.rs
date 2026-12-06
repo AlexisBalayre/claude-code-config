@@ -273,3 +273,24 @@ fn an_edit_that_removes_a_review_marker_is_allowed() {
         "deny"
     );
 }
+
+#[test]
+fn a_notebook_cell_carrying_a_review_marker_is_denied() {
+    let fence = Fence::new("wf-marker-nb");
+    let path = fence.tree.join("n.ipynb");
+    let marker = format!("{} a:1", concat!("review-", "cut:"));
+    assert_eq!(
+        fence.call(
+            "NotebookEdit",
+            json!({"notebook_path": &path, "new_source": marker})
+        ),
+        "deny"
+    );
+    assert_eq!(
+        fence.call(
+            "NotebookEdit",
+            json!({"notebook_path": &path, "new_source": "the cut marker"})
+        ),
+        "none"
+    );
+}
