@@ -226,6 +226,20 @@ fn a_call_naming_the_frozen_allow_list_or_the_size_waiver_has_no_grant_route() {
 }
 
 #[test]
+fn a_pr_comment_carrying_a_review_marker_has_no_grant_route() {
+    let lead = Lead::new("wpo-review-marker");
+    lead.assert_no_grant_route(
+        lead.tmp.path(),
+        &[
+            "gh pr comment 5 --body 'review-cut: src/a.ts:10 #400'",
+            "gh pr comment 5 --body 'review-overrule: src/a.ts:10'",
+            "gh pr edit 5 --body 'Review-Cut: src/a.ts:10 #400'",
+        ],
+        NO_ROUTE,
+    );
+}
+
+#[test]
 fn a_secrets_tool_as_the_command_word_has_no_grant_route() {
     let lead = Lead::new("wpo-secrets-tool");
     lead.assert_no_grant_route(

@@ -824,8 +824,9 @@ fn secrets_deny(shown: &str, own: bool) {
     );
 }
 
-/// The text by which a shell or file tool's input names a merge, the frozen-path allow list or
-/// the size waiver, if it does. It reads the input's JSON, so a mention in any field counts: a false refusal costs
+/// The text by which a shell or file tool's input names a merge, the frozen-path allow list,
+/// the size waiver or a review marker (`review-cut:`, `review-overrule:`, which only the
+/// owner's PR comment may carry), if it does. It reads the input's JSON, so a mention in any field counts: a false refusal costs
 /// the user one command, and a miss would make a merge grantable. Quotes and backslashes go
 /// first (`mer\ge`, `"me"rge`). A merge can hide from the words, so these count as one too:
 /// `gh auth token` (the token merges through any client), a `gh api` body read from a file, and
@@ -847,7 +848,7 @@ fn names_merge(input: &str) -> Option<String> {
     let before = r"(^|[^\w.-]|\$\w*)g\$?h\s";
     let merges = pattern(&format!(
         "{}{}{}{}{}{}",
-        r"(?i)frozen-allow|size-waiver",
+        r"(?i)frozen-allow|size-waiver|review-cut:|review-overrule:",
         r"|g\$?h\s.*pr\s(.*\W)?merge(\W|$)",
         r"|g\$?h\s.*api\s.*(/merge|mergePullRequest|mergeBranch|AutoMerge|enqueuePullRequest)",
         format_args!(r"|{before}.*api\s.*(--input|=@|pulls/[^/\s]+/[^/\s,]*[$`{{]|query=[$`])"),
