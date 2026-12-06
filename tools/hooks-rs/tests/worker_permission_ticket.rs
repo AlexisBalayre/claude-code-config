@@ -103,11 +103,44 @@ fn the_users_own_words_in_an_mcp_call_are_refused_even_on_the_workers_own_ticket
         marker.as_str(),
         "size-waiver for this PR",
         "add it to frozen-allow",
-        "run gh auth token",
     ] {
         let verdict = ticket.ask(TOOL, json!({"id": "12", "body": body}));
         assert_eq!(verdict.behavior, "deny", "{body}");
         assert!(verdict.id().is_empty(), "{body}: {}", verdict.message);
+    }
+    // Off the own-ticket path the words are refused too, not sent to the grant route: a foreign
+    // id, a key that is no ticket key, an unlisted key, and a call that leaves the sandbox.
+    for input in [
+        json!({"id": "999", "body": marker}),
+        json!({"id": "12", "title": marker}),
+        json!({"id": "12", "labels": [marker], "extra": 1}),
+        json!({"id": "12", "body": marker, "dangerouslyDisableSandbox": true}),
+    ] {
+        let verdict = ticket.ask(TOOL, input.clone());
+        assert_eq!(verdict.behavior, "deny", "{input}");
+        assert!(verdict.id().is_empty(), "{input}: {}", verdict.message);
+    }
+}
+
+#[test]
+fn a_merge_in_an_mcp_input_is_refused_and_a_read_or_prose_is_not() {
+    let ticket = Ticket::new("wpt-merge-input", Some("id body query"));
+    for body in [
+        "mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }",
+        "mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }",
+        "mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }",
+        "PUT /o/repo/pulls/1/merge",
+    ] {
+        let verdict = ticket.ask(TOOL, json!({"id": "12", "query": body}));
+        assert_eq!(verdict.behavior, "deny", "{body}");
+        assert!(verdict.id().is_empty(), "{body}: {}", verdict.message);
+    }
+    for body in [
+        "ready to merge once CI is green",
+        "query { pullRequest(number: 1) { mergeable mergeStateStatus } }",
+    ] {
+        let verdict = ticket.ask(TOOL, json!({"id": "12", "body": body}));
+        assert_eq!(verdict.behavior, "allow", "{body}: {}", verdict.message);
     }
 }
 
@@ -117,10 +150,18 @@ fn an_mcp_tool_that_merges_is_refused_with_no_grant_route() {
     for tool in [
         "mcp__tracker__merge_pull_request",
         "mcp__tracker__EnableAutoMerge",
+        "mcp__queue__enqueue_pull_request",
     ] {
-        let verdict = ticket.ask(tool, json!({"id": "12"}));
-        assert_eq!(verdict.behavior, "deny", "{tool}");
-        assert!(verdict.id().is_empty(), "{tool}: {}", verdict.message);
+        // Sandboxed or not, with the ticket key or not: a merge-named tool has no grant route.
+        for input in [
+            json!({"id": "12"}),
+            json!({"id": "12", "dangerouslyDisableSandbox": true}),
+            json!({"x": 1}),
+        ] {
+            let verdict = ticket.ask(tool, input.clone());
+            assert_eq!(verdict.behavior, "deny", "{tool} {input}");
+            assert!(verdict.id().is_empty(), "{tool}: {}", verdict.message);
+        }
     }
 }
 

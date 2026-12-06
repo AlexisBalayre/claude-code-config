@@ -630,6 +630,20 @@ fn is_sandboxed(input: &Value) -> bool {
 /// call's raw text, which misses another letter case and a package runner.
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
+    // An MCP call has no shell, so only the user's own words and merges are looked for.
+    if let Some(segment) = mcp_users_own(
+        payload["tool_name"].as_str().unwrap_or_default(),
+        &ascii(&payload["tool_input"].to_string()),
+    ) {
+        secrets_deny(
+            &named(
+                "an MCP call that merges or carries the user's own words",
+                &segment,
+            ),
+            false,
+        );
+        return;
+    }
     if payload["tool_name"] != "Bash" {
         return;
     }
@@ -918,6 +932,31 @@ fn names_merge(input: &str) -> Option<String> {
     })
 }
 
+/// What in an MCP tool call keeps it the user's own, if anything: a review marker, `frozen-allow`
+/// or `size-waiver` in the tool name or the call's JSON (`shown`), `merge` or `enqueue` in the
+/// tool name, or in the input a merge mutation (`mergePullRequest`, `enablePullRequestAutoMerge`,
+/// `enqueuePullRequest`, `mergeBranch`) or a `/merge` path segment (`/pulls/1/merge`). Reads of
+/// `mergeable` or `mergeStateStatus` and prose such as "ready to merge" pass. There is no shell
+/// in the call, so no `gh` word and no token read to look for.
+pub fn mcp_users_own(tool: &str, shown: &str) -> Option<String> {
+    if !tool.starts_with("mcp__") {
+        return None;
+    }
+    let lowered = tool.to_ascii_lowercase();
+    if lowered.contains("merge") || lowered.contains("enqueue") {
+        return Some(tool.to_owned());
+    }
+    let text = format!("{tool} {shown}");
+    if names_review_marker(&text) {
+        return Some("a review marker".to_owned());
+    }
+    pattern(
+        r"(?i)frozen-allow|size-waiver|mergePullRequest|enablePullRequestAutoMerge|enableAutoMerge|enqueuePullRequest|mergeBranch|/merge(\W|$)",
+    )
+    .find(&text.replace(['\\', '"', '\''], ""))
+    .map(|found| found.as_str().to_owned())
+}
+
 /// The remote and branch of a push in the one shape that ties it to HEAD (see `PUSH_SHAPE`).
 pub(crate) fn lone_push(command: &str) -> Option<(&str, &str)> {
     let ref_name = "([A-Za-z0-9._/@][A-Za-z0-9._/@-]*)";
@@ -959,22 +998,14 @@ pub fn run() {
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
         allow();
     }
-    // A tool of an MCP server is no shell or file tool, so `users_own` below skips it. What it
-    // refuses reads the call's JSON the same way, and runs before the own-ticket allow: a
-    // review marker, `frozen-allow`, `size-waiver` or a token read in its input, or a tool whose
-    // name says merge, is the user's own.
-    if tool.starts_with("mcp__") {
-        let merge_tool = tool.to_ascii_lowercase().contains("merge");
-        if let Some(segment) = merge_tool
-            .then(|| tool.to_owned())
-            .or_else(|| names_merge(&shown))
-        {
-            let head = named(
-                "an MCP call that merges or carries the user's own words",
-                &segment,
-            );
-            deny(&format!("{head}. Refused with no grant route: a merge, a token read, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
-        }
+    // A tool of an MCP server is no shell or file tool, so `users_own` below skips it, and the
+    // own-ticket allow comes before the grant route: the user's own words are refused first.
+    if let Some(segment) = mcp_users_own(tool, &shown) {
+        let head = named(
+            "an MCP call that merges or carries the user's own words",
+            &segment,
+        );
+        deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
     }
     // The key list is read from the project's .claude, which the worker's sandbox cannot write.
     if sandboxed

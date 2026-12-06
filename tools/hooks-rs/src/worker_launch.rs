@@ -992,6 +992,11 @@ pub fn run(args: &[String]) {
             "matcher": "Bash",
             "hooks": [{"type": "command", "command": format!("{exe} worker-secrets"), "timeout": 30, "onFailure": "block"}],
         },
+        // The same hook for an MCP tool, which auto-allow could run past worker-permission.
+        {
+            "matcher": "mcp__.*",
+            "hooks": [{"type": "command", "command": format!("{exe} worker-secrets"), "timeout": 30, "onFailure": "block"}],
+        },
     ]);
 
     // In the state directory, not TMPDIR: a worker that could rewrite its own settings file

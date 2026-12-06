@@ -1253,6 +1253,7 @@ fn every_file_tool_goes_through_the_fence_by_the_binarys_own_path() {
             {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": command, "timeout": 30, "onFailure": "block"}]},
             {"matcher": "SendMessage", "hooks": [{"type": "command", "command": form, "timeout": 30, "onFailure": "block"}]},
             {"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{} worker-secrets", exe()), "timeout": 30, "onFailure": "block"}]},
+            {"matcher": "mcp__.*", "hooks": [{"type": "command", "command": format!("{} worker-secrets", exe()), "timeout": 30, "onFailure": "block"}]},
         ])
     );
 }
