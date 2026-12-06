@@ -1,0 +1,72 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T12:27:15.974Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47649217618",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47649217618",
+  "actor": "AlexisBalayre",
+  "commit_sha": "01b23df62963b82beae65986de4904411e19170b",
+  "source": "pr",
+  "pr_number": 358,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The brief asked quality to read docs/conventions/core.md, but it reported auditing without reading it. The change is 6 lines of prompt and skill prose that add no comments or constructs, so this probably cost little recall."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.4592879,
+  "duration_ms": 42048,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 2879,
+    "cache_read": 192193,
+    "cache_creation": 31679,
+    "total": 226761
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 2879,
+      "cache_read": 192193,
+      "cache_creation": 31679,
+      "cost_usd": 0.34949060000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 1851,
+      "cache_read": 68583,
+      "cache_creation": 33762,
+      "cost_usd": 0.10979729999999999
+    }
+  ],
+  "permission_denials": []
+}
