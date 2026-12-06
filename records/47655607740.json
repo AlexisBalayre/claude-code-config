@@ -1,0 +1,192 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T13:39:56.478Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47655607740",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47655607740",
+  "actor": "AlexisBalayre",
+  "commit_sha": "803e28d4e0d4007ab419f0c802bab32ff9e16220",
+  "source": "pr",
+  "pr_number": 359,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "c4e4d38fd5655ab9ae8d4e5480e852a4fc5a6e0d",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "50",
+      "description": "SKILL.md trusts an OWNER comment because \"the worker guard refuses both words, so only a human types them\". The guard does not do that for the direct route. `names_merge` runs only in the `PermissionRequest` hook. A sandboxed `gh pr comment <n> --body 'review-cut: f:10 #1'` is a shape push-gate lists, so it never asks and runs unasked under `autoAllowBashIfSandboxed`. The comment is posted through the owner's account and the orchestrator accepts it as an owner cut.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "55, 98, 122",
+      "description": "A cut is tied only to a `file:line`, not to the finding it waived or to a commit. Reviewers are told \"do not raise a finding there, on any round\", and consolidation drops \"any finding at a `file:line` an owner cut names ... on a full round too\". After one cut, a defect committed later at that line is suppressed on every round, including the full round that sets `claude-review`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "55",
+      "description": "The new `resolved` bullet says \"Put the issue number in the description\", but an overrule has no issue. The marker is `review-overrule: <file:line>`, with no `#<issue>`. The bullet covers both `cut` and `overruled`, so the orchestrator is told to supply a number that does not exist for an overrule.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "822-824",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`names_review_marker` drops `\\`, `\"` and `'` but not a backslash-newline, so a worker can still post a working marker in plain text. In the shell a backslash-newline is a line continuation and disappears. That holds unquoted, inside double quotes and inside an unquoted heredoc. The guard strips only the backslash, so the newline stays and the pattern `review-(cut|overrule):` never matches. The sibling guard in the same file already closes this form: `names_merge` says \"a backslash-newline is nothing, as in the shell\" at L851-852, and L855 runs `input.replace(r\"\\\\\\n\", \"\")` before stripping. The PR body declares the same limit `size-waiver` has. `size-waiver` is checked by `names_merge` and does not have this hole, so this case breaks what the PR says it closes and is not a further case of the declared limit.",
+      "body": "**A backslash-newline inside the marker gets past both new checks.**\n\n`names_review_marker` removes `\\`, `\"` and `'` and then looks for `review-(cut|overrule):`. It leaves the newline of a backslash-newline in place, but the shell drops the whole pair (a line continuation, unquoted, inside double quotes or in an unquoted heredoc). So the guard sees `review-cut<LF>:` while GitHub receives `review-cut:`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/src/worker_permission.rs#L822-L824\n\nRoutes that get through:\n- **`run_secrets`** ([L612-L618](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/src/worker_permission.rs#L612-L618)) calls the check on the raw command. The backslash-newline flattening comes later (L619-629), so a marker split by `\\` + newline inside `gh pr comment N --body \"...\"` passes. That is a plain sandboxed call, which auto-allow runs without ever reaching `worker-permission`.\n- **`worker_fence::run`** ([L49-L51](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/src/worker_fence.rs#L49-L51)) scans the serialized JSON, where the pair reads `\\\\\\n`. Stripping backslashes leaves `review-cutn:`, so a script written with `Write` that holds the split comment passes, and `bash script.sh` carries no marker for `run_secrets`.\n\n`names_merge` already handles this form ([L851-L855](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/src/worker_permission.rs#L851-L855): \"a backslash-newline is nothing, as in the shell\"). The PR body declares only the `size-waiver` limit, and `size-waiver` does not have this hole. So this breaks what the PR claims to close; it is not a further case of the declared limit.\n\n**Fix:** drop a backslash-newline before stripping, in both forms the two callers pass: raw in a Bash command, and spelled `\\\\\\n` in serialized JSON. Add a test of each form (see the qa finding on the untested strip).",
+      "suggestion": "/// Whether `text` carries a review marker (`review-cut:` or `review-overrule:`), in any letter\n/// case. Only the repository owner's own PR comment may carry one, so `worker-secrets` and\n/// `worker-fence` refuse it in any worker call or file write: `names_merge` runs only for a\n/// call that asks permission, and a plain `gh pr comment` never does.\npub fn names_review_marker(text: &str) -> bool {\n    // A backslash-newline is nothing in the shell: raw in a command, spelt `\\\\\\n` in JSON.\n    let joined = text.replace(\"\\\\\\n\", \"\").replace(r\"\\\\\\n\", \"\");\n    pattern(r\"(?i)review-(cut|overrule):\").is_match(&joined.replace(['\\\\', '\"', '\\''], \"\"))\n}"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "49-51",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "worker-fence checks the whole serialized `tool_input`, including Edit's `old_string` and MultiEdit's `edits[].old_string`. Six places in this repo already contain the marker with a colon, so a worker can no longer edit any of them, and cannot even delete the text. The deny message (\"Name it without the colon\") is advice the worker cannot follow, because `old_string` has to match the file's existing text.",
+      "body": "**The fence also refuses text the worker is replacing, not only text it writes.**\n\n`worker-fence` runs `names_review_marker(&input.to_string())` on the whole tool input, before it reads `file_path`:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/src/worker_fence.rs#L49-L51\n\nThat input includes Edit's `old_string` and MultiEdit's `edits[].old_string`, which must match text already in the file. An Edit whose `old_string` covers an existing marker is denied, even when `new_string` removes the marker. A `Write` of the whole file is denied too, because its `content` carries the existing marker.\n\nThese lines carry the literal marker at HEAD, so a worker is blocked from editing them:\n- [REVIEW.md#L15](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/plugins/review/skills/pr-ci-review/REVIEW.md#L15), the §2 rule that defines the syntax\n- [SKILL.md#L50](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/plugins/review/skills/pr-ci-review/SKILL.md#L50), the owner-cut definition\n- [worker_permission.rs L818, L843, L866](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/src/worker_permission.rs#L818), the doc comments and the `names_merge` regex\n- [worker_permission_own.rs#L234-L241](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/tests/worker_permission_own.rs#L234-L241), the earlier marker tests, which predate the `concat!` workaround\n\n`sed -i 's/review-cut:/…/'` is refused by `run_secrets` for the same reason. A worker task on the review plugin's rules or on this guard's own code gets a deny it cannot resolve. The advice \"Name it without the colon\" does not apply to an `old_string`. (Validation correction: an edit that splits the word so that no colon appears in the input still passes. That is a workaround, not a fix.) The deny message also says \"a worker file may not carry one\", which is narrower than what the check covers.\n\n**Fix:** scan only the text the call writes, which is `content`, `new_string`, `edits[].new_string` and `new_source`. Removing a marker then works, and writing one stays refused. Then rewrite the in-tree sites that only need to name the marker without the colon, as the new tests do. For example:\n\n```rust\nlet written: Vec<&str> = [&input[\"content\"], &input[\"new_string\"], &input[\"new_source\"]]\n    .into_iter()\n    .chain(input[\"edits\"].as_array().into_iter().flatten().map(|edit| &edit[\"new_string\"]))\n    .filter_map(serde_json::Value::as_str)\n    .collect();\nif crate::worker_permission::names_review_marker(&written.join(\"\\n\")) { deny(...) }\n```",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "53-55, 157",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new full-round cut rule cannot be carried out reliably. It sits inside the bullet headed \"Prior importants (mode = incremental)\". The schema text passed to `--json-schema` still says `prior_importants` is \"Incremental only ... Empty on full\", which contradicts §9's new \"on a full review only the entries an owner cut matches\". And on a full round the orchestrator has no description of the cut finding to judge \"same finding\" against. An owner's cut or overrule can therefore fail to hold on a full round, or turn back into a file:line match.",
+      "body": "**On a full round, the orchestrator has no reliable way to apply the new same-finding rule.**\n\nThe delta replaces the cut-zone with this: on a full round, a new finding that is \"the same finding (same file, same problem, the line may have drifted)\" goes into `prior_importants` as `resolved` and never into `findings`. Three things work against it:\n\n1. **It sits in an incremental-only bullet.** The rule is a sub-bullet of **Prior importants** (mode = incremental) ([SKILL.md#L53-L55](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/plugins/review/skills/pr-ci-review/SKILL.md#L53-L55)). The delta also removed the only full-round hooks, the §5 brief line and the §6 \"Respect declared scope\" clause. Nothing says where to find the cuts on a full round (the PR conversation's owner comments).\n2. **The schema contradicts §9.** §9 ([L157](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/plugins/review/skills/pr-ci-review/SKILL.md#L157)) now lists cut-matched entries on a full review. The description the model receives says `\"Incremental only: … Empty on full.\"` ([review-metrics.schemas.ts#L115-L119](https://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/review/src/review-metrics.schemas.ts#L115-L119)). It reaches the model through `print-schema.script.ts` → `--json-schema`. A model that follows the schema either drops the cut finding with no record or puts it in `findings`, where it blocks `claude-review` again.\n3. **Nothing to match against.** A full round reads no prior record, and the owner's comment carries only `file:line` (plus `#issue`). The review body lists descriptions only for unanchored importants and still-open priors (`review-body.utils.ts:134-140, 191-201`). For an anchored important it gives just a count, and inline threads are out of reach without `gh api`. For such a finding, the orchestrator cannot tell \"same problem\" from \"new problem at that line\". It falls back either to a `file:line` match, which is the zone the delta removed, or to re-raising the finding.\n\n**Fix:** move the full-round rule into its own step, §6 consolidation, and point it at the PR conversation's owner comments. Update the `prior_importants` schema description to match §9. Name what to compare against, for example the cut issue's body, or require the owner's comment to restate the problem.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "823",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `.replace(['\\\\', '\"', '\\''], \"\")` in `names_review_marker` is untested. The mutant is `pattern(r\"(?i)review-(cut|overrule):\").is_match(text)`, with the replace dropped.",
+      "body": "**No test depends on the quote and backslash strip, so dropping it leaves the suite green.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/803e28d4e0d4007ab419f0c802bab32ff9e16220/tools/hooks-rs/src/worker_permission.rs#L823\n\nEvery positive case in `tests/worker_secrets.rs:399-408` and `tests/worker_fence.rs:221-239` writes the marker as one contiguous string. The pre-existing `worker_permission_own.rs:230-241` cases do too, and they go through `names_merge`, not this function. Without the strip, `review\\-cut:`, `review-\"cut\":` and `rev''iew-cut:` get past the guard. The shell collapses each of them into the marker, which reopens the gap this fix commit closes.\n\nAdd stripped forms to the Bash test. Keep them as split literals so that the test source itself carries no strippable marker, which the fence would otherwise refuse to let a worker edit:\n\n```rust\nfor command in [\n    format!(\"gh pr comment 5 --body {}\", concat!(\"review\\\\-\", \"cut: a:1\")),\n    format!(\"gh pr comment 5 --body {}\", concat!(\"review-\\\"cut\", \"\\\": a:1\")),\n    format!(\"gh pr comment 5 --body {}\", concat!(\"rev''iew-\", \"cut: a:1\")),\n    format!(\"gh pr comment 5 --body \\\"{}\\n: a:1\\\"\", concat!(\"review-\", \"cut\\\\\")),\n] {\n    assert_eq!(decision(&command), \"deny\", \"{command}\");\n}\n```\n\nThe last case covers the backslash-newline form from the security finding. Also add one stripped form to the fence test, such as Write content `review\\-cut: a:1`, expecting `deny`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "49-51",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "worker-fence sees only one call's input, never the file that results. A worker can therefore build a marker across edits and then post the file with `gh pr comment --body-file`, a command that carries no marker for `run_secrets` to see. For example, the file holds `x:`, and an Edit with `old_string` `x` and `new_string` `review-cut` leaves the colon from the existing text. This is another case of the declared limit (PR body, Merge danger: \"only a word split across shell pieces gets past, the limit `size-waiver` has\"), split across tool calls instead of shell pieces.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "7",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR body says \"only a word split across shell pieces gets past\", but the open class is wider: any marker not literal in the call text. Examples are ANSI-C or printf escapes (`$'review-cut\\x3a'`, `printf 'review-cut\\072'`), decoders like `base64 -d`, and copying a marker out of a file already in the repo (`tools/hooks-rs/tests/worker_permission_own.rs:234-241` holds literal ones) via `sed … | gh pr comment N --body-file -`. Text matching cannot close this class, and `names_merge` shares it, so reword the declared limit in the PR body and this doc line. Optionally, build those test literals with `concat!`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_fence.rs",
+      "line": "222",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The fence marker test only exercises Write's `content`. A mutant that checks only `input[\"content\"]` passes today. Add an Edit case (`new_string` carrying the marker) and a MultiEdit case (`edits[].new_string`), each expecting `deny`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "398",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Neither new marker test pins the deny reason. The `decision` helper returns only the decision, and the fence's \"Name it without the colon.\" advice is never asserted. One `stdout.contains(\"review marker\")` assertion per test would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-fence.md",
+      "line": "8",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"First of all it denies a call whose input carries a review marker\" is not accurate. In `worker_fence.rs:47-51` the unreadable-payload deny runs before the marker check, so the marker check comes first only among the checks that read the input. Say \"Before the path checks it also denies…\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"before the secrets check\" omits the stored-merge-command early return (`worker_permission.rs:607-611`), which runs before `names_review_marker`. Also, the new \"It also denies\" paragraph sits above the paragraph that introduces what the hook denies (\"Denies a Bash call that runs a secrets tool…\"), so it reads without an antecedent. Move it below that paragraph.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.7015737,
+  "duration_ms": 378324,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 20109,
+    "cache_read": 437695,
+    "cache_creation": 67125,
+    "total": 524945
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 82,
+      "output": 53494,
+      "cache_read": 1230303,
+      "cache_creation": 185409,
+      "cost_usd": 2.4446885999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 8064,
+      "cache_read": 236331,
+      "cache_creation": 61016,
+      "cost_usd": 0.2568851
+    }
+  ],
+  "permission_denials": []
+}
