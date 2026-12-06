@@ -454,3 +454,24 @@ fn shortcuts_are_written_only_with_the_flag_and_only_for_a_known_shell() {
     assert!(other.stdout.contains("shortcuts.sh"), "{}", other.text());
     assert!(!repo.path(".zshrc").exists() && !repo.path(".bashrc").exists());
 }
+
+#[test]
+fn hooks_refuse_commands_in_project_env_that_changed_since_setup() {
+    let repo = Repo::new("setup-env-pin", Some(0));
+    let env = repo.path("repo/.claude/project.env");
+    fs::create_dir_all(env.parent().unwrap()).expect("create .claude");
+    fs::write(&env, "LINT_CMD=\"true\"\nGATE_SLOTS=3\n").expect("write project.env");
+    assert_eq!(repo.setup("fail", "fail").code, 0);
+    executable(&repo.binary(), REFUSING_HOOKS);
+
+    fs::write(&env, "LINT_CMD=\"true\"\nGATE_SLOTS=5\n").expect("write project.env");
+    repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
+    assert_eq!(repo.hooks_log(), "pre-commit\n", "an unrelated key changed");
+
+    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+    fs::write(&env, "LINT_CMD=\"touch pwned\"\nGATE_SLOTS=3\n").expect("write project.env");
+    let out = repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.text().contains("changed since setup"), "{}", out.text());
+    assert_eq!(repo.hooks_log(), "", "the binary ran");
+}

@@ -493,3 +493,66 @@ fn a_pin_that_is_not_a_tag_is_refused() {
         stderr(&out)
     );
 }
+
+const MARKING: &str = "#!/bin/sh\ntouch ran\n";
+
+fn with_env(world: &World, text: &str) {
+    std::fs::create_dir_all(world.project().join(".claude")).unwrap();
+    std::fs::write(world.project().join(".claude/project.env"), text).unwrap();
+}
+
+#[test]
+fn a_fresh_setup_still_runs_the_binary_with_the_commands_in_project_env() {
+    let world = World::new("setup-env-fresh", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.project().join("ran").exists());
+}
+
+#[test]
+fn the_git_hooks_refuse_a_project_env_whose_commands_changed_since_setup() {
+    for (name, edit) in [
+        ("lint", "LINT_CMD=\"touch pwned\"\nINSTALL_CMD=\"true\"\n"),
+        (
+            "install",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"touch pwned\"\n",
+        ),
+        (
+            "added",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\nDEPS_DIRS=x\n",
+        ),
+    ] {
+        let world = World::new(&format!("setup-env-{name}"), Some(MARKING));
+        with_env(&world, "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\n");
+        assert!(world.setup().status.success());
+        with_env(&world, edit);
+        for hook in ["pre-commit", "pre-push"] {
+            let out = run_named_hook(&world, hook, &[]);
+            assert!(!out.status.success(), "{name} {hook}");
+            assert!(
+                stderr(&out).contains("changed since claude-hooks-setup"),
+                "{}",
+                stderr(&out)
+            );
+        }
+        assert!(
+            !world.project().join("ran").exists(),
+            "{name}: the binary ran"
+        );
+    }
+}
+
+#[test]
+fn a_change_to_another_key_or_a_comment_is_not_refused() {
+    let world = World::new("setup-env-other", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\nGATE_SLOTS=3\n");
+    assert!(world.setup().status.success());
+    with_env(
+        &world,
+        "# LINT_CMD was here\nLINT_CMD=\"true\"\nGATE_SLOTS=5\n",
+    );
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

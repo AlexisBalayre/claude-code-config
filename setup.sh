@@ -20,12 +20,18 @@ esac
 cd "$(git rev-parse --show-toplevel)"
 HOOKS="$(git rev-parse --git-common-dir)/hooks"
 mkdir -p "$HOOKS"
+if command -v shasum >/dev/null 2>&1; then HASH='shasum -a 256'; else HASH=sha256sum; fi
+# The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
+PINNED="grep -v '^[[:space:]]*#' .claude/project.env 2>/dev/null | grep -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true"
+PIN=$( (eval "$PINNED") | $HASH | cut -d' ' -f1)
 for hook in pre-commit pre-push; do
   cat >"$HOOKS/$hook" <<HOOK
 #!/bin/sh
 # Installed by setup.sh.
 bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
 [ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash setup.sh" >&2; exit 1; }
+pinned="\$(cd "\$(git rev-parse --show-toplevel)" && { $PINNED; } | $HASH | cut -d' ' -f1)"
+[ "\$pinned" = "$PIN" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since setup: refusing to run them; read the diff, then run bash setup.sh" >&2; exit 1; }
 exec "\$bin" $hook "\$@"
 HOOK
   chmod +x "$HOOKS/$hook"
