@@ -14,13 +14,13 @@ Creates: `.claude/settings.json` entries (`extraKnownMarketplaces`, `enabledPlug
 
 ### The `guards` binary
 
-Until `.claude/bin/claude-hooks` is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, including those you make in steps 2 to 7. So if you installed `guards`, install the binary before you use Claude Code in the project, but after step 2: the binary reads `.claude/project.env`, so copy and fill that file first, in your editor. Then run the plugin's setup script in a plain terminal, not through a session's Bash tool, from the git root:
+Until `.claude/bin/claude-hooks` is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, including those you make in steps 2 to 7. So if you installed `guards`, install the binary before you use Claude Code in the project, but after step 2: the script hashes the `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` lines of `.claude/project.env` into the git hooks, which refuse to run once those lines change, so copy and fill that file first, in your editor. Then run the plugin's setup script in a plain terminal, not through a session's Bash tool, from the git root:
 
 ```bash
 sh <plugin dir>/scripts/claude-hooks-setup
 ```
 
-`<plugin dir>` is the folder Claude Code installed `guards` to. The script downloads the release named in the plugin's `PIN` to `.claude/bin/claude-hooks`, records the tag beside it, and writes the git `pre-commit` and `pre-push` hooks, leaving any hook that is not its own alone. It refuses to run elsewhere than the git root. Rerun it after the pin moves and whenever `SOURCE_EXTENSIONS`, `FORMAT_FIX_CMD`, `LINT_CMD` or `GIT_TRUNK` change, and see the [`guards` README](../../plugins/guards/README.md) for what the git hooks pin and for a `core.hooksPath` outside the git directory.
+`<plugin dir>` is the folder Claude Code installed `guards` to. The script downloads the release named in the plugin's `PIN` to `.claude/bin/claude-hooks`, records the tag beside it, and writes the git `pre-commit` and `pre-push` hooks, leaving any hook that is not its own alone. It refuses to run elsewhere than the git root. Rerun it after the pin moves and whenever the `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` or `DEPS_DIRS` lines change, and see the [`guards` README](../../plugins/guards/README.md) for what the git hooks pin and for a `core.hooksPath` outside the git directory.
 
 The `pre-push` hook it writes does not run `claude-hooks verify`: it only looks for a stamp of a green verify on the pushed tree, and refuses the push without one. So every push is: commit, run `.claude/bin/claude-hooks verify`, then `git push`. Run those three in your own terminal, not in a sandboxed session: step 6 denies a session started in the main checkout writes to the git directory, where git and `verify` write.
 
