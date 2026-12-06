@@ -1,0 +1,152 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T10:46:31.178Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47639645660",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47639645660",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f3b89be2a32d1f87f7b1f80515904d8b87c915ba",
+  "source": "pr",
+  "pr_number": 329,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "c2e22e99ddae1ae1783ebf0041050364e6ed1370",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9, 69",
+      "description": "Step 1 sends the reader to the guards README, which runs `claude-hooks-setup` to put the pinned release at `.claude/bin/claude-hooks`. Step 3 says \"Keep the rest\" and never mentions `tools/hooks-rs` or `setup.sh`. A copy made with the optional `cp -R .github tools` (README.md:145) still has both. Afterwards the plugin's `source-check` warns at every session start and tells the user to run the command that undoes the pin.",
+      "status": "resolved"
+    },
+    {
+      "file": null,
+      "line": null,
+      "description": "Ticket Done item 2 reads: \"a copy-based repository is migrated by following it, and the PR shows its listing before and after.\" The PR closes #315 (`Closes #315`), which claims every item. Nothing in the PR body or the diff shows a copy-based repository migrated by following the page. The PR has no before listing, no after listing and no output of the page's step-4 commands. The `## Done` bullet rewrites the item as \"the three tests above fail when a shipped component, a stale path or a guards hook is not on the page\". That proves the page is complete. It does not show a migration or a listing, and the Proof line only cites cargo tests. Either add the before and after listing of a migrated copy-based repository to the PR body, or change `Closes #315` to `Refs #315` and leave the item open.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9, 17, 82",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The page asks only a copy that \"took `tools/`\" to delete `setup.sh`. But the README quickstart copies `setup.sh` into every copy, with `tools/` optional. The page also never repoints the kept files that tell people to run `bash setup.sh`, so every later clone puts back an unpinned binary and git hooks with no hash check.",
+      "body": "**Problem:** the page ties `setup.sh` to `tools/`, as if only that kind of copy has it ([L17](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/docs/how-to/move-to-the-plugins.md#L17-L24): \"A copy that took `tools/` holds a second installer\"). It also never retires the kept files that send people to `setup.sh`.\n\n1. **Every copy has `setup.sh`.** The README quickstart runs `cp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/`. Only `cp -R .github tools` is marked optional ([README.md L139-146](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/README.md#L139-L146)). So a copy without `tools/` reads that it keeps `setup.sh`. In that copy:\n   - `source-check` returns early because there is no crate ([source_check.rs L8-12](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/tools/hooks-rs/src/source_check.rs#L8-L12)), so nothing warns.\n   - `setup.sh` overwrites both git hooks without checking ([setup.sh L20-32](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/setup.sh#L20-L32)).\n   - With no binary, `setup.sh` fetches `releases/latest/download`, not the release in `PIN` ([setup.sh L38-58](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/setup.sh#L38-L58)).\n2. **The adopter's `AGENTS.md` sends every new clone to `setup.sh`:** \"**After cloning:** `bash setup.sh` installs the git hooks.\" Step 3 keeps that file ([L82](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/docs/how-to/move-to-the-plugins.md#L82-L82)). A fresh clone has no hooks yet, so:\n   - If `setup.sh` was kept, the clone gets the latest unpinned binary and hooks with no hash check. `claude-hooks-setup`, run after it, leaves those hooks alone as \"not ours\". Step 1's \"delete its git hooks\" and step 4.4 ran once, on the migrating machine, so they never see this clone.\n   - If `setup.sh` was deleted, the instruction fails.\n3. **Other kept files also point at `setup.sh`:** `.claude/skills/lead/SKILL.md` §8 (not shipped, so the copy keeps it), `.claude/README.md`, `.claude/hooks/README.md` and `.claude/hooks/commands/source-check.md`. The pinned binary's own messages (`worktree_create.rs:65`, `main.rs:132`) still say `bash setup.sh`, and the page can't change those.\n\n**Fix:** say that every copy holds `setup.sh` as a second installer, with the crate too when it took `tools/`, and that it gets deleted. Point each kept line that says to run `setup.sh` (`AGENTS.md` \"After cloning\", the READMEs, the `lead` skill) at the plugin's setup script. Warn that the binary's own messages still name `bash setup.sh`.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9, 22, 89",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The page recognises the old installer's hooks by one marker, `# Installed by setup.sh.`, and names only a root-level `setup.sh`. That marker and location exist only since #143 (2026-11-30). The page also targets copies made before the Rust binary (L80), and those copies used other markers and paths, so step 1 misses their hooks and the table misses their installer.",
+      "body": "**Problem:** the page names the marker and path of one installer version only. Step 1 ([L9](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/docs/how-to/move-to-the-plugins.md#L9-L9)) identifies the old hooks by `# Installed by setup.sh.`. The table ([L22](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/docs/how-to/move-to-the-plugins.md#L19-L22)) lists only the root `setup.sh`. But the page targets older copies too: L80 covers \"A copy made before the Rust binary\".\n\nAccording to `git log -G \"Installed by\"`, the template has had three forms:\n- **Root `setup.sh`, from #143 (3e50987) on:** writes `# Installed by setup.sh.`\n- **`scripts/setup.sh`, #125 to #143:** writes `# Installed by scripts/setup.sh.` (`git show 3e50987^:scripts/setup.sh`).\n- **`scripts/setup.sh` before the binary, from 82e4e03:** copies `scripts/pre-commit` and `scripts/pre-push` into the hooks folder. They carry `# Installed by scripts/setup.sh into <git-common-dir>/hooks.` and run shell scripts, not the binary.\n\nNeither older marker contains `# Installed by setup.sh.`. As a result:\n1. **Step 1 (L9):** a reader with an older copy finds no hook with the named marker and keeps the old hooks. `claude-hooks-setup` then skips both as \"not ours\" and still exits 0. \"Run the binary with no hash check\" doesn't describe the pre-binary hooks either.\n2. **The installer table (L22):** it never names `scripts/setup.sh`, so an older copy keeps it.\n3. **Step 4.4 ([L89](https://github.com/AlexisBalayre/claude-code-config/blob/f3b89be2a32d1f87f7b1f80515904d8b87c915ba/docs/how-to/move-to-the-plugins.md#L89-L89)):** \"none carries `# Installed by setup.sh.`\" passes for these hooks. Only the first half of the check catches them, and the page gives no step for when it fails.\n\n**Fix:** describe the rule every version fits. A template hook is any `pre-commit` or `pre-push` in the hooks folder that lacks `# Installed by claude-hooks-setup.` and that the project didn't write itself. The installer to delete is the copy's `setup.sh`, at the root or under `scripts/`.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Step 1 says the hooks `setup.sh` wrote sit in `$(git rev-parse --git-common-dir)/hooks` \"or in the folder `core.hooksPath` names\", but `setup.sh` L21 always writes to `$(git rev-parse --git-common-dir)/hooks` and never reads `core.hooksPath`. Only the plugin's script follows it, through `git rev-parse --git-path hooks`. The `core.hooksPath` clause belongs with the plugin's hooks or step 4.4.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The step-1 paragraph is now one long line. It holds the install order, the installer choice, the cleanup order, the marker line, the hash-check difference and the hook location. \"The installer\" section and step 4.4 already cover most of that, so step 1 could just say to delete the copy's git hooks first and point at step 4.4.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "78-94",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No test ties the marker strings the page cites to the scripts that write them. `setup.sh:26` writes `# Installed by setup.sh.` and `plugins/guards/scripts/claude-hooks-setup` writes `# Installed by claude-hooks-setup.`. If either is renamed, the page goes wrong and the suite stays green. A test that checks both the page and each script contain its marker would catch that.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/move_to_the_plugins.rs",
+      "line": "78-94",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_page_lists_the_copied_installer_to_delete` matches the `tools/hooks-rs/` and `setup.sh` rows anywhere on the page, not inside the \"### The installer\" section. A row moved into another table still passes. Its `tools/hooks-rs` `exists()` check is always true, because the test runs from inside that crate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "26",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins the list of workflows that build the crate (`quality.yml`, `pr-size.yml`, `hooks-rs.yml`, `release.yml`, `plugin-release-check.yml`). Renaming or deleting one goes unnoticed, so does adding a new one. A check that each named file exists under `.github/workflows/` would catch a rename or a delete.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0546661000000004,
+  "duration_ms": 343248,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 12392,
+    "cache_read": 392584,
+    "cache_creation": 50527,
+    "total": 455519
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 84,
+      "output": 34194,
+      "cache_read": 1457730,
+      "cache_creation": 152502,
+      "cost_usd": 1.8898530000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 5865,
+      "cache_read": 158141,
+      "cache_creation": 36122,
+      "cost_usd": 0.16481310000000002
+    }
+  ],
+  "permission_denials": []
+}
