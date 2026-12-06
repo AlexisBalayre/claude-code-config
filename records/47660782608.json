@@ -1,0 +1,86 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T14:28:36.395Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47660782608",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47660782608",
+  "actor": "AlexisBalayre",
+  "commit_sha": "11db9639b851f7810c9349d8bc16f307d5ea7db9",
+  "source": "pr",
+  "pr_number": 362,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "bb46fcb9c704afb2fcbf200267724b89c6b91051",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "154-165, 264-266, 282",
+      "description": "A PreToolUse `permissionDecision: \"ask\"` counts as no refusal, and it does not send the row on to the PermissionRequest hook. push-gate can only ever answer `ask`, so it can never fail this test. The approved-plan fixture and every gh/push row go unchecked against push-gate. Quote: `let denied = out.code != 0 || output[\"permissionDecision\"] == \"deny\" || output[\"decision\"][\"behavior\"] == \"deny\";`",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_commands.rs",
+      "line": "167-170, 287-288",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comments no longer match the condition `!(asked || (asks && !allowed(&command)))`. The `rows` doc comment (L167-170) still says a row with `asks` false, or one an allow rule covers, \"goes through the PreToolUse hooks only\", but such a row now also reaches the PermissionRequest hook when a PreToolUse hook answers `ask`. The new loop comment (L287-288) says the hook sees a call \"when no allow rule covers it\" and leaves out the `asks` condition. Suggested wording for L287-288: \"when a hook asked, or when the row would prompt and no allow rule covers it\". The code itself behaves correctly.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2164025000000003,
+  "duration_ms": 122935,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 5884,
+    "cache_read": 248450,
+    "cache_creation": 44157,
+    "total": 298503
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 34,
+      "output": 13181,
+      "cache_read": 694831,
+      "cache_creation": 113224,
+      "cost_usd": 1.1013132
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 2941,
+      "cache_read": 88823,
+      "cache_creation": 30706,
+      "cost_usd": 0.1150893
+    }
+  ],
+  "permission_denials": []
+}
