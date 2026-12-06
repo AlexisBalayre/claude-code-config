@@ -121,6 +121,25 @@ function issueLines(summary: ReviewSummary | null): string[] {
   return (summary?.process_issues ?? []).map((issue) => `- **${issue.component}**: ${issue.description}`);
 }
 
+/** Earlier importants a round still lists `unresolved`: each counts toward the status and the body until a round marks it resolved. */
+export function openPriors(summary: ReviewSummary | null): ReviewSummary["prior_importants"] {
+  return (summary?.prior_importants ?? []).filter((prior) => prior.status === "unresolved");
+}
+
+/** The `claude-review` status description; `ready-check` parses the `N important finding(s)` form. */
+export function outcomeDescription(importants: number): string {
+  return importants > 0 ? `${importants} important finding(s)` : "no blocking issues";
+}
+
+function openPriorLines(open: ReviewSummary["prior_importants"]): string[] {
+  if (open.length === 0) return [];
+  const locations = open.map((prior) => {
+    const location = prior.file ? `\`${prior.file}${prior.line ? `:${prior.line}` : ""}\`` : "location unrecorded";
+    return `- ${location}${prior.description ? `: ${prior.description}` : ""}`;
+  });
+  return [`${plural(open.length, "earlier important finding")} still open:`, "", ...locations];
+}
+
 /** `noVerdict` is `noVerdictReason`'s answer for the round: the one rule for whether this body may read as a review. */
 export function bodyLines(
   summary: ReviewSummary | null,
@@ -142,7 +161,12 @@ export function bodyLines(
   if (summary.reviewers_spawned.length === 0) {
     const notes = issueLines(summary);
     const since = summary.incremental_from_sha?.slice(0, 7) ?? "the prior review";
-    return [`No reviewer was spawned for the changes since ${since}.`, ...(notes.length ? ["", ...notes] : [])];
+    const open = openPriorLines(openPriors(summary));
+    return [
+      `No reviewer was spawned for the changes since ${since}.`,
+      ...(open.length ? ["", ...open] : []),
+      ...(notes.length ? ["", ...notes] : []),
+    ];
   }
 
   const spawned = [...new Set(summary.reviewers_spawned)];
@@ -155,7 +179,8 @@ export function bodyLines(
       : "";
 
   const sections = collapsedSections(summary, maxMinors);
-  if (anchoredCount === 0 && unanchored.length === 0 && sections.length === 0) {
+  const open = openPriors(summary);
+  if (anchoredCount === 0 && unanchored.length === 0 && open.length === 0 && sections.length === 0) {
     return [`No issues found. ${scope}${coverage}`];
   }
 
@@ -170,6 +195,10 @@ export function bodyLines(
       "",
       ...unanchored.map(findingLine),
     );
+  }
+  if (open.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push(...openPriorLines(open));
   }
   if (lines.length === 0) lines.push("No blocking issues found.");
   return [...lines, ...sections, "", `${scope}${coverage}`];

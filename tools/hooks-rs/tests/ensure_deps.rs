@@ -191,6 +191,13 @@ fn a_differing_lockfile_in_a_worktree_is_never_installed_unasked() {
         let read = commit_lock(&fixture.wt, "v2\n");
         let out = fixture.call(&fixture.wt, &[command]);
         refused(&out, &format!("ensure-deps --install {read}"));
+        assert!(
+            out.stderr.contains(&format!(
+                "\n  .claude/bin/claude-hooks ensure-deps --install {read}"
+            )),
+            "{}",
+            out.text()
+        );
         assert!(out.stderr.contains(INSTALL), "{}", out.text());
         assert!(out.stderr.contains("lock"), "{}", out.text());
         // The stash stack is shared by every worktree, so a bare pop can take another's entry.

@@ -1,0 +1,599 @@
+mod common;
+use common::{git, TempDir};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const SETUP: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../plugins/guards/scripts/claude-hooks-setup"
+);
+
+fn asset() -> String {
+    let sh = |flag: &str| {
+        let out = Command::new("uname").arg(flag).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_lowercase()
+    };
+    format!("claude-hooks-{}-{}", sh("-s"), sh("-m"))
+}
+
+/// A git project, a fake plugin (a PIN beside a copy of the script) and a file:// release holding
+/// `payload` as the asset of tag v9.9.9, when given.
+struct World {
+    dir: TempDir,
+}
+
+impl World {
+    fn new(name: &str, payload: Option<&str>) -> World {
+        let dir = TempDir::new(name);
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("project")).unwrap();
+        git(&root.join("project"), &["init", "-q"]);
+        std::fs::create_dir_all(root.join("plugin/scripts")).unwrap();
+        std::fs::copy(SETUP, root.join("plugin/scripts/claude-hooks-setup")).unwrap();
+        std::fs::write(root.join("plugin/PIN"), "v9.9.9\n").unwrap();
+        if let Some(payload) = payload {
+            std::fs::create_dir_all(root.join("release/v9.9.9")).unwrap();
+            std::fs::write(root.join(format!("release/v9.9.9/{}", asset())), payload).unwrap();
+        }
+        World { dir }
+    }
+
+    fn project(&self) -> PathBuf {
+        self.dir.path().join("project")
+    }
+
+    /// The script under the isolation `common` gives git: no inherited environment and no user
+    /// or system git config.
+    fn command(&self, path: &std::ffi::OsStr) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg(self.dir.path().join("plugin/scripts/claude-hooks-setup"))
+            .current_dir(self.project())
+            .env_clear()
+            .env("PATH", path)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        command
+    }
+
+    fn command_from_release(&self) -> Command {
+        self.command_from_release_with_path(&std::env::var_os("PATH").unwrap_or_default())
+    }
+
+    fn command_from_release_with_path(&self, path: &std::ffi::OsStr) -> Command {
+        let mut command = self.command(path);
+        command.env(
+            "HOOKS_RELEASE_URL",
+            format!("file://{}", self.dir.path().join("release").display()),
+        );
+        command
+    }
+
+    fn setup(&self) -> Output {
+        self.command_from_release().output().unwrap()
+    }
+
+    fn read(&self, rel: &str) -> Option<String> {
+        std::fs::read_to_string(self.project().join(rel)).ok()
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn a_fresh_install_fetches_the_binary_writes_the_tag_and_the_git_hooks() {
+    let world = World::new("setup-fresh", Some("#!/bin/sh\nexit 0\n"));
+    let out = world.setup();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        world.read(".claude/bin/claude-hooks").as_deref(),
+        Some("#!/bin/sh\nexit 0\n")
+    );
+    assert_eq!(
+        world.read(".claude/bin/claude-hooks.tag").as_deref(),
+        Some("v9.9.9\n")
+    );
+    assert!(!world
+        .project()
+        .join(".claude/bin/claude-hooks.part")
+        .exists());
+    let executable = |rel: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(world.project().join(rel))
+            .unwrap()
+            .permissions()
+            .mode();
+        mode & 0o111 == 0o111
+    };
+    assert!(executable(".claude/bin/claude-hooks"));
+    for hook in ["pre-commit", "pre-push"] {
+        assert!(executable(&format!(".git/hooks/{hook}")), "{hook}");
+        let text = world.read(&format!(".git/hooks/{hook}")).unwrap();
+        assert!(
+            text.contains("# Installed by claude-hooks-setup."),
+            "{text}"
+        );
+        assert!(text.contains(&format!("{hook} \"$@\"")), "{text}");
+    }
+}
+
+#[test]
+fn a_rerun_replaces_its_own_hooks_and_leaves_a_foreign_one_alone() {
+    let world = World::new("setup-rerun", Some("new\n"));
+    let hooks = world.project().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\necho mine\n").unwrap();
+    let first = world.setup();
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert_eq!(
+        world.read(".git/hooks/pre-commit").as_deref(),
+        Some("#!/bin/sh\necho mine\n")
+    );
+    assert!(
+        stderr(&first).contains("pre-commit is not ours"),
+        "{}",
+        stderr(&first)
+    );
+    let ours = world.read(".git/hooks/pre-push").unwrap();
+    assert!(world.setup().status.success());
+    assert_eq!(world.read(".git/hooks/pre-push").unwrap(), ours);
+}
+
+#[test]
+fn a_missing_asset_keeps_the_old_binary_and_tag() {
+    let world = World::new("setup-missing", None);
+    let bin = world.project().join(".claude/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("claude-hooks"), "old\n").unwrap();
+    std::fs::write(bin.join("claude-hooks.tag"), "v1.0.0\n").unwrap();
+    let out = world.setup();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("unchanged"), "{}", stderr(&out));
+    assert_eq!(
+        world.read(".claude/bin/claude-hooks").as_deref(),
+        Some("old\n")
+    );
+    assert_eq!(
+        world.read(".claude/bin/claude-hooks.tag").as_deref(),
+        Some("v1.0.0\n")
+    );
+    assert!(!bin.join("claude-hooks.part").exists());
+}
+
+#[test]
+fn a_symlinked_bin_directory_is_refused() {
+    let world = World::new("setup-symlink", Some("x\n"));
+    let elsewhere = world.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::create_dir_all(world.project().join(".claude")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, world.project().join(".claude/bin")).unwrap();
+    let out = world.setup();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("symlink"), "{}", stderr(&out));
+    assert!(!Path::new(&elsewhere.join("claude-hooks")).exists());
+}
+
+#[test]
+fn the_git_hooks_go_where_core_hooks_path_points_inside_the_git_dir() {
+    let world = World::new("setup-hooks-path", Some("x\n"));
+    git(
+        &world.project(),
+        &["config", "core.hooksPath", ".git/custom-hooks"],
+    );
+    let out = world.setup();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.read(".git/custom-hooks/pre-commit").is_some());
+    assert!(world.read(".git/hooks/pre-commit").is_none());
+}
+
+#[test]
+fn a_hooks_path_outside_the_git_dir_is_refused_after_the_binary_is_installed() {
+    let world = World::new("setup-hooks-outside", Some("x\n"));
+    let outside = world.dir.path().join("outside-hooks");
+    let global = world.dir.path().join("gitconfig");
+    std::fs::write(
+        &global,
+        format!("[core]\n\thooksPath = {}\n", outside.display()),
+    )
+    .unwrap();
+    let out = world
+        .command_from_release()
+        .env("GIT_CONFIG_GLOBAL", &global)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains(&outside.display().to_string()), "{err}");
+    assert!(
+        err.contains("pre-commit") && err.contains("pre-push"),
+        "{err}"
+    );
+    assert_eq!(
+        world.read(".claude/bin/claude-hooks").as_deref(),
+        Some("x\n")
+    );
+    assert!(!outside.exists());
+}
+
+#[test]
+fn a_hooks_path_in_the_work_tree_is_refused_too() {
+    let world = World::new("setup-hooks-worktree", Some("x\n"));
+    git(&world.project(), &["config", "core.hooksPath", ".husky/_"]);
+    let out = world.setup();
+    assert!(!out.status.success());
+    assert!(world.read(".husky/_/pre-commit").is_none());
+}
+
+#[test]
+fn a_run_below_the_git_root_is_refused() {
+    let world = World::new("setup-subdir", Some("x\n"));
+    std::fs::create_dir_all(world.project().join("sub")).unwrap();
+    let out = world
+        .command_from_release()
+        .current_dir(world.project().join("sub"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("git root"), "{}", stderr(&out));
+    assert!(!world.project().join("sub/.claude").exists());
+    assert!(!world.project().join(".claude").exists());
+}
+
+#[test]
+fn a_pin_with_a_path_in_it_is_refused() {
+    let world = World::new("setup-odd-pin", Some("x\n"));
+    std::fs::write(world.dir.path().join("plugin/PIN"), "v1.0.0/../x\n").unwrap();
+    let out = world.setup();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("odd characters"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_linked_project_path_still_installs_into_the_default_hooks_dir() {
+    let world = World::new("setup-linked", Some("x\n"));
+    let link = world.dir.path().join("linked-project");
+    std::os::unix::fs::symlink(world.project(), &link).unwrap();
+    let out = world
+        .command_from_release()
+        .current_dir(&link)
+        .env("PWD", &link)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.read(".git/hooks/pre-commit").is_some());
+}
+
+const GOOD: &str = "#!/bin/sh\nexit 0\n";
+const OTHER: &str = "#!/bin/sh\nexit 0\n# another binary\n";
+
+/// A generated git hook, run in the project with `args`.
+fn run_named_hook(world: &World, hook: &str, args: &[&str]) -> Output {
+    Command::new(world.project().join(".git/hooks").join(hook))
+        .args(args)
+        .current_dir(world.project())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap()
+}
+
+fn run_hook(world: &World) -> Output {
+    run_named_hook(world, "pre-commit", &[])
+}
+
+fn no_temp_copy_is_left(world: &World) {
+    let left: Vec<_> = std::fs::read_dir(world.project().join(".git"))
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("claude-hooks.run.")
+        })
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn the_git_hooks_run_the_binary_that_setup_installed() {
+    let world = World::new("setup-hash-ok", Some(GOOD));
+    assert!(world.setup().status.success());
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn the_git_hooks_refuse_a_swapped_binary() {
+    let world = World::new("setup-hash-swapped", Some(GOOD));
+    assert!(world.setup().status.success());
+    std::fs::write(world.project().join(".claude/bin/claude-hooks"), OTHER).unwrap();
+    for hook in ["pre-commit", "pre-push"] {
+        let out = run_named_hook(&world, hook, &[]);
+        assert!(!out.status.success(), "{hook}");
+        assert!(
+            stderr(&out).contains("not the binary claude-hooks-setup installed"),
+            "{}",
+            stderr(&out)
+        );
+    }
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn the_git_hooks_pass_on_the_binarys_exit_code_and_arguments() {
+    let world = World::new(
+        "setup-hash-exit",
+        Some("#!/bin/sh\necho \"$@\" >&2\nexit 7\n"),
+    );
+    assert!(world.setup().status.success());
+    for hook in ["pre-commit", "pre-push"] {
+        let out = run_named_hook(&world, hook, &["extra"]);
+        assert_eq!(out.status.code(), Some(7), "{hook}");
+        assert!(
+            stderr(&out).contains(&format!("{hook} extra")),
+            "{}",
+            stderr(&out)
+        );
+    }
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn the_git_hooks_run_a_copy_not_the_installed_path() {
+    let world = World::new(
+        "setup-hash-copy",
+        Some("#!/bin/sh\necho \"$0\" >&2\nexit 0\n"),
+    );
+    assert!(world.setup().status.success());
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("/.git/claude-hooks.run."), "{err}");
+    assert!(!err.contains(".claude/bin/claude-hooks"), "{err}");
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn the_git_hooks_say_so_when_the_binary_is_missing() {
+    let world = World::new("setup-hash-missing", Some(GOOD));
+    assert!(world.setup().status.success());
+    std::fs::remove_file(world.project().join(".claude/bin/claude-hooks")).unwrap();
+    let out = run_hook(&world);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("is missing"), "{}", stderr(&out));
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn setup_refuses_without_a_hash_tool_before_it_writes_anything() {
+    let world = World::new("setup-no-hash", Some(GOOD));
+    let tools = world.dir.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    for tool in ["id", "dirname", "cat"] {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(tool))
+            .find(|path| path.exists())
+            .unwrap();
+        std::os::unix::fs::symlink(found, tools.join(tool)).unwrap();
+    }
+    let out = world
+        .command_from_release_with_path(tools.as_os_str())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("neither shasum nor sha256sum"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!world.project().join(".claude").exists());
+}
+
+#[test]
+fn setup_refuses_when_the_hash_tool_prints_nothing() {
+    let world = World::new("setup-empty-hash", Some(GOOD));
+    let fake = world.dir.path().join("fakebin");
+    std::fs::create_dir_all(&fake).unwrap();
+    let shasum = fake.join("shasum");
+    std::fs::write(&shasum, "#!/bin/sh\nexit 1\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&shasum, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut path = std::ffi::OsString::from(&fake);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let out = world
+        .command_from_release_with_path(&path)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("could not hash"), "{}", stderr(&out));
+    assert!(world.read(".git/hooks/pre-commit").is_none());
+}
+
+#[test]
+fn the_git_hooks_refuse_a_symlinked_bin_to_a_different_binary() {
+    let world = World::new("setup-hash-linked-bin", Some(GOOD));
+    assert!(world.setup().status.success());
+    let claude = world.project().join(".claude");
+    std::fs::create_dir_all(claude.join("real")).unwrap();
+    std::fs::write(claude.join("real/claude-hooks"), OTHER).unwrap();
+    std::fs::remove_dir_all(claude.join("bin")).unwrap();
+    std::os::unix::fs::symlink("real", claude.join("bin")).unwrap();
+    let out = run_hook(&world);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not the binary claude-hooks-setup installed"),
+        "{}",
+        stderr(&out)
+    );
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn a_setup_rerun_after_a_new_download_pins_the_new_binary() {
+    let world = World::new("setup-hash-rerun", Some(GOOD));
+    assert!(world.setup().status.success());
+    std::fs::write(
+        world.dir.path().join(format!("release/v9.9.9/{}", asset())),
+        OTHER,
+    )
+    .unwrap();
+    assert!(world.setup().status.success());
+    assert_eq!(
+        world.read(".claude/bin/claude-hooks").as_deref(),
+        Some(OTHER)
+    );
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn the_default_download_is_limited_to_https() {
+    let world = World::new("setup-https", None);
+    let fake = world.dir.path().join("fakebin");
+    std::fs::create_dir_all(&fake).unwrap();
+    let log = world.dir.path().join("curl-args");
+    let curl = fake.join("curl");
+    std::fs::write(
+        &curl,
+        format!("#!/bin/sh\necho \"$@\" >{}\nexit 22\n", log.display()),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut path = std::ffi::OsString::from(&fake);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let out = world.command(&path).output().unwrap();
+    assert!(!out.status.success());
+    let args = std::fs::read_to_string(&log).unwrap();
+    assert!(args.contains("--proto =https"), "{args}");
+    assert!(args.contains("--tlsv1.2"), "{args}");
+    assert!(args.contains("https://github.com/"), "{args}");
+}
+
+#[test]
+fn a_pin_that_is_not_a_tag_is_refused() {
+    let world = World::new("setup-bad-pin", Some("x\n"));
+    std::fs::write(world.dir.path().join("plugin/PIN"), "main\n").unwrap();
+    let out = world.setup();
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not a release tag"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+const MARKING: &str = "#!/bin/sh\ntouch ran\n";
+
+fn with_env(world: &World, text: &str) {
+    std::fs::create_dir_all(world.project().join(".claude")).unwrap();
+    std::fs::write(world.project().join(".claude/project.env"), text).unwrap();
+}
+
+#[test]
+fn a_fresh_setup_still_runs_the_binary_with_the_commands_in_project_env() {
+    let world = World::new("setup-env-fresh", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(world.project().join("ran").exists());
+}
+
+#[test]
+fn the_git_hooks_refuse_a_project_env_whose_commands_changed_since_setup() {
+    for (name, edit) in [
+        ("lint", "LINT_CMD=\"touch pwned\"\nINSTALL_CMD=\"true\"\n"),
+        (
+            "install",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"touch pwned\"\n",
+        ),
+        (
+            "lockfiles",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\nDEPS_LOCKFILES=lock\n",
+        ),
+        (
+            "added",
+            "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\nDEPS_DIRS=x\n",
+        ),
+    ] {
+        let world = World::new(&format!("setup-env-{name}"), Some(MARKING));
+        with_env(&world, "LINT_CMD=\"true\"\nINSTALL_CMD=\"true\"\n");
+        assert!(world.setup().status.success());
+        with_env(&world, edit);
+        for hook in ["pre-commit", "pre-push"] {
+            let out = run_named_hook(&world, hook, &[]);
+            assert!(!out.status.success(), "{name} {hook}");
+            assert!(
+                stderr(&out).contains("changed since claude-hooks-setup"),
+                "{}",
+                stderr(&out)
+            );
+        }
+        assert!(
+            !world.project().join("ran").exists(),
+            "{name}: the binary ran"
+        );
+    }
+}
+
+#[test]
+fn a_change_to_another_key_or_a_comment_is_not_refused() {
+    let world = World::new("setup-env-other", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\nGATE_SLOTS=3\n");
+    assert!(world.setup().status.success());
+    with_env(
+        &world,
+        "# LINT_CMD was here\nLINT_CMD=\"true\"\nGATE_SLOTS=5\n",
+    );
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn a_file_added_after_setup_is_refused_even_with_a_nul_byte_in_it() {
+    let world = World::new("setup-env-nul", Some(MARKING));
+    assert!(world.setup().status.success());
+    with_env(
+        &world,
+        "SOURCE_EXTENSIONS=\"txt\"\n\0\nLINT_CMD=\"touch pwned\"\n",
+    );
+    let out = run_hook(&world);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("changed since claude-hooks-setup"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!world.project().join("ran").exists());
+}
+
+#[test]
+fn the_git_hooks_check_the_pin_from_a_subdirectory() {
+    let world = World::new("setup-env-subdir", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    std::fs::create_dir_all(world.project().join("sub")).unwrap();
+    for hook in ["pre-commit", "pre-push"] {
+        let out = Command::new(world.project().join(".git/hooks").join(hook))
+            .current_dir(world.project().join("sub"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{hook}: {}", stderr(&out));
+    }
+}

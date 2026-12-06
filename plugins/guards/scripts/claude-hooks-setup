@@ -1,0 +1,125 @@
+#!/bin/sh
+# Fetch the claude-hooks release named in this plugin's PIN into the current project, and install
+# the git pre-commit and pre-push hooks that run it. Run from the project: sh <plugin>/scripts/claude-hooks-setup
+# It builds nothing and runs nothing it downloaded. HOOKS_RELEASE_URL overrides the release
+# download base, for a test.
+set -eu
+unset CDPATH
+
+[ "$(id -u)" -ne 0 ] || { echo "claude-hooks-setup: do not run as root" >&2; exit 1; }
+plugin=$(cd "$(dirname "$0")/.." && pwd)
+tag=$(cat "$plugin/PIN")
+case $tag in
+  v[0-9]*) ;;
+  *) echo "claude-hooks-setup: $plugin/PIN is not a release tag: $tag" >&2; exit 1 ;;
+esac
+case $tag in *[!A-Za-z0-9._-]*) echo "claude-hooks-setup: odd characters in the tag: $tag" >&2; exit 1 ;; esac
+
+if command -v shasum >/dev/null 2>&1; then hashcmd='shasum -a 256'
+elif command -v sha256sum >/dev/null 2>&1; then hashcmd=sha256sum
+else echo "claude-hooks-setup: neither shasum nor sha256sum is installed: the git hooks pin the binary by its hash" >&2; exit 1
+fi
+
+root=$(git rev-parse --show-toplevel)
+[ "$(pwd -P)" = "$root" ] || { echo "claude-hooks-setup: run it from the git root $root, where Claude Code must be started: the hooks look for .claude/bin there" >&2; exit 1; }
+for dir in .claude .claude/bin; do
+  [ ! -L "$dir" ] || { echo "claude-hooks-setup: $dir is a symlink: refusing" >&2; exit 1; }
+done
+bin=.claude/bin/claude-hooks
+for file in "$bin" "$bin.tag" "$bin.part"; do
+  [ ! -L "$file" ] || { echo "claude-hooks-setup: $file is a symlink: refusing" >&2; exit 1; }
+done
+
+asset="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+base=${HOOKS_RELEASE_URL:-https://github.com/AlexisBalayre/claude-code-config/releases/download}
+mkdir -p .claude/bin
+# The default URL must stay on https through every redirect; only a test sets an override.
+set --
+[ -n "${HOOKS_RELEASE_URL:-}" ] || set -- --proto '=https' --tlsv1.2
+if curl -fsSL "$@" -o "$bin.part" "$base/$tag/$asset"; then
+  chmod +x "$bin.part"
+  mv "$bin.part" "$bin"
+  printf '%s\n' "$tag" >"$bin.tag"
+  echo "Fetched $asset $tag into $bin"
+else
+  rm -f "$bin.part"
+  echo "claude-hooks-setup: no $asset in release $tag; the binary and its tag are unchanged" >&2
+  exit 1
+fi
+
+want=$($hashcmd <"$bin" | cut -d' ' -f1)
+case $want in
+  *[!0-9a-f]*) want= ;;
+esac
+[ "${#want}" -eq 64 ] || { echo "claude-hooks-setup: could not hash $bin with $hashcmd: refusing to write hooks that cannot pin it" >&2; exit 1; }
+# The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
+pinned_cmd="LC_ALL=C grep -a -v '^[[:space:]]*#' .claude/project.env 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true"
+pin=$(eval "$pinned_cmd" | $hashcmd | cut -d' ' -f1)
+marker='# Installed by claude-hooks-setup.'
+hooks=$(git rev-parse --git-path hooks)
+case $hooks in /*) ;; *) hooks=$(pwd -P)/$hooks ;; esac
+gitdir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+inside=
+case $hooks in
+  */../* | */..) ;;
+  *)
+    if [ ! -L "$hooks" ]; then
+      # Make the path physical through its nearest existing folder, so a linked project path compares equal.
+      rest=
+      near=$hooks
+      while [ ! -d "$near" ]; do
+        rest=/${near##*/}$rest
+        near=${near%/*}
+        [ -n "$near" ] || near=/
+      done
+      hooks=$(cd "$near" && pwd -P)
+      [ "$hooks" = / ] && hooks=
+      hooks=$hooks$rest
+      case $hooks in "$gitdir"/*) inside=1 ;; esac
+    fi
+    ;;
+esac
+if [ -z "$inside" ]; then
+  {
+    echo "claude-hooks-setup: the binary is installed, but the git hooks path $hooks is not inside $gitdir: nothing was written there."
+    echo "Add these lines by hand to the pre-commit and pre-push hooks that path holds (they check neither the binary's hash nor the project.env commands, which the generated hooks do):"
+    echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-commit \"\$@\""
+    echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-push \"\$@\""
+  } >&2
+  exit 1
+fi
+mkdir -p "$hooks"
+for hook in pre-commit pre-push; do
+  [ ! -L "$hooks/$hook" ] || { echo "claude-hooks-setup: $hooks/$hook is a symlink: refusing" >&2; exit 1; }
+  if [ -e "$hooks/$hook" ] && ! grep -qF "$marker" "$hooks/$hook"; then
+    echo "claude-hooks-setup: $hooks/$hook is not ours: left alone, so that git hook does not run claude-hooks" >&2
+    continue
+  fi
+  cat >"$hooks/$hook" <<HOOK
+#!/bin/sh
+$marker
+top="\$(git rev-parse --show-toplevel)"
+bin="\$top/.claude/bin/claude-hooks"
+unset CDPATH
+gd="\$(cd "\$(git rev-parse --git-common-dir)" && pwd -P)"
+[ -f "\$bin" ] || { echo "$hook: \$bin is missing: run claude-hooks-setup" >&2; exit 1; }
+dir="\$(mktemp -d "\$gd/claude-hooks.run.XXXXXX")" || { echo "$hook: cannot make a temporary folder in \$gd: refusing to run \$bin" >&2; exit 1; }
+trap 'rm -rf "\$dir"' EXIT
+trap 'exit 1' HUP INT TERM
+run="\$dir/claude-hooks"
+cp "\$bin" "\$run" 2>/dev/null && chmod +x "\$run" || { echo "$hook: cannot copy \$bin: refusing to run it" >&2; exit 1; }
+got="\$($hashcmd <"\$run" | cut -d' ' -f1)"
+[ -n "\$got" ] && [ "\$got" = "$want" ] || { echo "$hook: \$bin is not the binary claude-hooks-setup installed (sha256 $want): refusing to run it; rerun claude-hooks-setup" >&2; exit 1; }
+pinned="\$(cd "\$top" && { $pinned_cmd; } | $hashcmd | cut -d' ' -f1)"
+[ "\$pinned" = "$pin" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since claude-hooks-setup: refusing to run them; read the diff, then rerun claude-hooks-setup in the checkout whose lines you read (the main checkout, once they are on the trunk): it pins that checkout's lines for every worktree" >&2; exit 1; }
+"\$run" $hook "\$@"
+HOOK
+  chmod +x "$hooks/$hook"
+  echo "Wrote $hooks/$hook"
+done
+
+cat <<'NOTE'
+The hooks run this binary outside the sandbox. Keep .claude/bin out of git, deny writes to it in the
+sandbox settings and with an Edit(/.claude/bin/**) rule in permissions.deny, and install the plugin
+at project scope.
+NOTE

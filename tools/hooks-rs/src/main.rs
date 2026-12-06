@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 mod added_lines;
 mod audit;
+mod audit_round;
 mod board;
 mod check_agent_config;
 mod check_dashes;
@@ -22,6 +23,7 @@ mod merge_poll;
 mod message_form;
 mod next_version;
 mod nofollow;
+mod pin_check;
 mod pinned;
 mod plugin_export;
 mod post_compact_state;
@@ -41,6 +43,7 @@ mod tool_result_size;
 mod validate_file_naming;
 mod verify;
 mod verify_queue;
+mod watch;
 mod worker_fence;
 mod worker_launch;
 mod worker_merge;
@@ -78,6 +81,7 @@ fn main() {
     match name {
         "added-lines" => added_lines::run(rest),
         "audit" => lead_store::audit(rest),
+        "audit-round" => audit_round::run(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),
@@ -85,6 +89,7 @@ fn main() {
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "verify-queue" => verify_queue::run(rest),
+        "watch" => watch::run(rest),
         "store" => lead_store::store(rest),
         "trunk-update" => lead_store::trunk_update(rest),
         "pre-commit" => pre_commit::run(rest),
@@ -122,6 +127,7 @@ fn main() {
         "remove-path" => remove_path::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         "source-check" => source_check::run(),
+        "pin-check" => pin_check::run(rest),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {
             eprintln!(

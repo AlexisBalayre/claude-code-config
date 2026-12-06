@@ -11,7 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
-fn refuse(command: &str, message: &str) -> ! {
+pub(crate) fn refuse(command: &str, message: &str) -> ! {
     eprintln!("{command}: {message}");
     exit(2)
 }
@@ -91,6 +91,49 @@ impl Lead {
 }
 
 impl Lead {
+    /// One read of the store, or `None`.
+    pub(crate) fn read(&self, args: &[&str]) -> Option<String> {
+        self.pinned.read(args)
+    }
+
+    /// The branch of the issue `issue` in the main checkout's repository, as `worker-launch`
+    /// names it: `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `issue-<N>-<slug>`. It is the one such
+    /// branch, or the end of the run.
+    pub(crate) fn branch_of(&self, command: &str, issue: &str) -> String {
+        let prefix = Some(self.config.get("WORKTREE_BRANCH_PREFIX"))
+            .filter(|prefix| !prefix.is_empty())
+            .unwrap_or_else(|| "feature".into());
+        let key = format!("issue-{issue}");
+        let heads = format!("refs/heads/{prefix}/{key}");
+        let out = pinned::git()
+            .env("GIT_DIR", &self.common)
+            .env("GIT_COMMON_DIR", &self.common)
+            .args(["for-each-ref", "--format=%(refname)", &heads])
+            .arg(format!("{heads}-*"))
+            .output();
+        let listed = out
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_else(|| refuse(command, "git could not list the branches"));
+        let found: Vec<&str> = listed
+            .lines()
+            .filter_map(|name| name.strip_prefix("refs/heads/"))
+            .filter(|name| {
+                name.strip_prefix(&format!("{prefix}/"))
+                    .is_some_and(|rest| crate::worker_launch::belongs_to(rest, &key))
+            })
+            .collect();
+        match found[..] {
+            [branch] => branch.to_owned(),
+            [] => refuse(command, &format!("no branch {prefix}/{key}")),
+            _ => refuse(
+                command,
+                &format!("more than one branch of {key}: {}", found.join(" ")),
+            ),
+        }
+    }
+
     /// The commit `branch` names in the main checkout's repository, or the end of the run.
     fn head(&self, command: &str, branch: &str) -> String {
         let out = pinned::git()
@@ -132,12 +175,27 @@ pub fn audit(args: &[String]) {
         }
     }
     let lead = Lead::new("audit");
-    let head = lead.head("audit", branch);
-    let base = lead.base("audit", &head);
+    let (.., verdict) = audit_branch("audit", &lead, branch, &terms, &texts, false);
+    println!("{}", verdict.join("\n"));
+    exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
+}
+
+/// The head and base of `branch`, and the audit's verdict lines over that range and the `texts`
+/// (a file name and what it holds).
+pub(crate) fn audit_branch(
+    command: &str,
+    lead: &Lead,
+    branch: &str,
+    terms: &[String],
+    texts: &[(&str, String)],
+    hide_terms: bool,
+) -> (String, String, Vec<String>) {
+    let head = lead.head(command, branch);
+    let base = lead.base(command, &head);
     let read = |args: &[&str]| {
         lead.pinned
             .read(args)
-            .unwrap_or_else(|| refuse("audit", "git could not read the range"))
+            .unwrap_or_else(|| refuse(command, "git could not read the range"))
     };
     // No textconv, so a binary file stays binary whatever the lead's attributes, and no rename
     // detection or submodule log, so the numstat and the patch list the same files.
@@ -182,7 +240,7 @@ pub fn audit(args: &[String]) {
             _ => String::new(),
         }
     };
-    let mut audit = crate::audit::Audit::new(&terms);
+    let mut audit = crate::audit::Audit::labelled(terms, hide_terms);
     diff("", &mut audit, &["diff"], &[&range]);
     // Each commit a push publishes, not only their net: a merge against its own re-merge.
     for id in ids.lines() {
@@ -198,12 +256,11 @@ pub fn audit(args: &[String]) {
         diff(&format!("commit {place} "), &mut audit, &show, &[id]);
         audit.commit(place, &read(&["cat-file", "commit", id]), &own);
     }
-    for (file, text) in &texts {
+    for (file, text) in texts {
         audit.text(file, text);
     }
     let verdict = audit.verdict(&head);
-    println!("{}", verdict.join("\n"));
-    exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
+    (head, base, verdict)
 }
 
 /// Print where the lead reads `branch` from, with the ids its diffs take.
@@ -221,9 +278,14 @@ pub fn store(args: &[String]) {
 }
 
 /// Run `verify <head> --run` with its whole output in a log of the state directory, print the
-/// verdict line and the log's path, and exit with its status.
-fn run_logged(work: &Path, head: &str) -> ! {
-    let log = work.join("logs").join(format!("verify-{}.log", sha7(head)));
+/// verdict line and the log's path, and exit with its status. With `test`, the run is the fast
+/// lane: its log is `verify-<id>-test-<name>.log` and its green line is not a verify's verdict.
+fn run_logged(work: &Path, head: &str, test: Option<&str>) -> ! {
+    let test_args: Vec<&str> = test.map_or(Vec::new(), |name| vec!["--test", name]);
+    let name = test.map_or(String::new(), |name| format!("-test-{name}"));
+    let log = work
+        .join("logs")
+        .join(format!("verify-{}{name}.log", sha7(head)));
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
     };
@@ -238,6 +300,7 @@ fn run_logged(work: &Path, head: &str) -> ! {
     };
     let status = Command::new(exe)
         .args(["verify", head, "--run"])
+        .args(&test_args)
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
@@ -249,11 +312,17 @@ fn run_logged(work: &Path, head: &str) -> ! {
     let verdict = |prefix: &str| text.lines().rev().find(|line| line.starts_with(prefix));
     match status {
         Ok(status) if status.success() => {
-            println!(
-                "{}\nlog: {}",
-                verdict("verify: tree ").unwrap_or("verify: green"),
-                log.display()
-            );
+            // The fast lane's line does not start with `verify: `: nothing was stamped.
+            let line = match test {
+                Some(name) => format!(
+                    "fast lane: --test {name} passed on {}; not a verify, nothing stamped",
+                    sha7(head)
+                ),
+                None => verdict("verify: tree ")
+                    .unwrap_or("verify: green")
+                    .to_owned(),
+            };
+            println!("{line}\nlog: {}", log.display());
             exit(0)
         }
         status => {
@@ -274,31 +343,68 @@ fn run_logged(work: &Path, head: &str) -> ! {
 
 /// `verify <head>`. It runs itself again under the store's gate lock, with `--locked`, since each
 /// slot of that lock has one checkout and one build directory, both kept for its next run.
+/// `verify <head> --test <binary>` runs that one cargo test binary and nothing else, and never
+/// stamps a tree.
 pub fn verify(args: &[String]) {
-    let (head, locked, logged) = match args {
-        [head] => (head, false, false),
-        [head, flag] if flag == "--run" => (head, false, true),
-        [head, flag] if flag == "--locked" => (head, true, true),
-        _ => refuse("verify", "usage: claude-hooks verify [<commit id>]"),
+    let usage = "usage: claude-hooks verify [<commit id> [--test <test binary>]]";
+    // The ticket's order, `--test <binary> <commit id>`, is the same run.
+    let swapped;
+    let args = match args {
+        [flag, name, head] if flag == "--test" => {
+            swapped = [head.clone(), flag.clone(), name.clone()];
+            &swapped[..]
+        }
+        _ => args,
     };
+    let Some((head, flags)) = args.split_first() else {
+        refuse("verify", usage)
+    };
+    let (mut locked, mut logged, mut test) = (false, false, None);
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        match flag.as_str() {
+            "--run" => logged = true,
+            "--locked" => (locked, logged) = (true, true),
+            "--test" => {
+                // Not a leading `-`: cargo would read it as an option.
+                let name = flags.next().filter(|name| {
+                    name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                });
+                if test.is_some() || name.is_none() {
+                    refuse("verify", "--test takes the name of one cargo test binary")
+                }
+                test = name;
+            }
+            _ => refuse("verify", usage),
+        }
+    }
+    let test = test.map(String::as_str);
     if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
         refuse("verify", "name the head by its full commit id")
     }
     let lead = Lead::new("verify");
     if !logged {
-        run_logged(&lead.work, head)
+        run_logged(&lead.work, head, test)
     }
     let base = lead.base("verify", head);
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
     };
     if !locked {
-        let command = [
+        let mut command = vec![
             exe.display().to_string(),
             "verify".into(),
             head.clone(),
             "--locked".into(),
         ];
+        command.extend(
+            test.into_iter()
+                .flat_map(|name| ["--test", name])
+                .map(String::from),
+        );
         let label = format!("verify {}", sha7(head));
         let slots =
             gate_lock::slots(&lead.config).unwrap_or_else(|reason| refuse("verify", &reason));
@@ -336,7 +442,11 @@ pub fn verify(args: &[String]) {
             .args(["-c", &install])
             .status()
             .is_ok_and(|status| status.success());
-    let checked = if installed {
+    let checked = if let (true, Some(name)) = (installed, test) {
+        // The fast lane: one test binary, never a stamp.
+        let gate = format!("cd tools/hooks-rs && cargo test --release --locked --test {name}");
+        verify::run_steps(&exe, &[gate])
+    } else if installed {
         let stamps = lead.work.join("stamps");
         verify::gates(&exe, &lead.config, &base, head, &stamps, true)
             .and_then(|()| verify::record(&stamps, head))

@@ -2,7 +2,7 @@ use crate::common::{agent_work, anchor_here, main_pin, pin};
 use crate::worker_launch::bind;
 use crate::worker_tmux::Tmux;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
 /// Move to the main checkout above the current directory, and return it with its state
@@ -28,9 +28,33 @@ fn enter(command: &str) -> (PathBuf, PathBuf) {
     (main, work)
 }
 
+/// The lead session's name, which differs between checkouts with different folder names: a send
+/// by name reaches any session of the account with it. Made of what `AGENT_LEAD` accepts.
+fn lead_name(main: &Path) -> String {
+    let folder: String = main
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if folder.is_empty() {
+        "lead".to_owned()
+    } else {
+        format!("lead-{folder}")
+    }
+}
+
 /// Replace this process with claude as the lead, in the main checkout.
 pub fn lead(args: &[String]) {
     let (main, work) = enter("lead");
+    let name = lead_name(&main);
     let mut claude = Command::new("claude");
     // A flag, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
     let board = main.join(".claude/mods/lead-board");
@@ -39,6 +63,9 @@ pub fn lead(args: &[String]) {
     }
     match args.split_first() {
         Some((flag, rest)) if flag == "--continue" || flag == "-c" => {
+            eprintln!(
+                "claude-hooks lead: resuming the last session, which keeps its own name (a new lead is named {name})"
+            );
             claude.arg("--continue").args(rest);
         }
         _ => {
@@ -52,13 +79,55 @@ pub fn lead(args: &[String]) {
             } else {
                 "/lead".to_owned()
             };
+            eprintln!("claude-hooks lead: session {name} (workers reach it as AGENT_LEAD={name})");
             // The prompt first: after a variadic option it would be one more of its values.
-            claude.args(["--name", "lead", &prompt]).args(args);
+            claude.args(["--name", &name, &prompt]).args(args);
         }
     }
     let error = claude.exec();
     eprintln!("claude-hooks lead: cannot run claude: {error}");
     exit(1)
+}
+
+/// Give the session a window named `watch` that runs `claude-hooks watch`. A window whose watch
+/// has stopped beating (a hung or dead one) is replaced. A failure only warns: the session is
+/// whole without it, and `board` says when the watch is down.
+fn add_watch(main: &Path, work: &Path, tmux: impl Fn() -> Command) {
+    let listed = tmux()
+        .args(["list-windows", "-t", "=workers", "-F", "#W"])
+        .stderr(Stdio::null())
+        .output();
+    let Ok(listed) = listed.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()) else {
+        return;
+    };
+    if listed.lines().any(|name| name == "watch") {
+        if !crate::watch::down(main, work) {
+            return;
+        }
+        let _ = tmux()
+            .args(["kill-window", "-t", "=workers:=watch"])
+            .stderr(Stdio::null())
+            .status();
+    }
+    let Ok(exe) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else {
+        eprintln!("claude-hooks workers: no watch window: cannot find the binary");
+        return;
+    };
+    // Separate arguments: tmux runs them with no shell, and `env` hands the watch the state
+    // directory and the cycle length this run resolved, not whatever the server's environment
+    // holds.
+    let started = tmux()
+        .args(["new-window", "-d", "-t", "=workers:", "-n", "watch", "-c"])
+        .arg(main)
+        .args(["env"])
+        .arg(format!("AGENT_WORK={}", work.display()))
+        .arg(format!("WATCH_SECS={}", crate::watch::cycle_secs(main)))
+        .arg(exe)
+        .arg("watch")
+        .status();
+    if !started.is_ok_and(|status| status.success()) {
+        eprintln!("claude-hooks workers: tmux started no watch window");
+    }
 }
 
 /// Attach to the tmux session `workers`, creating it with the template's look when there is
@@ -121,6 +190,7 @@ pub fn workers(args: &[String]) {
             eprintln!("claude-hooks workers: no worker status line or key bindings: {why}");
         }
     }
+    add_watch(&main, &work, tmux);
     let error = Tmux { socket }.attach().exec();
     eprintln!("claude-hooks workers: cannot run tmux: {error}");
     exit(1)

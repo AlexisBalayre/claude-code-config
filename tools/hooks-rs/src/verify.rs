@@ -1,13 +1,16 @@
 use crate::added_lines::git_loud;
+use crate::check_agent_config::spawn_captured;
 use crate::common::{git, git_command, pin_repository, Config};
 use crate::ensure_deps::{self, Mode};
 use crate::lead_store;
 use crate::quality_checks::xargs;
 use regex_lite::Regex;
 use std::io::Write;
+use std::os::unix::fs::FileExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{exit, Command};
+use std::process::{exit, Command, ExitStatus};
+use std::time::Duration;
 
 // An explicit mode, since status.showUntrackedFiles=no would hide a new file
 // the gates read from disk but the commit lacks. Status stays out of nested repositories: a
@@ -114,6 +117,7 @@ pub fn gates(
     // one never takes the lock. check-agent-config goes first, so the branch's lint cannot repoint
     // the worktree under it.
     let mut red = Vec::new();
+    let mut lint_detail = String::new();
     let checked = Command::new(exe)
         .args(["check-agent-config", base, "HEAD"])
         .status();
@@ -126,6 +130,7 @@ pub fn gates(
         let (green, output) = xargs(&lint_cmd, &sources);
         if !green {
             red.push("lint");
+            lint_detail = red_detail(&String::from_utf8_lossy(&output));
             let _ = std::io::stderr().write_all(&output);
         } else if std::io::stdout().write_all(&output).is_err() {
             return Err(1);
@@ -133,7 +138,7 @@ pub fn gates(
     }
     // The last stderr line names what failed, since the output above it can run to pages.
     if !red.is_empty() {
-        eprintln!("verify: red: {}", red.join(", "));
+        eprintln!("verify: red: {}{}", red.join(", "), failing(&lint_detail));
         return Err(1);
     }
 
@@ -177,28 +182,160 @@ pub fn gates(
             .map(|key| config.get(key))
             .filter(|step| !step.is_empty()),
     );
-    if !steps.is_empty() {
-        let script = r#"for step in "$@"; do bash -c "$step" || { echo "verify: red: $step" >&2; exit 1; }; done"#;
-        let status = Command::new(exe)
-            .args(["gate-lock", "bash", "-c", script, "_"])
-            .args(&steps)
-            .status();
-        match status {
-            Ok(status) if status.success() => {}
-            Ok(status) => {
-                return Err(status
-                    .code()
-                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
-            }
-            Err(_) => return Err(1),
-        }
-    }
+    run_steps(exe, &steps)?;
 
     if git(".", &["rev-parse", "HEAD"]).as_deref() != Some(head) || !clean() {
         eprintln!("verify: HEAD or the tree changed during the run, so the gates tested something else. Run .claude/bin/claude-hooks verify again.");
         return Err(1);
     }
     Ok(())
+}
+
+/// The most `tee` keeps of the output: the tail, where a failure is named.
+const KEPT: usize = 1 << 20;
+
+/// Run `command` with its output, stdout and stderr merged, passed on as it comes, and return its
+/// status and the tail of that output. The output goes through an unlinked file that is read at
+/// its own offset, so a process the command leaves behind cannot hold this call open.
+fn tee(command: &mut Command) -> std::io::Result<(ExitStatus, String)> {
+    let (mut child, file) = spawn_captured(command)?;
+    let (mut buf, mut kept, mut at) = ([0u8; 8192], Vec::new(), 0u64);
+    let status = loop {
+        let exited = child.try_wait()?;
+        while let Ok(n @ 1..) = file.read_at(&mut buf, at) {
+            // On stderr: the lock's own refusals were on stderr, and stdout stays the verdict's.
+            let _ = std::io::stderr().write_all(&buf[..n]);
+            kept.extend_from_slice(&buf[..n]);
+            at += n as u64;
+        }
+        let excess = kept.len().saturating_sub(2 * KEPT);
+        if excess > 0 {
+            kept.drain(..excess + KEPT);
+        }
+        match exited {
+            Some(status) => break status,
+            None => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let from = kept.len().saturating_sub(KEPT);
+    Ok((status, String::from_utf8_lossy(&kept[from..]).into_owned()))
+}
+
+/// What step `place` printed, after its marker line: `output` holds every step's.
+fn step_output<'a>(output: &'a str, nonce: &str, place: usize) -> &'a str {
+    let marker = format!("# step {nonce} {place}: ");
+    let from = output
+        .rfind(&format!("\n{marker}"))
+        .map(|at| at + 1)
+        .or_else(|| output.starts_with(&marker).then_some(0));
+    from.map_or(output, |from| {
+        let rest = &output[from..];
+        rest.split_once('\n').map_or("", |(_, after)| after)
+    })
+}
+
+/// Run `steps` one after another under the gate lock and stop at the first red one: the last
+/// stderr line is `verify: red: <step>`, with what names its failure after it.
+pub fn run_steps(exe: &Path, steps: &[String]) -> Result<(), i32> {
+    if steps.is_empty() {
+        return Ok(());
+    }
+    // A red step exits 100 plus its place, so the lock's own failures and signals stay apart.
+    // The markers carry a nonce, so a nested verify's own markers in a step's output are not read.
+    let nonce = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos())
+    );
+    let script = r##"nonce=$1; shift; i=0; for step in "$@"; do i=$((i+1)); echo "# step $nonce $i: $step"; bash -c "$step" || exit $((100 + i)); done"##;
+    let mut command = Command::new(exe);
+    command
+        .args(["gate-lock", "bash", "-c", script, "_", &nonce])
+        .args(steps);
+    let (status, output) = tee(&mut command).map_err(|err| {
+        eprintln!("verify: red: could not run the gates: {err}");
+        1
+    })?;
+    if status.success() {
+        return Ok(());
+    }
+    let place = status
+        .code()
+        .and_then(|code| usize::try_from(code - 100).ok());
+    let Some((place, step)) =
+        place.and_then(|place| Some((place, steps.get(place.checked_sub(1)?)?)))
+    else {
+        return Err(status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
+    };
+    let detail = red_detail(step_output(&output, &nonce, place));
+    eprintln!("verify: red: {step}{}", failing(&detail));
+    Err(1)
+}
+
+fn failing(detail: &str) -> String {
+    if detail.is_empty() {
+        String::new()
+    } else {
+        format!(" -- failing: {detail}")
+    }
+}
+
+/// What names a red gate's failure in its `output`: the failing cargo test binaries and tests,
+/// at most `SHOWN` of them, else its first error line, else its first line.
+fn red_detail(output: &str) -> String {
+    const SHOWN: usize = 3;
+    let (mut binaries, mut tests) = (Vec::new(), Vec::new());
+    for line in output.lines() {
+        let line = line.trim_end();
+        let name = line
+            .strip_prefix("test ")
+            .and_then(|rest| rest.strip_suffix(" ... FAILED"));
+        let binary = line
+            .split_once("to rerun pass `--")
+            .and_then(|(_, rest)| rest.strip_suffix('`'))
+            .map(|rest| rest.strip_prefix("test ").unwrap_or(rest));
+        for (found, list) in [(name, &mut tests), (binary, &mut binaries)] {
+            if let Some(found) = found.filter(|found| !list.iter().any(|seen| seen == found)) {
+                list.push(found.to_owned());
+            }
+        }
+    }
+    if binaries.is_empty() && tests.is_empty() {
+        let lines = || {
+            output
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+        };
+        let line = lines()
+            .find(|line| line.starts_with("error") || line.starts_with("Diff in"))
+            .or_else(|| lines().next());
+        return line.map_or(String::new(), shown);
+    }
+    let more = tests.len().saturating_sub(SHOWN);
+    tests.truncate(SHOWN);
+    if more > 0 {
+        tests.push(format!("+{more} more"));
+    }
+    let names = [binaries.join(", "), tests.join(", ")];
+    shown(
+        &names
+            .iter()
+            .filter(|part| !part.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(": "),
+    )
+}
+
+/// `text` as the verdict line may show it: no control character, which could redraw the line or
+/// pass as another, and at most 160 characters.
+fn shown(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(160).collect()
 }
 
 /// Whether a file may be one no gate reads: a `.md` file under `docs/`. The set stays this narrow
@@ -318,7 +455,8 @@ pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{named_by_the_crate, unread_doc};
+    use super::{named_by_the_crate, red_detail, step_output, tee, unread_doc};
+    use std::process::Command;
 
     #[test]
     fn the_unread_set_is_markdown_under_docs() {
@@ -346,5 +484,74 @@ mod tests {
         assert!(named_by_the_crate(text, "docs/how-to/adopt.md"));
         assert!(named_by_the_crate(text, "docs/other/adopt.md"));
         assert!(!named_by_the_crate(text, "docs/how-to/other.md"));
+    }
+
+    #[test]
+    fn keeps_the_output_of_a_step_that_leaves_a_process_behind() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "(sleep 60 &) ; echo out; echo err >&2; exit 3"]);
+        let start = std::time::Instant::now();
+        let (status, output) = tee(&mut command).expect("run the step");
+        // A generous bound: a reader held open by the leftover sleep would wait the whole 60 s.
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+        assert_eq!(status.code(), Some(3));
+        assert!(output.contains("out") && output.contains("err"), "{output}");
+    }
+
+    #[test]
+    fn reads_only_the_red_step_s_output() {
+        let output = "# step n 1: mypy .\nSuccess: no issues\n# step n 2: pytest\nFAILED x\n";
+        assert_eq!(step_output(output, "n", 2), "FAILED x\n");
+        assert_eq!(
+            step_output(output, "n", 1),
+            "Success: no issues\n# step n 2: pytest\nFAILED x\n"
+        );
+        assert_eq!(red_detail(step_output(output, "n", 2)), "FAILED x");
+        assert_eq!(step_output("plain", "n", 3), "plain");
+    }
+
+    #[test]
+    fn ignores_the_markers_of_a_nested_verify() {
+        // The nested markers have the red step's place, one with a foreign nonce as a nested
+        // verify prints, one without: neither may cut `a::b` off.
+        let output = "# step n 3: cargo test\ntest a::b ... FAILED\n# step 99-1 3: nested\n\
+                      # step 3: nested\ntest c::d ... FAILED\n\
+                      error: test failed, to rerun pass `--test t`\n";
+        let detail = red_detail(step_output(output, "n", 3));
+        assert!(
+            detail.contains("a::b") && detail.contains("c::d"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn shows_no_control_character_and_at_most_160() {
+        let output = format!("error: {}\r\u{1b}[31mred\n", "x".repeat(300));
+        let shown = red_detail(&output);
+        assert_eq!(shown.chars().count(), 160);
+        assert!(!shown.contains('\r') && !shown.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn names_the_failing_binary_and_tests() {
+        let output = "running 4 tests\ntest a::one ... FAILED\ntest b ... ok\ntest a::two ... FAILED\ntest c ... FAILED\ntest d ... FAILED\n\nfailures:\n    a::one\nerror: test failed, to rerun pass `--test lead_verify`\n";
+        assert_eq!(
+            red_detail(output),
+            "lead_verify: a::one, a::two, c, +1 more"
+        );
+        assert_eq!(
+            red_detail("error: test failed, to rerun pass `--lib`"),
+            "lib"
+        );
+    }
+
+    #[test]
+    fn names_the_first_error_line_of_another_gate() {
+        let clippy = "warning: unused\nerror: this `if` has the same block\n  --> src/a.rs:1";
+        assert_eq!(red_detail(clippy), "error: this `if` has the same block");
+        let fmt = "\nDiff in /x/src/a.rs:3:\n-a\n+b\n";
+        assert_eq!(red_detail(fmt), "Diff in /x/src/a.rs:3:");
+        assert_eq!(red_detail("\n  boom \nmore"), "boom");
+        assert_eq!(red_detail(""), "");
     }
 }

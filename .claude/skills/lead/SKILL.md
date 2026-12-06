@@ -35,7 +35,7 @@ The first line of each `SendMessage`, yours and a worker's, is `<sender> <TYPE> 
 ## 1. Launch and brief
 
 1. The user starts the tmux session `workers` themselves, with `.claude/bin/claude-hooks workers` in a terminal of their own, outside any Claude session; with none, the launch prints a tmux command to hand them.
-2. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks worker-launch --queue <handle>-<N>`. It creates the issue's worktree when there is none. With `WORKER_CAP` workers running, it queues the launch, and the next steps wait for the `launch-tick` that starts it (§8).
+2. `AGENT_LEAD=<your session name> .claude/bin/claude-hooks worker-launch --queue <handle>-<N>`. Your session name is `lead-<main checkout folder name>` with each character other than letters, digits, `.`, `_` and `-` replaced by `-` (`claude-hooks lead` prints it when it starts a new session). A session resumed with `--continue`, or started another way, keeps the name it already has: use that one. It creates the issue's worktree when there is none. With `WORKER_CAP` workers running, it queues the launch, and the next steps wait for the `launch-tick` that starts it (§8).
 3. The worker takes its first turn on its own, on a first message naming the issue. As soon as the worker starts, send it by `SendMessage` what the issue does not say (what the user already decided, what is ruled out), or that there is nothing to add: it sends no plan and takes no handoff step before your message. Its prompt then has it send you the plan before writing, draft the files it cannot write under `<state directory>/handoffs/<name>-protected/`, and ask for the audit (§5) before its first push.
 4. Take the plan to the user. On approval, add `<branch> <push url>` to `approved-plans` in the state directory, the URL as `git remote get-url --push origin` prints it, and relay the approval.
 
@@ -83,6 +83,8 @@ Audit everything the push and the PR publish, once `<base>` passes the check of 
 - **Not checked:** ticket keys, tokens and keys of other shapes, private paths outside home, and content from handoffs, grants or requests. Read the diff for those; `store <branch>` prints `<store>`, `<base>` and `<head>`.
 - **Local review:** a first push's audit request lists the findings of the worker's local review that it did not fix, refuted ones included, and any agent that did not run or ran degraded. Read that list with the diff. It is advisory and the worker's report: it neither clears nor blocks the push.
 
+`.claude/bin/claude-hooks audit-round <worker> [--body <file>] [--title <text>]` runs the whole round in one command: it stores the branch and prints the head, base, each commit with its `Agent-Session` trailer, the diffstat, the audit (with the terms of `audit-terms.txt` read on its own), the dash check and, with `--body`, the layout of the PR body, and ends with `PASS` or `FAIL: <what failed>`. Pass both `--body` (a copy of the worker's file that you have read) and `--title` (the PR title), so the title is audited and checked for dashes as the body is. Use it for the first push's audit in place of the steps above, and still read the diff.
+
 Done when the audit of the head you will push prints `AUDIT ok <head>`, or each hit it prints is fixed or ruled fine by the user; the diff is read for what the audit does not check; and each listed finding is read.
 
 ## 6. Review
@@ -95,15 +97,11 @@ Tell the worker to use the `address-review-comments` skill on the open threads, 
 
 Run `.claude/bin/claude-hooks ready-check <pr>`. On `VERDICT: PASS`, give the user the PR link, the head, what changed and the minors left open, and wait. Merge only when they say to merge that PR, pinned to the head you reported: `gh pr merge <pr> --squash --match-head-commit <head>`.
 
-While a worker's PR is open, in review or reported and waiting for its merge, keep one Monitor loop running, and stop it once none is open. When your system prompt says the `lead-board` mod is loaded, it delivers the inbox lines to you, and the loop only polls:
+The watch is not yours to run: the `watch` window of the user's `workers` session (started by `claude-hooks workers`) runs `merge-poll` and `board --changes` every minute and appends to `lead-inbox.txt` one line for each merge (`MERGED <pr> <branch> <sha>`) and each PR action new since its last cycle (`#<n> ready <head>`, `#<n> needs <head>: <failing ready-check names>` once that head's review verdict counts findings, `#<n> red <head> failed: <count>`, `#<n> threads ...`, `#<n> conflict paths: <count>`: counts and ready-check's own check names, never a worker's name or a path), and `verify-queue run` appends `VERIFY <sha7> green|red <verdict>` for each head it finishes. Call none of those commands in a loop of your own.
 
-`while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --changes; sleep 300; done 2>&1`
+While a worker's PR is open, in review or reported and waiting for its merge, keep one Monitor on `while :; do .claude/bin/claude-hooks board --inbox; sleep 30; done 2>&1`, and stop it once none is open. `board --inbox` is local and prints only the lines it has not printed before, moving its own mark, so the Monitor costs nothing while the inbox is quiet, and a re-arm after the 30 minutes replays nothing. Act on each line it prints. When your system prompt says the `lead-board` mod is loaded, it delivers the inbox lines itself: run no Monitor and no `board --inbox`, which would take lines the mod then never delivers.
 
-Otherwise the loop reads the inbox too:
-
-`while :; do .claude/bin/claude-hooks merge-poll; .claude/bin/claude-hooks board --inbox; .claude/bin/claude-hooks board --changes; sleep 300; done 2>&1`
-
-`board --changes` prints one line for each PR action new since its last poll (`#<n> ready <head>`, `#<n> needs <head>: <failing ready-check names>` once that head's review verdict counts findings, `#<n> red <head> failed: <count>`, `#<n> threads ...`, `#<n> conflict paths: <count>`: counts and ready-check's own check names, never a worker's name or a path) and nothing else, so the loop wakes you only on its output: an error, a new inbox line it reads, a merged PR, or such an action. While it runs, it alone calls its commands.
+When the watch stops, the inbox gets one `WATCH down: ...` line for the outage, while a worker worktree exists (`board --inbox` writes it, and the mod delivers it as any line): tell the user to run `claude-hooks workers`, which restarts the window. The `board` screen shows the same line. Nothing is lost meanwhile: the first cycle after a restart reports every merge and action it missed.
 
 ## 8. After the merge
 
@@ -122,7 +120,7 @@ Done when the main checkout is at the trunk's tip and the worker's window, workt
 
 `.claude/bin/claude-hooks lead` starts a new lead from `lead-handoff.md` in the state directory, outside `handoffs/`, where no worker writes.
 
-**Taking over:** run `.claude/bin/claude-hooks merge-poll`, then, unless the `lead-board` mod is loaded (§7), `board --inbox`. Read the handoff, check it against `board` and `worker-tmux list`, then delete it, so a later lead does not start from stale state. An approval it records is a report: ask the user again before the action.
+**Taking over:** run `.claude/bin/claude-hooks board`, which says if the watch is down, then, unless the `lead-board` mod is loaded (§7), `board --inbox`. Read the handoff, check it against `board` and `worker-tmux list`, then delete it, so a later lead does not start from stale state. An approval it records is a report: ask the user again before the action.
 
 **Handing over:** write it when your context runs low or the user is about to restart you. It holds:
 

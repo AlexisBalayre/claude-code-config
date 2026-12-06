@@ -47,6 +47,14 @@ fn add_worktree(fixture: &LeadRepo, name: &str) {
 fn prints_a_ready_pr_as_one_row() {
     let fixture = LeadRepo::new("board-row");
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    // A watch that beat just now: the board adds no WATCH line.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    write(
+        &fixture.tmp.path().join("work/watch.beat"),
+        &format!("{now}\n"),
+    );
     let out = fixture.board(&[]);
     let trunk = git_stdout(&fixture.repo, &["rev-parse", "--short=7", "main"]);
     let row = format!(

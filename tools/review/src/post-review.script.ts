@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
 import { positiveInt } from "./preflight.utils";
-import { bodyLines, commentBody, DEFAULT_MAX_MINORS } from "./review-body.utils";
+import { bodyLines, commentBody, DEFAULT_MAX_MINORS, openPriors, outcomeDescription } from "./review-body.utils";
 import { noVerdictReason } from "./review-completeness.utils";
 import { type Finding, postedRecordSchema, type ReviewSummary, reviewSummarySchema } from "./review-metrics.schemas";
 
@@ -226,7 +226,7 @@ function main(): void {
     reviewPosted = true;
     process.stdout.write(`posted a review on #${prNumber} with ${posted} inline comment(s)\n`);
   } finally {
-    const importants = anchored.length + unanchored.length;
+    const importants = anchored.length + unanchored.length + (noVerdict ? 0 : openPriors(summary).length);
     const failure = noVerdict ?? (reviewPosted ? null : "the review could not be posted");
     // A quick or area-restricted pass is no merge signal, so it never sets the
     // status: that speaks for the head's full review alone. A partial success
@@ -234,7 +234,7 @@ function main(): void {
     const partial = env.REVIEW_PARTIAL === "true";
     const sha = env.REVIEW_COMMIT_SHA ?? "";
     if (sha) {
-      const outcome = importants > 0 ? `${importants} important finding(s)` : "no blocking issues";
+      const outcome = outcomeDescription(importants);
       if (partial) process.stdout.write("partial pass; leaving the claude-review status to the full review\n");
       else if (failure) setCommitStatus(repository, sha, "failure", failure);
       else setCommitStatus(repository, sha, "success", outcome);
