@@ -1,0 +1,127 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:29:46.671Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47643460017",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47643460017",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0769ea74994d9bc7bb55120efd4cb1a2b11e2c4c",
+  "source": "pr",
+  "pr_number": 325,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "e54dea095d552a7dafd5f478adf750ba9581eda6",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154-170",
+      "description": "In a linked worktree `.git` is a file (`gitdir: <path>`). `Edit(/.git/**)` matches paths under `.git/`, not the file `.git` itself, and the new worktree sentence only adds the common git directory. So with Edit/Write allowed, a session can point the worktree's `.git` at a fake git directory it wrote, holding a `config` with `core.fsmonitor` or `diff.external`. The Stop hooks run `git diff`/`ls-files` outside the sandbox even when both commands are empty, and the user's own `git diff`/`git commit` (the guide's 'read the diff first') then runs the planted command with the user's rights. This breaks the guide's claim that emptying the commands is enough for a session you do not trust.",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154-167",
+      "description": "The sandbox block now sets `\"enabled\": true` and says the `denyWrite` entries apply only while the sandbox is on, but it leaves `allowUnsandboxedCommands` at its default (true). A session can then rerun a command with `dangerouslyDisableSandbox`, which goes through the ordinary permission rules. Under an allow rule such as this template's `Bash(cp *)` / `Bash(mv *)`, it runs with no prompt and no `denyWrite`. One `cp` overwrites `.claude/bin/claude-hooks`, which the Stop hooks run directly with no hash check, or writes into the newly denied `.git`.",
+      "status": "resolved"
+    },
+    {
+      "file": null,
+      "line": null,
+      "description": "The PR closes #314 with `Closes #314`, so every Done-when item is claimed. Its `## Done` list leaves this item out, and the PR body names no one who ran the guide on a clean repository. The only proof it gives is the drift test. No changed file can meet the item, because the proof lives outside the repo. The PR body should say who ran the guide and on which repository, or change the closing line to `Refs #314`.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154, 176",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The common-dir deny goes in `.claude/settings.local.json`. That file is gitignored and belongs to one checkout, so it is missing from every new linked worktree, including those `claude-hooks worktree-create` makes. A session in that worktree can then write the common git dir's hooks and binary copy.",
+      "body": "**Concern.** The only protection the guide gives the common git directory is in `.claude/settings.local.json`. That directory holds the git hooks and the copy of the binary each hook runs. `settings.local.json` lives under each working tree's own `.claude/` and is gitignored, so every linked worktree needs its own copy. Nothing writes one:\n- Line 154 says to add the entries \"in a linked worktree\", and line 176 says \"for a linked worktree\". The only reason the guide gives is \"the path is per machine\", so a reader will likely write the file once rather than in every new worktree.\n- The binary the adopter installs has `worktree-create`, and `worker-launch` goes through the same path. Its `create()` (`tools/hooks-rs/src/worktree_create.rs`, around lines 95-101) copies `.claude/bin/claude-hooks` and no settings file. `refuse_links` names `settings.local.json` only to refuse a symlink there.\n\nSo a session in a new worktree loads only the committed `settings.json`. Its `./.git` deny covers the gitfile, not the common directory where `hooks/pre-commit`, `config` and the binary copy live. Without the deny, writes there depend on Claude Code's default handling of paths outside the project, which normally means a prompt. That makes this a gap in the guide's instructions more than a guaranteed silent write (medium confidence on Claude Code internals).\n\n**Fix.** The value is per machine, not per checkout. Put it where every checkout on that machine reads it, for example user settings (`~/.claude/settings.json`), where `//<abs>` stays absolute. Or tell the adopter to write `settings.local.json` in every new worktree, and have `worktree-create` copy it. Update line 176 to match.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0769ea74994d9bc7bb55120efd4cb1a2b11e2c4c/docs/how-to/adopt-the-plugins.md#L154-L176>",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "159, 166",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Every deny is anchored to the session's root (`Edit(/.git)`, `./.git`, `./.claude/bin`, `./.claude/project.env`). The binary nests linked worktrees at `.worktrees/<name>` inside the main checkout, so a main-checkout session can still repoint `.worktrees/<name>/.git` and swap that tree's `.claude/bin/claude-hooks` and `project.env`. These are the files prior important 1 was about, reached through a second root.",
+      "body": "**Concern.** The delta closes the gitfile route, but only for the checkout a session starts in. Each entry in the block is anchored at the settings root: `Edit(/.claude/bin/**)`, `Edit(/.claude/project.env)`, `Edit(/.git)`, `Edit(/.git/**)`, and `./.claude/bin`, `./.claude/project.env`, `./.git` in `denyWrite`. The guards binary puts linked worktrees inside the main checkout. `worktree_create.rs` changes into `--show-toplevel` and creates `.worktrees/{name}` (around lines 73 and 106-107). The guards README (`plugins/guards/README.md` line 18) advertises `worker-launch` to adopters, and it goes through the same `create()`.\n\nA main-checkout session has sandbox write on `.` and Edit rights on its tree, and none of the denies match:\n- `.worktrees/<name>/.git`: repoint it at a git directory the session wrote. Its hooks or `core.fsmonitor` then run with the user's rights the next time the user runs git there. The binary's sha256 pin does not help against this.\n- `.worktrees/<name>/.claude/bin/claude-hooks`: `hooks.json` runs `\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks` with no hash check. A swapped binary runs unsandboxed in the next session started in that worktree, from its SessionStart hook on.\n- `.worktrees/<name>/.claude/project.env`: its `LINT_CMD` and `FORMAT_FIX_CMD` run in that worktree's Stop hook.\n\nThe disclaimer at line 172 (\"narrow the risk and do not close it\") is about lint configs that sessions must be able to edit. These routes get around both of the guide's remedies, emptying the commands and the hash pin, so the disclaimer does not cover them.\n\n**Fix.** Deny the nest to main-checkout sessions. Add `Edit(/.worktrees/**)` to `permissions.deny` and `./.worktrees` to `sandbox.filesystem.denyWrite`, with one sentence saying why. Unanchored globs (`Edit(**/.git)` and so on) are the other option, but the sandbox does not support globs on every platform.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0769ea74994d9bc7bb55120efd4cb1a2b11e2c4c/docs/how-to/adopt-the-plugins.md#L156-L170>",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The guide admits that any command in `sandbox.excludedCommands` runs outside the sandbox, then names only `git` and the package manager. A common exclusion like `docker` (or `make`, `bash`, `cp`) plus an allow rule gives back the whole bypass that `allowUnsandboxedCommands: false` just closed. The same sentence also says the `denyWrite` entries \"cannot be bypassed\" right before naming that bypass. Better: keep the list empty, or allow only commands that neither write files nor run project code.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The rewritten guards paragraph is one run of about 270 words. The linked-worktree sentence chains a `git rev-parse` command, two `Edit` entries, a `denyWrite` entry and a parenthetical about slashes, and the next sentence strings three sandbox settings together with commas. Put the worktree steps in a short list and give each sandbox setting its own sentence.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6627470000000002,
+  "duration_ms": 374498,
+  "num_turns": 9,
+  "tokens": {
+    "input": 14,
+    "output": 8746,
+    "cache_read": 301906,
+    "cache_creation": 42796,
+    "total": 353462
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 64,
+      "output": 37452,
+      "cache_read": 881463,
+      "cache_creation": 112978,
+      "cost_usd": 1.6188665999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 8,
+      "output": 1547,
+      "cache_read": 48594,
+      "cache_creation": 9414,
+      "cost_usd": 0.0438804
+    }
+  ],
+  "permission_denials": []
+}
