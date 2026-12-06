@@ -1,0 +1,107 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:26:16.237Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47643505153",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47643505153",
+  "actor": "AlexisBalayre",
+  "commit_sha": "26592765735c2d08d8546b6a37bb32de0eadd0c9",
+  "source": "pr",
+  "pr_number": 349,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2132c1a49b1eefa1b4503e598f57595ca00c839c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "45",
+      "description": "Test adequacy: the `rest[closing..].trim().is_empty()` check on the closing fence has no test. Deleting it passes the whole suite.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "48",
+      "description": "Test adequacy: no test uses a tilde fence, and none mixes fence characters. Three mutants pass: closing on either mark instead of the opener's mark, dropping `'~'` from the opener list, and lowering the `>= 3` open threshold.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "42",
+      "description": "Test adequacy: the `indent <= 3` guard has no test. No test line has an indent of 1 to 4 before `<!--` or a fence, so removing the guard passes the suite.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "212-213",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `three-space-comment` row passes under the mutant `indent <= 2` (or `indent < 3`), so the 3-space upper boundary of `visible_body` is still unpinned.",
+      "body": "**Test adequacy.** The `three-space-comment` row does not kill the mutant its comment names. Change `if indent <= 3 {` to `if indent <= 2 {` in `visible_body` and the row still passes.\n\nUnder the mutant, the lines `   <!--`, `hidden` and `-->` stay visible as plain text inside `## What changed`, because the row goes in after `- A file.`. `body_layout` checks only these things, and none of them notices extra text in that section:\n\n- the four headings,\n- the closing line after `## Merge danger`,\n- the Proof line coming last,\n- a `Generated with` footer.\n\nThe tail comment starts at column 0, so it is hidden either way. No other test has a 3-space `<!--`. The `if true` mutant from the last round is now killed by the two 4-space rows, but the 3-space boundary is still open. The row's comment and the block comment above the test (\"the layout fails\") overstate what the row pins.\n\nFix: make the hidden content something the layout rejects once it shows, such as a `Generated with` line. The validator traced it: the row passes on the real code and fails the footer check under the mutant.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/26592765735c2d08d8546b6a37bb32de0eadd0c9/tools/hooks-rs/tests/ready_check_draft.rs#L212-L213>\n<https://github.com/AlexisBalayre/claude-code-config/blob/26592765735c2d08d8546b6a37bb32de0eadd0c9/tools/hooks-rs/src/ready_check.rs#L42>",
+      "suggestion": "        // Mutant: the indent limit is under 3, so 3 spaces do not hide the footer line.\n        (\"   <!--\\nGenerated with a tool\\n-->\\n\", \"three-space-comment\"),"
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "217",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Each row goes in right after `- A file.\\n\\n`, so on GitHub a line indented 3 or 4 spaces continues that list item (its content indent is 2), and a `<!--` or fence there is parsed as the item's content. That is not the \"4 spaces is indented code\" rule the comments describe. Putting the block after a plain paragraph (for example in place of `Ship it.`) would match the stated CommonMark rule.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8033424,
+  "duration_ms": 129858,
+  "num_turns": 10,
+  "tokens": {
+    "input": 14,
+    "output": 8431,
+    "cache_read": 303050,
+    "cache_creation": 42818,
+    "total": 354313
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 14,
+      "output": 8431,
+      "cache_read": 303050,
+      "cache_creation": 42818,
+      "cost_usd": 0.5718300000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 9463,
+      "cache_read": 99269,
+      "cache_creation": 50763,
+      "cost_usd": 0.2315124
+    }
+  ],
+  "permission_denials": []
+}
