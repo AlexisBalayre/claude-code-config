@@ -224,16 +224,13 @@ jobs:
     # Generous headroom: a run cancelled at the timeout is a fully billed review
     # discarded for want of a few minutes.
     timeout-minutes: 40
-    # Read scopes for the job's own token. `id-token: write` stays because the
-    # action may mint its own token by OIDC, and a token minted that way carries
-    # the app's permissions, not these. Until the action runs on an explicit
-    # read token and this scope goes, what keeps the model from writing is the
-    # locked settings and the sandbox below (an open follow-up).
+    # Read scopes only, and no `id-token`: the action runs on this job's token
+    # (`github_token` below), so it cannot mint an app token by OIDC with the
+    # app's write permissions.
     permissions:
       contents: read
       pull-requests: read
       issues: read
-      id-token: write
     outputs:
       structured_output: ${{ steps.claude-review.outputs.structured_output }}
       outcome: ${{ steps.claude-review.outcome }}
@@ -429,6 +426,7 @@ jobs:
           ANTHROPIC_DEFAULT_SONNET_MODEL: claude-sonnet-5-5
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
           prompt: |
             /review:pr-ci-review
 

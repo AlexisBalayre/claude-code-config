@@ -45,8 +45,8 @@ every repo and skill grant and allow only read verbs, with no `git checkout`/`gi
 (which could revert that restore); its shell runs in a sandbox that cannot write outside the
 checkout or reach any host but GitHub's API; these scripts run from a copy of the base branch's
 `tools/review` (`git archive` of the base ref), never the PR's, so a PR cannot change the code
-that holds a write token; the model runs in a job whose own token has read scopes only (the
-action's OIDC app token is a known remaining gap), the gate (preflight) and the poster in jobs of
+that holds a write token; the model runs in a job whose own token has read scopes only and
+no `id-token`, so the action cannot mint an app token, the gate (preflight) and the poster in jobs of
 their own, and the metrics branch in a fourth; no pnpm cache is shared with the model's runs; and third-party actions are SHA-pinned because the workflow carries secrets
 and a write token.
 

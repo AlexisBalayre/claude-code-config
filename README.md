@@ -84,8 +84,7 @@ improve the pipeline itself.
 **Turning it on** takes three steps, all in your own repo:
 
 ```bash
-# 1. Install the Claude GitHub App (the action trades an OIDC token for its own)
-#    at https://github.com/apps/claude
+# 1. Install the Claude GitHub App at https://github.com/apps/claude
 # 2. Mint a token and store it as a repo secret
 claude setup-token && gh secret set CLAUDE_CODE_OAUTH_TOKEN
 # 3. Create the metrics sink once
