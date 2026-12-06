@@ -1,0 +1,85 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:16:04.167Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47592013687",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47592013687",
+  "actor": "AlexisBalayre",
+  "commit_sha": "727364b885d21008064693bc69ec684ab1b25a79",
+  "source": "pr",
+  "pr_number": 345,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "6ca41cc322a3ef4ba809a08e56d82f63808cb2a3",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "122-126",
+      "description": "Test adequacy: no test covers the `belongs_to` filter in `Lead::branch_of`. If the `.filter(|name| ... belongs_to(rest, &key))` is removed, only the `for-each-ref` globs remain, and every audit_round test still passes. The glob `refs/heads/<prefix>/issue-1-*` also matches a nested ref like `feature/issue-1-a/b`, because the `*` in a `for-each-ref` pattern can match `/`. Without the filter, that ref would count as a second branch or be chosen as the branch.",
+      "status": "resolved"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "21-22",
+      "description": "Test adequacy: no test covers the repeated-option guards (`if body.is_none()` and `if title.is_none()`). If both conditions are removed, a repeated `--body` or `--title` is accepted and only the last value is kept, yet every test still passes. The only option-error test is `[\"--title\"]` with no value. No test passes an unknown flag or a repeated one.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read docs/conventions/core.md or testing.md before auditing the 37-line test-only delta. It checked against the diff, the PR body and the #[test] count, so it may have missed a convention clause the new tests break."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5345888000000001,
+  "duration_ms": 52501,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 4337,
+    "cache_read": 199971,
+    "cache_creation": 36440,
+    "total": 240758
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 4337,
+      "cache_read": 199971,
+      "cache_creation": 36440,
+      "cost_usd": 0.4182942
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 3077,
+      "cache_read": 44691,
+      "cache_creation": 32411,
+      "cost_usd": 0.1162946
+    }
+  ],
+  "permission_denials": []
+}
