@@ -95,6 +95,36 @@ fn a_key_that_names_the_repository_must_name_the_workers_own() {
 }
 
 #[test]
+fn the_users_own_words_in_an_mcp_call_are_refused_even_on_the_workers_own_ticket() {
+    let ticket = Ticket::new("wpt-users-own", Some("id body"));
+    // Built here, so the file holds no marker for the worker's own fence to refuse.
+    let marker = format!("review-cut{} nothing", ':');
+    for body in [
+        marker.as_str(),
+        "size-waiver for this PR",
+        "add it to frozen-allow",
+        "run gh auth token",
+    ] {
+        let verdict = ticket.ask(TOOL, json!({"id": "12", "body": body}));
+        assert_eq!(verdict.behavior, "deny", "{body}");
+        assert!(verdict.id().is_empty(), "{body}: {}", verdict.message);
+    }
+}
+
+#[test]
+fn an_mcp_tool_that_merges_is_refused_with_no_grant_route() {
+    let ticket = Ticket::new("wpt-merge-tool", Some("id body"));
+    for tool in [
+        "mcp__tracker__merge_pull_request",
+        "mcp__tracker__EnableAutoMerge",
+    ] {
+        let verdict = ticket.ask(tool, json!({"id": "12"}));
+        assert_eq!(verdict.behavior, "deny", "{tool}");
+        assert!(verdict.id().is_empty(), "{tool}: {}", verdict.message);
+    }
+}
+
+#[test]
 fn a_call_that_leaves_the_sandbox_takes_the_grant_route_with_every_key_listed() {
     let ticket = Ticket::new("wpt-unsandboxed", Some("id dangerouslyDisableSandbox"));
     ticket.assert_grant_route(TOOL, json!({"id": "12", "dangerouslyDisableSandbox": true}));

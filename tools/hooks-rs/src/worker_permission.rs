@@ -959,6 +959,23 @@ pub fn run() {
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
         allow();
     }
+    // A tool of an MCP server is no shell or file tool, so `users_own` below skips it. What it
+    // refuses reads the call's JSON the same way, and runs before the own-ticket allow: a
+    // review marker, `frozen-allow`, `size-waiver` or a token read in its input, or a tool whose
+    // name says merge, is the user's own.
+    if tool.starts_with("mcp__") {
+        let merge_tool = tool.to_ascii_lowercase().contains("merge");
+        if let Some(segment) = merge_tool
+            .then(|| tool.to_owned())
+            .or_else(|| names_merge(&shown))
+        {
+            let head = named(
+                "an MCP call that merges or carries the user's own words",
+                &segment,
+            );
+            deny(&format!("{head}. Refused with no grant route: a merge, a token read, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
+        }
+    }
     // The key list is read from the project's .claude, which the worker's sandbox cannot write.
     if sandboxed
         && tool.starts_with("mcp__")
