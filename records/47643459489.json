@@ -1,0 +1,131 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T11:27:23.351Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47643459489",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47643459489",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4342acca635b965f216915538b646a1a47d3ac60",
+  "source": "pr",
+  "pr_number": 329,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "f3b89be2a32d1f87f7b1f80515904d8b87c915ba",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9, 17, 82",
+      "description": "The page asks only a copy that \"took `tools/`\" to delete `setup.sh`. But the README quickstart copies `setup.sh` into every copy, with `tools/` optional. The page also never repoints the kept files that tell people to run `bash setup.sh`, so every later clone puts back an unpinned binary and git hooks with no hash check.",
+      "status": "resolved"
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9, 22, 89",
+      "description": "The page recognises the old installer's hooks by one marker, `# Installed by setup.sh.`, and names only a root-level `setup.sh`. That marker and location exist only since #143 (2026-11-30). The page also targets copies made before the Rust binary (L80), and those copies used other markers and paths, so step 1 misses their hooks and the table misses their installer.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "36",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The workflow guidance defines a \"crate step\" as only the steps that build the crate. Following it leaves the steps that run `tools/hooks-rs/target/debug/claude-hooks` in place, so the required `Quality` check fails on every PR. In `pr-size.yml`, every step except checkout depends on the crate.",
+      "body": "**Problem:** the new text scopes the breakage to \"each workflow step that builds the crate in place\", then says \"In `quality.yml` and `pr-size.yml`, drop only the crate steps\" ([L36](https://github.com/AlexisBalayre/claude-code-config/blob/4342acca635b965f216915538b646a1a47d3ac60/docs/how-to/move-to-the-plugins.md#L36-L36)). In both workflows, later steps run the binary that the build step produces:\n\n- **`quality.yml`** ([L49-L74](https://github.com/AlexisBalayre/claude-code-config/blob/4342acca635b965f216915538b646a1a47d3ac60/.github/workflows/quality.yml#L49-L74)): `Build claude-hooks` (in `tools/hooks-rs`) is followed by `Dashes` (`tools/hooks-rs/target/debug/claude-hooks check-dashes`), `Agent config` (`check-agent-config`) and `Plugin versions` (`check-plugins`). With the crate and the build step gone, all three fail with \"No such file\". The workflow says \"The ruleset requires the check by this name\", so every PR in the adopter's repo is blocked.\n- **`pr-size.yml`** ([L32-L47](https://github.com/AlexisBalayre/claude-code-config/blob/4342acca635b965f216915538b646a1a47d3ac60/.github/workflows/pr-size.yml#L32-L47)): it has only `Build` and `Count production lines`, which runs `tools/hooks-rs/target/debug/claude-hooks added-lines`. Drop only `Build` and the count fails. Drop both and the job is a bare checkout that checks nothing. It isn't a required check, so it doesn't block merges, but \"drop only the crate steps\" is the wrong advice for it either way. The reason the page gives for keeping a workflow (your own install, lint, typecheck and test steps) applies only to `quality.yml`.\n\nThe class the page needs is \"steps that build the crate **or run its build output** (`tools/hooks-rs/target/...`)\". `plugin-release-check.yml` also falls in that class, but the page already deletes it outright.\n\n**Fix:** name the dependent steps too, and delete `pr-size.yml` rather than trimming it. The other option is to point those steps at the pinned `.claude/bin/claude-hooks`.",
+      "suggestion": "Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate or runs its build output (`tools/hooks-rs/target/...`), in `.github/workflows/quality.yml`, `pr-size.yml` and `hooks-rs.yml` (and `release.yml` and `plugin-release-check.yml`, if you took them). Delete `hooks-rs.yml`, `pr-size.yml` and the two release workflows. In `quality.yml`, drop `Build claude-hooks`, `Dashes`, `Agent config` and `Plugin versions`, and keep the rest: it also runs your own install, lint, typecheck and test steps, and a ruleset may require its check by name."
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "99",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Step 4 contradicts step 1. Step 4 says \"A hook without it is a template hook (step 1): delete it ... unless you wrote it yourself\". Step 1 also exempts a hook manager's hook (husky, lefthook), which the reader did not write. A lefthook project, whose hooks sit in `.git/hooks`, could delete its manager's hook here and let the plugin take over that hook. For such a project the check \"each carry `# Installed by claude-hooks-setup.`\" can never pass. Fix: say \"unless your project or its hook manager wrote it\", or point only to step 1's definition.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "31",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Run from the main checkout, `grep -rln 'setup\\.sh' AGENTS.md CLAUDE.md .claude docs` also lists `.claude/bin/claude-hooks`. That file is the gitignored binary, and it contains the string `bash setup.sh` (main.rs:132, source_check.rs:14, worktree_create.rs:65). The page then tells the reader to \"point each at the plugin's setup script\", but nobody can edit that file. Adding `-I` (or `--exclude-dir=bin`) limits the hits to the text files the paragraph means.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "34",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The sentence listing the grep hits begins 'The hits include', but it leaves out three files that the same grep returns in this tree. Grep for `setup.sh` finds `.claude/worker/worker-prompt.md`, `.claude/hooks/commands/lead.md` and `.claude/skills/ci-and-agent-config/SKILL.md`, and the sentence names none of them. A reader working from the list may stop before fixing them. Either say the list is partial or add the three files.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Step 1 is now even longer. It defines a template hook as any hook without the plugin's marker, and it also says `setup.sh` wrote the hooks that carry the old markers. The two descriptions overlap, so the reader has to work out that the marker rule is the one to apply and the old-marker sentence is only an example. Step 4.4 repeats the definition. Step 1 could state it once, and step 4 could point to it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.5518165,
+  "duration_ms": 235630,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 7967,
+    "cache_read": 224063,
+    "cache_creation": 43622,
+    "total": 275662
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 52,
+      "output": 23870,
+      "cache_read": 995404,
+      "cache_creation": 132881,
+      "cost_usd": 1.4719597999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 1761,
+      "cache_read": 74592,
+      "cache_creation": 21907,
+      "cost_usd": 0.07985669999999999
+    }
+  ],
+  "permission_denials": []
+}
