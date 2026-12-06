@@ -12,4 +12,10 @@ A PR passes when:
   A failing `review` line then prints the comment to post;
 - every review thread is resolved;
 - the merge state is `CLEAN`, or `UNSTABLE` while the check runs are green and no commit status is red;
-- the body holds the four headings and the `Proof:` line of the `pr-description` template, with no line that opens with `Generated with`, and neither the title nor the body holds an em or en dash.
+- the body holds the layout of the `pr-description` template, and neither the title nor the body holds an em or en dash.
+  The layout, written once in `body_layout` of `ready_check.rs`: the four headings (`## Goal`, `## What changed`, `## Done`, `## Merge danger`); after `## Merge danger`, a line that is only `Closes #N`, `Part of #N`, `Refs #N` or `No issue`, with no period; a `Proof: <test|check|removal>: <evidence>` line after a blank line, as the last line of the body; no line that opens with `Generated with` (a footer is left out when the last line is looked for).
+
+`claude-hooks ready-check --body-file <file> [--branch <b>]` checks a draft before the PR exists, with no `gh` call: the `body` and `dashes` lines of the rules above, on the file (a link or a missing file exits 2), then `VERDICT`.
+With `--branch`, a `size` line counts the branch's production lines over its merge base with `origin/<trunk>` as `claude-hooks added-lines` does for the `PR size` job, the one source of the cap.
+It fails at the cap (800, or 1,001 when every changed file is `.md`), and from 400 lines when the body has no line that starts `Size:` followed by why the PR cannot split, wherever it stands.
+A branch the `size-waiver` file lists gets a `WARN` line at the cap instead of a failure.
