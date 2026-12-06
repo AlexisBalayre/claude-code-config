@@ -1,0 +1,156 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T16:23:05.300Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47672044261",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47672044261",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ebbdc89faf4c39b10ffa7fe5109692c0f6488b28",
+  "source": "pr",
+  "pr_number": 364,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "7377fb834f3b072af027ed85d6f44ecfc4f989fe",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "40",
+      "description": "verify and pre-commit now hand the main checkout's profile to `ensure_deps::ensure`. The `ensure-deps` command itself still reads the worktree's profile. The two sides disagree on the dependency state, so a branch that changes a dependency key and its lockfiles can never pass verify in its worktree, and the refusal message names a command other than the one that runs.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "setup.sh",
+      "line": "25-34",
+      "description": "The git hooks that setup.sh and claude-hooks-setup write hash LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES and DEPS_DIRS from the project.env of the checkout they fire in. pre-commit now runs main's copy. In a linked worktree the pin checks one file and the binary executes another, so changed lines in main's copy run without the hook refusing.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "12-13",
+      "description": "The comment this PR adds says every hook reads the command keys from the main checkout, including in a worktree's session. The Stop hook `quality-checks` still runs `FORMAT_FIX_CMD` and `LINT_CMD` from the worktree's own `project.env`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "465",
+      "description": "Test adequacy: `COMMAND_KEYS` lists five keys, and only LINT_CMD is tested. Dropping TYPECHECK_CMD, TEST_CMD, INSTALL_CMD or FORMAT_FIX_CMD from the array (so the env fallback returns for it) still passes the suite.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "499",
+      "description": "Test adequacy: the guards in `load_main` have no test. Mutants that pass the suite: dropping `.filter(|common| common.starts_with('/') && !common.contains('\\n'))`, dropping the `file_name()? == \".git\"` check, and replacing the `unwrap_or(dir)` fallback.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/quality_checks.rs",
+      "line": "83",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `let config = Config::load_main(\".\");` can revert to `Config::load(\".\")` and every quality-checks test still passes. No test runs the Stop hook from a worktree whose own project.env differs from main's.",
+      "body": "**Mutant:** change `quality_checks.rs:83` back to `Config::load(\".\")`. The whole suite still passes.\n\nThis is what makes the Stop hook ignore a worktree's planted `LINT_CMD`, so it is a fix. `docs/conventions/testing.md` says: *\"A bug fix lands with a regression test that fails without the fix.\"*\n\nWhy no test catches the revert:\n- **`tests/quality_checks.rs`:** `Fixture::new` (lines 49-75) commits one `PROFILE` to main, then runs `git worktree add`, so the worktree's `project.env` is identical to main's. No test edits it afterwards.\n- **The planted-tree tests in that file:** `registered()` refuses the nested tree, so the hook falls back to main. `load` and `load_main` then read the same file.\n- **The `ensure_deps.rs` tests that run `quality-checks`:** `the_stop_hook_skips_a_tree_another_run_holds`, `the_stop_hook_clones_before_it_lints`, `the_stop_hook_never_installs_and_skips_lint_instead` and `the_stop_hook_never_installs_a_differing_worktree`. None of them writes `wt/.claude/project.env`.\n- **The new tests whose worktree profile differs from main's:** `a_branch_changing_the_install_command_and_lockfile_stamps_what_the_gates_read`, `pre_commit_runs_the_command_of_the_main_checkout_not_the_worktrees` and `a_worktree_that_changes_the_keys_is_read_as_the_main_checkout_has_them`. They run `ensure-deps`, `pre-commit` or `verify`, never `quality-checks`.\n\nThe PR body's Proof line names tests for `pre-commit` and `verify` only.\n\n**Suggested test:** add this to `tests/quality_checks.rs` next to `worktree_cwd_lints_its_dirty_file_in_the_worktree`. It uses only existing helpers:\n```rust\n#[test]\nfn worktree_cwd_runs_the_main_checkouts_commands_not_its_own() {\n    let fixture = Fixture::new(\"wt-own-profile\");\n    write(\n        &fixture.wt.join(\".claude/project.env\"),\n        &PROFILE.replace(\"stub lint\", \"stub planted\"),\n    );\n    let log = fixture.log_after(&stop(&fixture.wt));\n    assert!(!log.contains(\"planted\"), \"{log:?}\");\n    assert!(lints_in(&log, &fixture.wt), \"{log:?}\");\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ebbdc89faf4c39b10ffa7fe5109692c0f6488b28/tools/hooks-rs/src/quality_checks.rs#L83-L84",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/quality-checks.md",
+      "line": "6-7",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "quality-checks.md line 7 lists `INSTALL_CMD` among the commands the Stop hook runs, but the hook only runs `FORMAT_FIX_CMD` and `LINT_CMD`; `ensure_deps` only clones there. Also, `load_main` gives the hook the main checkout's whole profile, `SOURCE_EXTENSIONS` and the `DEPS_*` keys included, not just the commands. And line 6's \"the project checkout's [project.env] stands in\" is main's when the project dir is a linked worktree. Say that every key comes from the main checkout's `project.env`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "60-61",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every `ensure_deps::ensure` caller now reads main's profile, so the key check in `matches_main` always passes and `ensure-deps --install` runs main's `INSTALL_CMD`. Some text still describes the worktree's keys and `project.env` diff as deciding what installs: workflow.md:60-61 (\"same keys, INSTALL_CMD and lockfile contents\", read the project.env diff first) and the `unread` message at ensure_deps.rs:355.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "552-562",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new unit test sets process-wide env vars (the command keys and `WATCH_SECS=7`) in a multi-threaded test binary, and a failed assertion before `remove_var` leaves them set. No other unit test reads them today, so nothing breaks now, but it is fragile.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_create.rs",
+      "line": "126-137",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "`worktree-create` is now the only reader of a command key that skips `load_main`. It runs `INSTALL_CMD` from the cwd's own profile with `bash -c`, outside the sandbox, so running it from inside a worker's `.worktrees/<name>` would execute that worker's `INSTALL_CMD`. Fix: `Config::load_main(\".\")`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6614361999999994,
+  "duration_ms": 301490,
+  "num_turns": 18,
+  "tokens": {
+    "input": 26,
+    "output": 13797,
+    "cache_read": 668227,
+    "cache_creation": 63117,
+    "total": 745167
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 106,
+      "output": 42898,
+      "cache_read": 2080645,
+      "cache_creation": 168927,
+      "cost_usd": 2.3084989999999994
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9577,
+      "cache_read": 472632,
+      "cache_creation": 83928,
+      "cost_usd": 0.35293720000000006
+    }
+  ],
+  "permission_denials": []
+}
