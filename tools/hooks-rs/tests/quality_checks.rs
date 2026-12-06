@@ -126,6 +126,18 @@ fn worktree_cwd_lints_its_dirty_file_in_the_worktree() {
 }
 
 #[test]
+fn worktree_cwd_runs_the_main_checkouts_commands_not_its_own() {
+    let fixture = Fixture::new("wt-own-profile");
+    let planted = PROFILE.replace("stub lint", "stub planted");
+    assert_ne!(planted, PROFILE, "the profile names no lint command");
+    write(&fixture.wt.join(".claude/project.env"), &planted);
+    let log = fixture.log_after(&stop(&fixture.wt));
+    let want = format!("{} stub lint b.ts", fixture.wt.display());
+    assert!(has_line(&log, &want), "want {want:?} in {log:?}");
+    assert!(!log.contains("planted"), "{log:?}");
+}
+
+#[test]
 fn worktree_cwd_formats_its_dirty_file_in_the_worktree() {
     let fixture = Fixture::new("wt-format");
     let log = fixture.log_after(&stop(&fixture.wt));
