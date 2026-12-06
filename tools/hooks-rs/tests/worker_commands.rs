@@ -229,8 +229,13 @@ fn sent(command: &str) -> String {
     }
 }
 
-/// Why `hook` refused the call, or None when it let it through.
-fn refusal(wiring: &Wiring, event: &str, hook_command: &str, command: &str) -> Option<String> {
+/// Why `hook` refused the call, or None when it let it through, and whether it answered `ask`.
+fn refusal(
+    wiring: &Wiring,
+    event: &str,
+    hook_command: &str,
+    command: &str,
+) -> (Option<String>, bool) {
     let payload = json!({
         "hook_event_name": event,
         "cwd": wiring.tree,
@@ -264,7 +269,8 @@ fn refusal(wiring: &Wiring, event: &str, hook_command: &str, command: &str) -> O
     let denied = out.code != 0
         || output["permissionDecision"] == "deny"
         || output["decision"]["behavior"] == "deny";
-    denied.then(|| format!("exit {}: {}{}", out.code, out.stdout, out.stderr))
+    let why = denied.then(|| format!("exit {}: {}{}", out.code, out.stdout, out.stderr));
+    (why, output["permissionDecision"] == "ask")
 }
 
 #[test]
@@ -278,12 +284,19 @@ fn no_worker_hook_refuses_a_command_the_tooling_hands_a_worker() {
     let mut refused = Vec::new();
     for (row, command, asks) in rows(&wiring.work, merge) {
         let command = sent(&command);
-        for (event, matcher, hook_command) in &wiring.hooks {
-            if event == "PermissionRequest" && (!asks || allowed(&command)) {
+        // A PreToolUse `ask` opens the permission request that worker-permission answers, so the
+        // PermissionRequest hook sees a call when a hook asked or when no allow rule covers it.
+        let mut asked = false;
+        for pass in ["PreToolUse", "PermissionRequest"] {
+            if pass == "PermissionRequest" && !(asked || (asks && !allowed(&command))) {
                 continue;
             }
-            if let Some(why) = refusal(&wiring, event, hook_command, &command) {
-                refused.push(format!("{row} by {event} {matcher} {hook_command}: {why}"));
+            for (event, matcher, hook_command) in wiring.hooks.iter().filter(|h| h.0 == pass) {
+                let (why, ask) = refusal(&wiring, event, hook_command, &command);
+                asked |= ask;
+                if let Some(why) = why {
+                    refused.push(format!("{row} by {event} {matcher} {hook_command}: {why}"));
+                }
             }
         }
     }
