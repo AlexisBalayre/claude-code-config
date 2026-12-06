@@ -149,10 +149,25 @@ fn stored_merge(work: &Path) -> String {
         .expect("the stored merge command")
 }
 
+/// Whether the project settings allow `command` by a `Bash(<prefix>*)` rule: Claude Code runs
+/// such a call with no permission request, so the PermissionRequest hook never sees it.
+fn allowed(command: &str) -> bool {
+    let settings: Value = serde_json::from_str(BASE_SETTINGS).expect("project settings");
+    settings["permissions"]["allow"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|rule| rule.as_str()?.strip_prefix("Bash(")?.strip_suffix(')'))
+        .any(|rule| match rule.strip_suffix('*') {
+            Some(prefix) => command.starts_with(prefix),
+            None => command == rule,
+        })
+}
+
 /// What the tooling and the worker prompt hand a worker to run: (row, command, asks). A sandboxed
 /// call that Claude Code runs without asking never reaches the PermissionRequest hook, so a row
-/// with `asks` false is run through the PreToolUse hooks only. The prompt hands a worker no
-/// `gh pr` call: the lead opens and edits the PR, and a worker's own `gh pr` call is a grant.
+/// with `asks` false (it runs in the sandbox alone) or one the project settings allow goes
+/// through the PreToolUse hooks only.
 fn rows(work: &str, merge: String) -> Vec<(&'static str, String, bool)> {
     let body = format!("{work}/handoffs/{WORKER}-pr.md");
     let cargo = "--offline --manifest-path tools/hooks-rs/Cargo.toml";
@@ -254,7 +269,7 @@ fn no_worker_hook_refuses_a_command_the_tooling_hands_a_worker() {
     let mut refused = Vec::new();
     for (row, command, asks) in rows(&wiring.work, merge) {
         for (event, matcher, hook_command) in &wiring.hooks {
-            if event == "PermissionRequest" && !asks {
+            if event == "PermissionRequest" && (!asks || allowed(&command)) {
                 continue;
             }
             if let Some(why) = refusal(&wiring, event, hook_command, &command) {
