@@ -7,13 +7,37 @@ use std::os::unix::process::CommandExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::Once;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
-/// A background process, killed on drop so a failed assertion leaves none behind. It runs in
-/// its own process group, so a kill aimed at the test runner's group cannot reach it, and it
-/// keeps its pgid to name in a report if it dies of SIGKILL, which nothing here sends it.
-struct Bg(Child, u32);
+// The groups of the live children, for the handler that ends them when the runner is stopped.
+static GROUPS: [AtomicI32; 1024] = [const { AtomicI32::new(0) }; 1024];
+static NEXT_SLOT: AtomicUsize = AtomicUsize::new(0);
+static HANDLER: Once = Once::new();
+
+// Each child leads its own process group, so a signal to the runner's group no longer ends it
+// and its drop never runs when the runner dies of that signal. The runner ends the groups
+// itself before it dies.
+extern "C" fn end_children(sig: libc::c_int) {
+    for group in &GROUPS {
+        let pid = group.load(Ordering::Relaxed);
+        if pid > 0 {
+            // SAFETY: killpg is async-signal-safe.
+            unsafe { libc::killpg(pid, libc::SIGKILL) };
+        }
+    }
+    // SAFETY: signal and raise are async-signal-safe.
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+/// A background process in its own process group, killed on drop so a failed assertion leaves
+/// none behind. The second field is its slot in `GROUPS`.
+struct Bg(Child, usize);
 
 impl Bg {
     fn pid(&self) -> String {
@@ -24,18 +48,20 @@ impl Bg {
         matches!(self.0.try_wait(), Ok(None))
     }
 
-    /// The exit code, or minus the signal that ended it, so a failed assert names the signal. A
-    /// call still running after 30 s counts as hung.
+    /// The exit code, or minus the signal that ended it, so a failed assert names the signal.
+    /// A SIGKILL fails at once, naming the pid (also its group) and the test process: only
+    /// `drop` sends one here, and it never reaches `finish`. A call still running after 30 s
+    /// counts as hung.
     fn finish(&mut self) -> i32 {
         let start = Instant::now();
         loop {
             if let Some(status) = self.0.try_wait().expect("wait for the process") {
+                GROUPS[self.1].store(0, Ordering::Relaxed);
                 assert_ne!(
                     status.signal(),
                     Some(libc::SIGKILL),
-                    "pid {} (pgid {}) was SIGKILLed by a sender outside this suite; test process {}",
+                    "pid {} (its own process group) died of SIGKILL, which this suite does not send; test process {}",
                     self.0.id(),
-                    self.1,
                     std::process::id()
                 );
                 return status
@@ -58,8 +84,13 @@ impl Bg {
 
 impl Drop for Bg {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        // A child still running takes its commands down with it; a reaped one is not signalled.
+        if matches!(self.0.try_wait(), Ok(None)) {
+            // SAFETY: killpg on the group this child leads, while it is unreaped.
+            unsafe { libc::killpg(self.0.id() as i32, libc::SIGKILL) };
+        }
         let _ = self.0.wait();
+        GROUPS[self.1].store(0, Ordering::Relaxed);
     }
 }
 
@@ -71,9 +102,21 @@ fn start(command: &mut Command, stderr: Stdio) -> Bg {
         .process_group(0)
         .spawn()
         .expect("spawn the process");
+    HANDLER.call_once(|| {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            // SAFETY: the handler only calls async-signal-safe functions.
+            unsafe {
+                libc::signal(
+                    sig,
+                    end_children as extern "C" fn(libc::c_int) as libc::sighandler_t,
+                )
+            };
+        }
+    });
     // Its own group leads with its own pid.
-    let pgid = child.id();
-    Bg(child, pgid)
+    let slot = NEXT_SLOT.fetch_add(1, Ordering::Relaxed) % GROUPS.len();
+    GROUPS[slot].store(child.id() as i32, Ordering::Relaxed);
+    Bg(child, slot)
 }
 
 fn sleeper() -> Bg {
