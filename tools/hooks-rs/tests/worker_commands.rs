@@ -15,7 +15,8 @@ const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.jso
 const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
 const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 const WORKER: &str = "w5-1";
-const BRANCH: &str = "b-issue-1-own";
+const BRANCH: &str = "feature/issue-1";
+const PUSH_URL: &str = "git@host.example:acme/tool.git";
 
 // The launcher runs the worker through tmux and reads the issue's title with gh: both are fakes
 // that let it write the worker's settings file and start a stub claude.
@@ -71,16 +72,7 @@ fn wiring(tmp: &TempDir) -> Wiring {
     git(&repo, &["add", "f"]);
     git(&repo, &["commit", "-qm", "a"]);
     git(&repo, &["push", "-q", "origin", "main"]);
-    git(
-        &repo,
-        &[
-            "remote",
-            "set-url",
-            "--push",
-            "origin",
-            "git@host.example:acme/tool.git",
-        ],
-    );
+    git(&repo, &["remote", "set-url", "--push", "origin", PUSH_URL]);
     write(&repo.join(".claude/worker/worker-settings.json"), SETTINGS);
     write(&repo.join(".claude/worker/worker-prompt.md"), PROMPT);
     write(&repo.join(".claude/worker/workers.tmux.conf"), BINDINGS);
@@ -117,6 +109,11 @@ fn wiring(tmp: &TempDir) -> Wiring {
         "",
     );
     assert_eq!(out.code, 0, "{}", out.text());
+    // The lead's approved plan, which is the go for a push of the worker's own branch.
+    write(
+        &work.join("approved-plans"),
+        &format!("{BRANCH} {PUSH_URL}\n"),
+    );
     let launched = std::fs::read_to_string(work.join(format!("launch/{WORKER}.settings.json")))
         .expect("the launcher's settings file");
     let mut hooks = Vec::new();
@@ -152,45 +149,43 @@ fn stored_merge(work: &Path) -> String {
         .expect("the stored merge command")
 }
 
-/// What the tooling and the worker prompt hand a worker to run: one row each.
-fn rows(work: &str, merge: String) -> Vec<(&'static str, String)> {
+/// What the tooling and the worker prompt hand a worker to run: (row, command, asks). A sandboxed
+/// call that Claude Code runs without asking never reaches the PermissionRequest hook, so a row
+/// with `asks` false is run through the PreToolUse hooks only. The prompt hands a worker no
+/// `gh pr` call: the lead opens and edits the PR, and a worker's own `gh pr` call is a grant.
+fn rows(work: &str, merge: String) -> Vec<(&'static str, String, bool)> {
     let body = format!("{work}/handoffs/{WORKER}-pr.md");
+    let cargo = "--offline --manifest-path tools/hooks-rs/Cargo.toml";
     vec![
-        ("the stored merge command", merge),
+        ("the stored merge command", merge, true),
         (
             "the handoff append",
             format!(
                 "echo \"STATUS $(date -u +'%Y-%m-%d %H:%M'): #5 opened; next: wait\" >> {work}/handoffs/2026-01-31-{WORKER}.md"
             ),
+            true,
         ),
-        ("the push", format!("git push origin {BRANCH}")),
-        (
-            "the PR create",
-            format!("gh pr create --draft --title 'fix: x' --body-file {body}"),
-        ),
-        ("the PR edit", format!("gh pr edit 5 --body-file {body}")),
-        ("the PR comment", format!("gh pr comment 5 --body-file {body}")),
+        ("the push", format!("git push origin {BRANCH}"), true),
         (
             "the issue comment",
             "gh issue comment 1 -R acme/tool --body 'the lead may merge'".to_owned(),
+            true,
         ),
         (
             "the ready check",
             format!("claude-hooks ready-check --body-file {body} --branch {BRANCH}"),
+            false,
         ),
-        (
-            "the cargo build",
-            "cargo build --offline --manifest-path tools/hooks-rs/Cargo.toml".to_owned(),
-        ),
+        ("the cargo build", format!("cargo build {cargo}"), false),
         (
             "the cargo clippy",
-            "cargo clippy --all-targets --offline --manifest-path tools/hooks-rs/Cargo.toml -- -D warnings"
-                .to_owned(),
+            format!("cargo clippy --all-targets {cargo} -- -D warnings"),
+            false,
         ),
         (
             "the cargo test",
-            "cargo test --test worker_commands --offline --manifest-path tools/hooks-rs/Cargo.toml"
-                .to_owned(),
+            format!("cargo test --test worker_commands {cargo}"),
+            false,
         ),
     ]
 }
@@ -225,11 +220,11 @@ fn refusal(wiring: &Wiring, event: &str, hook_command: &str, command: &str) -> O
     );
     let printed: Value = serde_json::from_str(&out.stdout).unwrap_or_default();
     let output = &printed["hookSpecificOutput"];
-    // A deny that names a request id waits for the lead's grant: the route a call takes when
-    // it needs the user's go. A deny with none is a refusal no grant lifts.
+    // A deny that names a request id leaves the worker waiting on the lead: a command the tooling
+    // hands a worker must run with no grant, so it is a refusal too.
     let denied = out.code != 0
         || output["permissionDecision"] == "deny"
-        || (output["decision"]["behavior"] == "deny" && common::verdict(&out).id().is_empty());
+        || output["decision"]["behavior"] == "deny";
     denied.then(|| format!("exit {}: {}{}", out.code, out.stdout, out.stderr))
 }
 
@@ -242,8 +237,11 @@ fn no_worker_hook_refuses_a_command_the_tooling_hands_a_worker() {
     assert!(wiring.hooks.len() >= 4, "hooks found: {:?}", wiring.hooks);
     let merge = stored_merge(Path::new(&wiring.work));
     let mut refused = Vec::new();
-    for (row, command) in rows(&wiring.work, merge) {
+    for (row, command, asks) in rows(&wiring.work, merge) {
         for (event, matcher, hook_command) in &wiring.hooks {
+            if event == "PermissionRequest" && !asks {
+                continue;
+            }
             if let Some(why) = refusal(&wiring, event, hook_command, &command) {
                 refused.push(format!("{row} by {event} {matcher} {hook_command}: {why}"));
             }
