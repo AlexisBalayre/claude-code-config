@@ -1,0 +1,124 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T20:02:52.445Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47694283863",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47694283863",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0a7d80be9d2697e8c26775aa671d7a955c7009f4",
+  "source": "pr",
+  "pr_number": 370,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/settings.json",
+      "line": "23-30",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Root cause: the new allow rules use the cwd-relative program `.claude/bin/claude-hooks`. A worker loads its worktree's own `.claude/settings.json` (worker_launch.rs:798-819 inspects that file for this reason), so the rules apply to workers too. The launcher denies the lead-only verbs to workers in only two spellings (worker_launch.rs:947-962): `deny.extend([format!(\"Bash({exe} {verb} *)\"), format!(\"Bash(claude-hooks {verb} *)\")]);`. Here `exe` is the absolute `current_exe()` (worker_launch.rs:745). Neither form matches `.claude/bin/claude-hooks worker-tmux read …` or `.claude/bin/claude-hooks grant show …`. The comment at worker_launch.rs:945-946 says why those denies exist: `A sandboxed lead reaches tmux through excludedCommands entries in the user's settings, which every worker reads too.` The lead runs these verbs in the relative form (lead SKILL.md:44, :50, :123), so a user's `excludedCommands` entry naturally takes that form and matches a worker's identical text. Before this PR, such an excluded (unsandboxed) call from a worker had no allow rule. It went to the `PermissionRequest` hook `worker-permission`, which records a request. The lead then sees it in `grant show`, with every file the call runs listed as `watched` (worker-permission.md:23-26). After this PR, the project allow rule approves it with no prompt and no hook. Reachable harm: (1) without planting anything, the worker runs `worker-tmux read <other>` and `list` outside its sandbox and reads other workers' screens. That is exactly what the launcher's `worker-tmux` deny is meant to stop. (2) A full sandbox escape. Workers can write anywhere in their worktree except its top-level `.claude` (guarded = `{start}/.claude`, worker_launch.rs:876). A worker writes `sub/.claude/bin/claude-hooks` as a script, makes it executable, runs `cd sub` (the cwd persists inside the worktree), then runs `.claude/bin/claude-hooks worker-tmux list`. The allow rule matches the text, the user's exclusion takes it out of the sandbox, and the worker's script runs with the user's rights. That gives it the `DENIED_READS` credential paths (worker_launch.rs:108-134), the state dir's `grants/` (so it can grant its own requests), and anything else. `grant show *` has the same root cause. So does `board`/`board *` for a user who excludes `board` (it writes the state dir and calls the network). The real binary's `.worktrees` cwd check in board.rs:580-585 does not help, because the planted script never runs it. Confidence is medium because reachability depends on the user's out-of-tree `excludedCommands` and on Claude Code matching `excludedCommands` by command text the way permission rules do. The repo's own code treats that configuration as expected.",
+      "body": "**Worker sandbox escape through relative-path allow rules plus a user `excludedCommands` entry**\n\nThese allows name the program cwd-relative, and a worker loads its worktree's copy of this file:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0a7d80be9d2697e8c26775aa671d7a955c7009f4/.claude/settings.json#L23-L30\n\nThe launcher denies `worker-tmux`, `grant` and the other lead-only verbs to workers only as `Bash(<absolute exe> <verb> *)` and `Bash(claude-hooks <verb> *)`:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/0a7d80be9d2697e8c26775aa671d7a955c7009f4/tools/hooks-rs/src/worker_launch.rs#L945-L962\n\nIts own comment explains the reason: a sandboxed lead reaches tmux through `excludedCommands` entries in the user's settings, and every worker reads those too. A lead types `.claude/bin/claude-hooks worker-tmux …`, so that is the natural spelling of such an entry, and it also matches a worker that types the same text.\n\nBefore this PR, that excluded call from a worker had no allow rule. It went to `worker-permission`, which recorded a request for the lead, with the files it runs listed as `watched`. Now it is approved silently and runs outside the sandbox:\n\n1. `.claude/bin/claude-hooks worker-tmux read <other-worker>` / `list` reads other workers' screens. The launcher's deny exists to stop exactly this.\n2. A worker writes `sub/.claude/bin/claude-hooks` (only the worktree's top-level `.claude` is write-denied), runs `cd sub`, then runs `.claude/bin/claude-hooks worker-tmux list`. Its own script then runs unsandboxed with your rights: credentials in `DENIED_READS`, `grants/` in the state dir, and so on.\n\n`grant show *`, and `board *` where `board` is excluded, have the same root cause.\n\n**Closed rule:** each lead-only verb must be denied to workers in every program spelling that some loaded settings file allows. Add `.claude/bin/claude-hooks` (and `./.claude/bin/claude-hooks`) to the spellings in the launcher's deny loop, next to `{exe}` and the bare `claude-hooks`, and add `board` to its verb list. Keep that loop in step with this allow list. Leaving out only `worker-tmux read` and `grant show` here would close the two verbs but not the class.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude-plugin/marketplace.json",
+      "line": null,
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The ticket says \"Ship it as a fourth marketplace plugin, `lead`, with its test.\" Its Done line says \"Done when a clone, after `bash setup.sh` and `/plugin install lead@claude-code-config`, has all three.\" The PR closes the ticket with \"Closes #369\", which claims every item. `.claude-plugin/marketplace.json` lists only `core`, `review` and `guards`, so `lead@claude-code-config` does not resolve and the Done condition is not met. The PR body gives a reason for leaving the plugin out. It says a marketplace plugin would run in every non-lead session and drain the inbox there. But the owner's ticket asked for the plugin, so `Closes #369` overclaims. Either use `Refs #369` and leave the plugin question open, or have the owner amend the ticket's item 1 and Done line.",
+      "body": "The ticket's item 1 says \"Ship it as a fourth marketplace plugin, `lead`, with its test.\" Its Done line says \"after `bash setup.sh` and `/plugin install lead@claude-code-config`, has all three.\" The PR body closes the ticket (`Closes #369`) but adds no marketplace entry: [`.claude-plugin/marketplace.json`](https://github.com/AlexisBalayre/claude-code-config/blob/0a7d80be9d2697e8c26775aa671d7a955c7009f4/.claude-plugin/marketplace.json) lists only `core`, `review` and `guards`, so `/plugin install lead@claude-code-config` does not resolve. The stated reason (a marketplace plugin would drain the inbox in non-lead sessions) may be sound. It contradicts the ticket as written, so either switch the PR to `Refs #369` or have the owner amend the ticket's item 1 and Done line before it closes.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "27-28",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`check-dashes *` and `added-lines *` are not read-only. check_dashes.rs:5-7 appends every argument to `git diff -U0 --no-color --no-ext-diff --no-prefix`. added_lines.rs:100 passes `base`/`head` as positional arguments into `git diff --numstat`/`--name-only` (added_lines.rs:65-79). So `.claude/bin/claude-hooks check-dashes --output=<path>` makes git overwrite any file, without a prompt. That routes around this file's own `ask` rule `Bash(git diff*--output*)`. A trailing `--ext-diff` also cancels the hardcoded `--no-ext-diff`. This is not a boundary crossing, because the lead already has bare `Write`, `cp *` and `mv *`, and inside a worker's sandbox anything is auto-allowed. It is a guardrail the `ask` list means to keep. A closed fix: have both subcommands refuse any argument that starts with `-` other than the forms they document, rather than adding `--output` deny entries for each spelling (`--output`, `--output=`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "24",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`board *` covers more than the declared `--inbox`. `--notify <sent-file>` opens any path in append+create mode and writes keys to it (board.rs:566, :699-712: `std::fs::File::options().append(true).create(true).open(sent_file)`). `--changes` rewrites `board-seen.txt`, and `--changes --append` appends to `lead-inbox.txt` (board.rs:568-569, :644-648). These are the lead's own state, or a write the lead's bare `Write` allow already grants, and the content is fixed-charset keys (`<worker> #<n> <sha7>`). So nothing crosses a boundary, but the PR's \"read-only\" claim covers more than `--inbox`. If only the read forms are wanted, list `board` and `board --inbox` exactly instead of `board *`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "221",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The line reads \"pre-approved tool patterns (the worktree, verify and gate-lock commands, git, MCP tools; `/adapt-to-project` adds the project's commands)\". The PR now also pre-approves the `board`, `ready-check`, `grant show`, `check-dashes`, `added-lines` and `worker-tmux list|read` calls. The enumeration is now incomplete, though the prose is not misleading. Add \"the lead's read-only claude-hooks calls\" to the list.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported that it did not read docs/conventions/core.md or the ci-and-agent-config skill, and did not check for a tools/hooks-rs test asserting the allow-list contents, despite the brief naming them, so the audit against the written rules was partial."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.566412700000001,
+  "duration_ms": 428902,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 12460,
+    "cache_read": 240618,
+    "cache_creation": 41613,
+    "total": 294703
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 98,
+      "output": 45482,
+      "cache_read": 2025371,
+      "cache_creation": 194383,
+      "cost_usd": 2.4118602000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 4885,
+      "cache_read": 102475,
+      "cache_creation": 38166,
+      "cost_usd": 0.1545525
+    }
+  ],
+  "permission_denials": []
+}
