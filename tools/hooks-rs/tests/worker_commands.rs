@@ -167,6 +167,21 @@ fn rows(work: &str, merge: String) -> Vec<(&'static str, String, bool)> {
         ),
         ("the push", format!("git push origin {BRANCH}"), true),
         (
+            "the PR create",
+            format!("gh pr create --draft --title 'fix: x' --body-file {body}"),
+            true,
+        ),
+        (
+            "the PR edit",
+            format!("gh pr edit 5 --body-file {body}"),
+            true,
+        ),
+        (
+            "the PR comment",
+            format!("gh pr comment 5 --body-file {body}"),
+            true,
+        ),
+        (
             "the issue comment",
             "gh issue comment 1 -R acme/tool --body 'the lead may merge'".to_owned(),
             true,
