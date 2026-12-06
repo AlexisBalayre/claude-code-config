@@ -129,6 +129,8 @@ fn a_merge_in_an_mcp_input_is_refused_and_a_read_or_prose_is_not() {
         "mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }",
         "mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }",
         "mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }",
+        "mutation { mergeBranch(input: {}) { clientMutationId } }",
+        "mutation { enableAutoMerge }",
         "MUTATION { MERGEPULLREQUEST }",
         "mutation { enablepullrequestautomerge }",
     ] {
