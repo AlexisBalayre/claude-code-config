@@ -1,0 +1,92 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:37:34.355Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47593808622",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47593808622",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3df0a3c47224adf7acd33338ff45f4998ce600be",
+  "source": "pr",
+  "pr_number": 347,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "56095155a7b38760c3ef810a49017bd21a84630b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/push_gate.rs",
+      "line": "546-569",
+      "description": "The test now only checks that the probe's pid is dead once the hook answers. It never checks *when* the probe died, so a probe cut at the full 8 s budget, or never killed at all, still passes.",
+      "status": "resolved"
+    },
+    {
+      "file": null,
+      "line": null,
+      "description": "Ticket #333 Done when: \"the verify_queue, gate_lock and push_gate tests pass 20 runs in a row with three copies running in parallel\". The PR closes the ticket (`Closes #333`), so every item counts as claimed. Its own `## Done` says \"Not done: the 20-round flake check still fails, on SIGKILL (-9) from an unknown sender that hits `gate_lock` test children\". No changed file can meet this item. The PR contradicts the claim it makes by closing the ticket.",
+      "status": "unresolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/push_gate.rs",
+      "line": "546-548",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment says \"The hook answers only after the probe is gone\", but `on_remote` (src/push_gate.rs:666-668) sends SIGKILL to the group and then reaps only `git`. The stub `sh` and its `sleep` may still be alive when the hook answers, which is what the comment below the assert means by \"may take a moment to land\". The file check needs no wait for a different reason: the kill has gone out, and the touch is due 3 s after the cut. Reword it to say that, so the two comments agree.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8101414999999997,
+  "duration_ms": 108919,
+  "num_turns": 11,
+  "tokens": {
+    "input": 10,
+    "output": 5423,
+    "cache_read": 201952,
+    "cache_creation": 37792,
+    "total": 245177
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 11370,
+      "cache_read": 246944,
+      "cache_creation": 62236,
+      "cost_usd": 0.7014247999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 3367,
+      "cache_read": 43677,
+      "cache_creation": 28262,
+      "cost_usd": 0.1087167
+    }
+  ],
+  "permission_denials": []
+}
