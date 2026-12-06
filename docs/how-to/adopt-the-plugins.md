@@ -23,7 +23,7 @@ LINT_CMD="npx eslint"
 GIT_TRUNK=main
 ```
 
-`SOURCE_EXTENSIONS` lists the files that trigger the Stop hooks, `FORMAT_FIX_CMD` and `LINT_CMD` run on the changed source files, and `GIT_TRUNK` is your default branch. Add `TYPECHECK_CMD` and `TEST_CMD` for `claude-hooks verify`, which your own `pre-push` hook runs (step 7). The values are examples for a TypeScript project; use your own commands. Put no comment after a value: the binary keeps it in the value, so a comment on the same line breaks the key. `review` reads the same file, so what the reviewers enforce follows it. The comments in the template's file say what each other key does.
+`SOURCE_EXTENSIONS` lists the files that trigger the Stop hooks, `FORMAT_FIX_CMD` and `LINT_CMD` run on the changed source files, and `GIT_TRUNK` is your default branch. Add `TYPECHECK_CMD` and `TEST_CMD` for `claude-hooks verify`, which the `pre-push` hook from step 6 runs. The values are examples for a TypeScript project; use your own commands. Put no comment after a value: the binary keeps it in the value, so a comment on the same line breaks the key. `review` reads the same file, so what the reviewers enforce follows it. The comments in the template's file say what each other key does.
 
 `guards` runs `FORMAT_FIX_CMD` and `LINT_CMD`, and the config files they load, outside the sandbox, so deny writes to `.claude/project.env` as step 6 says.
 
@@ -158,11 +158,19 @@ Creates: the `permissions.deny` and `sandbox.filesystem.denyWrite` entries in `.
 
 ### The binary
 
-> **PLACEHOLDER, not final.** The step that installs `.claude/bin/claude-hooks` and checks it against the release pinned in the plugin comes from #294 (a setup script at `plugins/guards/scripts/claude-hooks-setup` and a pin check) and is not merged. This section is replaced when it lands. Until then the hooks that block (git, push, frozen and generated paths, file names) refuse every call, so do not enable `guards` in a project before the binary is in place.
+Until the binary is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, so install it before you rely on `guards`. Start Claude Code at the git root, and from there run the plugin's setup script:
+
+```bash
+sh <plugin dir>/scripts/claude-hooks-setup
+```
+
+`<plugin dir>` is the folder Claude Code installed `guards` to. The script downloads the release named in the plugin's `PIN` to `.claude/bin/claude-hooks`, records the tag beside it, and writes the git `pre-commit` and `pre-push` hooks, leaving any hook that is not its own alone. It refuses to run elsewhere than the git root. Rerun it after the pin moves, and see the [`guards` README](../../plugins/guards/README.md) for what the git hooks pin and for a `core.hooksPath` outside the git directory.
+
+Creates: `.claude/bin/claude-hooks` and `.claude/bin/claude-hooks.tag` (downloaded, not copied or written by hand) and the git `pre-commit` and `pre-push` hooks (written by the script).
 
 ## 7. What stays with you
 
-These are never installed by a plugin; set them up yourself if you want them: the git `pre-commit` and `pre-push` hooks, other workflows, permissions, the sandbox, `env`, `statusLine` and the rest of `.claude/rules/`.
+These are never installed by a plugin; set them up yourself if you want them: other workflows, permissions, the sandbox, `env`, `statusLine` and the rest of `.claude/rules/`.
 
 ## Check the guide against the workflow
 
