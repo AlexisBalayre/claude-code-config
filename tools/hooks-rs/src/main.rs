@@ -23,6 +23,7 @@ mod merge_poll;
 mod message_form;
 mod next_version;
 mod nofollow;
+mod pin_check;
 mod pinned;
 mod plugin_export;
 mod post_compact_state;
@@ -124,6 +125,7 @@ fn main() {
         "remove-path" => remove_path::run(rest),
         "worker-tmux" => worker_tmux::run(rest),
         "source-check" => source_check::run(),
+        "pin-check" => pin_check::run(rest),
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {
             eprintln!(
