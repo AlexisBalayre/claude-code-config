@@ -350,12 +350,11 @@ fn unread(top: &Path, config: &Config, why: &str) -> String {
             top.display()
         );
     }
-    let exe = std::env::current_exe().unwrap_or_default();
+    // Not current_exe(): a git hook runs a temporary copy that is gone by the time this is read.
     format!(
-        "{why}. Close the worker session in {}, read the diff of the lockfiles ({}), .claude/project.env and the package manifests, then run in that directory, with nothing uncommitted or untracked there (`git stash push -u -m <tag>` first, `git stash apply <sha>` after, the <sha> from `git stash list --format='%H %gs'`):\n  {} ensure-deps --install {}\nwhich runs: {}",
+        "{why}. Close the worker session in {}, read the diff of the lockfiles ({}), .claude/project.env and the package manifests, then run in that directory, with nothing uncommitted or untracked there (`git stash push -u -m <tag>` first, `git stash apply <sha>` after, the <sha> from `git stash list --format='%H %gs'`):\n  .claude/bin/claude-hooks ensure-deps --install {}\nwhich runs: {}",
         top.display(),
         config.get(KEYS[0]),
-        exe.display(),
         git(top, &["rev-parse", "HEAD"]).unwrap_or_default(),
         config.get(KEYS[2])
     )

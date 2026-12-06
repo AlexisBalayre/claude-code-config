@@ -11,7 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 
-fn refuse(command: &str, message: &str) -> ! {
+pub(crate) fn refuse(command: &str, message: &str) -> ! {
     eprintln!("{command}: {message}");
     exit(2)
 }
@@ -91,6 +91,49 @@ impl Lead {
 }
 
 impl Lead {
+    /// One read of the store, or `None`.
+    pub(crate) fn read(&self, args: &[&str]) -> Option<String> {
+        self.pinned.read(args)
+    }
+
+    /// The branch of the issue `issue` in the main checkout's repository, as `worker-launch`
+    /// names it: `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `issue-<N>-<slug>`. It is the one such
+    /// branch, or the end of the run.
+    pub(crate) fn branch_of(&self, command: &str, issue: &str) -> String {
+        let prefix = Some(self.config.get("WORKTREE_BRANCH_PREFIX"))
+            .filter(|prefix| !prefix.is_empty())
+            .unwrap_or_else(|| "feature".into());
+        let key = format!("issue-{issue}");
+        let heads = format!("refs/heads/{prefix}/{key}");
+        let out = pinned::git()
+            .env("GIT_DIR", &self.common)
+            .env("GIT_COMMON_DIR", &self.common)
+            .args(["for-each-ref", "--format=%(refname)", &heads])
+            .arg(format!("{heads}-*"))
+            .output();
+        let listed = out
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_else(|| refuse(command, "git could not list the branches"));
+        let found: Vec<&str> = listed
+            .lines()
+            .filter_map(|name| name.strip_prefix("refs/heads/"))
+            .filter(|name| {
+                name.strip_prefix(&format!("{prefix}/"))
+                    .is_some_and(|rest| crate::worker_launch::belongs_to(rest, &key))
+            })
+            .collect();
+        match found[..] {
+            [branch] => branch.to_owned(),
+            [] => refuse(command, &format!("no branch {prefix}/{key}")),
+            _ => refuse(
+                command,
+                &format!("more than one branch of {key}: {}", found.join(" ")),
+            ),
+        }
+    }
+
     /// The commit `branch` names in the main checkout's repository, or the end of the run.
     fn head(&self, command: &str, branch: &str) -> String {
         let out = pinned::git()
@@ -132,12 +175,27 @@ pub fn audit(args: &[String]) {
         }
     }
     let lead = Lead::new("audit");
-    let head = lead.head("audit", branch);
-    let base = lead.base("audit", &head);
+    let (.., verdict) = audit_branch("audit", &lead, branch, &terms, &texts, false);
+    println!("{}", verdict.join("\n"));
+    exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
+}
+
+/// The head and base of `branch`, and the audit's verdict lines over that range and the `texts`
+/// (a file name and what it holds).
+pub(crate) fn audit_branch(
+    command: &str,
+    lead: &Lead,
+    branch: &str,
+    terms: &[String],
+    texts: &[(&str, String)],
+    hide_terms: bool,
+) -> (String, String, Vec<String>) {
+    let head = lead.head(command, branch);
+    let base = lead.base(command, &head);
     let read = |args: &[&str]| {
         lead.pinned
             .read(args)
-            .unwrap_or_else(|| refuse("audit", "git could not read the range"))
+            .unwrap_or_else(|| refuse(command, "git could not read the range"))
     };
     // No textconv, so a binary file stays binary whatever the lead's attributes, and no rename
     // detection or submodule log, so the numstat and the patch list the same files.
@@ -182,7 +240,7 @@ pub fn audit(args: &[String]) {
             _ => String::new(),
         }
     };
-    let mut audit = crate::audit::Audit::new(&terms);
+    let mut audit = crate::audit::Audit::labelled(terms, hide_terms);
     diff("", &mut audit, &["diff"], &[&range]);
     // Each commit a push publishes, not only their net: a merge against its own re-merge.
     for id in ids.lines() {
@@ -198,12 +256,11 @@ pub fn audit(args: &[String]) {
         diff(&format!("commit {place} "), &mut audit, &show, &[id]);
         audit.commit(place, &read(&["cat-file", "commit", id]), &own);
     }
-    for (file, text) in &texts {
+    for (file, text) in texts {
         audit.text(file, text);
     }
     let verdict = audit.verdict(&head);
-    println!("{}", verdict.join("\n"));
-    exit(i32::from(!verdict[0].starts_with("AUDIT ok")))
+    (head, base, verdict)
 }
 
 /// Print where the lead reads `branch` from, with the ids its diffs take.

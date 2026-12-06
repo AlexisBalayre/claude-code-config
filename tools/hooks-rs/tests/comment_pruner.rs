@@ -98,8 +98,19 @@ impl Fixture {
 
     fn stop(&self, stdin: &str) -> Output {
         run(
-            hook("comment-pruner").env("CLAUDE_PROJECT_DIR", &self.repo),
+            hook("comment-pruner")
+                .env("CLAUDE_PROJECT_DIR", &self.repo)
+                .env_remove("CLAUDE_PLUGIN_ROOT"),
             stdin,
+        )
+    }
+
+    fn stop_from_plugin(&self) -> Output {
+        run(
+            hook("comment-pruner")
+                .env("CLAUDE_PROJECT_DIR", &self.repo)
+                .env("CLAUDE_PLUGIN_ROOT", "/plugins/guards"),
+            "{}",
         )
     }
 
@@ -151,6 +162,19 @@ fn new_comments_exit_2_with_the_count_and_the_files() {
     assert_eq!(out.code, 2);
     assert_eq!(out.stderr, DISPATCH);
     assert_eq!(out.stdout, "");
+}
+
+#[test]
+fn a_plugin_hook_dispatches_the_namespaced_agent() {
+    let out = Fixture::with_comments("plugin").stop_from_plugin();
+    assert_eq!(out.code, 2);
+    assert_eq!(
+        out.stderr,
+        DISPATCH.replace(
+            "subagent_type: comment-pruner",
+            "subagent_type: guards:comment-pruner"
+        )
+    );
 }
 
 #[test]

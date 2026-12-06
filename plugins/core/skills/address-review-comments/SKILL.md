@@ -44,7 +44,7 @@ If anything went through step 3, present a per-thread summary (the concern, the 
 
 ### 5. Implement
 
-Apply the agreed changes. Each fix targets only what its comment raised: no opportunistic cleanup, no unrelated refactors, no removing ticket-referenced TODOs. Note any tangential improvements separately in the summary and ask before touching them.
+Apply the agreed changes. A fix for an important lands with the test that fails without it. Each fix targets only what its comment raised: no opportunistic cleanup, no unrelated refactors, no removing ticket-referenced TODOs. Note any tangential improvements separately in the summary and ask before touching them.
 
 Done when each agreed change is committed and nothing else changed.
 

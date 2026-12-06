@@ -108,18 +108,20 @@ fn guards_may_hold_a_pin_a_hooks_file_and_its_setup_script() {
     );
     repo.write("plugins/guards/PIN", "v1.0.0\n");
     repo.write("plugins/guards/hooks/hooks.json", "{}\n");
-    repo.write("plugins/guards/bin/claude-hooks-setup", "#!/bin/sh\n");
+    repo.write("plugins/guards/scripts/claude-hooks-setup", "#!/bin/sh\n");
     repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
     repo.passes("a pin, a hooks file and a setup script in guards");
-    repo.write("plugins/guards/bin/other", "#!/bin/sh\n");
-    repo.fails_with("plugins/guards/bin/other is outside what a plugin may hold");
+    repo.write("plugins/guards/scripts/other", "#!/bin/sh\n");
+    repo.fails_with("plugins/guards/scripts/other is outside what a plugin may hold");
+    repo.write("plugins/guards/bin/claude-hooks-setup", "#!/bin/sh\n");
+    repo.fails_with("plugins/guards/bin/claude-hooks-setup is outside what a plugin may hold");
 }
 
 #[test]
 fn refuses_a_setup_script_in_a_plugin_other_than_guards() {
     let repo = Repo::new("plugins-setup-core");
-    repo.write("plugins/core/bin/claude-hooks-setup", "#!/bin/sh\n");
-    repo.fails_with("plugins/core/bin/claude-hooks-setup is outside what a plugin may hold");
+    repo.write("plugins/core/scripts/claude-hooks-setup", "#!/bin/sh\n");
+    repo.fails_with("plugins/core/scripts/claude-hooks-setup is outside what a plugin may hold");
 }
 
 #[test]
@@ -243,6 +245,21 @@ fn a_changed_plugin_must_raise_its_version() {
     let repo = Repo::new("plugins-lower");
     repo.write(MANIFEST, &manifest("1.1.9"));
     repo.fails_with(stale);
+}
+
+// The post-merge job runs the check on a merged commit against its parent: an equal version fails
+// and names the plugin, a commit outside every plugin passes. Deliberately repeats the rows above:
+// it is the named proof of that job's contract.
+#[test]
+fn a_merged_commit_that_keeps_the_version_names_the_plugin() {
+    let repo = Repo::new("plugins-merged-equal");
+    repo.write(MANIFEST, &manifest("1.2.0"));
+    repo.write("plugins/core/README.md", "released twice\n");
+    repo.fails_with("plugins/core changed: raise its version above 1.2.0");
+
+    let outside = Repo::new("plugins-merged-outside");
+    outside.write("shared/OTHER.md", "no plugin touched\n");
+    outside.passes("a merged commit that touches no plugin");
 }
 
 // The second of two branches that raise a plugin to one version: its change is what the base tip
