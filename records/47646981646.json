@@ -1,0 +1,85 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T12:04:07.272Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47646981646",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47646981646",
+  "actor": "AlexisBalayre",
+  "commit_sha": "75a9e636e523f567b71a5c7de7dcbc8ebb91e390",
+  "source": "pr",
+  "pr_number": 349,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "26592765735c2d08d8546b6a37bb32de0eadd0c9",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "212-213",
+      "description": "Test adequacy: the `three-space-comment` row passes under the mutant `indent <= 2` (or `indent < 3`), so the 3-space upper boundary of `visible_body` is still unpinned.",
+      "status": "resolved"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "194-197",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The block comment above `a_fence_and_an_indent_keep_a_comment_in_its_place` says a block `<!--` has \"no `-->` after it\", but `TAIL` ends in `-->`. That tail `-->` is what ends the hidden run in the rows that hide the Proof line. A clearer wording: \"a block `<!--` that must stay text must not open a comment that runs on to the tail's `-->`, hiding the Proof line\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5281857,
+  "duration_ms": 59929,
+  "num_turns": 8,
+  "tokens": {
+    "input": 12,
+    "output": 3886,
+    "cache_read": 237924,
+    "cache_creation": 34773,
+    "total": 276595
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 12,
+      "output": 3886,
+      "cache_read": 237924,
+      "cache_creation": 34773,
+      "cost_usd": 0.40353680000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 4834,
+      "cache_read": 63834,
+      "cache_creation": 27959,
+      "cost_usd": 0.12464889999999999
+    }
+  ],
+  "permission_denials": []
+}
