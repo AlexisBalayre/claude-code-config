@@ -1,4 +1,4 @@
-`claude-hooks board [--notify <sent-file> | --inbox | --changes]` is the lead's command, not a hook: one screen of what every open PR and worktree waits on.
+`claude-hooks board [--notify <sent-file> | --inbox | --changes [--append]]` is the lead's command, not a hook: one screen of what every open PR and worktree waits on.
 It reads the trunk's tip with `ls-remote`, fetching it if missing, then prints one row per open PR (head, branch, CI, review round and important count, the ready-check verdict, whether the head merges cleanly into origin's trunk, and the owner from the newest `STATUS` line of the handoffs in `$AGENT_WORK/handoffs`), and one `wt:` row per worktree with no PR.
 A row gains `REVIEW UNSEEN` when CI posted a review after its owner's last `STATUS` line on that PR.
 With `--notify`, it then prints a `<worker><TAB><message>` line for each such worker, once per reviewed commit: the keys already sent are kept in `<sent-file>`.
@@ -16,6 +16,7 @@ The file `lead-inbox.read` beside it holds the byte offset already printed, move
 A line with no newline yet waits for the next run.
 When that offset no longer ends a line (the inbox was cut or replaced), the whole inbox is printed.
 In a lead with the `lead-board` mod (see [`lead`](lead.md)), the mod is the one that runs it: a second reader would take lines the mod then never delivers.
+Before it reads, it checks the watch, when a worker worktree exists (an entry under `.worktrees/` of the main checkout): while `watch.beat` is missing or older than three cycles it appends one `WATCH down: run claude-hooks workers to restart its window` line to the inbox, and sets `watch-down.flag` in the state directory so the same outage adds no second one; a fresh beat clears the flag. The line then comes out of the read like any other, so a lead on the Monitor loop and one on the mod both get it.
 
 `claude-hooks board --changes` reads the open PRs as the screen does but prints no screen, only a line for each action on a PR that is new since its last run, and nothing when none is: `#<n> ready <head>`; `#<n> needs <head>: <checks>`, once the head's `claude-review` status counts important findings (a verdict CI carried over to a trunk-merge or rebase head counts; a head whose status is pending or failed, one with no review round yet, and a draft print nothing), with `<checks>` the comma-joined names of the failing ready-check rows, such as `importants,threads`: its record is kept only while it fires, so it prints once for a head with the checks failing then, and again on a new head or when it clears and returns on the same one; `#<n> red <head> failed: <count>`, the number of failing CI runs, where `<head>` is the first 7 characters of the head, so a new head that is ready or red again prints again; `#<n> threads open, <total> in all`, which prints again when a thread is added, not when one resolves; and `#<n> conflict paths: <count>`, the number of files the head's merge into the trunk conflicts in.
 The lines hold counts, a head and the fixed names of ready-check's rows, never a CI check name or a path, which a worker wrote: the lead reads the board for those.
@@ -23,8 +24,10 @@ The lines hold counts, a head and the fixed names of ready-check's rows, never a
 The file, like `logs`, is the lead's alone: it is opened without following a link and refused with another hard link, and a failed write exits 2.
 A PR whose state `gh` could not read has no action that run, so its actions print again at the next good read.
 
-The screen opens with `WATCH down: ...` after the trunk line when a PR is open and `watch.beat` in the state directory is missing or older than three cycles (3 x `WATCH_SECS`, 60 by default): see [`watch`](watch.md).
-`--changes` is called by that watch once a cycle; no other caller should, or the watch would miss the actions it takes.
+`claude-hooks board --changes --append` prints nothing: it appends those lines to `lead-inbox.txt` (as the shared inbox appender does) before it writes `board-seen.txt`, so a line the record has passed is always in the inbox; when the append fails the record does not move and the command exits 2.
+`--changes --append` is what the watch calls once a cycle; no other caller should, or the watch would miss the actions it takes.
+
+The screen (no flag) opens with `WATCH down: ...` after the trunk line when a PR is open or a worker worktree exists, and `watch.beat` in the state directory is missing or older than three cycles (3 x the cycle length, `WATCH_SECS` of the main checkout's `project.env`, else of the environment, 60 by default): see [`watch`](watch.md). `--notify`, `--changes` and `--inbox` print no such line on stdout.
 
 Each run that prints the screen also leaves the open PRs' states in `board-prs.json` in the state directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `.../issue-<N>-<slug>`, a fork's PR left out.
 A failed write warns and changes nothing else.
