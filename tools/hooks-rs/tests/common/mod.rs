@@ -36,8 +36,9 @@ static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 impl TempDir {
     pub fn new(name: &str) -> TempDir {
         let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("claude-hooks-{}-{n}-{name}", std::process::id()));
+        // A short prefix: a unix socket path holds 103 bytes on macOS, and the tests that start a
+        // real tmux put one under this directory.
+        let path = std::env::temp_dir().join(format!("ch-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create the scratch directory");
         TempDir(path)
