@@ -1,0 +1,164 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T12:37:58.070Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47649571815",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47649571815",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4502a9b996d49691f75471c7e446dfff5d8f1396",
+  "source": "pr",
+  "pr_number": 325,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "17-44",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Step 1 runs `claude-hooks-setup` before step 2 creates `.claude/project.env`. The git hooks that the setup writes record a hash of the project.env lines that name `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS`, so filling step 2 makes them refuse every commit and push. The guide never says to rerun the setup after step 2.",
+      "body": "**Following the guide in order blocks every commit and push.**\n\nStep 1 tells the adopter to run `sh <plugin dir>/scripts/claude-hooks-setup` now. The only rerun it mentions is \"Rerun it after the pin moves\". Step 2 then copies the template's `project.env` and fills it in.\n\nThe setup script hashes the project.env lines as they are at the moment it runs, and writes that hash into both git hooks ([`claude-hooks-setup` L56-57, L113-114](https://github.com/AlexisBalayre/claude-code-config/blob/4502a9b996d49691f75471c7e446dfff5d8f1396/plugins/guards/scripts/claude-hooks-setup#L56-L57)):\n\n```sh\npinned_cmd=\"LC_ALL=C grep -a -v '^[[:space:]]*#' .claude/project.env 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true\"\n...\n[ \"\\$pinned\" = \"$pin\" ] || { echo \"$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since claude-hooks-setup: refusing to run them; ...\" >&2; exit 1; }\n```\n\n- At step 1, `.claude/project.env` does not exist yet, so the recorded hash is the hash of empty input.\n- The template's file has the uncommented lines `LINT_CMD=\"\"`, `INSTALL_CMD=\"\"`, `DEPS_LOCKFILES=\"\"` and `DEPS_DIRS=\"\"`.\n- So the plain copy in step 2 already changes the hash, before any value is filled in.\n\nAfter step 2, both the `pre-commit` and the `pre-push` hook refuse. That includes the first commit of the guide's own \"commit, run `verify`, then `git push`\" loop (L25). The failure is recoverable: the hook's error message and the guards README both say to rerun the setup. But a reader who follows the guide's steps in order still ends up refused. The template README warns its own users about this (`README.md` L165: \"run `bash setup.sh` again ... before the first commit\"). The guide has no such line.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/4502a9b996d49691f75471c7e446dfff5d8f1396/docs/how-to/adopt-the-plugins.md#L17-L44>\n\nFix: at the end of step 2, tell the reader to rerun the step 1 setup script from the git root, and to rerun it after any later change to those four keys.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154, 172",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A sandboxed session started in the main checkout can make the `Stop` hook run a command it chose, outside the sandbox, even when the root `.claude/project.env` leaves `FORMAT_FIX_CMD` and `LINT_CMD` empty. It does this by faking a linked worktree in a subdirectory that carries its own `project.env`.",
+      "body": "**\"Leave both commands empty\" does not make an untrusted session safe.**\n\nL172 offers \"If you do not trust a session, leave both commands empty for it\" as the fallback. But `quality-checks` does not always read the root `project.env`. When the cwd's common git directory equals the project's, it reads the `project.env` at the git top level of the session's cwd ([`quality_checks.rs` L55-69](https://github.com/AlexisBalayre/claude-code-config/blob/4502a9b996d49691f75471c7e446dfff5d8f1396/tools/hooks-rs/src/quality_checks.rs#L55-L69)):\n\n```rust\nlet top = git(&project, &COMMON_DIR)\n    .filter(|common| !cwd.is_empty() && common.starts_with('/') && !common.contains('\\n'))\n    .filter(|common| git(&cwd, &COMMON_DIR).as_ref() == Some(common))\n    .and_then(|_| git(&cwd, &[\"rev-parse\", \"--show-toplevel\"]))\n...\nlet config = Config::load(\".\");\n```\n\nThat `cwd` is the hook payload's `cwd` (`session.rs` L8-12), so it follows a Bash `cd`. The step 6 denies cover only the root `./.git`, `./.claude/bin` and `./.claude/project.env`. Nothing stops a sandboxed command from writing these files in a subdirectory `sub`:\n\n- `sub/.git`, containing `gitdir: <abs>/sub/g`\n- `sub/g/commondir`, pointing at the real `.git`\n- `sub/g/HEAD`\n- `sub/.claude/project.env`, with its own `FORMAT_FIX_CMD`\n\nAfter a `cd sub`, `--git-common-dir` matches the project's, and `--show-toplevel` is `sub`. So the planted command runs through `sh -c` outside the sandbox at the end of the turn. `pinned.rs` L219-220 already treats a planted `commondir` as a threat, but `quality_checks` has no such guard.\n\nThis is not the declared linked-worktree limit. The session is started in the main checkout, no real `.worktrees/<name>` exists, and nothing is written to the denied git directory. So the managed-settings remedy the guide gives for linked worktrees does not stop it either.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/4502a9b996d49691f75471c7e446dfff5d8f1396/docs/how-to/adopt-the-plugins.md#L154-L172>\n\nFix: in `quality_checks`, accept a cwd-derived top level only when `git rev-parse --absolute-git-dir` from the cwd lies under `<common>/worktrees/`, which a sandboxed session cannot write. Until that lands, the guide should not present empty commands as safe for an untrusted session. Reachability rests on git's gitfile discovery accepting a gitdir outside `<common>/worktrees`, and on Claude Code passing the post-`cd` cwd. Neither is documented in-repo, hence medium confidence.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "18",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The lists of paths that make verify run the whole cargo suite (so a worker must ask the lead to verify) still name only `tools/hooks-rs`, `setup.sh`, `.claude/settings.json`, `.claude/worker/` and `.github/workflows/hooks-rs.yml`. This PR adds `.github/workflows/claude-code-review.yml` and `docs/how-to/adopt-the-plugins.md` to `outside` in tools/hooks-rs/src/verify.rs:152-162, but none of the lists name them. Quote from worker-prompt.md:18: \"On a branch that touches `tools/hooks-rs`, `setup.sh`, `.claude/settings.json`, `.claude/worker/` or `.github/workflows/hooks-rs.yml`, verify runs the whole cargo suite\". The same stale list is at .claude/skills/lead/SKILL.md:72, plugins/core/skills/resolve-merge-conflicts/SKILL.md:33 and .claude/hooks/README.md:36-38 (that one also lists the Hooks workflow's triggers). So a worker whose branch touches only the review workflow or the adopter guide runs verify itself, hits the cargo gates its sandbox cannot run, and gets a RED with no hint to hand the verify to the lead. The failure is visible, not a false green, hence nit. All four lists already missed `plugins/guards/`, `.claude-plugin/shipped.txt` and `docs/how-to/move-to-the-plugins.md` before this PR. A closed fix: point each list at the `outside` list in verify.rs, or the Hooks workflow's `paths:`, instead of listing paths again.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/README.md",
+      "line": "31",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The docs index still omits the new page. The \"Reference and explanation\" list names `how-to/move-to-the-plugins.md` and `how-to/test-the-hooks-crate.md` but not `how-to/adopt-the-plugins.md`. The earlier round's fix is not at HEAD (`4502a9b996d49691f75471c7e446dfff5d8f1396`). Add a line such as `- [how-to/adopt-the-plugins.md](how-to/adopt-the-plugins.md): wire the review and guards plugins into your own repository`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "174",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"add `.claude/bin/` to `.gitignore`\" only comes in step 6. Step 1 already creates `.claude/bin/claude-hooks` and `.claude/bin/claude-hooks.tag`, and nothing ignores them in an adopter's repo: neither the setup script nor the binary writes an ignore. Step 1 also sets the push recipe of commit, then `verify`, then push. `verify` refuses an untracked file (`clean()` uses `--untracked-files=normal`, `verify.rs` L18-26) with \"commit or drop your changes first\". So anyone who commits and pushes between steps 1 and 6 is pushed towards committing the binary, which the guards README's trust notes warn against. The setup script's closing note does say \"Keep .claude/bin out of git\". Moving the `.gitignore` line into step 1 would close this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "154",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The 270-word paragraph was split only partly. The paragraph opening `guards runs the project's ...` and ending `In .claude/settings.json:` is still one block of about 330 words. It holds the threat model, the `Edit` deny, the linked-worktree caveat, the absolute-path syntax, the `git-common-dir` command and the sandbox flags. `docs/how-to/test-the-hooks-crate.md` and `move-to-the-plugins.md` are shorter and lighter. Break it into three short paragraphs: why and what to deny, the linked-worktree limits, and the sandbox flags. Per-paragraph length is not stated as a rule in `core.md`, so I rate this a nit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "25",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The \"step 6 denies a session\" wording is still garbled: `step 6 denies a session started in the main checkout writes to the git directory`. It lacks a clear subject and verb. Suggested: `step 6 denies writes to the git directory, where git and verify write, to a session started in the main checkout.`",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "23",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `guards` binary section re-describes what the setup script does (the release download from `PIN`, the recorded tag, the git hooks, the `core.hooksPath` case) even though it already links the `guards` README for these. Keep the command, the point that the binary must exist before the hooks stop refusing calls, the plain-terminal instruction and the commit/verify/push loop, and leave the rest to the link (about -4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/adopt_the_plugins.rs",
+      "line": "14-19",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`trimmed` strips each line's indentation, so the drift test stays green when the workflow re-nests a copied YAML excerpt (for example, `--plugin-dir` moved under another key, or a reindented `run: |` body) while the guide still shows the old shape. This is the stated design (\"ignoring indentation\"). If the shape matters, compare each line's indent relative to the block's minimum indent.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.068640300000001,
+  "duration_ms": 399223,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 17937,
+    "cache_read": 341087,
+    "cache_creation": 62650,
+    "total": 421688
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 160,
+      "output": 69423,
+      "cache_read": 3597870,
+      "cache_creation": 295080,
+      "cost_usd": 3.772024000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 9278,
+      "cache_read": 242843,
+      "cache_creation": 71792,
+      "cost_usd": 0.29661630000000005
+    }
+  ],
+  "permission_denials": []
+}
