@@ -4,6 +4,7 @@
 # It builds nothing and runs nothing it downloaded. HOOKS_RELEASE_URL overrides the release
 # download base, for a test.
 set -eu
+unset CDPATH
 
 [ "$(id -u)" -ne 0 ] || { echo "claude-hooks-setup: do not run as root" >&2; exit 1; }
 plugin=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,7 +47,11 @@ else
   exit 1
 fi
 
-want=$($hashcmd "$bin" | cut -d' ' -f1)
+want=$($hashcmd <"$bin" | cut -d' ' -f1)
+case $want in
+  *[!0-9a-f]*) want= ;;
+esac
+[ "${#want}" -eq 64 ] || { echo "claude-hooks-setup: could not hash $bin with $hashcmd: refusing to write hooks that cannot pin it" >&2; exit 1; }
 marker='# Installed by claude-hooks-setup.'
 hooks=$(git rev-parse --git-path hooks)
 case $hooks in /*) ;; *) hooks=$(pwd -P)/$hooks ;; esac
@@ -92,16 +97,17 @@ for hook in pre-commit pre-push; do
 $marker
 top="\$(git rev-parse --show-toplevel)"
 bin="\$top/.claude/bin/claude-hooks"
+unset CDPATH
 gd="\$(cd "\$(git rev-parse --git-common-dir)" && pwd -P)"
-run="\$gd/claude-hooks.run.\$\$"
-trap 'rm -f "\$run"' EXIT
-trap 'exit 1' HUP INT TERM
 [ -f "\$bin" ] || { echo "$hook: \$bin is missing: run claude-hooks-setup" >&2; exit 1; }
+dir="\$(mktemp -d "\$gd/claude-hooks.run.XXXXXX")" || { echo "$hook: cannot make a temporary folder in \$gd: refusing to run \$bin" >&2; exit 1; }
+trap 'rm -rf "\$dir"' EXIT
+trap 'exit 1' HUP INT TERM
+run="\$dir/claude-hooks"
 cp "\$bin" "\$run" 2>/dev/null && chmod +x "\$run" || { echo "$hook: cannot copy \$bin: refusing to run it" >&2; exit 1; }
-got="\$($hashcmd "\$run" | cut -d' ' -f1)"
-[ "\$got" = "$want" ] || { echo "$hook: \$bin is not the binary claude-hooks-setup installed (sha256 $want): refusing to run it; rerun claude-hooks-setup" >&2; exit 1; }
+got="\$($hashcmd <"\$run" | cut -d' ' -f1)"
+[ -n "\$got" ] && [ "\$got" = "$want" ] || { echo "$hook: \$bin is not the binary claude-hooks-setup installed (sha256 $want): refusing to run it; rerun claude-hooks-setup" >&2; exit 1; }
 "\$run" $hook "\$@"
-exit \$?
 HOOK
   chmod +x "$hooks/$hook"
   echo "Wrote $hooks/$hook"
