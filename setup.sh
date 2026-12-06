@@ -31,7 +31,7 @@ for hook in pre-commit pre-push; do
 bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
 [ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash setup.sh" >&2; exit 1; }
 pinned="\$(cd "\$(git rev-parse --show-toplevel)" && { $PINNED; } | $HASH | cut -d' ' -f1)"
-[ "\$pinned" = "$PIN" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since setup: refusing to run them; read the diff of the whole file (setup.sh sources it), then run bash setup.sh (it re-pins every worktree)" >&2; exit 1; }
+[ "\$pinned" = "$PIN" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since setup: refusing to run them; read the diff of the whole file (setup.sh sources it), then run bash setup.sh in the checkout whose lines you read (the main checkout, once they are on the trunk): it pins that checkout's lines for every worktree" >&2; exit 1; }
 exec "\$bin" $hook "\$@"
 HOOK
   chmod +x "$HOOKS/$hook"

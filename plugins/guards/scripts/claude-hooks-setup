@@ -111,7 +111,7 @@ cp "\$bin" "\$run" 2>/dev/null && chmod +x "\$run" || { echo "$hook: cannot copy
 got="\$($hashcmd <"\$run" | cut -d' ' -f1)"
 [ -n "\$got" ] && [ "\$got" = "$want" ] || { echo "$hook: \$bin is not the binary claude-hooks-setup installed (sha256 $want): refusing to run it; rerun claude-hooks-setup" >&2; exit 1; }
 pinned="\$(cd "\$top" && { $pinned_cmd; } | $hashcmd | cut -d' ' -f1)"
-[ "\$pinned" = "$pin" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since claude-hooks-setup: refusing to run them; read the diff, then rerun claude-hooks-setup (it re-pins every worktree of this repository)" >&2; exit 1; }
+[ "\$pinned" = "$pin" ] || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since claude-hooks-setup: refusing to run them; read the diff, then rerun claude-hooks-setup in the checkout whose lines you read (the main checkout, once they are on the trunk): it pins that checkout's lines for every worktree" >&2; exit 1; }
 "\$run" $hook "\$@"
 HOOK
   chmod +x "$hooks/$hook"

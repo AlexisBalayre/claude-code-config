@@ -578,3 +578,22 @@ fn a_file_added_after_setup_is_refused_even_with_a_nul_byte_in_it() {
     );
     assert!(!world.project().join("ran").exists());
 }
+
+#[test]
+fn the_git_hooks_check_the_pin_from_a_subdirectory() {
+    let world = World::new("setup-env-subdir", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    std::fs::create_dir_all(world.project().join("sub")).unwrap();
+    for hook in ["pre-commit", "pre-push"] {
+        let out = Command::new(world.project().join(".git/hooks").join(hook))
+            .current_dir(world.project().join("sub"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{hook}: {}", stderr(&out));
+    }
+}

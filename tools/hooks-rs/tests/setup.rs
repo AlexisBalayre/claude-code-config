@@ -464,7 +464,8 @@ fn hooks_refuse_commands_in_project_env_that_changed_since_setup() {
     assert_eq!(repo.setup("fail", "fail").code, 0);
     executable(&repo.binary(), REFUSING_HOOKS);
 
-    fs::write(&env, "LINT_CMD=\"true\"\nGATE_SLOTS=5\n").expect("write project.env");
+    fs::write(&env, "# LINT_CMD old\nLINT_CMD=\"true\"\nGATE_SLOTS=5\n")
+        .expect("write project.env");
     repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
     assert_eq!(repo.hooks_log(), "pre-commit\n", "an unrelated key changed");
 
@@ -485,5 +486,22 @@ fn hooks_refuse_commands_in_project_env_that_changed_since_setup() {
             out.text()
         );
         assert_eq!(repo.hooks_log(), "", "the binary ran for {edit:?}");
+    }
+}
+
+#[test]
+fn the_hooks_check_the_pin_from_a_subdirectory() {
+    let repo = Repo::new("setup-env-subdir", Some(0));
+    let env = repo.path("repo/.claude/project.env");
+    fs::create_dir_all(env.parent().unwrap()).expect("create .claude");
+    fs::write(&env, "LINT_CMD=\"true\"\n").expect("write project.env");
+    assert_eq!(repo.setup("fail", "fail").code, 0);
+    executable(&repo.binary(), "#!/bin/sh\nexit 0\n");
+    fs::create_dir_all(repo.path("repo/sub")).expect("create sub");
+    for hook in ["pre-commit", "pre-push"] {
+        let mut command = Command::new(repo.path("repo/.git/hooks").join(hook));
+        command.current_dir(repo.path("repo/sub"));
+        let out = run(repo.env(&mut command), "");
+        assert_eq!(out.code, 0, "{hook}: {}", out.text());
     }
 }
