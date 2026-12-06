@@ -1,0 +1,211 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T12:11:52.776Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47647060801",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47647060801",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8d7188d700b808225b5b5ca5755b223a09803b9b",
+  "source": "pr",
+  "pr_number": 328,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "423-454",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `runs_the_crate_gates_for_a_doc_only_commit_on_a_stamp_the_worktree_holds` stays green even if `verify::run` passes `true` instead of `false` for `lead_stamps` (`src/verify.rs:74`). Its `second_run` fixture's crate has no `build.rs` and no `tests/` directory, so `crate_text` returns `None` and `docs_only_since_stamp` says no whatever the flag is. Nothing pins that a worker's own `verify` never skips.",
+      "body": "**The worker-never-skips test passes for the wrong reason.**\n\nThe PR's main safety claim is that a worker's own `verify` never skips the crate gates for docs. That `verify` reads `.git/verify-stamp`, a file the worker can write. Only one test covers the claim, and it stays green whatever `lead_stamps` is.\n\n`second_run` commits only two files:\n\n```rust\nrepo.commit(&[\n    (\"tools/hooks-rs/Cargo.toml\", \"[package]\\n\"),\n    (\"tools/hooks-rs/src/a.rs\", \"fn a() {}\\n\"),\n]);\n```\n\nThe first thing `crate_text` does is read `build.rs`:\n\n```rust\nlet mut text = std::fs::read_to_string(root.join(\"build.rs\")).ok()?;\n```\n\n`build.rs` is missing, so this returns `None`, and `docs_only_since_stamp` returns `false` before it reads any stamp. The gates therefore run whether `src/verify.rs:74` passes `false` or `true`. Setting that argument back to `true` would bring back the skip on a worker-writable stamp, and no test would fail:\n\n- the lead tests only exercise the `true` path;\n- the deleted worker-side tests in `tests/verify.rs` were the ones that used to pin it.\n\nThe lead `Fixture` in `tests/lead_verify.rs` gained `build.rs` and `tests/t.rs` for exactly this reason; `second_run` did not. The rule broken is `docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\n**Fix:** give `second_run`'s crate a readable `build.rs` and `tests/`, so that only `lead_stamps` can stop the skip. Under the mutant, the test then fails on both of its assertions.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8d7188d700b808225b5b5ca5755b223a09803b9b/tools/hooks-rs/tests/verify.rs#L423-L454",
+      "suggestion": "    repo.commit(&[\n        (\"tools/hooks-rs/Cargo.toml\", \"[package]\\n\"),\n        (\"tools/hooks-rs/src/a.rs\", \"fn a() {}\\n\"),\n        (\"tools/hooks-rs/build.rs\", \"fn main() {}\\n\"),\n        (\"tools/hooks-rs/tests/t.rs\", \"fn t() {}\\n\"),\n    ]);"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "390-410",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`docs_only_since_stamp` still trusts every line already in the lead's `stamps`, including trees the pre-PR binary stamped green under its looser rule, which skipped the crate gates for any `.md` outside the crate (e.g. a `.claude/agents/*.md` edit that breaks `check_plugins`' `this_repository_passes`). A docs-only child of such a tree skips again, and `record` re-stamps it in the new format. This is not a regression, since the old code skipped it too, but the hardening does not cover old stamps until they age out. Possible fix: mark lines written under the new rule and trust only marked ones.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "352-376",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`crate_text` scans only `build.rs`, `src/` and `tests/`, and checks for links only on entries inside those directories. A symlinked `build.rs`, `src` or `tests` root is followed, despite verify.md's \"a crate file that is a link runs the cargo gates\". `examples/`, `benches/`, `#[path]` modules and non-`.rs` inputs (`Cargo.toml`, `.cargo/config.toml`) are never checked. Nothing in the tree triggers this today. Walking all of `tools/hooks-rs` except `target/` and refusing any link, roots included, would close the gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "380-386",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`named_by_the_crate` misses a docs page that a gate reads through a symlink with a different name, for example `.claude/rules/testing-conventions.md` -> `docs/conventions/testing.md`: a crate reader that names the link path leaves the page \"unnamed\", so editing it would skip the gates. No crate test reads real `.claude/rules/` files today.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": "26",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "verify.md says a change to the top-level `README.md`, `plugins/`, `.claude/` or any other `.md` \"runs the cargo gates in full\". That holds only for the stamp-to-head diff: the earlier `untouched` check in `gates` (git diff --quiet against the crate/outside path list) still skips the cargo gates for a branch touching only, say, the README or `plugins/core/`. Scope the sentence to the stamp-based skip.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "341-344",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `unread_doc` doc comment claims the crate's tests read \"the top-level README of this repository\", but no test opens the repository's top-level README.md: every README hit in tests is a fixture write. Drop that clause, or name the reader.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/verify.md",
+      "line": "27",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "verify.md (and the `crate_text` doc comment) say only that an unreadable or linked crate file runs the cargo gates. The code also returns None when `build.rs`, `src/` or `tests/` is absent, so such a crate never takes the docs skip. The behaviour is safe; the prose leaves this out.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "37-38",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Issue #321's Done item asks that `.claude/hooks/README.md` describe the shortcut, but the README is unchanged. Its own verify sentence (\"runs the same fmt, clippy and test gates under the lock when the branch touches one of these\") never mentions the lead's docs-only skip. The PR body declares the README out of scope because it \"only indexes the doc\", so this stays a nit; add one clause there or amend the issue.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "380-386",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `named_by_the_crate`, the `text.contains(file) ||` arm is redundant, because a text containing the path also contains its file name. `rsplit('/').next()` always yields an item, so the function reduces to `text.contains(file.rsplit('/').next().unwrap_or(file))` (about -4 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "341-347, 458-487",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The unit tests `the_unread_set_is_markdown_under_docs` and `a_page_the_crate_names_by_path_or_by_file_name_is_read` largely duplicate the lead_verify.rs integration tests `runs_the_crate_gates_when_a_path_beyond_the_unread_docs_changed` and `runs_the_crate_gates_for_a_docs_page_a_file_of_the_crate_names`. Dropping them would leave `unread_doc` with one caller to inline (about -30 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "795-800",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`commit_state` has one caller and repeats `commit_files`' `add -A` / `commit` / `rev-parse`. `commit_files(&fixture, &[])` after `plant` does the same, so the helper can go (about -6 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "627-640",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`skips_the_crate_gates_for_docs_alone_on_a_tree_the_lead_stamped_green` asserts \"no cargo ran\" twice (`ran_the_crate_tests()` and the `starts_with(\"cargo \")` scan). Keep one of them (about -7 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "439-452",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "During the lead's `verify <id>`, the branch's install scripts, build.rs and tests run with the lead's rights, so they can append any line to the lead's `stamps`, which pre-push trusts. The new `gates` doc comment's \"which no worker can write\" holds only against the worker's sandbox, not against the code being verified (declared in verify.md, not introduced here).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer reported that it did not read tests/verify.rs (-79 lines) or the PR's verify.md, so the Altitude audit of those two files rests on other reviewers' passes."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.1816759,
+  "duration_ms": 458392,
+  "num_turns": 21,
+  "tokens": {
+    "input": 22,
+    "output": 23182,
+    "cache_read": 603278,
+    "cache_creation": 72840,
+    "total": 699322
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 190,
+      "output": 91833,
+      "cache_read": 4461743,
+      "cache_creation": 344296,
+      "cost_usd": 4.6697686
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 13726,
+      "cache_read": 388983,
+      "cache_creation": 134266,
+      "cost_usd": 0.5119073
+    }
+  ],
+  "permission_denials": []
+}
