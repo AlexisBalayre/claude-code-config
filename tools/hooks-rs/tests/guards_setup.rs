@@ -261,26 +261,100 @@ fn a_linked_project_path_still_installs_into_the_default_hooks_dir() {
     assert!(world.read(".git/hooks/pre-commit").is_some());
 }
 
+const GOOD: &str = "#!/bin/sh\nexit 0\n";
+const OTHER: &str = "#!/bin/sh\nexit 0\n# another binary\n";
+
+/// The generated pre-commit hook, run in the project.
+fn run_hook(world: &World) -> Output {
+    Command::new(world.project().join(".git/hooks/pre-commit"))
+        .current_dir(world.project())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap()
+}
+
+fn no_temp_copy_is_left(world: &World) {
+    let left: Vec<_> = std::fs::read_dir(world.project().join(".git"))
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("claude-hooks.run.")
+        })
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[test]
-fn the_git_hooks_refuse_a_binary_the_checkout_tracks() {
-    let world = World::new("setup-tracked", Some("#!/bin/sh\nexit 0\n"));
+fn the_git_hooks_run_the_binary_that_setup_installed() {
+    let world = World::new("setup-hash-ok", Some(GOOD));
     assert!(world.setup().status.success());
-    let run_hook = || {
-        Command::new(world.project().join(".git/hooks/pre-commit"))
-            .current_dir(world.project())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .unwrap()
-    };
-    let untracked = run_hook();
-    assert!(untracked.status.success(), "{}", stderr(&untracked));
-    git(&world.project(), &["add", "-f", ".claude/bin/claude-hooks"]);
-    let tracked = run_hook();
-    assert!(!tracked.status.success());
-    assert!(stderr(&tracked).contains("tracked"), "{}", stderr(&tracked));
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn the_git_hooks_refuse_a_swapped_binary() {
+    let world = World::new("setup-hash-swapped", Some(GOOD));
+    assert!(world.setup().status.success());
+    std::fs::write(world.project().join(".claude/bin/claude-hooks"), OTHER).unwrap();
+    let out = run_hook(&world);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not the binary claude-hooks-setup installed"),
+        "{}",
+        stderr(&out)
+    );
+    no_temp_copy_is_left(&world);
+}
+
+#[test]
+fn the_git_hooks_refuse_a_binary_reached_through_a_symlinked_bin() {
+    let world = World::new("setup-hash-linked-bin", Some(GOOD));
+    assert!(world.setup().status.success());
+    let claude = world.project().join(".claude");
+    std::fs::create_dir_all(claude.join("real")).unwrap();
+    std::fs::write(claude.join("real/claude-hooks"), OTHER).unwrap();
+    std::fs::remove_dir_all(claude.join("bin")).unwrap();
+    std::os::unix::fs::symlink("real", claude.join("bin")).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            claude.join("real/claude-hooks"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let out = run_hook(&world);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not the binary claude-hooks-setup installed"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_setup_rerun_after_a_new_download_pins_the_new_binary() {
+    let world = World::new("setup-hash-rerun", Some(GOOD));
+    assert!(world.setup().status.success());
+    std::fs::write(
+        world.dir.path().join(format!("release/v9.9.9/{}", asset())),
+        OTHER,
+    )
+    .unwrap();
+    assert!(world.setup().status.success());
+    assert_eq!(
+        world.read(".claude/bin/claude-hooks").as_deref(),
+        Some(OTHER)
+    );
+    let out = run_hook(&world);
+    assert!(out.status.success(), "{}", stderr(&out));
 }
 
 #[test]

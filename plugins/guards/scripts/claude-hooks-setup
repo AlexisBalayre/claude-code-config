@@ -14,6 +14,11 @@ case $tag in
 esac
 case $tag in *[!A-Za-z0-9._-]*) echo "claude-hooks-setup: odd characters in the tag: $tag" >&2; exit 1 ;; esac
 
+if command -v shasum >/dev/null 2>&1; then hashcmd='shasum -a 256'
+elif command -v sha256sum >/dev/null 2>&1; then hashcmd=sha256sum
+else echo "claude-hooks-setup: neither shasum nor sha256sum is installed: the git hooks pin the binary by its hash" >&2; exit 1
+fi
+
 root=$(git rev-parse --show-toplevel)
 [ "$(pwd -P)" = "$root" ] || { echo "claude-hooks-setup: run it from the git root $root, where Claude Code must be started: the hooks look for .claude/bin there" >&2; exit 1; }
 for dir in .claude .claude/bin; do
@@ -41,6 +46,7 @@ else
   exit 1
 fi
 
+want=$($hashcmd "$bin" | cut -d' ' -f1)
 marker='# Installed by claude-hooks-setup.'
 hooks=$(git rev-parse --git-path hooks)
 case $hooks in /*) ;; *) hooks=$(pwd -P)/$hooks ;; esac
@@ -68,7 +74,7 @@ esac
 if [ -z "$inside" ]; then
   {
     echo "claude-hooks-setup: the binary is installed, but the git hooks path $hooks is not inside $gitdir: nothing was written there."
-    echo "Add these lines by hand to the pre-commit and pre-push hooks that path holds:"
+    echo "Add these lines by hand to the pre-commit and pre-push hooks that path holds (they do not check the binary's hash, which the generated hooks do):"
     echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-commit \"\$@\""
     echo "  exec \"\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks\" pre-push \"\$@\""
   } >&2
@@ -86,12 +92,16 @@ for hook in pre-commit pre-push; do
 $marker
 top="\$(git rev-parse --show-toplevel)"
 bin="\$top/.claude/bin/claude-hooks"
-if git -C "\$top" ls-files --error-unmatch -- .claude/bin/claude-hooks >/dev/null 2>&1; then
-  echo "$hook: .claude/bin/claude-hooks is tracked by this checkout: refusing to run it" >&2
-  exit 1
-fi
-[ -x "\$bin" ] || { echo "$hook: \$bin is missing: run claude-hooks-setup" >&2; exit 1; }
-exec "\$bin" $hook "\$@"
+gd="\$(cd "\$(git rev-parse --git-common-dir)" && pwd -P)"
+run="\$gd/claude-hooks.run.\$\$"
+trap 'rm -f "\$run"' EXIT
+trap 'exit 1' HUP INT TERM
+[ -f "\$bin" ] || { echo "$hook: \$bin is missing: run claude-hooks-setup" >&2; exit 1; }
+cp "\$bin" "\$run" 2>/dev/null && chmod +x "\$run" || { echo "$hook: cannot copy \$bin: refusing to run it" >&2; exit 1; }
+got="\$($hashcmd "\$run" | cut -d' ' -f1)"
+[ "\$got" = "$want" ] || { echo "$hook: \$bin is not the binary claude-hooks-setup installed (sha256 $want): refusing to run it; rerun claude-hooks-setup" >&2; exit 1; }
+"\$run" $hook "\$@"
+exit \$?
 HOOK
   chmod +x "$hooks/$hook"
   echo "Wrote $hooks/$hook"
