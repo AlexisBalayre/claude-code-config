@@ -1,0 +1,149 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T14:19:57.598Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47659714533",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47659714533",
+  "actor": "AlexisBalayre",
+  "commit_sha": "421b5dd780928e1d0186fb98975dcc0832a9d4db",
+  "source": "pr",
+  "pr_number": 359,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "803e28d4e0d4007ab419f0c802bab32ff9e16220",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "822-824",
+      "description": "`names_review_marker` drops `\\`, `\"` and `'` but not a backslash-newline, so a worker can still post a working marker in plain text. In the shell a backslash-newline is a line continuation and disappears. That holds unquoted, inside double quotes and inside an unquoted heredoc. The guard strips only the backslash, so the newline stays and the pattern `review-(cut|overrule):` never matches. The sibling guard in the same file already closes this form: `names_merge` says \"a backslash-newline is nothing, as in the shell\" at L851-852, and L855 runs `input.replace(r\"\\\\\\n\", \"\")` before stripping. The PR body declares the same limit `size-waiver` has. `size-waiver` is checked by `names_merge` and does not have this hole, so this case breaks what the PR says it closes and is not a further case of the declared limit.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "49-51",
+      "description": "worker-fence checks the whole serialized `tool_input`, including Edit's `old_string` and MultiEdit's `edits[].old_string`. Six places in this repo already contain the marker with a colon, so a worker can no longer edit any of them, and cannot even delete the text. The deny message (\"Name it without the colon\") is advice the worker cannot follow, because `old_string` has to match the file's existing text.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "53-55, 157",
+      "description": "The new full-round cut rule cannot be carried out reliably. It sits inside the bullet headed \"Prior importants (mode = incremental)\". The schema text passed to `--json-schema` still says `prior_importants` is \"Incremental only ... Empty on full\", which contradicts §9's new \"on a full review only the entries an owner cut matches\". And on a full round the orchestrator has no description of the cut finding to judge \"same finding\" against. An owner's cut or overrule can therefore fail to hold on a full round, or turn back into a file:line match.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "823",
+      "description": "Test adequacy: the `.replace(['\\\\', '\"', '\\''], \"\")` in `names_review_marker` is untested. The mutant is `pattern(r\"(?i)review-(cut|overrule):\").is_match(text)`, with the replace dropped.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "53",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `&input[\"new_source\"]` entry has no test. The mutant is the field list without that entry: `[&input[\"content\"], &input[\"new_string\"]]` plus the `edits` chain. A NotebookEdit that writes `review-cut:` into a notebook cell then passes the fence.",
+      "body": "**No test sends a marker in NotebookEdit's `new_source`, so dropping that field from the fence leaves the suite green.**\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/421b5dd780928e1d0186fb98975dcc0832a9d4db/tools/hooks-rs/src/worker_fence.rs#L50-L54\n\nThe fence matcher includes `NotebookEdit` (`tools/hooks-rs/src/worker_launch.rs:975`, pinned by `tests/worker_launch.rs:1253`). The new marker tests in `tests/worker_fence.rs` cover Write `content`, Edit `new_string` and MultiEdit `edits[].new_string`, but not `new_source`. The only test payloads that use `new_source` are `tests/worker_permission_own.rs:749`, which has no marker, and the NotebookEdit at `tests/worker_fence.rs:195`, which the path fence denies before any text check. Remove `&input[\"new_source\"]` from the list and every test still passes. A NotebookEdit inside the worktree that writes `review-cut:` into a cell would then get no decision.\n\nAdd this next to `an_edit_that_removes_a_review_marker_is_allowed`:\n\n```rust\n#[test]\nfn a_notebook_cell_carrying_a_review_marker_is_denied() {\n    let fence = Fence::new(\"wf-marker-nb\");\n    let path = fence.tree.join(\"n.ipynb\");\n    let marker = format!(\"{} a:1\", concat!(\"review-\", \"cut:\"));\n    assert_eq!(\n        fence.call(\"NotebookEdit\", json!({\"notebook_path\": &path, \"new_source\": marker})),\n        \"deny\"\n    );\n    assert_eq!(\n        fence.call(\"NotebookEdit\", json!({\"notebook_path\": &path, \"new_source\": \"the cut marker\"})),\n        \"none\"\n    );\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "REVIEW.md §3 still says a PR is ready when \"the latest full review on its head has zero open importants, apart from one ... the owner cut to an issue (§2)\". The delta's §2 now says a full round never applies a cut and raises the finding again, so read literally this exception can never excuse a cut important. Reword §3 to say how a cut reaches readiness, for example once an incremental round has carried it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "822-824",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`names_review_marker` drops `\\`, `\"` and `'` but leaves the `$` of bash `$'…'`/`$\"…\"` quoting. So `--body \"review-\\$''cut: a:1\"` reaches bash as `review-$''cut:`, which bash expands to the marker, while the scan sees `review-$cut:`. This contradicts worker-fence.md's \"quotes … dropped as the shell drops them\". `run_secrets` already handles this at line 721 (`replace(\"$'\", \"'\").replace(\"$\\\"\", \"\\\"\")`). Apply the same replace before the strip. This is a further case of the declared run-time-expansion limit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "828-830",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: two parts of `join_continuations` cannot be observed through the hooks. `names_merge` receives `ascii(&input.to_string())`, which never holds a raw LF, so its switch to the helper is a no-op. `names_review_marker` callers pass raw or decoded text, so the JSON-spelt `r\"\\\\\\n\"` replace never applies to them. Either drop the dead arm from the marker path or accept that it stays unpinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_fence.rs",
+      "line": "65",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the `\"\\n\"` join between written fields is unpinned. The mutant `written.join(\"\")` would fuse two MultiEdit `new_string`s such as `review-cut` and `: a:1` into a false deny, and no test sends two edits. A MultiEdit test with two edits expecting `none` would pin it. A related gap: no MultiEdit case puts a marker in `edits[].old_string` next to a clean `new_string`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0579678,
+  "duration_ms": 260893,
+  "num_turns": 12,
+  "tokens": {
+    "input": 14,
+    "output": 12385,
+    "cache_read": 377442,
+    "cache_creation": 60098,
+    "total": 449939
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 60,
+      "output": 34464,
+      "cache_read": 883618,
+      "cache_creation": 140872,
+      "cost_usd": 1.7508976000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 9836,
+      "cache_read": 250982,
+      "cache_creation": 73416,
+      "cost_usd": 0.3070702
+    }
+  ],
+  "permission_denials": []
+}
