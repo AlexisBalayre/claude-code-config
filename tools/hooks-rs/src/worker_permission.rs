@@ -211,21 +211,37 @@ fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
 }
 
 /// Whether the call is a tracker write on the worker's own ticket: an `mcp__*` tool whose
-/// top-level argument keys are all in `keys` (`WORKER_TRACKER_OWN_KEYS`) and one of which holds
-/// the worker's issue number. An empty list names no key, so no call passes, an id-only one
-/// included.
-fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str) -> bool {
+/// top-level argument keys are all in `keys` (`WORKER_TRACKER_OWN_KEYS`) and whose first listed
+/// key, the one that names the ticket, holds the worker's issue number. A `owner`, `repo` or
+/// `repository` key must name `repo`, the launcher's repository. An empty list names no key,
+/// so no call passes, an id-only one included.
+fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &str) -> bool {
     let keys: Vec<&str> = keys.split_whitespace().collect();
-    let Some(args) = input.as_object().filter(|_| tool.starts_with("mcp__")) else {
+    let (Some(ticket_key), Some(args)) = (
+        keys.first(),
+        input.as_object().filter(|_| tool.starts_with("mcp__")),
+    ) else {
         return false;
     };
-    !args.is_empty()
+    // A key that names the repository must name the launcher's own, as `tracker_call`'s `-R`
+    // must: issue 12 of another repository is not the worker's ticket.
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    let pinned = args.iter().all(|(key, value)| {
+        let want = match key.as_str() {
+            "owner" => owner,
+            "repo" => name,
+            "repository" => repo,
+            _ => return true,
+        };
+        !want.is_empty() && value.as_str() == Some(want)
+    });
+    pinned
         && args.keys().all(|key| keys.contains(&key.as_str()))
-        && args.values().any(|value| match value {
-            Value::String(text) => text == issue,
-            Value::Number(number) => number.to_string() == issue,
+        && match args.get(*ticket_key) {
+            Some(Value::String(text)) => text == issue,
+            Some(Value::Number(number)) => number.to_string() == issue,
             _ => false,
-        })
+        }
 }
 
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
@@ -945,11 +961,13 @@ pub fn run() {
     }
     // The key list is read from the project's .claude, which the worker's sandbox cannot write.
     if sandboxed
+        && tool.starts_with("mcp__")
         && own_ticket_write(
             tool,
             input,
             &Config::load(project_dir()).get("WORKER_TRACKER_OWN_KEYS"),
             issue,
+            &repo,
         )
     {
         allow();

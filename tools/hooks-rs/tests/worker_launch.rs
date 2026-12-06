@@ -1531,6 +1531,20 @@ fn the_projects_mcp_config_replaces_the_empty_one() {
 }
 
 #[test]
+fn an_inline_mcp_config_is_passed_as_it_is() {
+    let fixture = Fixture::new("mcp-config-inline");
+    fixture.worktree("issue-1");
+    fixture.project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"t\":{}}}'\n");
+    fixture.settings(&["w5-1"]);
+    let args = fixture.claude_args();
+    let at = args.iter().position(|arg| arg == "--mcp-config");
+    assert_eq!(
+        args[at.expect("an --mcp-config") + 1],
+        "{\"mcpServers\":{\"t\":{}}}"
+    );
+}
+
+#[test]
 fn a_missing_mcp_config_file_stops_the_launch() {
     let fixture = Fixture::new("mcp-config-missing");
     fixture.worktree("issue-1");

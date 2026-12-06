@@ -28,7 +28,7 @@ impl Ticket {
     fn ask(&self, tool: &str, input: Value) -> Verdict {
         let payload = json!({"cwd": &self.repo, "tool_name": tool, "tool_input": input});
         let mut hook = self.lead.hook(WORKER);
-        hook.current_dir(&self.repo);
+        hook.env("AGENT_GH_REPO", "o/repo").current_dir(&self.repo);
         verdict(&run(&mut hook, &payload.to_string()))
     }
 
@@ -65,6 +65,10 @@ fn an_unset_key_allows_none_and_each_guard_clause_fails_alone() {
     ticket.assert_grant_route(TOOL, json!({"id": "13", "body": "x"}));
     ticket.assert_grant_route(TOOL, json!({"id": "12", "state": "closed"}));
     ticket.assert_grant_route(TOOL, json!({"body": "x"}));
+    // The ticket key missing, and the own number in another key while the ticket key names
+    // another ticket.
+    ticket.assert_grant_route(TOOL, json!({"body": "12"}));
+    ticket.assert_grant_route(TOOL, json!({"id": "999", "body": "12"}));
     // The id as a part of a longer value, a nested id, an empty call, a call that is no object.
     ticket.assert_grant_route(TOOL, json!({"id": "112"}));
     ticket.assert_grant_route(TOOL, json!({"id": {"n": "12"}}));
@@ -72,6 +76,33 @@ fn an_unset_key_allows_none_and_each_guard_clause_fails_alone() {
     ticket.assert_grant_route(TOOL, json!("12"));
     // A tool that is no MCP one.
     ticket.assert_grant_route("Task", json!({"id": "12"}));
+}
+
+#[test]
+fn a_key_that_names_the_repository_must_name_the_workers_own() {
+    let ticket = Ticket::new("wpt-repo", Some("issue_number owner repo repository"));
+    let own = json!({"issue_number": 12, "owner": "o", "repo": "repo", "repository": "o/repo"});
+    let verdict = ticket.ask(TOOL, own);
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    for other in [
+        json!({"issue_number": 12, "owner": "x", "repo": "repo"}),
+        json!({"issue_number": 12, "owner": "o", "repo": "other"}),
+        json!({"issue_number": 12, "repository": "o/other"}),
+        json!({"issue_number": 12, "owner": 7}),
+    ] {
+        ticket.assert_grant_route(TOOL, other);
+    }
+}
+
+#[test]
+fn a_call_that_leaves_the_sandbox_takes_the_grant_route_with_every_key_listed() {
+    let ticket = Ticket::new("wpt-unsandboxed", Some("id dangerouslyDisableSandbox"));
+    ticket.assert_grant_route(TOOL, json!({"id": "12", "dangerouslyDisableSandbox": true}));
+    let kept = ticket.ask(
+        TOOL,
+        json!({"id": "12", "dangerouslyDisableSandbox": false}),
+    );
+    assert_eq!(kept.behavior, "allow", "{}", kept.message);
 }
 
 #[test]
