@@ -237,6 +237,11 @@ fn a_pr_comment_carrying_a_review_marker_has_no_grant_route() {
         ],
         NO_ROUTE,
     );
+    let input =
+        json!({"file_path": "/outside/body.md", "content": "review-cut: src/a.ts:10 #400\n"});
+    let verdict = lead.ask_as(WORKER, lead.tmp.path(), "Write", input);
+    assert_eq!(verdict.behavior, "deny");
+    assert!(verdict.message.contains(NO_ROUTE));
 }
 
 #[test]
