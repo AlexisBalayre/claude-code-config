@@ -580,6 +580,52 @@ fn a_file_added_after_setup_is_refused_even_with_a_nul_byte_in_it() {
 }
 
 #[test]
+fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
+    let world = World::new("setup-env-main", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    let project = world.project();
+    git(&project, &["commit", "--allow-empty", "-qm", "a"]);
+    let wt = world.dir.path().join("wt");
+    git(&project, &["worktree", "add", "-q", "-b", "x", "../wt"]);
+    std::fs::create_dir_all(wt.join(".claude/bin")).unwrap();
+    std::fs::copy(
+        project.join(".claude/bin/claude-hooks"),
+        wt.join(".claude/bin/claude-hooks"),
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(project.join("ran"));
+    let hook = |name: &str| {
+        Command::new(project.join(".git/hooks").join(name))
+            .current_dir(&wt)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    };
+    // The worktree's own copy is not what the binary reads, so changing it moves no pin.
+    std::fs::write(wt.join(".claude/project.env"), "LINT_CMD=\"touch pwned\"\n").unwrap();
+    let out = hook("pre-commit");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(wt.join("ran").exists());
+
+    std::fs::remove_file(wt.join("ran")).unwrap();
+    with_env(&world, "LINT_CMD=\"touch pwned\"\n");
+    for name in ["pre-commit", "pre-push"] {
+        let out = hook(name);
+        assert!(!out.status.success(), "{name}");
+        assert!(
+            stderr(&out).contains("changed since claude-hooks-setup"),
+            "{}",
+            stderr(&out)
+        );
+    }
+    assert!(!wt.join("ran").exists(), "the binary ran");
+}
+
+#[test]
 fn the_git_hooks_check_the_pin_from_a_subdirectory() {
     let world = World::new("setup-env-subdir", Some(MARKING));
     with_env(&world, "LINT_CMD=\"true\"\n");
