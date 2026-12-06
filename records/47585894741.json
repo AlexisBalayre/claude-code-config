@@ -1,0 +1,248 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T00:12:19.436Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47585894741",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47585894741",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d58264a9501f09d4955aa1ae720d34830f55c2b7",
+  "source": "pr",
+  "pr_number": 345,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "68, 73, 79",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`audit-round` joins all `Agent-Session` values with a space and then splits on spaces. So a trailer like `Agent-Session: w-1 (merge)` passes, because its first word equals the worker name. `push_check.rs` joins values with a tab and requires a whole value to equal the worker name, so it refuses that same commit. The new doc says the check is the one \"`grant allow` requires of a push\", but here it prints `trailer: ok` and `PASS` where grant will fail.",
+      "body": "**The trailer check is looser than the `grant allow` check it claims to mirror.**\n\n```rust\n\"--format=%H%x09%(trailers:key=Agent-Session,valueonly,separator=%x20)%x09%s\",\n...\nlet signed = sessions.split(' ').any(|session| session == worker);\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/d58264a9501f09d4955aa1ae720d34830f55c2b7/tools/hooks-rs/src/audit_round.rs#L64-L84>\n\n`git`'s `valueonly` keeps the spaces inside a value. So a single trailer like `Agent-Session: w-1 (rebased)` or `Agent-Session: w-2 w-1` gets split into words, and the bare `w-1` word matches.\n\nGrant's rule is in `tools/hooks-rs/src/push_check.rs` L53 and L62. It joins values with a tab and compares each whole value:\n\n```rust\n\"--format=%H%x09%(trailers:key=Agent-Session,valueonly,separator=%x09)\",\n.filter(|line| !line.split('\\t').skip(1).any(|session| session == worker))\n```\n\n`\"w-1 (rebased)\" != \"w-1\"`, so grant refuses the commit. Meanwhile `audit-round` prints `trailer: ok` and `PASS`. Line 83 also prints the worker name rather than the value it read, so the lead never sees the bad trailer. That is the round trip #339 set out to remove, and it contradicts `.claude/hooks/commands/audit-round.md`, which says the check is the one \"`grant allow` requires of a push\".\n\nThe fix needs separators that a subject cannot contain. Just switching to `separator=%x09` would break `splitn(3, '\\t')`: a second session value would end up in the subject field.",
+      "suggestion": "        \"--format=%H%x1f%(trailers:key=Agent-Session,valueonly,separator=%x1e)%x1f%s\",\n        &range,\n    ]);\n    let mut unsigned = Vec::new();\n    for row in log.lines() {\n        let mut parts = row.splitn(3, '\\u{1f}');\n        let (id, sessions, subject) = (\n            parts.next().unwrap_or_default(),\n            parts.next().unwrap_or_default(),\n            parts.next().unwrap_or_default(),\n        );\n        let signed = sessions.split('\\u{1e}').any(|session| session == worker);"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "53",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The branch is hard-coded as `feature/issue-{issue}`. Every other caller reads `WORKTREE_BRANCH_PREFIX` (default `feature`), and the worker tooling also accepts a `<prefix>/issue-<N>-<slug>` branch. On a repo with another prefix, or a worker on a slug branch, `audit-round` either refuses, or audits a stale `feature/issue-N` branch and prints PASS for a head the worker will not push.",
+      "body": "**The audited branch ignores the configured prefix and slug branches.**\n\n```rust\nlet branch = format!(\"feature/issue-{issue}\");\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/d58264a9501f09d4955aa1ae720d34830f55c2b7/tools/hooks-rs/src/audit_round.rs#L53-L53>\n\n`.claude/project.env` makes the prefix configurable through `WORKTREE_BRANCH_PREFIX`. Every other command reads that key, with `feature` as the default:\n- `worktree_create.rs:74`\n- `worker_launch.rs:734`\n- `worker_merge.rs:401`\n- `worker_permission.rs:1074-1080` (the push grant itself)\n- `worktree_remove.rs:278`\n- `merge_poll.rs:116`\n- `board.rs:598`\n\nSlug branches are also supported. `worker_launch.rs:735-736` globs `refs/heads/{prefix}/issue-N-*`, and `worker_merge.rs:408-411` accepts `issue-N-<slug>`.\n\n`Lead::head` resolves `refs/heads/{branch}` exactly. That gives two failure modes:\n- On a repo with another prefix, or with a worker on a slug branch, the command refuses with `no branch feature/issue-N`.\n- If an old `feature/issue-N` branch still exists, the command audits that branch instead and can print `PASS` for commits that will never be pushed, while the real branch goes unaudited.\n\nThis also breaks `docs/conventions/core.md` §Structure: \"No hardcoded values\".\n\nThe fix: read the prefix the way the other callers do. For slug branches, resolve `{prefix}/issue-N` and `{prefix}/issue-N-*` from the shared refs, as `worker_launch` does, and refuse when more than one matches. That still never reads the worktree. Then update the doc line \"its branch is `feature/issue-<N>`\" in `.claude/hooks/commands/audit-round.md` and the test fixture.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "86",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The old §5 step audited the PR title and body together (\"Write the PR title and body, or the reply, to a file ... run `audit <branch> --text <that file>`\"). The new paragraph says \"Use it for the first push's audit in place of the steps above\", and `audit-round` only takes `--body <file>`, which its doc calls \"the PR body\". Neither text says the title must be in that file. A lead following the new instruction passes the body alone, the title is never audited, and the round still prints PASS.",
+      "body": "**The replacement step drops the audit of the PR title.**\n\nThe existing §5 step audits both parts: \"Write the PR title and body, or the reply, to a file ... run `audit <branch> --text <that file>`\". The new paragraph replaces that step: \"Use it for the first push's audit in place of the steps above, and still read the diff.\"\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/d58264a9501f09d4955aa1ae720d34830f55c2b7/.claude/skills/lead/SKILL.md#L86-L86>\n\n`audit-round` reads one file, `--body` (`tools/hooks-rs/src/audit_round.rs` L22-30). Nothing tells the lead to put the title in that file:\n- the skill paragraph describes it as \"the layout of the PR body\";\n- `.claude/hooks/commands/audit-round.md` (opening paragraph and the `body` bullet) calls it \"the PR body\".\n\nA lead who follows this passes the body alone. A private term, path or dash in the title then gets no audit before the push publishes it, and the round still prints `PASS`. `ready-check` (`ready_check.rs` L377) checks the title only for dashes, and only after the PR is public.\n\nPutting the title in the file does not break the layout check, because `body_layout` only looks for headings and a Proof line. The fix is to say, in both the skill line and the command doc, that the `--body` file is the same copy of the PR title and body the step above writes.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/lead/SKILL.md",
+      "line": "86",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "§5 begins \"once `<base>` passes the check of §4 step 1\", which requires `<base>` to equal the `ls-remote` trunk tip. `audit-round` computes the tip internally (`Lead::base` → `tip`) but prints only `base:`, not the tip, and PASS ignores whether they match. \"in place of the steps above\" can be read as covering that check. The audit itself is not weakened: `base..head` plus the per-commit `show --diff-merges=remerge` reads every commit the push publishes, even with a stale base. So this only concerns what PASS appears to promise. Possible fixes: print the tip, or say in the paragraph that the §4 step 1 base check still applies.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "84, 86-98",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Commit subjects and `diff --stat` file names are printed raw (only control characters stripped), so a private term in a subject or file name appears next to its `term #N` hit. That contradicts the doc's \"no term is printed, only the hit and its place\". The worker wrote that text, and the lead reads the diff anyway. Either narrow the doc claim, or add a test with the term in a subject and a file name.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "183-205",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`it_refuses_a_worker_session_a_worktree_and_a_linked_body` packs four refusals into one test and checks only `code == 2`, never stderr. Exit 2 is shared by every refusal, so dropping any one guard could still pass. Split them per testing.md (\"one reason to fail per test\") and assert each refusal message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "151-160",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`an_unreadable_terms_file_is_refused` asserts only exit 2, not the message. No test covers the non-NotFound `Err(error)` branch (permission denied), which is the stated reason for the fail-closed change. A chmod 000 case, skipped as root, would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "119-135",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The audit-hit test checks that stdout does not contain the term, but stderr is never checked for a leak. Also, `#N` counts non-blank lines, while the source comment says \"its number in the file\", which reads as a file line number. Reword the comment or the usage text.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "1-220",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Untested inputs: an empty range (no commits past base), a worker whose branch does not exist (the `lead.head` refusal through the new `audit_branch` signature), a multi-value or `w-1`-vs-`w-10` trailer, and a dash in the `--body` text.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "35, 67-68",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The hooks README catalog links every subcommand doc under `commands/`, and its line 35 lists the subcommands the binary serves. Neither includes the new `audit-round`. Add `- [`audit-round`](commands/audit-round.md): run by the lead` after the `audit` line, and add the name to line 35.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/audit-round.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The description paragraph is one very long sentence listing the output order. A short list would read more easily (the sibling `audit.md` has the same shape).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "98, 145-147",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`clean_lines` has one caller. Inline it as `for line in stat.lines() { println!(\"{}\", clean(line)); }` (about -5 lines), per core.md §Altitude \"Inline by default\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "113-118",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `hits` Vec exists only to feed two `any` calls. Run both on `verdict` directly (`starts_with(\"AUDIT hit dash \")`, and `starts_with(\"AUDIT hit \") && !starts_with(\"AUDIT hit dash \")`), about -3 lines, same behavior.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "44-48",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The terms parsing (`lines().map(str::trim).filter(non-empty).map(to_owned)`) is a copy of the one in `lead_store.rs` `audit`. A shared `parse_terms` would now have two real callers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "94-97",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Lead::read` is a one-line wrapper over `self.pinned.read` with a single caller (`audit_round`). Make `pinned` `pub(crate)`, or return the log and stat from `audit_branch`, and drop the wrapper.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "47-55",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A `#[cfg(test)] new` plus `labelled(terms, hide)` gives two constructors for one difference. Hiding could happen in the caller instead (pass `#N` placeholder names to `Audit::new`), which would drop `labelled`, the `if hide` branch and the extra `audit_branch` arg (about -9 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "134-146",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`another_workers_trailer_fails` repeats `a_commit_without_the_trailer_fails` with the same assertions and a different trailer value. Fold it in by adding one `w-2` commit to the first test (about -10 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.550379899999999,
+  "duration_ms": 357750,
+  "num_turns": 21,
+  "tokens": {
+    "input": 20,
+    "output": 21379,
+    "cache_read": 565871,
+    "cache_creation": 63434,
+    "total": 650704
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 176,
+      "output": 72083,
+      "cache_read": 3293983,
+      "cache_creation": 370111,
+      "cost_usd": 4.142017599999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 11252,
+      "cache_read": 287928,
+      "cache_creation": 106791,
+      "cost_usd": 0.4083623
+    }
+  ],
+  "permission_denials": []
+}
