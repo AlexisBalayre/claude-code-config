@@ -1,4 +1,11 @@
-import { hasOwnVerdict, keptDescription, minorOnlyPush, minorRanges, onlyMinorLines } from "@src/kept-verdict.utils";
+import {
+  hasOwnVerdict,
+  keepVerdict,
+  keptDescription,
+  minorOnlyPush,
+  minorRanges,
+  onlyMinorLines,
+} from "@src/kept-verdict.utils";
 import type { PriorRecord } from "@src/preflight.utils";
 import { describe, expect, it } from "vitest";
 
@@ -112,15 +119,120 @@ describe("onlyMinorLines", () => {
 });
 
 describe("hasOwnVerdict", () => {
+  const review = (state: string, description = "no blocking issues") => ({ state, description });
+
   it("is true for a head with a success, failure or error claude-review state", () => {
-    expect(hasOwnVerdict("success")).toBe(true);
-    expect(hasOwnVerdict("failure")).toBe(true);
-    expect(hasOwnVerdict("error")).toBe(true);
+    expect(hasOwnVerdict(review("success"), BEFORE)).toBe(true);
+    expect(hasOwnVerdict(review("failure"), BEFORE)).toBe(true);
+    expect(hasOwnVerdict(review("error"), BEFORE)).toBe(true);
   });
 
   it("is false for a pending state or none", () => {
-    expect(hasOwnVerdict("pending")).toBe(false);
-    expect(hasOwnVerdict(null)).toBe(false);
+    expect(hasOwnVerdict(review("pending"), BEFORE)).toBe(false);
+    expect(hasOwnVerdict(null, BEFORE)).toBe(false);
+  });
+
+  it("is false for the verdict a carry from the same old head posted", () => {
+    expect(hasOwnVerdict(review("success", "Verdict kept from 0123456; no blocking issues"), BEFORE)).toBe(false);
+  });
+
+  it("is true for a verdict kept from another head", () => {
+    expect(hasOwnVerdict(review("success", "Verdict kept from aaaaaaa; no blocking issues"), BEFORE)).toBe(true);
+  });
+});
+
+describe("keepVerdict", () => {
+  const HEAD = "fedcba9876543210fedcba9876543210fedcba98";
+  const BEFORE_STATUS = JSON.stringify({
+    statuses: [{ context: "claude-review", state: "success", description: "no blocking issues" }],
+  });
+  const NIT_DIFF = "diff --git a/a.ts b/a.ts\n@@ -4 +4 @@\n-old\n+new\n";
+  const record = (): PriorRecord => ({
+    path: "records/1.json",
+    commit_sha: BEFORE,
+    timestamp: "2026-08-01T00:00:00.000Z",
+    is_error: false,
+    partial: false,
+    minors: [{ file: "a.ts", from: 4, to: 4 }],
+  });
+  // The two carry paths differ only in how they clear the push; the guards before it are shared.
+  const paths: [string, (before: string) => boolean][] = [
+    ["rebase-only", () => true],
+    [
+      "fast-forward",
+      (before) =>
+        minorOnlyPush({
+          before,
+          head: HEAD,
+          records: [record()],
+          git: (...args) => (args[0] === "rev-list" ? "" : NIT_DIFF),
+          gitOk: () => true,
+        }),
+    ],
+  ];
+
+  const run = (
+    samePush: (before: string) => boolean,
+    opts: { headReview?: { state: string; description: string } | null; after?: string; before?: string } = {},
+  ) => {
+    const calls: string[][] = [];
+    const kept = keepVerdict({
+      head: HEAD,
+      before: opts.before ?? BEFORE,
+      after: "after" in opts ? opts.after : HEAD,
+      repository: "owner/repo",
+      runId: "7",
+      gh: (...args) => {
+        calls.push(args);
+        return BEFORE_STATUS;
+      },
+      headReview: () => ("headReview" in opts ? (opts.headReview ?? null) : null),
+      fetchBefore: () => true,
+      samePush,
+    });
+    const posts = calls.filter((call) => call.includes("POST"));
+    return { kept, posts };
+  };
+
+  describe.each(paths)("on a %s push", (_name, samePush) => {
+    it("posts the old head's verdict on the head", () => {
+      const { kept, posts } = run(samePush);
+      expect(kept).toBe(true);
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toContain(`repos/owner/repo/statuses/${HEAD}`);
+      expect(posts[0]).toContain("description=Verdict kept from 0123456; no blocking issues");
+    });
+
+    it("posts nothing over a head that has a verdict of its own", () => {
+      for (const state of ["success", "failure", "error"]) {
+        const { kept, posts } = run(samePush, { headReview: { state, description: "1 important finding(s)" } });
+        expect(kept).toBe(false);
+        expect(posts).toEqual([]);
+      }
+    });
+
+    it("posts over a pending head", () => {
+      expect(run(samePush, { headReview: { state: "pending", description: "waiting" } }).kept).toBe(true);
+    });
+
+    it("posts again when the head's status is this carry's own, so a re-run keeps it for free", () => {
+      const own = { state: "success", description: "Verdict kept from 0123456; no blocking issues" };
+      const { kept, posts } = run(samePush, { headReview: own });
+      expect(kept).toBe(true);
+      expect(posts).toHaveLength(1);
+    });
+
+    it("posts nothing when the event is not this push", () => {
+      expect(run(samePush, { after: BEFORE }).kept).toBe(false);
+      expect(run(samePush, { before: HEAD }).kept).toBe(false);
+      expect(run(samePush, { before: "not-a-sha" }).kept).toBe(false);
+    });
+  });
+
+  it("posts nothing when the push is not cleared", () => {
+    const { kept, posts } = run(() => false);
+    expect(kept).toBe(false);
+    expect(posts).toEqual([]);
   });
 });
 

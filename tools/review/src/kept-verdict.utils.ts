@@ -1,4 +1,5 @@
 import { ownMinors, type PriorRecord } from "./preflight.utils";
+import { successVerdict } from "./rebase-only.utils";
 
 /** The most lines one nit may span for its round to be a base for a kept verdict. */
 const MAX_MINOR_LINES = 20;
@@ -80,12 +81,68 @@ export function onlyMinorLines(diff: string, minors: MinorRange[]): boolean {
   return true;
 }
 
+/** A head's `claude-review` status. */
+export interface HeadReview {
+  state: string;
+  description: string;
+}
+
 /**
- * True when the head's `claude-review` state is already a verdict (anything but
- * unset or `pending`, which is only a wait): a carry never overwrites it.
+ * True when the head's `claude-review` status is already a verdict of its own
+ * (anything but unset or `pending`, which is only a wait): a carry never
+ * overwrites it. A status this very carry from `before` posted is no verdict of
+ * its own, so a re-run of the run re-carries for free.
  */
-export function hasOwnVerdict(state: string | null): boolean {
-  return state !== null && state !== "pending";
+export function hasOwnVerdict(review: HeadReview | null, before: string): boolean {
+  if (review === null || review.state === "pending") return false;
+  return !(review.state === "success" && review.description.startsWith(`Verdict kept from ${before.slice(0, 7)}; `));
+}
+
+/**
+ * Copies `before`'s `success` verdict to `head` and returns true, or returns
+ * false having posted nothing: the event must be this push (`before` a full sha
+ * other than `head`, `after` the head), `head` must have no verdict of its own,
+ * `before` must hold a `success` verdict, and `samePush` must clear the push.
+ * Any failure along the way answers false, so the PR reviews as usual.
+ */
+export function keepVerdict(args: {
+  head: string;
+  before: string;
+  after: string | undefined;
+  repository: string;
+  runId: string;
+  gh: (...args: string[]) => string;
+  headReview: (sha: string) => HeadReview | null;
+  fetchBefore: (before: string) => boolean;
+  samePush: (before: string) => boolean;
+}): boolean {
+  const { head, before, after, repository, runId, gh, headReview, fetchBefore, samePush } = args;
+  if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
+  try {
+    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
+    if (hasOwnVerdict(headReview(head), before)) return false;
+    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
+    if (verdict === null) return false;
+    if (!fetchBefore(before)) return false;
+    if (!samePush(before)) return false;
+    gh(
+      "api",
+      "--method",
+      "POST",
+      `repos/${repository}/statuses/${head}`,
+      "-f",
+      "state=success",
+      "-f",
+      "context=claude-review",
+      "-f",
+      `description=${keptDescription(before, verdict)}`,
+      "-f",
+      `target_url=https://github.com/${repository}/actions/runs/${runId}`,
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
