@@ -1,0 +1,255 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-06T01:59:38.853Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47595308571",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47595308571",
+  "actor": "AlexisBalayre",
+  "commit_sha": "41e626cb1a7cfa065508ac79801b8ff50fa84492",
+  "source": "pr",
+  "pr_number": 349,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "82-88",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The Proof-last rule reads raw lines, so a hidden HTML comment left at the end of the body fails a body that renders correctly. The PR's own `.github/PULL_REQUEST_TEMPLATE.md` ends with exactly such a comment, under `## Merge danger`. So a body written from the template, with the author typing between the heading and that comment, now gets a FAIL from `ready-check <pr>`, the board and `audit-round`. Before this PR the same body passed.",
+      "body": "The new last-line rule takes the last non-blank **raw** line before any footer:\n\n```rust\nlet end = footer.unwrap_or(lines.len());\nlet last = (0..end).rev().find(|&at| !lines[at].trim().is_empty());\nif !proofs.is_empty() && !last.is_some_and(|last| proofs.contains(&last)) {\n    wrong.push(\"the Proof line is not the last line of the body\".to_owned());\n}\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/tools/hooks-rs/src/ready_check.rs#L82-L88>\n\nHTML comments count as body lines here, but GitHub hides them. The PR's own template ends with a multi-line `<!-- ... -->` block directly under `## Merge danger`, with nothing after it. Its last line is `(a Size line anywhere in the body counts). -->` (<https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/.github/PULL_REQUEST_TEMPLATE.md>). GitHub pre-fills that block into a PR opened from the web UI. The comment reads like instructions for that spot, so an author can type the danger line, `Closes #N` and `Proof: ...` above it and leave it in place. The body then shows Proof last on GitHub but fails with \"the Proof line is not the last line of the body\" in:\n- `evaluate` (`ready-check <pr>`, and the board through `board.rs:225`)\n- `audit_round.rs:138` (`audit-round --body`)\n- `check_draft` (the new draft path)\n\nBefore this PR the same body passed.\n\nFix: drop `<!-- ... -->` spans, multi-line ones included, before building `lines`, so every rule judges the body as it renders. Alternatively, end the template with a placeholder below the comment, as the Done section does.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "136-137",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The draft size check finds its merge base with the bare name `origin/<trunk>`. The pre-push hook and the PR size job both use `refs/remotes/origin/<trunk>`, and both say why in a comment: a local branch or tag named `origin/<trunk>` is resolved before the remote-tracking ref. If such a ref exists, `ready-check --body-file --branch` counts the lines against a different base than CI and the push do. The `size` verdict can then be wrong either way (a false PASS or a false FAIL), and nothing shows it, because `common::git` sends stderr to null and hides git's `refname is ambiguous` warning.",
+      "body": "`check_draft` passes a bare `origin/<trunk>` to `merge-base`:\n\n```rust\nlet upstream = format!(\"origin/{trunk}\");\nlet base = git(\".\", &[\"merge-base\", &upstream, branch]).unwrap_or_else(|| {\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/tools/hooks-rs/src/ready_check.rs#L136-L137>\n\nWhen git resolves a bare name, it checks tags and local branches before `refs/remotes/`. The other places that count this cap already use the full name, and each says why:\n- `pre_push.rs` L54-55: `// By its full name: a bare origin/<trunk> resolves to a branch or tag of that name first.` (<https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/tools/hooks-rs/src/pre_push.rs#L54-L55>)\n- `.github/workflows/pr-size.yml`: `git merge-base \"refs/remotes/origin/$BASE_REF\" HEAD^2`\n- `verify.rs` and `worktree_create.rs` do the same.\n\nA stray tag or local branch named `origin/main` makes the draft check count against a different base than the push and CI use. Its `size` verdict can then be a false PASS or a false FAIL. `common::git` sends stderr to null, so git's ambiguity warning never shows. The printed label can stay `origin/<trunk>`; only the ref passed to `merge-base` needs to change.",
+      "suggestion": "        let base = git(\".\", &[\"merge-base\", &format!(\"refs/remotes/{upstream}\"), branch]).unwrap_or_else(|| {"
+    },
+    {
+      "file": ".claude/hooks/commands/audit-round.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "description": "body_layout now also requires a closing line after `## Merge danger` and the Proof line as the last line. Three places that restate its rule still give only the old one: audit-round.md:12 (the doc is not in the diff), the PASS text of the `body` row in evaluate (ready_check.rs:486, printed by `ready-check <pr>` and the board), and .claude/skills/README.md:44 ('Done with its proof').",
+      "body": "This PR changes what `body_layout` requires: a closing line after `## Merge danger`, and the Proof line last. It updates `ready-check.md` and the draft path's PASS text, but three other places that state the rule still give the old one:\n\n1. `.claude/hooks/commands/audit-round.md:12` says that with `--body` the body passes when it has \"the four headings and a `Proof: <test|check|removal>: <evidence>` line after a blank line, and no `Generated with` footer: the layout check `ready-check` makes of a PR, from the same function\". `audit_round.rs:138` calls `body_layout`, which now fails such a body when the closing line is missing or Proof is not last. <https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/.claude/hooks/commands/audit-round.md#L12>\n2. `tools/hooks-rs/src/ready_check.rs:486`: the PASS text that `ready-check <pr>` and the board print still reads \"the four headings and a Proof line are there, with no \\\"Generated with\\\" footer\". The draft path (`check_draft`) prints \"the four headings, the closing line and the Proof line are there, ...\" for the same check. The tests at `tests/ready_check.rs:23` and `:438` pin the old string. <https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/tools/hooks-rs/src/ready_check.rs#L486>\n3. `.claude/skills/README.md:44` describes the pr-description body as \"Goal, What changed, Done with its proof, Merge danger\". The Proof line now closes the body, after Merge danger and the closing line. <https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/.claude/skills/README.md#L44>\n\nFix: point audit-round.md at the layout written once in `ready-check.md` instead of copying it, reuse the draft path's PASS text in `evaluate`, and update the README row.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/skills/pr-description/SKILL.md",
+      "line": "144-150",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new tracker rule says `Closes #N` makes 'the tracker move it to Done', but `#N` is a GitHub issue number, and this skill's tickets are `<KEY>-NNN` (Workflow step 2, the title's `(<KEY>-NNN)`). A tracker user has no correct closing line: `No issue` is false, and copying the ticket number as `Closes #2509` would close an unrelated GitHub issue or PR #2509.",
+      "body": "The PR declares that `Closes ENG-12` failing is intentional, so this is about what the skill's text says, not the code:\n\n> - **Tracker rule.** The title's `(<KEY>-NNN)` links the ticket. After `## Merge danger`, ... (`ready-check` accepts these four forms, with the issue number):\n>   - `Closes #N` when the merge finishes the ticket: the tracker moves it to Done.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/plugins/core/skills/pr-description/SKILL.md#L144-L150>\n\n- Workflow step 2 takes the ticket from `<KEY>-\\d+`. GitHub resolves `Closes #N` against this repository's issues and PRs, not against the tracker. So a tracked ticket with no GitHub issue fits none of the four forms.\n- An agent that copies the ticket's number (`Closes #2509` for `<KEY>-2509`) closes whatever GitHub issue or PR has that number.\n- `No issue` is tied to \"when the PR has no ticket\", which is false for a tracked ticket.\n- \"Name a ticket id only on that line and in the title\" still invites the key on a line that now rejects it.\n- The Setup note (\"keep the closing line on the repo's own issue\") implies there is a correct closing line for tracker users, but none exists.\n\n`plugins/review/agents/review-requirements.md:12` still describes the closing word as `Closes <KEY>-NNN`.\n\nFix: say that the closing line names only a GitHub issue of this repository (`No issue` when the ticket lives only in the tracker) and drop \"the tracker moves it to Done\". Or give the tracker id a form the code accepts.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "117-132",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `check_draft` reads the file with `read_nofollow` and exits 2 on a link. No test passes a symlinked `--body-file`; `exits_2_on_a_missing_file_and_on_a_bad_form` only covers a missing file. Mutant: replace `read_nofollow(Path::new(file))` with `std::fs::read_to_string(file).ok()`. Every test in the suite still passes, so a link would be followed, which is a guard dropped.",
+      "body": "The PR says a missing file **or a link** exits 2. Only the missing-file case has a test (`exits_2_on_a_missing_file_and_on_a_bad_form`, <https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/tools/hooks-rs/tests/ready_check_draft.rs#L117-L132>).\n\nSwap `read_nofollow(Path::new(file))` in `check_draft` (<https://github.com/AlexisBalayre/claude-code-config/blob/41e626cb1a7cfa065508ac79801b8ff50fa84492/tools/hooks-rs/src/ready_check.rs#L112>) for `std::fs::read_to_string(file).ok()`, and every test still passes: a missing file still yields `None`, and a link is followed silently. `audit_round.rs:215` tests a linked `--body` for audit-round, but nothing does the same for `ready-check --body-file`.\n\nA test in the file's style (adjust helper names to the file's own):\n\n```rust\n#[test]\nfn exits_2_on_a_linked_body_file() {\n    let tmp = TempDir::new(\"rcd-link\");\n    let real = tmp.path().join(\"real.md\");\n    write(&real, GOOD);\n    let link = tmp.path().join(\"pr.md\");\n    std::os::unix::fs::symlink(&real, &link).unwrap();\n    let out = run(hook(\"ready-check\").arg(\"--body-file\").arg(&link).current_dir(tmp.path()), \"\");\n    assert_eq!(out.code, 2, \"{}\", out.text());\n    assert!(out.stderr.contains(\"cannot read it, or it is a link\"), \"{}\", out.stderr);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "141",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "When `added_lines::count` fails, `check_draft` exits with whatever code `count` returns: git's own code (usually 128) when `git diff` or `rev-parse --show-toplevel` fails, or 2 when `GENERATED_PATHS_REGEX` is not a valid pattern. In the regex case nothing is printed at all, because `count` returns `Err(2)` silently. The `body` and `dashes` rows already worked out are also dropped, since the rows print only after the size step. The doc (`.claude/hooks/commands/ready-check.md`) promises exit 1 on a failing verdict and exit 2 when the input cannot be read. The pre-push hook (`pre_push.rs` L59-61) prints `ERROR: the size cap could not count ...` on this same path. Printing a one-line stderr message and exiting 2 would match the documented contract.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "132-135",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The size path reads `GIT_TRUNK` from `Config::load(project_dir())`, and `project_dir()` falls back to `.` when `CLAUDE_PROJECT_DIR` is unset. It then runs git in the current directory. The pre-push hook loads the config from `git rev-parse --show-toplevel` instead (`pre_push.rs` L8). Run from a subdirectory of the checkout without `CLAUDE_PROJECT_DIR` set, `.claude/project.env` is not found and the trunk silently becomes `main` (or the environment's value). A repo whose `GIT_TRUNK` is not `main` would then be counted against the wrong base, or fail with exit 2 on 'no merge base'. Loading from the toplevel, as pre-push does, keeps the two in step.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "131-141",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `--branch` size line always counts over merge-base(origin/<GIT_TRUNK>, branch). The PR size job counts over merge-base(origin/<PR base_ref>, HEAD^2). For a PR whose base is not the trunk (a stacked PR), the draft count differs from CI's, so ready-check.md's claim that it counts 'as claude-hooks added-lines does for the PR size job' holds only for PRs into the trunk. The lead workflow opens PRs into the trunk, so the impact is low.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "147",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The waiver match compares the `--branch` argument as typed with the lines of `size-waiver`. A waived branch passed in another form (`refs/heads/feature/x`, `HEAD`) still reaches the count through merge-base, but gets `FAIL size: over the cap` instead of `WARN`. The worker prompt passes the bare branch name, so only someone running it by hand would hit this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "176-185",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The waiver filter `waived_branches().iter().any(|w| w == branch)` is only tested with a waiver naming the branch itself. Mutant: change it to `!waived_branches().is_empty()`. Every test still passes, so any waiver would lift the cap for every branch. Add a test where `.git/size-waiver` holds `other` and `feature` has 800 lines, expecting `FAIL size ... over the cap, split the PR` and exit 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "150-173",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `Size:` rule requires non-empty text after the colon, but no test uses an empty or whitespace-only `Size:` line. Mutant: drop `!why.trim().is_empty()`. Every test still passes, so a bare `Size:` would satisfy the 400-line rule. Add a case with 400 lines and the body line `Size:   `, expecting FAIL with `from 400 the body needs a \"Size: ...\" line`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "117-132",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Three untested paths. (1) `--body-file f --branch` with no value, a reversed order, or extra args should fall through to the usage exit 2; only `--branch x` alone is tried. (2) A `--branch` with no ref, such as `nosuch`, should exit 2 with `no merge base`; no test covers it. (3) The md-only 1,001-line cap and the `GIT_TRUNK` override are not exercised through `--body-file`. `fail_at` comes from `added_lines`, so these may be covered elsewhere. I did not trace that. A test for (2) would be `check(tmp.path(), GOOD, Some(\"nosuch\"))` on a `sized` repo, asserting code 2 and stderr containing `no merge base`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "58-102",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`dash_hits` is only tested with U+2014 in a draft body. Mutant: remove `'\\u{2013}'` from the dash list. The PR-mode en dash test, if one exists in `ready_check.rs`, would still catch it. I did not confirm that. A body with no `## Merge danger` heading yields only the heading error and no closing-line error (`danger.is_some() &&`). That is also untested, so dropping the `danger.is_some()` guard goes unnoticed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/skills/pr-description/SKILL.md",
+      "line": "53",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The sentence \"End the body, after the closing line and a blank line ... with one `Proof:` line\" sits under `### Done`. The body-rules bullet on `Size:` says to put it \"before the closing line\", while ready-check.md and the template say a `Size:` line counts anywhere in the body. The wording differs across the four places the rule is written, though none contradicts another.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "25-29",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment on `body_layout` says \"The rule is written here and in the `pr-description` template\". The rule is also written in `.github/PULL_REQUEST_TEMPLATE.md`, the skill and `ready-check.md`. The comment is true but names only one other place, so someone editing the rule would not know to update the other three. Pointing at all four would keep them in sync.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "19-27, 95-101",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`fails_each_layout_error_and_exits_1` runs `check` and then `body_row` on every case. `body_row` creates a second TempDir and spawns the hook binary a second time on the same body. Take the body row from the first `out.stdout`, using the same `find(|l| l.contains(\" body: \"))` that `size_row` already does for the `size` row. A shared `row(&out, \" body: \")` helper replaces both `body_row` and `size_row`. Then `takes_each_closing_line` can call `check` once per line the same way. Delta: about -8 +3. The cases stay the same, and so does what they cover.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check_draft.rs",
+      "line": "64-66, 87-89",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Five cases hit the same `issue_line` rejection and the same `NO_CLOSING` message: `Closes #1.`, `Closes #1 and more`, `No issue.`, `Refs #` and `No issue now`. Each one is a failed `strip_prefix`/digits check or a failed equality. Keep `Closes #1.` (the period rule), `Refs #` (the empty-number rule) and one of the trailing-text cases, and drop the other two. Delta: -6. The same branches stay covered.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "review-qa reported that `git rev-parse HEAD` failed in its sandbox (bwrap error on `.git/config.worktree.lock`), so it could not build full-SHA permalinks; the orchestrator supplied them in the consolidated body."
+    }
+  ],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.506011899999999,
+  "duration_ms": 375274,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 20835,
+    "cache_read": 417172,
+    "cache_creation": 63981,
+    "total": 502004
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 120,
+      "output": 61250,
+      "cache_read": 1967528,
+      "cache_creation": 227562,
+      "cost_usd": 2.9487386000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 58,
+      "output": 15955,
+      "cache_read": 446748,
+      "cache_creation": 141173,
+      "cost_usd": 0.5572733000000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 349 -- tools/hooks-rs/src/ready_check.rs .claude/worker/worker-prompt.md"
+    }
+  ]
+}
