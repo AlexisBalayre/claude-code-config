@@ -230,7 +230,7 @@ fn fails_with_the_install_line_when_it_can_neither_fetch_nor_build() {
 }
 
 #[test]
-fn installs_hooks_that_run_the_binary_of_the_checkout_they_fire_in() {
+fn installs_hooks_that_run_the_binary_of_the_main_checkout() {
     let repo = Repo::new("setup-hooks", Some(0));
     assert_eq!(repo.setup("fail", "fail").code, 0);
     executable(&repo.binary(), REFUSING_HOOKS);
@@ -259,11 +259,27 @@ fn installs_hooks_that_run_the_binary_of_the_checkout_they_fire_in() {
     let linked = repo.path("linked").display().to_string();
     let out = repo.git("repo", &["worktree", "add", "-q", &linked]);
     assert_eq!(out.code, 0, "{}", out.text());
+    executable(
+        &repo.path("linked/.claude/bin/claude-hooks"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    for args in [
+        &["commit", "--allow-empty", "-qm", "a"][..],
+        &["push", "-q", &remote, "HEAD:refs/heads/y"],
+    ] {
+        fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+        let out = repo.git("linked", args);
+        assert_ne!(out.code, 0, "{}", out.text());
+        assert!(repo.hooks_log().starts_with("pre-"), "{}", out.text());
+    }
+
+    // The worktree's own copy does not stand in for a missing one.
+    fs::remove_file(repo.binary()).expect("remove main's binary");
     let out = repo.git("linked", &["commit", "--allow-empty", "-qm", "a"]);
     assert_ne!(out.code, 0, "{}", out.text());
     assert!(
         out.stderr
-            .contains("linked/.claude/bin/claude-hooks is missing: run bash setup.sh"),
+            .contains("repo/.claude/bin/claude-hooks is missing: run bash setup.sh in "),
         "{}",
         out.text()
     );
@@ -503,10 +519,10 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
     assert_eq!(repo.setup("fail", "fail").code, 0);
     repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
     repo.git("repo", &["worktree", "add", "-q", "-b", "x", "../wt"]);
-    executable(&repo.path("wt/.claude/bin/claude-hooks"), REFUSING_HOOKS);
+    executable(&repo.binary(), REFUSING_HOOKS);
     // A worktree whose profile equals main's passes: each file is checked against the pin alone.
     let own = repo.path("wt/.claude/project.env");
-    fs::write(&own, "LINT_CMD=\"true\"\n").expect("write the worktree's project.env");
+    write(&own, "LINT_CMD=\"true\"\n");
     repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
     assert_eq!(repo.hooks_log(), "pre-commit\n", "the same lines refused");
     // The same from a subdirectory: the hook reads the profile relative to the checkout's top.
@@ -514,7 +530,7 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
     repo.git("wt/sub", &["commit", "--allow-empty", "-qm", "b2"]);
     assert_eq!(repo.hooks_log(), "pre-commit\npre-commit\n", "from sub");
 
-    // A worktree whose binary copy predates this change reads its own copy, so the pin covers it.
+    // A main binary older than the main-checkout read opens the worktree's file, so the pin covers it.
     fs::remove_file(repo.path("hooks.log")).expect("clear the log");
     fs::write(&own, "LINT_CMD=\"touch pwned\"\n").expect("write the worktree's project.env");
     let out = repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
@@ -532,7 +548,6 @@ fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
     );
     fs::copy(repo.path("repo/setup.sh"), repo.path("wt/setup.sh")).expect("copy setup.sh");
     assert_eq!(repo.setup_in("wt").code, 0);
-    executable(&repo.path("wt/.claude/bin/claude-hooks"), REFUSING_HOOKS);
     repo.git("wt", &["commit", "--allow-empty", "-qm", "b3"]);
     assert_eq!(
         repo.hooks_log(),
@@ -568,6 +583,18 @@ fn a_repository_whose_git_directory_is_elsewhere_pins_its_own_profile() {
     let out = repo.git("repo", &["commit", "--allow-empty", "-qm", "b"]);
     assert!(out.text().contains("changed since setup"), "{}", out.text());
     assert_eq!(repo.hooks_log(), "", "the binary ran after the change");
+
+    // No main checkout to find: a worktree runs its own binary.
+    fs::write(&env, "LINT_CMD=\"true\"\n").expect("write project.env");
+    repo.git("repo", &["worktree", "add", "-q", "-b", "x", "../wt"]);
+    write(&repo.path("wt/.claude/project.env"), "LINT_CMD=\"true\"\n");
+    let out = repo.git("wt", &["commit", "--allow-empty", "-qm", "c"]);
+    assert!(
+        out.stderr
+            .contains("wt/.claude/bin/claude-hooks is missing: run bash setup.sh in "),
+        "{}",
+        out.text()
+    );
 }
 
 #[test]
