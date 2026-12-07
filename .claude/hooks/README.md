@@ -35,7 +35,7 @@ worktree too: a binary rebuilt in a worktree changes nothing there, and main's i
 `setup.sh` in main. Only when the common git directory is not the main checkout's `.git` (a separate
 git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule) do they run the copy
 of the checkout they fire in. Git itself finds its directory through the worktree's `.git` file, so
-whoever can rewrite that file can make git run hooks and config of their choosing. The binary also
+whoever can rewrite that file can make git run hooks and config of their choosing; `worker-launch` denies a worker writes to it. The binary also
 serves `added-lines`,
 `check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`,
 `gate-lock`, `verify`, `store`, `audit`, `trunk-update`, `plugin-export`, `memory-lint`, `next-version` and the status line (`statusline`). Its
