@@ -8,6 +8,8 @@ A PR passes when:
   A head with more than 100 checks fails, since only the first 100 are read.
   A failed `PR size` on a branch the `size-waiver` file lists is left out (with a `WARN` line);
 - the `claude-review` status of the head commit is a success that counts no important finding, and the newest posted review is on that commit.
+  The count is the text after the last `; ` of the status description (the whole description when it holds none), so a verdict CI kept from an earlier head (`Verdict kept from <sha>; 2 important finding(s)`) counts its importants.
+  A success whose description starts `Verdict kept from ` also covers the review line when the bot has posted a review on any earlier commit: CI keeps a verdict on a head it posts no review on, and `board` does not call that head stale.
   Without a success there, the `claude-review`, `review` and `importants` lines also pass, and say so, on a PR comment whose whole text is `/approve <full 40-character head id>` in lowercase, from a user (never a bot) who is its owner, a member or a collaborator, among the newest 100 comments; that comment also excuses a `claude-review` status that makes the merge state `UNSTABLE`.
   A failing `review` line then prints the comment to post;
 - every review thread is resolved;
