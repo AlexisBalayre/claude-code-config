@@ -263,12 +263,16 @@ fn installs_hooks_that_run_the_binary_of_the_main_checkout() {
         &repo.path("linked/.claude/bin/claude-hooks"),
         "#!/bin/sh\nexit 0\n",
     );
-    for args in [
-        &["commit", "--allow-empty", "-qm", "a"][..],
-        &["push", "-q", &remote, "HEAD:refs/heads/y"],
+    std::os::unix::fs::symlink(repo.path("linked"), repo.path("alias")).expect("link the worktree");
+    std::os::unix::fs::symlink(repo.path("repo"), repo.path("main-alias")).expect("link main");
+    for (dir, args) in [
+        ("linked", &["commit", "--allow-empty", "-qm", "a"][..]),
+        ("linked", &["push", "-q", &remote, "HEAD:refs/heads/y"]),
+        ("alias", &["commit", "--allow-empty", "-qm", "a"]),
+        ("main-alias", &["commit", "--allow-empty", "-qm", "a"]),
     ] {
         fs::remove_file(repo.path("hooks.log")).expect("clear the log");
-        let out = repo.git("linked", args);
+        let out = repo.git(dir, args);
         assert_ne!(out.code, 0, "{}", out.text());
         assert!(repo.hooks_log().starts_with("pre-"), "{}", out.text());
     }

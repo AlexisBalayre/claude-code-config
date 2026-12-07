@@ -33,7 +33,7 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 `setup.sh` installs run its `pre-commit` and `pre-push` from the main checkout's copy, from a
 worktree too: a binary rebuilt in a worktree changes nothing there, and main's is updated by running
 `setup.sh` in main. Only when the common git directory is not the main checkout's `.git` (a separate
-git dir, a bare repository, one cloned into `<dir>/.git` included, a submodule) do they run the copy
+git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule) do they run the copy
 of the checkout they fire in. Git itself finds its directory through the worktree's `.git` file, so
 whoever can rewrite that file can make git run hooks and config of their choosing. The binary also
 serves `added-lines`,
