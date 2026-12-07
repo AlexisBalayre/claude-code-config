@@ -1,0 +1,148 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T12:47:11.033Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47822675719",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47822675719",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ddfa05e6b5995d72ad9062801979e0086a33c56f",
+  "source": "pr",
+  "pr_number": 373,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "15",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "An owner cut holds for one round only. The next record drops the cut entry from the carry, so a later full round can raise the same finding as new and block the merge again, even though the owner's `review-cut:` comment still stands. The sentence \"a later full round can raise it again as new, and the owner then cuts it again\" also misstates what happens: a standing comment applies again by itself once the entry is carried and its `file:line` is unchanged. Keeping `cut`/`overruled` entries in the carry set would close this without changing the status count.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "115-122",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"Importants carry across every round\" does not hold when the previous round was partial or errored. `newestCleanRecord` skips such records, so the next round names an older clean record and drops the importants the partial round raised. This is one more case of the declared limit \"a quick or area-restricted review is never the prior\" (tools/review/README.md, preflight row).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"Every round after the first carries the open importants forward\" overstates the rule. A round whose only earlier records are partial (quick or area-restricted) or errored has no prior record and carries nothing. Suggested wording: \"Every round that has a prior full-coverage record carries its open importants forward.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/full-round-names-the-prior.test.ts",
+      "line": "66",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test asserts the incremental Mode line after the `priorNote` refactor in review-preflight.script.ts. A mutant that drops `${priorNote}` from the incremental branch passes the suite, yet the carry depends on that line. Add an `@claude review` (non-full) case that expects `Mode: incremental from <prior> (prior record: records/1.json on origin/ci/review-metrics)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/full-round-names-the-prior.test.ts",
+      "line": "52-64",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test discards the `spawnSync` result, so a preflight crash shows up only as an ENOENT on the missing output file, with no exit status or stderr. Check `run.status` and include `run.stderr` in the failure.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/.claude-plugin/plugin.json",
+      "line": "3",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR bumps plugins/core from 1.0.11 to 1.0.12, but nothing else under plugins/core changes, so the release carries no content change. Drop the bump unless it is needed to clear a version collision with the trunk.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not read docs/conventions/core.md, testing.md, the ADRs or the writing-for-agents skill. It judged the prose against the diff and code only, and left the test files to qa."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The requirements reviewer raised as important that a partial or errored prior record's importants do not carry. Consolidation downgraded it to nit as one more case of a declared limit: tools/review/README.md says \"a quick or area-restricted review is never the prior\". No important was left, so no validator ran."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9501507999999994,
+  "duration_ms": 228935,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 12996,
+    "cache_read": 340177,
+    "cache_creation": 63817,
+    "total": 417004
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 96,
+      "output": 42262,
+      "cache_read": 1911002,
+      "cache_creation": 235609,
+      "cost_usd": 2.5973204
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 10110,
+      "cache_read": 356854,
+      "cache_creation": 86378,
+      "cost_usd": 0.35283040000000004
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cd /home/runner/work/claude-code-config/claude-code-config; grep -rnEi \"(full|incremental).{0,80}(prior|carr)|(prior|carr).{0,80}(full|incremental)\" plugins .claude/skills/ready-check tools/review/src"
+    }
+  ]
+}
