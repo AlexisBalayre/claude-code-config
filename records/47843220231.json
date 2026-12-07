@@ -1,0 +1,101 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T14:37:13.387Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47843220231",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47843220231",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ba6fe50f02b61073204315c3af58d4d79afe54e1",
+  "source": "pr",
+  "pr_number": 373,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "704db954c176b12f7bebbf6750faf0c595413d6e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "56",
+      "description": "A cut or overruled entry now stays in the carry, and \"with the comment gone\" it goes back to being judged normally. But line 56 also tells the orchestrator to put the issue number, or \"the owner overruled it\", in the entry's `description`, and every later round copies that description forward. When the cut lapses, the entry comes back `unresolved` without the original finding text. No round can then mark it fixed, and the body lists it as \"`<file:line>`: the owner overruled it\" under \"earlier important finding still open\".",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "56",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "SKILL.md:56 adds the cut or overrule note to the finding's description but never says to take it out when the owner's comment goes away. Once the comment is gone or edited, the entry turns `unresolved` and line 57 copies its description forward, note included. The poster then lists a still-open blocker that says \"the owner overruled it\" (or shows a cut issue number). The next round's judge also reads that sentence while deciding whether the owner overruled it.",
+      "body": "**The cut or overrule note outlives the owner's comment and ends up on an open blocker.**\n\nLine 56 now keeps the finding's text and adds the note once:\n\n> Keep the finding's text in the `description` and add to it, once: for a cut the issue number, for an overrule \"the owner overruled it\". [...] Mark it so again on every later round while the owner's comment stands, keeping the entry's `file` and `line`; with the comment gone, judge the entry like any other;\n\nNothing says to remove the note when the comment lapses:\n\n1. **The comment lapses.** The owner deletes the comment or edits it. §3 counts an owner comment only when its `includesCreatedEdit` is false, so fixing a typo in a `review-overrule:` line is enough to lapse it. The entry then falls to the `unresolved` bullet, which says to \"Copy each entry's `description` from the prior record (its finding's, or its carried entry's)\" (line 57). The carried description still holds the note.\n   https://github.com/AlexisBalayre/claude-code-config/blob/ba6fe50f02b61073204315c3af58d4d79afe54e1/plugins/review/skills/pr-ci-review/SKILL.md#L51-L57\n2. **The author sees it as an open blocker.** `openPriors` keeps every `unresolved` entry, and `openPriorLines` prints its `description` unchanged under \"earlier important finding still open\". So a blocker that counts against the merge says the owner overruled it, or shows a `#<issue>` that reads as already cut.\n   https://github.com/AlexisBalayre/claude-code-config/blob/ba6fe50f02b61073204315c3af58d4d79afe54e1/tools/review/src/review-body.utils.ts#L124-L141\n3. **The next judge reads it too.** \"Judge the entry like any other\" is done by a model reading that same description, along with every reviewer briefed with it. Text saying \"the owner overruled it\" nudges the model toward marking the entry `overruled` again with no owner comment behind it, which undermines \"only the owner counts\".\n4. **\"Once\" blocks a re-cut.** If the owner later posts a new `review-cut:` naming another issue, the old `#<issue>` is still in the text. \"Add to it, once\" then reads as already done, so the new number may never be recorded.\n\nAlso, \"keeping the entry's `file` and `line`\" leaves `description` off the list of fields a later cut round keeps. Only the earlier sentence implies it. The suggestion makes both points explicit.",
+      "suggestion": "  - `resolved` with `resolution` `cut` or `overruled` when an owner cut (above) names this finding's `file:line`. Only the owner counts, never a collaborator's word. Keep the finding's text in the `description` and add to it, once: for a cut the issue number, for an overrule \"the owner overruled it\". A cut resolves only a carried-forward prior important. Mark it so again on every later round while the owner's comment stands, keeping the entry's `file`, `line` and `description`; with the comment gone, take that note back out of the `description` and judge the entry like any other;"
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "56",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The phrase \"add to it, once\" does not say who adds the note or when. The next clause has later rounds mark the entry again, starting from a description that already holds the note, so a model could append the note again on every round. It could also read \"once\" as once per round and strip and re-add it. Say that a carried description that already holds the note stays as copied.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "The delta base from the Mode line (704db954c176b12f7bebbf6750faf0c595413d6e, the prior head replayed onto the merge base) is not in this checkout, so `git diff 704db954..HEAD` failed with 'Invalid revision range'. The orchestrator used commit 74810a2 as the delta instead, because the only other commit since the prior head 3b4a2d5 is ba6fe50, a merge of main. The delta's coverage did not shrink."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0661140999999998,
+  "duration_ms": 151528,
+  "num_turns": 10,
+  "tokens": {
+    "input": 14,
+    "output": 7467,
+    "cache_read": 297641,
+    "cache_creation": 40089,
+    "total": 345211
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 15301,
+      "cache_read": 519671,
+      "cache_creation": 97041,
+      "cost_usd": 1.0155862
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 812,
+      "cache_read": 12549,
+      "cache_creation": 16458,
+      "cost_usd": 0.0505279
+    }
+  ],
+  "permission_denials": []
+}
