@@ -230,6 +230,20 @@ fn write_or_refuse(path: &Path, text: &str) {
     }
 }
 
+/// Write the launch's MCP config, which can hold literal tokens, readable by its owner only.
+/// A relaunch reuses the file, which a creation mode leaves as it was, so the mode is set on the
+/// open file before the write.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(Permissions::from_mode(0o600))?;
+    file.write_all(text.as_bytes())
+}
+
 /// Read a file of a worktree, which a worker can have replaced with a link to a pipe or a device
 /// (a read would hang the launch while it holds the queue lock) or with a file of any size. The
 /// file is opened without blocking and read only when the open handle is a regular file of at most
@@ -929,7 +943,13 @@ pub fn run(args: &[String]) {
         .chain([format!("{work}/merge-command.{name}")])
         // The two sides worker-merge --resolved reads back.
         .chain([format!("{work}/merge-conflict.{name}")])
-        .chain([format!("{start}/.claude"), exe_path.clone()])
+        // The worktree's .git file names its git dir, so a rewrite picks the hooks and config
+        // git takes there.
+        .chain([
+            format!("{start}/.git"),
+            format!("{start}/.claude"),
+            exe_path.clone(),
+        ])
         .collect();
 
     // The handoffs directory is outside the worktree, where acceptEdits stops: the worker's
@@ -1065,7 +1085,8 @@ pub fn run(args: &[String]) {
     let prompt_file = launch.join(format!("{name}.prompt.md"));
     write_or_refuse(&settings_file, &format!("{settings:#}\n"));
     let mcp_file = launch.join(format!("{name}.mcp.json"));
-    write_or_refuse(&mcp_file, &mcp_config);
+    write_private(&mcp_file, &mcp_config)
+        .unwrap_or_else(|error| refuse(&format!("{}: {error}", mcp_file.display())));
     write_or_refuse(
         &prompt_file,
         &prompt
