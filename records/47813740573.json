@@ -1,0 +1,139 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T11:53:31.872Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47813740573",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47813740573",
+  "actor": "AlexisBalayre",
+  "commit_sha": "14553d2d3edf1dbd457589f27694fa2d8ef5ae1e",
+  "source": "pr",
+  "pr_number": 374,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "236-245",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "On a relaunch over an older 0644 MCP copy, set_permissions does not revoke a descriptor another local user opened while it was 0644, so they can still read the new tokens after write_all; writing `<name>.mcp.json.new` with create_new(true) and mode 0600 and renaming it over the target would close this (and stop following a link at the path).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "227-245, 1093-1094",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`write_private` has one caller and its call site repeats `write_or_refuse`'s `refuse(&format!(\"{}: {error}\", path.display()))` arm; folding the 0600 open+set_permissions into `write_or_refuse` (or giving it a mode parameter) removes the second helper and the duplicate error handling (about -5 to -8 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1532-1540",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`the_worktree_git_file_is_denied_to_the_sandbox_and_the_file_tools` largely duplicates the Fixture's expected deny list (line 264 now includes `{tree}/.git`), which existing exact-equality denyWrite tests already assert; keep at most the `Edit(/{file})` assertion if no existing test covers the permission deny exactly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1542-1554",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The mode test pre-creates the copy, so removing only `.mode(0o600)` from `write_private` still passes (set_permissions alone yields 0600); the only gap is an unobservable brief window where a fresh file is 0644 before the chmod.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "38",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The inserted clause \"; `worker-launch` denies a worker writes to it. The binary also\" stretches a line to about 150 columns while the surrounding text is hard-wrapped near 100; re-wrap to match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "922-928",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "On Linux, the own admin dir's `commondir`/`gitdir` file denies can be bypassed by renaming `.git/worktrees/<id>` (or `.git/worktrees`) inside the writable main `.git` and recreating `<id>/` with a worker-chosen `commondir`, the very rename gap the code comment names; the new docs/workflow.md:76 sentence (\"denies ... the admin directory's `commondir` and `gitdir`\") reads as if that route were closed. The PR's own `{start}/.git` deny is not affected.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5641587000000006,
+  "duration_ms": 193548,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 12371,
+    "cache_read": 215105,
+    "cache_creation": 72914,
+    "total": 300400
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 86,
+      "output": 41528,
+      "cache_read": 1242300,
+      "cache_creation": 195441,
+      "cost_usd": 2.2753110000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 32,
+      "output": 6303,
+      "cache_read": 186437,
+      "cache_creation": 82844,
+      "cost_usd": 0.2888477
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 374 -- tools/hooks-rs"
+    }
+  ]
+}
