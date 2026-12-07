@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { replayOnTrunk } from "@src/rebase-only.utils";
@@ -42,6 +42,7 @@ function rebuild(expected: string) {
     env: {
       ...ENV,
       GIT_AUTHOR_NAME: "elsewhere",
+      GIT_AUTHOR_DATE: "@1000000000 +0000",
       GIT_COMMITTER_DATE: "@1000000000 +0000",
       GITHUB_WORKSPACE: model,
       REPLAY_PRIOR: prior,
@@ -49,6 +50,44 @@ function rebuild(expected: string) {
       MERGE_BASE: mergeBase,
     },
   });
+}
+
+// The preflight on the gate clone, with `reviewed` as the PR's one reviewed head.
+function preflight(reviewed: string): string {
+  git(gate, "checkout", "-q", "--orphan", "metrics");
+  git(gate, "rm", "-rfq", ".");
+  mkdirSync(join(gate, "records"));
+  const record = { pr_number: 1, commit_sha: reviewed, timestamp: "2026-01-01T00:00:00Z" };
+  writeFileSync(join(gate, "records/1.json"), JSON.stringify(record, null, 2));
+  git(gate, "add", "records");
+  git(gate, "commit", "-qm", "record");
+  git(gate, "update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
+  git(gate, "checkout", "-q", "pr");
+  git(gate, "branch", "-qD", "metrics");
+
+  const dir = mkdtempSync(join(root, "preflight-"));
+  const head = git(gate, "rev-parse", "HEAD");
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh\ncase "$*" in\n*headRefOid*) echo '{"headRefOid":"${head}"}' ;;\n*baseRefName*) echo '{"baseRefName":"main"}' ;;\nesac\n`,
+    { mode: 0o755 },
+  );
+  const output = join(dir, "output.txt");
+  const script = join(PACKAGE_DIR, "src/review-preflight.script.ts");
+  const run = spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [script], {
+    cwd: PACKAGE_DIR,
+    encoding: "utf8",
+    env: {
+      ...ENV,
+      PATH: `${dir}:${process.env.PATH}`,
+      GITHUB_WORKSPACE: gate,
+      GITHUB_OUTPUT: output,
+      REVIEW_PR_NUMBER: "1",
+      REVIEW_TRIGGER: "opened",
+    },
+  });
+  expect(run.status, run.stdout + run.stderr).toBe(0);
+  return readFileSync(output, "utf8");
 }
 
 beforeAll(() => {
@@ -84,5 +123,21 @@ describe("the preflight's trunk replay in the model job's clone", () => {
     const run = rebuild("1".repeat(40));
     expect(run.status).toBe(1);
     expect(run.stdout).toContain("::error::");
+  });
+});
+
+describe("the preflight's replay outputs", () => {
+  it("name the prior head and the replay after a trunk merge", () => {
+    const output = preflight(prior);
+    expect(output).toContain(`replay_prior=${prior}\n`);
+    expect(output).toContain(`replay_sha=${replay}\n`);
+    expect(output).toContain(`Mode: incremental from ${replay} `);
+  });
+
+  it("are absent when no merge follows the reviewed head", () => {
+    const reviewed = git(gate, "rev-parse", "HEAD~1");
+    const output = preflight(reviewed);
+    expect(output).toContain(`Mode: incremental from ${reviewed} `);
+    expect(output).not.toContain("replay_");
   });
 });
