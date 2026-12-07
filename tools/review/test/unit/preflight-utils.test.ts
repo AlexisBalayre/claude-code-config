@@ -10,7 +10,6 @@ import {
   porcelainPaths,
   positiveInt,
   reviewableChanges,
-  reviewedHeads,
   skippedLine,
   workflowPath,
 } from "@src/preflight.utils";
@@ -126,7 +125,6 @@ describe("decideMode", () => {
     isAncestor: true,
     hasMerges: false,
     trunkReplay: null,
-    rounds: 1,
   };
 
   it("resolves full when the PR has never been reviewed", () => {
@@ -141,10 +139,7 @@ describe("decideMode", () => {
   });
 
   it("re-reviews an already-reviewed head when a human asked by comment", () => {
-    expect(decideMode({ ...base, prior: record({ commit_sha: "bbb" }), trigger: "comment" })).toEqual({
-      kind: "full",
-      priorPath: "records/1.json",
-    });
+    expect(decideMode({ ...base, prior: record({ commit_sha: "bbb" }), trigger: "comment" })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("resolves incremental from the prior head on a clean fast-forward", () => {
@@ -156,24 +151,15 @@ describe("decideMode", () => {
   });
 
   it("honors an explicit full request over an eligible delta", () => {
-    expect(decideMode({ ...base, prior: record(), forceFull: true, rounds: 3 })).toEqual({
-      kind: "full",
-      priorPath: "records/1.json",
-    });
+    expect(decideMode({ ...base, prior: record(), forceFull: true })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("falls back to full when a rebase broke ancestry", () => {
-    expect(decideMode({ ...base, prior: record(), isAncestor: false, rounds: 3 })).toEqual({
-      kind: "full",
-      priorPath: "records/1.json",
-    });
+    expect(decideMode({ ...base, prior: record(), isAncestor: false })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("falls back to full when a merge in the delta brings in more than the base", () => {
-    expect(decideMode({ ...base, prior: record(), hasMerges: true, rounds: 3 })).toEqual({
-      kind: "full",
-      priorPath: "records/1.json",
-    });
+    expect(decideMode({ ...base, prior: record(), hasMerges: true })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("reviews from the prior head replayed on the base when the delta's merges only bring the base in", () => {
@@ -182,52 +168,6 @@ describe("decideMode", () => {
       fromSha: "ccc",
       priorPath: "records/1.json",
     });
-  });
-});
-
-describe("the full round every third head", () => {
-  const base = {
-    prior: record(),
-    headSha: "bbb",
-    trigger: "synchronize",
-    forceFull: false,
-    isAncestor: true,
-    hasMerges: false,
-    trunkReplay: null,
-  };
-
-  it.each([
-    [1, "incremental"],
-    [2, "incremental"],
-    [3, "full"],
-    [4, "incremental"],
-    [6, "full"],
-  ])("after %i reviewed heads a push is %s", (rounds, kind) => {
-    expect(decideMode({ ...base, rounds }).kind).toBe(kind);
-  });
-
-  it("hands the poster the prior head, not its replay", () => {
-    expect(decideMode({ ...base, rounds: 3, hasMerges: true, trunkReplay: "ccc" })).toEqual({
-      kind: "full",
-      priorPath: "records/1.json",
-      deltaBase: "aaa",
-    });
-  });
-
-  it("takes its turn on a plain comment's review of a new head too", () => {
-    expect(decideMode({ ...base, rounds: 3, trigger: "comment" }).kind).toBe("full");
-  });
-
-  it("counts each complete, non-errored head once", () => {
-    const records = [
-      record(),
-      record(),
-      record({ commit_sha: "bbb" }),
-      record({ commit_sha: "ccc", is_error: true }),
-      record({ commit_sha: "ddd", partial: true }),
-      record({ commit_sha: null }),
-    ];
-    expect(reviewedHeads(records)).toBe(2);
   });
 });
 

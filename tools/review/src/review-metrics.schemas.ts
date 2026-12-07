@@ -115,7 +115,7 @@ export const reviewSummarySchema = z.object({
   prior_importants: z
     .array(priorImportantSchema)
     .describe(
-      "When the Mode line names a prior record, on a full review too: its important findings (never one marked blocking: false) and its unresolved prior_importants entries, checked against the current head; an entry stays until a round marks it resolved. Empty with no prior record.",
+      "When the Mode line names a prior record: its important findings and its unresolved prior_importants entries, checked against the current head; an entry stays until a round marks it resolved. Empty with no prior record.",
     ),
   findings: z.array(findingSchema).describe("The confirmed findings the run acted on."),
   refuted_findings: z
@@ -173,16 +173,7 @@ export const metricsRecordSchema = z.object({
       "The areas a `@claude review` comment restricted the review to; empty when the orchestrator gated them. A quick or area-restricted record is a partial review, which the preflight never takes as the prior.",
     ),
   prior_importants: z.array(priorImportantSchema).nullable(),
-  findings: z
-    .array(
-      findingSchema.extend({
-        blocking: z
-          .literal(false)
-          .optional()
-          .describe("Set on an important the poster listed without blocking, being on code an earlier round read; no later round carries it."),
-      }),
-    )
-    .nullable(),
+  findings: z.array(findingSchema).nullable(),
   refuted_findings: z.array(refutedFindingSchema).nullable(),
   process_issues: z.array(processIssueSchema).nullable(),
   comments_posted_actual: z
@@ -220,7 +211,6 @@ export const metricsRecordSchema = z.object({
 /** The poster's hand-off to the metrics step, written as `posted.json`. */
 export const postedRecordSchema = z.object({
   comments_posted: z.number().int(),
-  not_blocking: z.array(z.number().int()).describe("Indexes into the summary's findings of the importants listed without blocking."),
 });
 
 export type ReviewerArea = z.infer<typeof reviewerAreaSchema>;

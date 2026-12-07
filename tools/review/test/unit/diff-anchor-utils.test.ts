@@ -1,4 +1,4 @@
-import { commentableLines, resolveAnchor, touchesDiff, trueLine } from "@src/diff-anchor.utils";
+import { commentableLines, resolveAnchor, trueLine } from "@src/diff-anchor.utils";
 import { describe, expect, it } from "vitest";
 
 describe("commentableLines", () => {
@@ -81,33 +81,5 @@ describe("trueLine", () => {
   it("returns null for an absent or non-numeric line", () => {
     expect(trueLine(null)).toBeNull();
     expect(trueLine("n/a")).toBeNull();
-  });
-});
-
-describe("touchesDiff", () => {
-  const diff = "@@ -5,2 +5,3 @@\n@@ -20,4 +21,0 @@\n";
-
-  it.each([
-    ["4", false],
-    ["5", true],
-    ["7", true],
-    ["8", false],
-    ["1-5", true],
-    ["2, 6", true],
-    ["21", true],
-    ["22", true],
-    ["23", false],
-  ])("line %s: %s", (line, touches) => {
-    expect(touchesDiff(line, diff)).toBe(touches);
-  });
-
-  it.each([null, "", "L5", "2, near the end"])("counts the unreadable %s as touching", (line) => {
-    expect(touchesDiff(line, "")).toBe(true);
-  });
-});
-
-describe("touchesDiff on a line no file has", () => {
-  it.each(["0", "42-40", "0-3"])("keeps %s blocking", (line) => {
-    expect(touchesDiff(line, "@@ -41 +41 @@\n")).toBe(true);
   });
 });

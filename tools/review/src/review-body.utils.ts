@@ -83,33 +83,17 @@ function plural(count: number, noun: string): string {
 
 export const DEFAULT_MAX_MINORS = 5;
 
-/** `earlier` holds the findings on code the delta of a full round left alone. */
-export function collapsedSections(
-  summary: ReviewSummary,
-  maxMinors = DEFAULT_MAX_MINORS,
-  earlier: ReadonlySet<Finding> = new Set(),
-): string[] {
+export function collapsedSections(summary: ReviewSummary, maxMinors = DEFAULT_MAX_MINORS): string[] {
   // Nits take the cap first: they are about this change, pre-existing ones are not.
-  const allNits = summary.findings.filter((finding) => finding.tag === "nit" && !earlier.has(finding));
-  const allEarlierNits = summary.findings.filter((finding) => finding.tag === "nit" && earlier.has(finding));
+  const allNits = summary.findings.filter((finding) => finding.tag === "nit");
   const allPreExisting = summary.findings.filter((finding) => finding.tag === "pre-existing");
   const nits = allNits.slice(0, maxMinors);
-  const earlierNits = allEarlierNits.slice(0, maxMinors - nits.length);
-  const preExisting = allPreExisting.slice(0, maxMinors - nits.length - earlierNits.length);
-  const shown = nits.length + earlierNits.length + preExisting.length;
-  const omitted = allNits.length + allEarlierNits.length + allPreExisting.length - shown;
+  const preExisting = allPreExisting.slice(0, maxMinors - nits.length);
+  const omitted = allNits.length + allPreExisting.length - nits.length - preExisting.length;
   const sections: string[] = [];
   if (nits.length > 0) {
     // description, not body: sub-important findings carry no body by contract.
     sections.push(...detailsBlock(`${plural(nits.length, "minor issue")} (not blocking)`, nits.map(findingLine)));
-  }
-  if (earlierNits.length > 0) {
-    sections.push(
-      ...detailsBlock(
-        `${plural(earlierNits.length, "minor issue")} on code an earlier round read (not blocking)`,
-        earlierNits.map(findingLine),
-      ),
-    );
   }
   if (preExisting.length > 0) {
     sections.push(
@@ -163,7 +147,6 @@ export function bodyLines(
   unanchored: Finding[],
   anchoredCount: number,
   maxMinors = DEFAULT_MAX_MINORS,
-  earlier: ReadonlySet<Finding> = new Set(),
 ): string[] {
   if (noVerdict !== null || summary === null) {
     const blockers = issueLines(summary);
@@ -195,10 +178,9 @@ export function bodyLines(
       ? `Incremental review of the changes since ${summary.incremental_from_sha.slice(0, 7)}. `
       : "";
 
-  const sections = collapsedSections(summary, maxMinors, earlier);
+  const sections = collapsedSections(summary, maxMinors);
   const open = openPriors(summary);
-  const unblocking = [...earlier].filter((finding) => finding.tag === "important");
-  if (anchoredCount + unanchored.length + open.length + unblocking.length + sections.length === 0) {
+  if (anchoredCount === 0 && unanchored.length === 0 && open.length === 0 && sections.length === 0) {
     return [`No issues found. ${scope}${coverage}`];
   }
 
@@ -219,14 +201,5 @@ export function bodyLines(
     lines.push(...openPriorLines(open));
   }
   if (lines.length === 0) lines.push("No blocking issues found.");
-  if (unblocking.length > 0) {
-    lines.push(
-      "",
-      `${plural(unblocking.length, "important finding")} on code an earlier round read (not blocking):`,
-      "",
-      // The one-line description: nothing here is a thread to work through.
-      ...unblocking.map((finding) => findingLine({ ...finding, body: null })),
-    );
-  }
   return [...lines, ...sections, "", `${scope}${coverage}`];
 }

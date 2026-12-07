@@ -12,7 +12,6 @@ import {
   porcelainPaths,
   positiveInt,
   reviewableChanges,
-  reviewedHeads,
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
@@ -268,7 +267,6 @@ async function main(): Promise<void> {
       hasMerges && priorSha !== null
         ? replayOnTrunk({ cwd: process.env.GITHUB_WORKSPACE, baseRef, prior: priorSha, mergeBase })
         : null,
-    rounds: reviewedHeads(records),
   });
 
   if (decision.kind === "skip-duplicate") {
@@ -327,7 +325,6 @@ async function main(): Promise<void> {
     "mode_line",
     decision.kind === "incremental" ? `Mode: incremental from ${decision.fromSha}${priorNote}` : `Mode: full${priorNote}`,
   );
-  if (decision.kind === "full" && decision.deltaBase) out("delta_base", decision.deltaBase);
 }
 
 // ESM-native `require.main === module`; keeps unit-test imports side-effect free.

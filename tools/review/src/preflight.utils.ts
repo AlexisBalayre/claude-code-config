@@ -130,19 +130,9 @@ export function ownMinors(records: PriorRecord[], before: string): MinorRange[] 
   return newestCleanRecord(records.filter((record) => record.commit_sha === before))?.minors ?? null;
 }
 
-/** Every this-many reviewed heads, a push is reviewed in full: heads 1, 4, 7. */
-const FULL_EVERY = 3;
-
-/** The PR's rounds: the heads a complete, non-errored review read. */
-export function reviewedHeads(records: PriorRecord[]): number {
-  const complete = records.filter((record) => !record.is_error && !record.partial && record.commit_sha !== null);
-  return new Set(complete.map((record) => record.commit_sha)).size;
-}
-
 export type ModeDecision =
   | { kind: "skip-duplicate"; priorPath: string }
-  /** `deltaBase` is set on the cadence's own full round only: new importants outside `deltaBase..HEAD` do not block it. */
-  | { kind: "full"; priorPath?: string; deltaBase?: string }
+  | { kind: "full"; priorPath?: string }
   | { kind: "incremental"; fromSha: string; priorPath: string };
 
 export function decideMode(args: {
@@ -154,15 +144,14 @@ export function decideMode(args: {
   hasMerges: boolean;
   /** The prior head replayed onto the merge base (`replayOnTrunk`), or null. */
   trunkReplay: string | null;
-  /** `reviewedHeads` of the PR's records. */
-  rounds: number;
 }): ModeDecision {
-  const { prior, headSha, trigger, forceFull, isAncestor, hasMerges, trunkReplay, rounds } = args;
+  const { prior, headSha, trigger, forceFull, isAncestor, hasMerges, trunkReplay } = args;
   if (prior === null || prior.commit_sha === null) return { kind: "full" };
+  // A full round names the prior record too, so open importants carry across it.
+  const full: ModeDecision = { kind: "full", priorPath: prior.path };
   // An already-reviewed head re-reviews only on an explicit human request: a
   // synchronize or opened retrigger of the same SHA has nothing new to look at,
   // while a comment is a person asking again on purpose.
-  const full = { kind: "full", priorPath: prior.path } as const;
   if (prior.commit_sha === headSha) {
     return trigger === "comment" ? full : { kind: "skip-duplicate", priorPath: prior.path };
   }
@@ -173,11 +162,7 @@ export function decideMode(args: {
   // merge of anything else has no such stand-in.
   if (!isAncestor) return full;
   const fromSha = hasMerges ? trunkReplay : prior.commit_sha;
-  if (fromSha === null) return full;
-  // The prior head, not its replay: the replay commit lives in this job's
-  // checkout only, so the poster replays it again.
-  if (rounds % FULL_EVERY === 0) return { ...full, deltaBase: prior.commit_sha };
-  return { kind: "incremental", fromSha, priorPath: prior.path };
+  return fromSha === null ? full : { kind: "incremental", fromSha, priorPath: prior.path };
 }
 
 // Never skipped, whatever a pattern says: the reviewers need these to judge the

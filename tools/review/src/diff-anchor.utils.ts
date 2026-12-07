@@ -44,38 +44,6 @@ export function resolveAnchor(commentable: number[], target: number): number | n
   return best;
 }
 
-/** A finding's `line` (`12`, `40-42`, `12, 40-42`) as ranges, or null when any part of it is something else. */
-function lineRanges(line: string | null): [number, number][] | null {
-  const ranges: [number, number][] = [];
-  for (const part of (line ?? "").split(",")) {
-    const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(part);
-    if (!match) return null;
-    const from = Number(match[1]);
-    const to = Number(match[2] ?? match[1]);
-    if (from < 1 || to < from) return null;
-    ranges.push([from, to]);
-  }
-  return ranges;
-}
-
-/**
- * Whether a finding's lines touch a `--unified=0` diff of its file. A deletion
- * hunk (`+n,0`) touches the lines either side of the cut. A line this cannot
- * read counts as touching: doubt keeps the finding blocking.
- */
-export function touchesDiff(line: string | null, diff: string): boolean {
-  const ranges = lineRanges(line);
-  if (ranges === null) return true;
-  return diff.split("\n").some((text) => {
-    const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(text);
-    if (!header) return false;
-    const start = Number(header[1]);
-    const count = header[2] === undefined ? 1 : Number(header[2]);
-    const end = count === 0 ? start + 1 : start + count - 1;
-    return ranges.some(([from, to]) => from <= end && to >= start);
-  });
-}
-
 /** The line a finding points at; a range such as `105-107` anchors at its start. */
 export function trueLine(line: string | null): number | null {
   const match = /^\s*(\d+)/.exec(line ?? "");

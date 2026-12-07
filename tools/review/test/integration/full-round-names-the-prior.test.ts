@@ -5,10 +5,9 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
-const NOTE = (path: string) => ` (prior record: ${path} on origin/ci/review-metrics)`;
 
-/** The preflight's outputs for a PR whose `heads` earlier heads were reviewed, the newest one its parent. */
-function preflight(heads: number) {
+/** The preflight's outputs for a PR whose parent head has a record, asked by `comment`. */
+function preflight(comment: string) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const repo = mkdtempSync(join(tmpdir(), "preflight-repo-"));
   const git = (...args: string[]) =>
@@ -30,17 +29,8 @@ function preflight(heads: number) {
   git("checkout", "-q", "--orphan", "metrics");
   git("rm", "-rqf", ".");
   mkdirSync(join(repo, "records"));
-  for (let index = 1; index <= heads; index++) {
-    const record = {
-      pr_number: 1,
-      commit_sha: index === heads ? prior : String(index).repeat(40),
-      timestamp: String(index),
-      is_error: false,
-      review_depth: "standard",
-      review_areas: [],
-    };
-    writeFileSync(join(repo, "records", `${index}.json`), JSON.stringify(record, null, 2));
-  }
+  const record = { pr_number: 1, commit_sha: prior, timestamp: "1", is_error: false };
+  writeFileSync(join(repo, "records", "1.json"), JSON.stringify(record, null, 2));
   git("add", "records");
   git("commit", "-q", "-m", "records");
   git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
@@ -62,24 +52,17 @@ function preflight(heads: number) {
       GITHUB_WORKSPACE: repo,
       GITHUB_OUTPUT: output,
       REVIEW_PR_NUMBER: "1",
-      REVIEW_TRIGGER: "opened",
-      REVIEW_COMMENT: "",
-      REVIEW_MAX_ROUNDS: "5",
+      REVIEW_TRIGGER: "comment",
+      REVIEW_COMMENT: comment,
     },
   });
-  return { written: readFileSync(output, "utf8"), prior };
+  return readFileSync(output, "utf8");
 }
 
-describe("the preflight's round count", () => {
-  it("asks for a full round with the prior record and its delta base after three heads", () => {
-    const { written, prior } = preflight(3);
-    expect(written).toContain(`mode_line=Mode: full${NOTE("records/3.json")}\n`);
-    expect(written).toContain(`delta_base=${prior}\n`);
-  });
-
-  it("stays incremental after two", () => {
-    const { written, prior } = preflight(2);
-    expect(written).toContain(`mode_line=Mode: incremental from ${prior}${NOTE("records/2.json")}\n`);
-    expect(written).not.toContain("delta_base=");
+describe("the preflight's Mode line", () => {
+  it("names the prior record on a requested full round", () => {
+    expect(preflight("@claude review full")).toContain(
+      "mode_line=Mode: full (prior record: records/1.json on origin/ci/review-metrics)\n",
+    );
   });
 });

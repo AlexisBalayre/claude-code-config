@@ -378,23 +378,3 @@ describe("an earlier important still unresolved", () => {
     expect(outcomeDescription(0)).toBe("no blocking issues");
   });
 });
-
-describe("findings on code an earlier round read", () => {
-  const important = finding({ description: "old important", body: "long body" });
-  const nit = finding({ tag: "nit", description: "old nit" });
-  const fresh = finding({ tag: "nit", description: "new nit" });
-  const earlier = new Set([important, nit]);
-  const body = bodyLines(summary({ findings: [important, nit, fresh] }), null, [], 0, 5, earlier).join("\n");
-
-  it("lists the important by its description, as not blocking", () => {
-    expect(body).toContain("No blocking issues found.");
-    expect(body).toContain("1 important finding on code an earlier round read (not blocking):");
-    expect(body).toContain("- `src/a.ts:10` (correctness): old important");
-    expect(body).not.toContain("long body");
-  });
-
-  it("gives its nits their own section, apart from the delta's", () => {
-    expect(body).toContain("<summary>1 minor issue (not blocking)</summary>");
-    expect(body).toContain("<summary>1 minor issue on code an earlier round read (not blocking)</summary>");
-  });
-});
