@@ -1219,7 +1219,20 @@ fn a_repository_whose_git_directory_is_elsewhere_reads_its_own_profile() {
 
 #[test]
 fn a_worktree_of_a_bare_clone_named_dot_git_reads_its_own_profile() {
-    let tmp = TempDir::new("deps-bare-dot-git");
+    reads_its_own_profile_beside(true);
+}
+
+#[test]
+fn a_worktree_of_a_git_dir_with_core_worktree_elsewhere_reads_its_own_profile() {
+    reads_its_own_profile_beside(false);
+}
+
+fn reads_its_own_profile_beside(bare: bool) {
+    let tmp = TempDir::new(if bare {
+        "deps-bare-dot-git"
+    } else {
+        "deps-core-worktree"
+    });
     let root = tmp.path().canonicalize().expect("resolve the scratch dir");
     executable(&root.join("bin/stub"), STUB);
     git(&root, &["init", "-q", "-b", "main", "origin"]);
@@ -1227,7 +1240,13 @@ fn a_worktree_of_a_bare_clone_named_dot_git_reads_its_own_profile() {
         &root.join("origin"),
         &["commit", "--allow-empty", "-qm", "a"],
     );
-    git(&root, &["clone", "-q", "--bare", "origin", "proj/.git"]);
+    if bare {
+        git(&root, &["clone", "-q", "--bare", "origin", "proj/.git"]);
+    } else {
+        git(&root, &["clone", "-q", "origin", "proj"]);
+        let elsewhere = root.join("origin").display().to_string();
+        git(&root.join("proj"), &["config", "core.worktree", &elsewhere]);
+    }
     git(
         &root.join("proj/.git"),
         &["worktree", "add", "-q", "-b", "x", "../wt"],

@@ -605,6 +605,21 @@ fn a_bare_clone_named_dot_git_is_not_a_main_checkout() {
         repo.0.path(),
         &["clone", "-q", "--bare", "repo", "proj/.git"],
     );
+    runs_the_worktrees_own(repo);
+}
+
+#[test]
+fn a_git_dir_whose_core_worktree_is_elsewhere_has_no_main_checkout_beside_it() {
+    let repo = Repo::new("setup-core-worktree", None);
+    git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
+    git(repo.0.path(), &["clone", "-q", "repo", "proj"]);
+    fs::create_dir(repo.path("elsewhere")).expect("create the work tree");
+    let elsewhere = repo.path("elsewhere").display().to_string();
+    git(&repo.path("proj"), &["config", "core.worktree", &elsewhere]);
+    runs_the_worktrees_own(repo);
+}
+
+fn runs_the_worktrees_own(repo: Repo) {
     git(&repo.path("proj/.git"), &["worktree", "add", "-q", "../wt"]);
     let binary = repo.path("proj/wt/.claude/bin/claude-hooks");
     executable(&binary, "#!/bin/sh\nexit 0\n");
@@ -615,7 +630,7 @@ fn a_bare_clone_named_dot_git_is_not_a_main_checkout() {
     fs::copy(repo.path("repo/setup.sh"), repo.path("proj/wt/setup.sh")).expect("copy setup.sh");
     assert_eq!(repo.setup_in("proj/wt").code, 0);
     executable(&binary, REFUSING_HOOKS);
-    // Neither the binary nor the pin may come from beside the bare repository.
+    // Neither the binary nor the pin may come from beside the git directory.
     write(
         &repo.path("proj/.claude/project.env"),
         "LINT_CMD=\"touch other\"\n",
