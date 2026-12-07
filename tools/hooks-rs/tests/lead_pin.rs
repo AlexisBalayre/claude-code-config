@@ -429,7 +429,7 @@ fn verify_reads_its_own_repository_to_decide_on_the_crate_s_gates() {
         "[package]\n",
     );
     write(
-        &fixture.tree.join(".claude/project.env"),
+        &fixture.main.join(".claude/project.env"),
         "SOURCE_EXTENSIONS=\"toml\"\nLINT_CMD=\"sh plant.sh\"\n",
     );
     write(
