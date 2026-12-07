@@ -1027,8 +1027,11 @@ pub fn run(args: &[String]) {
         ]);
     }
     // A sandboxed lead reaches tmux through excludedCommands entries in the user's settings,
-    // which every worker reads too. A worker running grant would grant its own request.
+    // which every worker reads too. A worker running grant would grant its own request. The
+    // spellings below must cover every one a loaded settings file allows: the checked-in
+    // .claude/settings.json allows the lead's reads as `.claude/bin/claude-hooks <verb>`.
     for verb in [
+        "board",
         "worker-launch",
         "worker-merge",
         "install-drafts",
@@ -1042,6 +1045,8 @@ pub fn run(args: &[String]) {
         deny.extend([
             format!("Bash({exe} {verb} *)"),
             format!("Bash(claude-hooks {verb} *)"),
+            format!("Bash(.claude/bin/claude-hooks {verb} *)"),
+            format!("Bash(./.claude/bin/claude-hooks {verb} *)"),
         ]);
     }
     // A sandboxed call that Claude Code runs without asking never reaches worker-permission, so
