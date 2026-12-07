@@ -1,0 +1,143 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T10:21:37.431Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47798268971",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47798268971",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f0ccbefadd81744a251fa7548799ab4237bf1613",
+  "source": "pr",
+  "pr_number": 370,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/settings.json",
+      "line": "24",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`board *` auto-allows `board --changes`. That mode moves the watch's own `board-seen.txt` record, so the actions it prints never reach `lead-inbox.txt`. board.md says of the watch's call \"no other caller should, or the watch would miss the actions it takes\". The intent only declares `--inbox` intentional.",
+      "body": "**`board *` covers more than the read-only calls the PR and #369 describe.**\n\nThe PR body accepts one side effect: `board --inbox` marks the lead-inbox lines read. The wildcard also admits these forms (`board.rs` `run`), and they now run without a prompt in every session that loads the checked-in settings: the lead, its subagents, and plain sessions in the clone.\n\n- **`board --changes` with no `--append`.** [`changed()`](https://github.com/AlexisBalayre/claude-code-config/blob/f0ccbefadd81744a251fa7548799ab4237bf1613/tools/hooks-rs/src/board.rs#L528-L557) prints the new action lines to the caller's stdout, then rewrites `board-seen.txt` with every current key.\n  - The watch's next cycle ([watch.rs#L66-L78](https://github.com/AlexisBalayre/claude-code-config/blob/f0ccbefadd81744a251fa7548799ab4237bf1613/tools/hooks-rs/src/watch.rs#L66-L78), `board --changes --append`) finds those keys already seen.\n  - So `#<n> ready`, `red`, `needs`, `threads` and `conflict` lines never reach `lead-inbox.txt`. Neither the `lead-board` mod nor the lead's Monitor delivers them.\n  - When a lead subagent makes the call, the lines are lost entirely.\n  - [board.md#L28](https://github.com/AlexisBalayre/claude-code-config/blob/f0ccbefadd81744a251fa7548799ab4237bf1613/.claude/hooks/commands/board.md#L28) warns about this: \"no other caller should, or the watch would miss the actions it takes\". Before this PR the call needed the user's approval.\n- **`board --notify <file>`** opens any path it is given with `.append(true).create(true)` ([board.rs#L699-L703](https://github.com/AlexisBalayre/claude-code-config/blob/f0ccbefadd81744a251fa7548799ab4237bf1613/tools/hooks-rs/src/board.rs#L699-L703)). That is a write, not a read. `Write`, `cp *` and `mv *` are already allowed, so it adds little reach, but it is outside the \"read-only\" claim.\n- **`board --changes --append`** appends to `lead-inbox.txt`. That is the watch's job, and an extra caller breaks the one-caller rule above.\n\nThe lead skill only needs bare `board` and `board --inbox`. Allow exactly those so the other forms keep prompting:\n\n[settings.json#L23-L24](https://github.com/AlexisBalayre/claude-code-config/blob/f0ccbefadd81744a251fa7548799ab4237bf1613/.claude/settings.json#L23-L24)",
+      "suggestion": "      \"Bash(.claude/bin/claude-hooks board --inbox)\","
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "23",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Bash(.claude/bin/claude-hooks board)` adds nothing next to `board *`: the repo's own `rule_matches` model (tests/worker_launch.rs L3332-3359) says a trailing ` *` also matches the bare call, and the worker deny relies on that. Having both forms implies the opposite belief. Drop the bare rule, or keep it only if `board *` is narrowed to exact forms such as `board --inbox`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1162-1189",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test asserts that workers keep `ready-check`. Adding it to the deny verb list would pass every test and break a worker's pre-push check. Add an assert to `the_leads_verbs_are_denied_to_the_workers_bash` that no deny rule contains `ready-check`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1009-1012",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment is appended to the older `grant` rationale, so one comment now gives two unrelated reasons. It also names the current allow list of `.claude/settings.json`, which goes stale when that list changes. A separate comment that states only the rule (deny every spelling a loaded settings file allows) would read more clearly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1013-1031",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The worker Bash deny names four spellings, so forms such as `../../.claude/bin/claude-hooks grant allow <id>` or `\"$PWD\"/.claude/bin/claude-hooks ...` match no deny. Sandboxed, they are harmless: the state directory is write-denied and tmux is out of reach. They become a gap only if the user's `excludedCommands` matches such a spelling. This PR closes two spellings and widens nothing.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1025",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Ticket: \"a worker still cannot run any of them but `ready-check`\", with the deny covering \"every program spelling the file allows\". The file also allows two bare calls, `Bash(.claude/bin/claude-hooks board)` and `Bash(.claude/bin/claude-hooks worker-tmux list)`. The worker deny emits only the `<program> <verb> *` form, so the bare calls may stay allowed to a worker.",
+      "refutation": "`worker-tmux list` matches the deny `<program> worker-tmux *` directly, since `list` is the argument. For bare `board`, the repo's own model of Claude Code matching (`rule_matches`, tests/worker_launch.rs L3332-3360) says a trailing ` *` also matches the bare command. Separately, `board::run` refuses any cwd under `.worktrees` (board.rs L579-585), where workers run."
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1162-1189",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: no test checks the PR's claim that every claude-hooks call the checked-in `.claude/settings.json` allows (bar the worker verbs) is denied to workers; the suite pins a hardcoded verb list, so a new lead allow added to settings.json without a matching deny in worker_launch.rs leaves the whole suite green.",
+      "refutation": "The gap only matters for a later edit to settings.json. Reverting any line this PR adds fails `the_leads_verbs_are_denied_to_the_workers_bash`, which checks every verb under all four spellings, as the PR's Done list claims. The only spelling the file allows, `.claude/bin/claude-hooks`, is covered."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.730368800000001,
+  "duration_ms": 284678,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 17829,
+    "cache_read": 334698,
+    "cache_creation": 63646,
+    "total": 416187
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 148,
+      "output": 60629,
+      "cache_read": 2524866,
+      "cache_creation": 266334,
+      "cost_usd": 3.2407531999999994
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 14323,
+      "cache_read": 360181,
+      "cache_creation": 124107,
+      "cost_usd": 0.4896156
+    }
+  ],
+  "permission_denials": []
+}
