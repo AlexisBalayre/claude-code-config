@@ -1,0 +1,123 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T12:58:47.123Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47824825351",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47824825351",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3b4a2d581e315a36c20d91313f94e239de2a57f2",
+  "source": "pr",
+  "pr_number": 373,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ddfa05e6b5995d72ad9062801979e0086a33c56f",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "56",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A cut or overruled entry now stays in the carry, and \"with the comment gone\" it goes back to being judged normally. But line 56 also tells the orchestrator to put the issue number, or \"the owner overruled it\", in the entry's `description`, and every later round copies that description forward. When the cut lapses, the entry comes back `unresolved` without the original finding text. No round can then mark it fixed, and the body lists it as \"`<file:line>`: the owner overruled it\" under \"earlier important finding still open\".",
+      "body": "With this delta, a `cut`/`overruled` entry stays in the carry on every later round, and once the owner's comment is gone it is \"judged like any other\". But the same bullet still tells the orchestrator to write the cut into the entry's `description`, replacing the finding's text:\n\n> For a cut put the issue number in the description, for an overrule \"the owner overruled it\". A cut resolves only a carried-forward prior important. Mark it so again on every later round while the owner's comment stands, keeping the entry's `file` and `line`; with the comment gone, judge the entry like any other;\n\nThe next bullet (SKILL.md:57) has each round copy `description` from the prior record \"since a later round has nothing else to judge it by\". A round reads only one prior record, so after the first cut round the original finding text is gone from the chain.\n\nBefore this delta that did not matter, because a cut entry left the carry on the next round. Now it can come back. The comment lapses if it is deleted, and also if it is edited: SKILL.md:51 counts an owner comment only when `includesCreatedEdit` is false, so fixing a typo in the issue number revokes the cut. The entry then turns `unresolved`:\n\n- `openPriors` (`tools/review/src/review-body.utils.ts:125-127`) counts it in the `claude-review` status, so `ready-check` blocks on it.\n- `openPriorLines` (`review-body.utils.ts:134-141`) shows it as \"`<file:line>`: the owner overruled it\" under \"earlier important finding still open\", which is a blocker with no stated concern.\n- A later round still has the `file:line`, but no text that says what the finding was, so it cannot tell whether the head fixes it.\n\nFix: keep the finding's description and append the cut or overrule to it, and list `description` among the fields that are kept on later rounds.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/3b4a2d581e315a36c20d91313f94e239de2a57f2/plugins/review/skills/pr-ci-review/SKILL.md#L56-L57\nhttps://github.com/AlexisBalayre/claude-code-config/blob/3b4a2d581e315a36c20d91313f94e239de2a57f2/tools/review/src/review-body.utils.ts#L125-L141",
+      "suggestion": "  - `resolved` with `resolution` `cut` or `overruled` when an owner cut (above) names this finding's `file:line`. Only the owner counts, never a collaborator's word. Keep the finding's `description` and append to it the issue number for a cut, or \"the owner overruled it\" for an overrule. A cut resolves only a carried-forward prior important. Mark it so again on every later round while the owner's comment stands, keeping the entry's `file`, `line` and `description`; with the comment gone, judge the entry like any other;"
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "15",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "REVIEW.md tells the owner a cut \"holds on every later round while the comment stands\". The orchestrator, however, only counts an owner comment whose `includesCreatedEdit` is false (SKILL.md:51). If the owner edits a cut comment, for example to fix the issue number, the comment still stands, but the cut stops counting. On the next round the important is blocking again, and REVIEW.md, the owner's rules, says nothing about why. SKILL.md:56's \"with the comment gone\" has the same blind spot for the orchestrator. Writing \"while the unedited comment stands (an edited one no longer counts; post a new one)\" in both places would make it match the actual rule.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "158",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The §9 `prior_importants` bullet now says \"its `prior_importants` entries that are `unresolved`, `cut` or `overruled`\". That mixes two vocabularies in one list. `unresolved` is a `status` value. `cut` and `overruled` are `resolution` values on a `status: resolved` entry. The same bullet then defines `status` as `resolved` or `unresolved`. Prose that tells the model to re-emit entries \"that are cut\" could lead it to write `status: \"cut\"`. §3 line 54 words it correctly: \"entries resolved with `resolution` `cut` or `overruled`\". Suggested fix: \"its `unresolved` entries and its entries resolved with `resolution` `cut` or `overruled`\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "118",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `prior_importants` describe string says \"its unresolved, cut or overruled prior_importants entries\". It mixes a `status` value (`unresolved`) with `resolution` values (`cut`, `overruled`) in one list, the same loose wording as SKILL.md §9. A model reading the schema could take `cut` for a status. Suggested wording: \"its unresolved entries and its entries resolved with resolution cut or overruled\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/review-retro/SKILL.md",
+      "line": "25",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "This PR introduces `SCHEMA_VERSION = 9` (`tools/review/src/review-metrics.script.ts:28`). The retro's note for it says only \"From schema 9, full rounds carry `prior_importants` too.\" With this delta, a `cut` or `overruled` entry is also repeated as `resolved` in every later record of the PR while the owner's comment stands. A retro that counts owner cuts or overrules from records would count one cut once per later round. The note should say that a schema 9 record repeats these entries, so they should be counted once per PR and `file:line`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not open `.claude/skills/writing-for-agents/SKILL.md` or line 31 of `tools/review/README.md`. It checked the prose against `docs/conventions/core.md`, which a system reminder had injected, and against the code."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.3916804999999999,
+  "duration_ms": 191027,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 8052,
+    "cache_read": 219674,
+    "cache_creation": 45365,
+    "total": 273101
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 40,
+      "output": 21255,
+      "cache_read": 570987,
+      "cache_creation": 119636,
+      "cost_usd": 1.2737323999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 2947,
+      "cache_read": 72431,
+      "cache_creation": 32486,
+      "cost_usd": 0.1179481
+    }
+  ],
+  "permission_denials": []
+}
