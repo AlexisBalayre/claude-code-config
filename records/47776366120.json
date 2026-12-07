@@ -1,0 +1,169 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T08:05:53.752Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47776366120",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47776366120",
+  "actor": "AlexisBalayre",
+  "commit_sha": "aae81e1dbc43c338d6d053ab111c6d1693eb1c60",
+  "source": "pr",
+  "pr_number": 365,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "9c31deb487164ef5606306cd6c7f80aa66a2995c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": "3, 13-14",
+      "description": "worker-secrets.md still says \"Event: `PreToolUse`, matcher `Bash`\" and \"Any other tool gets no decision\", which this PR made false: the hook now also runs on `mcp__.*` and denies an MCP call that carries a review marker, `frozen-allow` or `size-waiver`, a merge or enqueue tool name, or a merge mutation or `/merge` path.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "995-1009",
+      "description": "The `ask` rules are built from the raw server names in `WORKER_MCP_CONFIG`. Claude Code names a server's tools after a rewritten name, and reads a rule by splitting on `__`. So a server named `github.com`, `my tracker` or `a__b` gets a rule that matches none of its tools. An allow rule the worker inherits then runs its calls unasked, and since this delta dropped the `/merge` refusal, a REST merge by path runs with no grant at all. A config that fails to parse also launches with no `ask` rule instead of stopping the launch.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "973",
+      "description": "Test adequacy: the `\\n`/`\\t`/`\\r` blanking is unpinned.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "949-952",
+      "description": "Test adequacy: a key is scanned, but no test shows it.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1009-1013",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The server-name guard still lets through names whose `mcp__<name>` ask rule matches none of the server's tools: a name ending in `_` (`a_`, `_`). Claude Code joins server and tool with `__` and splits on the first `__` when it matches a rule, so tools of `a_` read as server `a`. Unasked tools are the same gap the prior important raised.",
+      "body": "**A server name ending in `_` still gets an `ask` rule that matches none of its tools.**\n\nThe new guard refuses an empty name, a name holding `__`, and characters outside `[A-Za-z0-9_-]`:\n\n```rust\nif name.is_empty()\n    || name.contains(\"__\")\n    || !name\n        .chars()\n        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')\n```\n\nThe `__` that matters, though, is the one the name forms with the separator after it. A tool is named `mcp__<server>__<tool>`, and Claude Code reads both a rule and a tool name by splitting on `__` (medium confidence: Claude Code internals, not settled in this repo):\n- Server `gh_`, tool `create_issue`: the tool is `mcp__gh___create_issue`. It splits as `mcp`, `gh`, `_create_issue`, so its server reads as `gh`. The rule `mcp__gh_` reads as server `gh_`, so they never match.\n- Server `_`: `mcp_____x` splits to an empty server, so nothing matches.\n- A leading `_` (`_a`) is fine: `mcp___a__x` splits as `mcp`, `_a`, `x`.\n\n**Consequence.** The launch accepts the config and writes a rule that does nothing. With an inherited allow rule for that server's tools (e.g. a per-tool always-allow `mcp__gh___create_issue`), the call runs with no prompt, so the `PermissionRequest` hook `worker-permission` never sees it and the lead's grant is skipped. `worker-secrets` on `mcp__.*` still blocks merges and markers, but a write to another ticket or a read gets through. That contradicts the PR body (\"every MCP call of a worker but a write on its own ticket needs the lead's grant, a read included\") and the new `worker-launch.md` sentence (\"a rule that matched nothing would leave the calls unasked\").\n\n`an_mcp_config_the_ask_rules_cannot_name_stops_the_launch` (`tests/worker_launch.rs`) tries `a__b` but no trailing-`_` name.\n\n**Fix.** Refuse a name that does not round-trip: `format!(\"mcp__{name}__x\").split(\"__\")` must give exactly `[\"mcp\", name, \"x\"]`. Within the allowed characters, that means the name is non-empty, holds no `__`, and does not end in `_`. Add `a_` and `_` to the test, and update the refusal message and the doc sentence.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/aae81e1dbc43c338d6d053ab111c6d1693eb1c60/tools/hooks-rs/src/worker_launch.rs#L1008-L1020",
+      "suggestion": "        if name.is_empty()\n            || name.contains(\"__\")\n            || name.ends_with('_')\n            || !name\n                .chars()\n                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "974",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: dropping `.replace(\"\\\\\\r\\n\", \"\")` leaves every test passing.",
+      "body": "**Test adequacy: the CRLF continuation join is unpinned, and dropping it changes a verdict.**\n\nThis fix adds two joins before the blanking in `mcp_users_own`:\n\n```rust\n.replace(\"\\\\\\r\\n\", \"\")\n.replace(\"\\\\\\n\", \"\")\n.replace(['\\n', '\\t', '\\r'], \" \");\n```\n\nThe only continuation test, in `a_merge_in_an_mcp_input_is_refused_and_a_read_or_prose_is_not` (`tests/worker_permission_ticket.rs`), is `format!(\"review-cut\\\\\\n{}\", ':')`. It has no CR, so the `\\\\\\n` join alone satisfies it. No other test in `tools/hooks-rs` has a backslash before a CR. The `\"\\rmergePullRequest\\r\\n\"` case matches the mutation regex whatever is blanked.\n\nThe mutant is not equivalent. Without L974, `review-cut\\<CR><LF>:` misses the `\\\\\\n` join, blanks to `review-cut\\  :`, and `names_review_marker` (whose `join_continuations` only joins `\\`+LF) then sees `review-cut  :`, which is no marker. The call takes the grant route instead of being denied.\n\n**Missing test**, next to `continued` in the new deny loop (the `:` is built, so no file holds the marker):\n\n```rust\nlet continued_crlf = format!(\"review-cut\\\\\\r\\n{}\", ':');\n// in the input list:\njson!({\"id\": \"12\", \"body\": continued_crlf}),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/aae81e1dbc43c338d6d053ab111c6d1693eb1c60/tools/hooks-rs/src/worker_permission.rs#L973-L976",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1002-1019",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new refusals (config does not parse, no `mcpServers` object, bad server name) run after the worktree is created (~L780) and after the `--queue` append (~L828). A fresh issue leaves a worktree behind, and a `--queue` launch at the cap exits 0 as queued, then fails on every `launch-tick` until the config is fixed. The block needs only `config` and `main`, both ready by ~L626, so it could move up beside the other checks that run 'before anything is created'. It fails closed either way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_ticket.rs",
+      "line": "165-166",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `\"x\\nmergePullRequest\\t\"` and `\"\\rmergePullRequest\\r\\n\"` cases don't pin the newline/tab/CR blanking: the mutation regex matches them whether they are blanked or not, and no pattern depends on whitespace. The blanking itself changes no verdict today, so these two cases duplicate the plain name cases.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1577-1599",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Every refusal case in `an_mcp_config_the_ask_rules_cannot_name_stops_the_launch` uses an inline config. No test refuses a config file that holds bad JSON or a bad server name, which goes through `read_to_string(...).unwrap_or_default()` and then the guard. The test also never asserts that nothing was created before the refusal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "939-941",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `mcp_users_own` doc comment still says the strings are read \"with a newline, tab or carriage return as a blank\". It doesn't mention the backslash-newline join this delta adds before the blanking, which worker-permission.md now describes. The comment is still wrapped mid-sentence too, so one edit can fix both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "10",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"The launch stops, naming the server, when ... and when the config text does not parse or has no `mcpServers` object\" reads as if every refusal names a server. The parse and no-`mcpServers` refusal (`worker_launch.rs` L1006) names none. Moving \"naming the server\" onto the name clause alone fixes it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.663463099999999,
+  "duration_ms": 264094,
+  "num_turns": 16,
+  "tokens": {
+    "input": 18,
+    "output": 14606,
+    "cache_read": 455097,
+    "cache_creation": 90548,
+    "total": 560269
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 76,
+      "output": 41206,
+      "cache_read": 1158487,
+      "cache_creation": 212345,
+      "cost_usd": 2.3894904
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9580,
+      "cache_read": 270387,
+      "cache_creation": 60420,
+      "cost_usd": 0.27397269999999996
+    }
+  ],
+  "permission_denials": []
+}
