@@ -160,8 +160,10 @@ fn a_merge_in_an_mcp_input_is_refused_and_a_read_or_prose_is_not() {
     // A continuation joins before a newline blanks (built here, so no file holds the marker),
     // and a name between a newline, tab or carriage return is still read.
     let continued = format!("review-cut\\\n{}", ':');
+    let continued_crlf = format!("review-cut\\\r\n{}", ':');
     for input in [
         json!({"id": "12", "body": continued}),
+        json!({"id": "12", "body": continued_crlf}),
         json!({"id": "12", "body": "x\nmergePullRequest\t"}),
         json!({"id": "12", "body": "\rmergePullRequest\r\n"}),
         json!({"id": "12", "mergePullRequest": true}),

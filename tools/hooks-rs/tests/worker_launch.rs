@@ -1581,6 +1581,8 @@ fn an_mcp_config_the_ask_rules_cannot_name_stops_the_launch() {
         (r#"{"mcpServers":{"my tracker":{}}}"#, "my tracker"),
         (r#"{"mcpServers":{"a.b":{}}}"#, "a.b"),
         (r#"{"mcpServers":{"a__b":{}}}"#, "a__b"),
+        (r#"{"mcpServers":{"gh_":{}}}"#, "gh_"),
+        (r#"{"mcpServers":{"_":{}}}"#, "\"_\""),
         (r#"{"mcpServers":{"":{}}}"#, "WORKER_MCP_CONFIG"),
         (r#"{"mcpServers":[]}"#, "mcpServers"),
         (r#"{"servers":{}}"#, "mcpServers"),
@@ -1590,12 +1592,30 @@ fn an_mcp_config_the_ask_rules_cannot_name_stops_the_launch() {
         let out = fixture.launch(&["w5-1"]);
         assert_eq!(out.code, 2, "{config}: {}", out.text());
         assert!(out.text().contains(named), "{config}: {}", out.text());
+        // Nothing is made before the refusal: no settings file for the worker.
+        assert!(!fixture.work.join("launch/w5-1.settings.json").exists());
     }
-    fixture.project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"my-tracker_1\":{}}}'\n");
-    assert_eq!(
-        fixture.settings(&["w5-1"])["permissions"]["ask"],
-        json!(["mcp__my-tracker_1"])
+    // The same through a config file, and with --queue under a cap: no queue line is left.
+    write(
+        &fixture.repo.join("bad.json"),
+        "{\"mcpServers\":{\"gh_\":{}}}\n",
     );
+    fixture.capped(1, 1);
+    fixture.project_env("WORKER_CAP=1\nWORKER_MCP_CONFIG=\"bad.json\"\n");
+    let out = fixture.launch(&["--queue", "w5-1"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.text().contains("gh_"), "{}", out.text());
+    assert!(!fixture.work.join("launch/queue.txt").exists());
+    assert!(!fixture.work.join("launch/w5-1.settings.json").exists());
+    for name in ["_a", "my-tracker_1"] {
+        fixture.project_env(&format!(
+            "WORKER_MCP_CONFIG='{{\"mcpServers\":{{\"{name}\":{{}}}}}}'\n"
+        ));
+        assert_eq!(
+            fixture.settings(&["w5-1"])["permissions"]["ask"],
+            json!([format!("mcp__{name}")])
+        );
+    }
 }
 
 #[test]

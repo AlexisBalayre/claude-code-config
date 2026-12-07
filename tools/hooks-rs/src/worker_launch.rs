@@ -630,6 +630,59 @@ pub fn run(args: &[String]) {
     } else {
         None
     };
+    // Before anything is created: a worktree or a queue line must not outlive a refusal.
+    // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
+    // missing file stops the launch: falling back to no server would hide the mistake.
+    let mcp_config = match config.get("WORKER_MCP_CONFIG").trim() {
+        "" => r#"{"mcpServers":{}}"#.to_owned(),
+        value if value.starts_with('{') => value.to_owned(),
+        value => {
+            let path = main.join(value);
+            if !path.is_file() {
+                refuse(&format!(
+                    "WORKER_MCP_CONFIG names {}, which is no file",
+                    path.display()
+                ));
+            }
+            path.display().to_string()
+        }
+    };
+    // `ask` beats any allow rule, so no call of a server in the config runs unasked: the
+    // PermissionRequest hook sees it, allows only the worker's own ticket and leaves the rest to
+    // the lead's grant.
+    let text = if mcp_config.starts_with('{') {
+        mcp_config.clone()
+    } else {
+        std::fs::read_to_string(&mcp_config).unwrap_or_default()
+    };
+    // A rule names a server as Claude Code names its tools, which this launcher does not guess:
+    // a name outside `[A-Za-z0-9_-]`, or one that does not come back from a split of the tool
+    // name `mcp__<name>__<tool>` at `__` (a trailing `_` joins the next `__`), could leave a rule
+    // that matches nothing, so the launch stops. So does a config that does not parse or holds
+    // no `mcpServers` object.
+    let Some(map) = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|parsed| parsed["mcpServers"].as_object().cloned())
+    else {
+        refuse("WORKER_MCP_CONFIG is no JSON with an mcpServers object");
+    };
+    for name in map.keys() {
+        let parts: Vec<String> = format!("mcp__{name}__x")
+            .split("__")
+            .map(str::to_owned)
+            .collect();
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            || parts != ["mcp", name, "x"]
+        {
+            refuse(&format!(
+                "WORKER_MCP_CONFIG names the server {name:?}, which is not made of letters, digits, `_` and `-`, or does not stay whole when the tool name is split at `__`"
+            ));
+        }
+    }
+    let servers: Vec<String> = map.keys().map(|name| format!("mcp__{name}")).collect();
     let or_default = |key: &str, default: &str| {
         Some(config.get(key))
             .filter(|value| !value.is_empty())
@@ -972,52 +1025,6 @@ pub fn run(args: &[String]) {
     // the secrets tools it refuses are denied here as well.
     deny.extend(crate::worker_permission::deny_rules());
     extend(&mut settings, &["permissions", "deny"], deny);
-    // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
-    // missing file stops the launch: falling back to no server would hide the mistake.
-    let mcp_config = match config.get("WORKER_MCP_CONFIG").trim() {
-        "" => r#"{"mcpServers":{}}"#.to_owned(),
-        value if value.starts_with('{') => value.to_owned(),
-        value => {
-            let path = main.join(value);
-            if !path.is_file() {
-                refuse(&format!(
-                    "WORKER_MCP_CONFIG names {}, which is no file",
-                    path.display()
-                ));
-            }
-            path.display().to_string()
-        }
-    };
-    // `ask` beats any allow rule, so no call of a server in the config runs unasked: the
-    // PermissionRequest hook sees it, allows only the worker's own ticket and leaves the rest to
-    // the lead's grant.
-    let text = if mcp_config.starts_with('{') {
-        mcp_config.clone()
-    } else {
-        std::fs::read_to_string(&mcp_config).unwrap_or_default()
-    };
-    // A rule names a server as Claude Code names its tools, which this launcher does not guess:
-    // a name outside `[A-Za-z0-9_-]`, or with `__`, could leave a rule that matches nothing, so
-    // the launch stops. So does a config that does not parse or holds no `mcpServers` object.
-    let Some(map) = serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|parsed| parsed["mcpServers"].as_object().cloned())
-    else {
-        refuse("WORKER_MCP_CONFIG is no JSON with an mcpServers object");
-    };
-    for name in map.keys() {
-        if name.is_empty()
-            || name.contains("__")
-            || !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            refuse(&format!(
-                "WORKER_MCP_CONFIG names the server {name:?}, which is not made of letters, digits, `_` and `-`, or holds `__`"
-            ));
-        }
-    }
-    let servers: Vec<String> = map.keys().map(|name| format!("mcp__{name}")).collect();
     if !servers.is_empty() {
         extend(&mut settings, &["permissions", "ask"], servers);
     }
