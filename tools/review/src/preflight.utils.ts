@@ -132,7 +132,7 @@ export function ownMinors(records: PriorRecord[], before: string): MinorRange[] 
 
 export type ModeDecision =
   | { kind: "skip-duplicate"; priorPath: string }
-  | { kind: "full" }
+  | { kind: "full"; priorPath?: string }
   | { kind: "incremental"; fromSha: string; priorPath: string };
 
 export function decideMode(args: {
@@ -147,20 +147,22 @@ export function decideMode(args: {
 }): ModeDecision {
   const { prior, headSha, trigger, forceFull, isAncestor, hasMerges, trunkReplay } = args;
   if (prior === null || prior.commit_sha === null) return { kind: "full" };
+  // A full round names the prior record too, so open importants carry across it.
+  const full: ModeDecision = { kind: "full", priorPath: prior.path };
   // An already-reviewed head re-reviews only on an explicit human request: a
   // synchronize or opened retrigger of the same SHA has nothing new to look at,
   // while a comment is a person asking again on purpose.
   if (prior.commit_sha === headSha) {
-    return trigger === "comment" ? { kind: "full" } : { kind: "skip-duplicate", priorPath: prior.path };
+    return trigger === "comment" ? full : { kind: "skip-duplicate", priorPath: prior.path };
   }
-  if (forceFull) return { kind: "full" };
+  if (forceFull) return full;
   // A rebase or force-push breaks ancestry, so no delta is this PR's own
   // change. A merge folds other code into the delta: when it brought in only
   // the base, the prior head replayed onto the base leaves that code out; a
   // merge of anything else has no such stand-in.
-  if (!isAncestor) return { kind: "full" };
+  if (!isAncestor) return full;
   const fromSha = hasMerges ? trunkReplay : prior.commit_sha;
-  return fromSha === null ? { kind: "full" } : { kind: "incremental", fromSha, priorPath: prior.path };
+  return fromSha === null ? full : { kind: "incremental", fromSha, priorPath: prior.path };
 }
 
 // Never skipped, whatever a pattern says: the reviewers need these to judge the

@@ -325,11 +325,10 @@ async function main(): Promise<void> {
     out("replay_prior", priorSha);
     out("replay_sha", decision.fromSha);
   }
+  const priorNote = decision.priorPath ? ` (prior record: ${decision.priorPath} on ${METRICS_REF})` : "";
   out(
     "mode_line",
-    decision.kind === "incremental"
-      ? `Mode: incremental from ${decision.fromSha} (prior record: ${decision.priorPath} on ${METRICS_REF})`
-      : "Mode: full",
+    decision.kind === "incremental" ? `Mode: incremental from ${decision.fromSha}${priorNote}` : `Mode: full${priorNote}`,
   );
 }
 
