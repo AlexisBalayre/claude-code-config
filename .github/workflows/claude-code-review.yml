@@ -74,6 +74,8 @@ jobs:
       mode_line: ${{ steps.preflight.outputs.mode_line }}
       changed_line: ${{ steps.preflight.outputs.changed_line }}
       skipped_line: ${{ steps.preflight.outputs.skipped_line }}
+      replay_prior: ${{ steps.preflight.outputs.replay_prior }}
+      replay_sha: ${{ steps.preflight.outputs.replay_sha }}
       partial: ${{ steps.preflight.outputs.partial }}
       schema: ${{ steps.gen-schema.outputs.schema }}
     env:
@@ -242,6 +244,9 @@ jobs:
       # stays for gh; it is the app token the action revokes before the poster
       # runs. Job-level because that is where the action reads it from.
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+      # The review tooling and the base it comes from, as in the gate.
+      REVIEW_TOOLING: ${{ github.workspace }}/../review-tooling
+      BASE_REF: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
 
     steps:
       # Full history: see the gate's checkout.
@@ -256,6 +261,33 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # These four steps and "Rebuild the trunk replay" run only on a round whose
+      # delta starts at a replay commit. Same tooling as the gate's: see its
+      # steps for where it comes from and why.
+      - name: Stage the review tooling
+        if: needs.review-gate.outputs.replay_sha != ''
+        run: |
+          mkdir -p "$REVIEW_TOOLING"
+          git archive "refs/remotes/origin/$BASE_REF:tools/review" | tar -x -C "$REVIEW_TOOLING"
+
+      - name: Set up pnpm
+        if: needs.review-gate.outputs.replay_sha != ''
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ../review-tooling/package.json
+
+      - name: Set up Node
+        if: needs.review-gate.outputs.replay_sha != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install review tooling
+        if: needs.review-gate.outputs.replay_sha != ''
+        run: |
+          pnpm install --dir "$REVIEW_TOOLING" --frozen-lockfile
+          chmod -R a-w "$REVIEW_TOOLING"
 
       # The reviewers and the orchestrator are the review plugin, not files the
       # action restores from the base: it restores `.claude/`, not `plugins/`,
@@ -286,6 +318,17 @@ jobs:
             echo "::error::the head moved from $GATE_SHA to $head since the preflight"
             exit 1
           fi
+
+      # The Mode line names a commit the gate built in its own checkout. Build it
+      # again here, before the model, whose permissions cannot.
+      - name: Rebuild the trunk replay
+        if: needs.review-gate.outputs.replay_sha != ''
+        env:
+          REPLAY_PRIOR: ${{ needs.review-gate.outputs.replay_prior }}
+          REPLAY_SHA: ${{ needs.review-gate.outputs.replay_sha }}
+          MERGE_BASE: ${{ needs.review-gate.outputs.merge_base }}
+        working-directory: ${{ env.REVIEW_TOOLING }}
+        run: node node_modules/tsx/dist/cli.mjs src/replay-rebuild.script.ts
 
       # AGENTS.md is startup-read config like CLAUDE.md (which imports it), but
       # the action's SENSITIVE_PATHS list predates it: it restores CLAUDE.md,

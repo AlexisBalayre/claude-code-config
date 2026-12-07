@@ -320,6 +320,11 @@ async function main(): Promise<void> {
   } catch {
     warn("could not size the reviewable change; the review falls back to the whole diff");
   }
+  if (decision.kind === "incremental" && hasMerges && priorSha !== null) {
+    // The replay exists only in this checkout: the model job rebuilds it.
+    out("replay_prior", priorSha);
+    out("replay_sha", decision.fromSha);
+  }
   out(
     "mode_line",
     decision.kind === "incremental"
