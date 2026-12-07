@@ -1,0 +1,74 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T14:07:45.015Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47837776071",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47837776071",
+  "actor": "AlexisBalayre",
+  "commit_sha": "971a945ee2ff588f2d8b55c6a7143fc54df4fda7",
+  "source": "pr",
+  "pr_number": 378,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "e3c5531682ce0fbfd2ebbe6666870ac715c669c9",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "271-290",
+      "description": "Test adequacy: the `for copy in copies { eprintln!(...) }` loop in `lead()` prints one line per copy. The only fixture holds exactly one copy, at `dev-mods/a-session/a-mod`. Take this mutant: print only `copies[0]`, or `break` after the first. The suite still passes. The brief names this case, and the folder naming is the fix's output, because the message tells the user which folders to delete. Naming only one leaves the user to re-run and hit the refusal again.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5320679,
+  "duration_ms": 36892,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 2824,
+    "cache_read": 180017,
+    "cache_creation": 49490,
+    "total": 232341
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 2824,
+      "cache_read": 180017,
+      "cache_creation": 49490,
+      "cost_usd": 0.48844339999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 543,
+      "cache_read": 12590,
+      "cache_creation": 14771,
+      "cost_usd": 0.043624500000000004
+    }
+  ],
+  "permission_denials": []
+}
