@@ -210,6 +210,40 @@ fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
         }
 }
 
+/// Whether the call is a tracker write on the worker's own ticket: an `mcp__*` tool whose
+/// top-level argument keys are all in `keys` (`WORKER_TRACKER_OWN_KEYS`) and whose first listed
+/// key, the one that names the ticket, holds the worker's issue number. A `owner`, `repo` or
+/// `repository` key must name `repo`, the launcher's repository. An empty list names no key,
+/// so no call passes, an id-only one included.
+fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &str) -> bool {
+    let keys: Vec<&str> = keys.split_whitespace().collect();
+    let (Some(ticket_key), Some(args)) = (
+        keys.first(),
+        input.as_object().filter(|_| tool.starts_with("mcp__")),
+    ) else {
+        return false;
+    };
+    // A key that names the repository must name the launcher's own, as `tracker_call`'s `-R`
+    // must: issue 12 of another repository is not the worker's ticket.
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    let pinned = args.iter().all(|(key, value)| {
+        let want = match key.as_str() {
+            "owner" => owner,
+            "repo" => name,
+            "repository" => repo,
+            _ => return true,
+        };
+        !want.is_empty() && value.as_str() == Some(want)
+    });
+    pinned
+        && args.keys().all(|key| keys.contains(&key.as_str()))
+        && match args.get(*ticket_key) {
+            Some(Value::String(text)) => text == issue,
+            Some(Value::Number(number)) => number.to_string() == issue,
+            _ => false,
+        }
+}
+
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
@@ -596,6 +630,20 @@ fn is_sandboxed(input: &Value) -> bool {
 /// call's raw text, which misses another letter case and a package runner.
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
+    // An MCP call has no shell, so only the user's own words and merges are looked for.
+    if let Some(segment) = mcp_users_own(
+        payload["tool_name"].as_str().unwrap_or_default(),
+        &payload["tool_input"],
+    ) {
+        secrets_deny(
+            &named(
+                "an MCP call that merges or carries the user's own words",
+                &segment,
+            ),
+            false,
+        );
+        return;
+    }
     if payload["tool_name"] != "Bash" {
         return;
     }
@@ -884,6 +932,66 @@ fn names_merge(input: &str) -> Option<String> {
     })
 }
 
+/// What in an MCP tool call keeps it the user's own, if anything: a review marker, `frozen-allow`
+/// or `size-waiver` in the tool name or in a key or string of the input, `merge` or `enqueue` in
+/// the tool name, or in the input a merge mutation name (`mergePullRequest`,
+/// `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch`, in any letter case). The
+/// input's strings are read decoded (a four-digit `\u` escape, also one a string itself holds,
+/// is its character) with a newline, tab or carriage
+/// return as a blank. Reads of `mergeable` or `mergeStateStatus` and prose such as "ready to
+/// merge" or `src/merge.rs` pass; a REST merge by path takes the grant route, which every MCP
+/// call but the own ticket's does. There is no shell in the call, so no token read to look for.
+pub fn mcp_users_own(tool: &str, input: &Value) -> Option<String> {
+    fn strings(value: &Value, out: &mut String) {
+        match value {
+            Value::String(text) => {
+                out.push_str(text);
+                out.push(' ');
+            }
+            Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+            Value::Object(map) => map.iter().for_each(|(key, item)| {
+                out.push_str(key);
+                out.push(' ');
+                strings(item, out);
+            }),
+            other => {
+                out.push_str(&other.to_string());
+                out.push(' ');
+            }
+        }
+    }
+    let mut shown = String::new();
+    strings(input, &mut shown);
+    // A string can hold the six characters of an escape, which a server or forge decodes again.
+    let shown = pattern(r"\\u([0-9a-fA-F]{4})")
+        .replace_all(&shown, |found: &regex_lite::Captures| {
+            u32::from_str_radix(&found[1], 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map_or_else(|| found[0].to_owned(), String::from)
+        })
+        // A backslash-newline is a continuation, as in a shell: it joins before a newline blanks.
+        .replace("\\\r\n", "")
+        .replace("\\\n", "")
+        .replace(['\n', '\t', '\r'], " ");
+    if !tool.starts_with("mcp__") {
+        return None;
+    }
+    let lowered = tool.to_ascii_lowercase();
+    if lowered.contains("merge") || lowered.contains("enqueue") {
+        return Some(tool.to_owned());
+    }
+    let text = format!("{tool} {shown}");
+    if names_review_marker(&text) {
+        return Some("a review marker".to_owned());
+    }
+    pattern(
+        r"(?i)frozen-allow|size-waiver|mergePullRequest|enablePullRequestAutoMerge|enableAutoMerge|enqueuePullRequest|mergeBranch",
+    )
+    .find(&text.replace(['\\', '"', '\''], ""))
+    .map(|found| found.as_str().to_owned())
+}
+
 /// The remote and branch of a push in the one shape that ties it to HEAD (see `PUSH_SHAPE`).
 pub(crate) fn lone_push(command: &str) -> Option<(&str, &str)> {
     let ref_name = "([A-Za-z0-9._/@][A-Za-z0-9._/@-]*)";
@@ -923,6 +1031,28 @@ pub fn run() {
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
+        allow();
+    }
+    // A tool of an MCP server is no shell or file tool, so `users_own` below skips it, and the
+    // own-ticket allow comes before the grant route: the user's own words are refused first.
+    if let Some(segment) = mcp_users_own(tool, input) {
+        let head = named(
+            "an MCP call that merges or carries the user's own words",
+            &segment,
+        );
+        deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
+    }
+    // The key list is read from the project's .claude, which the worker's sandbox cannot write.
+    if sandboxed
+        && tool.starts_with("mcp__")
+        && own_ticket_write(
+            tool,
+            input,
+            &Config::load(project_dir()).get("WORKER_TRACKER_OWN_KEYS"),
+            issue,
+            &repo,
+        )
+    {
         allow();
     }
 
