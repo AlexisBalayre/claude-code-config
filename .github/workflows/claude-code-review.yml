@@ -69,7 +69,6 @@ jobs:
       skip: ${{ (steps.pr-head.outputs.skip == 'true' || steps.preflight.outputs.skip == 'true') && 'true' || 'false' }}
       sha: ${{ steps.preflight.outputs.sha }}
       merge_base: ${{ steps.preflight.outputs.merge_base }}
-      delta_base: ${{ steps.preflight.outputs.delta_base }}
       depth: ${{ steps.preflight.outputs.depth }}
       areas: ${{ steps.preflight.outputs.areas }}
       mode_line: ${{ steps.preflight.outputs.mode_line }}
@@ -580,9 +579,6 @@ jobs:
           REVIEW_COMMIT_SHA: ${{ needs.review-gate.outputs.sha }}
           REVIEW_MERGE_BASE: ${{ steps.head.outcome == 'success' && needs.review-gate.outputs.merge_base || '' }}
           REVIEW_PARTIAL: ${{ needs.review-gate.outputs.partial }}
-          # Set on a full round of the every-third-head cadence only: the prior
-          # head, whose delta is all that new importants block on.
-          REVIEW_DELTA_BASE: ${{ needs.review-gate.outputs.delta_base }}
           # Minor findings the posted review lists; the rest are only counted.
           REVIEW_MAX_MINORS: "5"
           GH_TOKEN: ${{ github.token }}
