@@ -1,0 +1,118 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T09:43:45.035Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47791799484",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47791799484",
+  "actor": "AlexisBalayre",
+  "commit_sha": "df5750f9f07339f12f23aac6d6ad0c81d75b843e",
+  "source": "pr",
+  "pr_number": 371,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "a65bc42dbd9436d918aa707d10fc7d338ec7b9d4",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "setup.sh",
+      "line": "34, 41-43",
+      "description": "The new check `git config --file \"$f/config\" --bool core.bare` reads only the common `config` file, which is not where git itself decides whether a `.git` dir has a checkout. Git also honours `core.worktree` in `config`, and this check does not read it. A `.git` with `core.worktree` set (`git init --work-tree=...`, `GIT_WORK_TREE` at init) has `core.bare=false`, but its checkout is not `${f%/.git}`. The hooks refuse every commit, including in the main checkout itself, and `load_main` reads a directory that is not a checkout.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/guards_setup.rs",
+      "line": "706-733",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `pinned_cmd` copy in plugins/guards/scripts/claude-hooks-setup (line ~63) has no core.worktree test. Reverting it to the old `core.bare` check still passes every guards_setup test.",
+      "body": "**Test adequacy: the guards plugin's `pinned_cmd` has no `core.worktree` test.**\n\nThis delta adds `core.worktree` coverage for three of the four copies of the main-checkout rule:\n- the `setup.sh` hook body and `PINNED`, in `a_git_dir_whose_core_worktree_is_elsewhere_has_no_main_checkout_beside_it` (setup.rs)\n- `Config::load_main`, in `a_worktree_of_a_git_dir_with_core_worktree_elsewhere_reads_its_own_profile` (ensure_deps.rs)\n\nIt adds none for the fourth copy, `pinned_cmd` in `plugins/guards/scripts/claude-hooks-setup`:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/df5750f9f07339f12f23aac6d6ad0c81d75b843e/plugins/guards/scripts/claude-hooks-setup#L63\n\nIn `guards_setup.rs`, `a_bare_clone_named_dot_git_is_not_a_main_checkout` is the only test that reaches this line:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/df5750f9f07339f12f23aac6d6ad0c81d75b843e/tools/hooks-rs/tests/guards_setup.rs#L706-L733\n\nA bare clone has `core.bare=true`, so the old `[ \"$(git config --file \"$f/config\" --bool core.bare)\" != false ]` check gives the same answer as the new `--show-toplevel` check, and the test cannot tell the two apart. The other guards tests also cannot tell them apart:\n- the plain main-checkout tests take the main path under both rules\n- the `--separate-git-dir` test never matches `/*/.git`\n\nSo reverting line 63 to the old rule passes the whole suite. With `core.worktree` set elsewhere, that reverted line would pin `<dir>/.claude/project.env` as main's profile, which is the defect the last round raised. Last round asked for all four copies to change together, with a `core.worktree` test. `REVIEW.md` §2 also says a fix lands with the test that fails without it.\n\n**Possible fix:** parametrise the bare test the way `ensure_deps.rs` does with `reads_its_own_profile_beside(bool)`, or add a sibling test. Clone `project` into `proj` without `--bare` and set `core.worktree` in `proj` to a directory elsewhere. Then add a worktree from `proj/.git` and assert that changing `proj/.claude/project.env` does not affect the worktree's pin check.",
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "34, 43",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The main-checkout check now runs git discovery inside the main checkout, so git reads `<main>/.git/commondir`. On Linux a sandboxed worker can create that file: worker_launch.rs denies `{git_dir}/commondir` on macOS only, and makes `.git` writable. A planted `commondir` makes the check fall to the worktree's own binary and `project.env`, the same in `pinned_cmd` and `Config::load_main`. The old `core.bare` read touched only the guarded `.git/config`. This is not exploitable today, because workers cannot write `{start}/.claude` and a bad `commondir` breaks main's git. But the hooks README does not list this route, and only the `.claude` deny keeps it harmless.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "232-278",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins the `unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE` in setup.sh (hook body and `PINNED`), the matching unset in the guards copy, or the `env_remove` loop in `Config::load_main`. A mutant that drops them would probably pass. A test that sets `GIT_DIR` to the worktree's git dir before running the hook body, or `load_main`, from the worktree would pin them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "56-58",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The re-wrapped pin comment has a ~125-character line (`# as that checkout), else this checkout); a released binary older than that reads ...`), while the comment lines around it stay near 100. It needs a re-wrap. The edited line in `.claude/hooks/README.md` (line 36) breaks that file's ~100-column wrap the same way.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3564678999999997,
+  "duration_ms": 302119,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 11054,
+    "cache_read": 359903,
+    "cache_creation": 57338,
+    "total": 428309
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 52,
+      "output": 45425,
+      "cache_read": 973729,
+      "cache_creation": 161912,
+      "cost_usd": 2.0850277999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 7439,
+      "cache_read": 171341,
+      "cache_creation": 71944,
+      "cost_usd": 0.2714401
+    }
+  ],
+  "permission_denials": []
+}
