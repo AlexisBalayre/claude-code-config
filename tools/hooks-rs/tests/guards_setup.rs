@@ -706,10 +706,25 @@ fn a_repository_whose_git_directory_is_elsewhere_pins_its_own_profile() {
 #[test]
 fn a_bare_clone_named_dot_git_is_not_a_main_checkout() {
     let world = World::new("setup-env-bare-dot-git", Some(MARKING));
-    let project = world.project();
-    git(&project, &["commit", "--allow-empty", "-qm", "a"]);
+    git(&world.project(), &["commit", "--allow-empty", "-qm", "a"]);
     let root = world.dir.path();
     git(root, &["clone", "-q", "--bare", "project", "proj/.git"]);
+    pins_the_worktrees_own(&world);
+}
+
+#[test]
+fn a_git_dir_whose_core_worktree_is_elsewhere_has_no_main_checkout_beside_it() {
+    let world = World::new("setup-env-core-worktree", Some(MARKING));
+    git(&world.project(), &["commit", "--allow-empty", "-qm", "a"]);
+    let root = world.dir.path();
+    git(root, &["clone", "-q", "project", "proj"]);
+    let elsewhere = world.project().display().to_string();
+    git(&root.join("proj"), &["config", "core.worktree", &elsewhere]);
+    pins_the_worktrees_own(&world);
+}
+
+fn pins_the_worktrees_own(world: &World) {
+    let root = world.dir.path();
     git(&root.join("proj/.git"), &["worktree", "add", "-q", "../wt"]);
     let wt = root.join("proj/wt");
     std::fs::create_dir_all(wt.join(".claude")).unwrap();
@@ -717,7 +732,7 @@ fn a_bare_clone_named_dot_git_is_not_a_main_checkout() {
     let out = world.setup_in(&wt);
     assert!(out.status.success(), "{}", stderr(&out));
 
-    // A file beside the bare repository is no main checkout's profile.
+    // A file beside such a git directory is no main checkout's profile.
     std::fs::create_dir_all(root.join("proj/.claude")).unwrap();
     std::fs::write(root.join("proj/.claude/project.env"), "LINT_CMD=other\n").unwrap();
     let out = Command::new(root.join("proj/.git/hooks/pre-commit"))
