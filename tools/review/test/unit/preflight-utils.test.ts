@@ -139,7 +139,7 @@ describe("decideMode", () => {
   });
 
   it("re-reviews an already-reviewed head when a human asked by comment", () => {
-    expect(decideMode({ ...base, prior: record({ commit_sha: "bbb" }), trigger: "comment" })).toEqual({ kind: "full" });
+    expect(decideMode({ ...base, prior: record({ commit_sha: "bbb" }), trigger: "comment" })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("resolves incremental from the prior head on a clean fast-forward", () => {
@@ -151,15 +151,15 @@ describe("decideMode", () => {
   });
 
   it("honors an explicit full request over an eligible delta", () => {
-    expect(decideMode({ ...base, prior: record(), forceFull: true })).toEqual({ kind: "full" });
+    expect(decideMode({ ...base, prior: record(), forceFull: true })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("falls back to full when a rebase broke ancestry", () => {
-    expect(decideMode({ ...base, prior: record(), isAncestor: false })).toEqual({ kind: "full" });
+    expect(decideMode({ ...base, prior: record(), isAncestor: false })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("falls back to full when a merge in the delta brings in more than the base", () => {
-    expect(decideMode({ ...base, prior: record(), hasMerges: true })).toEqual({ kind: "full" });
+    expect(decideMode({ ...base, prior: record(), hasMerges: true })).toEqual({ kind: "full", priorPath: "records/1.json" });
   });
 
   it("reviews from the prior head replayed on the base when the delta's merges only bring the base in", () => {

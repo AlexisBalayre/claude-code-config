@@ -320,11 +320,10 @@ async function main(): Promise<void> {
   } catch {
     warn("could not size the reviewable change; the review falls back to the whole diff");
   }
+  const priorNote = decision.priorPath ? ` (prior record: ${decision.priorPath} on ${METRICS_REF})` : "";
   out(
     "mode_line",
-    decision.kind === "incremental"
-      ? `Mode: incremental from ${decision.fromSha} (prior record: ${decision.priorPath} on ${METRICS_REF})`
-      : "Mode: full",
+    decision.kind === "incremental" ? `Mode: incremental from ${decision.fromSha}${priorNote}` : `Mode: full${priorNote}`,
   );
 }
 

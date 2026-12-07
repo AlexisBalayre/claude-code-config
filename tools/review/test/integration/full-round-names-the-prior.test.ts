@@ -1,0 +1,68 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
+
+/** The preflight's outputs for a PR whose parent head has a record, asked by `comment`. */
+function preflight(comment: string) {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-"));
+  const repo = mkdtempSync(join(tmpdir(), "preflight-repo-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+  const commit = (content: string) => {
+    writeFileSync(join(repo, "app.txt"), content);
+    git("add", "app.txt");
+    git("commit", "-q", "-m", "c");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "pr");
+  git("update-ref", "refs/remotes/origin/main", commit("start\n"));
+  const prior = commit("one\n");
+  const head = commit("two\n");
+
+  git("checkout", "-q", "--orphan", "metrics");
+  git("rm", "-rqf", ".");
+  mkdirSync(join(repo, "records"));
+  const record = { pr_number: 1, commit_sha: prior, timestamp: "1", is_error: false };
+  writeFileSync(join(repo, "records", "1.json"), JSON.stringify(record, null, 2));
+  git("add", "records");
+  git("commit", "-q", "-m", "records");
+  git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
+  git("checkout", "-q", "pr");
+
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh\ncase "$*" in *headRefOid*) echo '{"headRefOid":"${head}"}';; *baseRefName*) echo '{"baseRefName":"main"}';; esac\n`,
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  const { GITHUB_WORKFLOW_REF: _ref, ...env } = process.env;
+  const output = join(dir, "output");
+  spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/review-preflight.script.ts")], {
+    cwd: PACKAGE_DIR,
+    encoding: "utf8",
+    env: {
+      ...env,
+      PATH: `${dir}:${env.PATH ?? ""}`,
+      GITHUB_WORKSPACE: repo,
+      GITHUB_OUTPUT: output,
+      REVIEW_PR_NUMBER: "1",
+      REVIEW_TRIGGER: "comment",
+      REVIEW_COMMENT: comment,
+    },
+  });
+  return readFileSync(output, "utf8");
+}
+
+describe("the preflight's Mode line", () => {
+  it("names the prior record on a requested full round", () => {
+    expect(preflight("@claude review full")).toContain(
+      "mode_line=Mode: full (prior record: records/1.json on origin/ci/review-metrics)\n",
+    );
+  });
+});
