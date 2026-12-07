@@ -1,0 +1,148 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T12:59:16.810Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47824928292",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47824928292",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e3c5531682ce0fbfd2ebbe6666870ac715c669c9",
+  "source": "pr",
+  "pr_number": 378,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "271-290",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `for copy in copies { eprintln!(...) }` loop in `lead()` prints one line per copy. The only fixture holds exactly one copy, at `dev-mods/a-session/a-mod`. Take this mutant: print only `copies[0]`, or `break` after the first. The suite still passes. The brief names this case, and the folder naming is the fix's output, because the message tells the user which folders to delete. Naming only one leaves the user to re-run and hit the refusal again.",
+      "body": "**Test adequacy: no test checks that every copy is named.**\n\n`dev_mod_boards()` walks every session folder under `dev-mods`, and the `--continue` arm prints one line for each copy it finds ([src/lead.rs#L86-L100](https://github.com/AlexisBalayre/claude-code-config/blob/e3c5531682ce0fbfd2ebbe6666870ac715c669c9/tools/hooks-rs/src/lead.rs#L86-L100)). The new tests use `dev_mod`, which always writes to the same path, `dev-mods/a-session/a-mod`, so every fixture holds exactly one copy. Several mutants would pass the whole suite:\n\n- printing only `copies[0]`\n- adding a `break` after the first `eprintln!`\n- stopping the walk at the first match, e.g. `.find` or `.take(1)` in `dev_mod_boards`\n\n#377's Proposal says the refusal \"names each such folder\". That list is what tells the user which folders to delete, and this is a fix, so the case needs a test.\n\nSee [tests/lead.rs#L261-L290](https://github.com/AlexisBalayre/claude-code-config/blob/e3c5531682ce0fbfd2ebbe6666870ac715c669c9/tools/hooks-rs/tests/lead.rs#L261-L290). A test placed next to the existing ones:\n\n```rust\n#[test]\nfn lead_continue_names_every_copy_of_the_board_mod() {\n    let fixture = Fixture::new(\"lead-dev-mod-many\");\n    let config = fixture.root.join(\"home/.claude\");\n    let first = dev_mod(&config, \"lead-board\");\n    let second = config.join(\"dev-mods/another-session/a-mod\");\n    write(\n        &second.join(\".claude-plugin/plugin.json\"),\n        \"{\\\"name\\\": \\\"lead-board\\\"}\\n\",\n    );\n    let out = fixture.run(&fixture.repo, &[\"lead\", \"--continue\"]);\n    assert_eq!(out.code, 2, \"{}\", out.text());\n    for copy in [first, second] {\n        assert!(out.stderr.contains(&copy.display().to_string()), \"{}\", out.stderr);\n    }\n    assert!(fixture.record(\"claude.args\").is_empty());\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "84-85, 119",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The guard only recognizes a resume when the first argument is exactly `--continue` or `-c`: `Some((flag, rest)) if flag == \"--continue\" || flag == \"-c\"`. Every other resume form goes to the new-session branch with no check, and `claude.args([\"--name\", &name, &prompt]).args(args)` hands the extra arguments to claude unchanged. So `lead --resume <id>`, `lead -r <id>`, `lead --resume=<id>` and a later `--continue` or `-c` (e.g. `lead --model x --continue`) all reach a resumed session that may hold its own dev-mods copy of lead-board, which is the case #377 refuses. That contradicts the premise behind 'a new lead is not checked' (a new session has no dev-mods folder). The root cause is the list of recognized forms. The closed rule: run `dev_mod_boards()` whenever any argument is one of claude's resume options (`--continue`, `-c`, `--resume`, `-r`, including `--resume=` forms), wherever it appears. Medium confidence: how claude handles a resume option after `--name` and a prompt is CLI-internal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "96-98",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "One of the two remedies in the refusal, `\"claude-hooks lead: delete each folder, or start a new lead with plain `lead`\"` (also in .claude/hooks/commands/lead.md line 7), does not clear the refusal. The scan matches every session's `dev-mods/*/*` copy, not the resumed session's. So after the user starts a new lead with plain `lead`, the old session's folder stays, and the next `lead --continue` (which resumes that new, clean session) exits 2 again with the same message. Only deleting the folder ends the refusal. The message could say that resuming stays refused until each named folder is deleted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/lead.md",
+      "line": "7-8",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new refusal sentence (line 7) opens \"It first exits 2\" without saying it applies only with `--continue`/`-c`, and it now sits between the `--continue` sentence and \"Otherwise a new session named `lead-...`\", so that \"Otherwise\" reads as \"if no copy is found\" rather than \"without `--continue`\". Start line 7 with \"With `--continue`,\" or move it after the new-session sentence (or start line 8 with \"Without `--continue`,\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "297-313",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`lead_continue_looks_for_dev_mods_in_claude_config_dir` repeats all three assertions of the first refusal test (exit 2, path in stderr, empty `claude.args`). Its only new behavior is `claude_dir()` honoring `CLAUDE_CONFIG_DIR`, so the stderr and `claude.args` assertions could go (about -8 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "286-289",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The trailing `assert_eq!(fixture.lead(&fixture.repo, &[]), [\"--name\", \"lead-repo\", \"/lead\"])` in `lead_continue_refuses_a_sessions_own_copy_of_the_board_mod` checks that plain `lead` still launches beside a dev-mods copy. The new check is only inside the `--continue`/`-c` arm and existing tests already cover plain `lead`, so the assertion could go (-4 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "261-314",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test checks that a malformed or nameless `plugin.json`, or a stray file directly under `dev-mods/` or under a session folder, is skipped rather than blocking `lead --continue`. The code skips each through `.ok()`/`is_some_and` and the flattened `read_dir` error, but nothing pins that behavior.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "correctness",
+      "description": "Neither correctness instance could confirm Claude Code's real `dev-mods` layout: nothing in the tree outside this PR mentions `dev-mods`. The code reads `dev-mods/<session id>/<folder>/.claude-plugin/plugin.json`, two levels down. If Claude Code puts the plugin root directly at `dev-mods/<session id>/`, the guard never fires. The ticket's wording allows either layout, so this was not raised as a finding, but someone who knows the format should check it."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7668108000000002,
+  "duration_ms": 174437,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 14839,
+    "cache_read": 318623,
+    "cache_creation": 49892,
+    "total": 383368
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 64,
+      "output": 29883,
+      "cache_read": 763260,
+      "cache_creation": 121528,
+      "cost_usd": 1.507884
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 8691,
+      "cache_read": 117333,
+      "cache_creation": 64091,
+      "cost_usd": 0.2589268
+    }
+  ],
+  "permission_denials": []
+}
