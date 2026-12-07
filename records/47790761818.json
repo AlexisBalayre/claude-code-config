@@ -1,0 +1,115 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T09:35:42.192Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47790761818",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47790761818",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3b9afab2841da2978371588ed64c01f566b2f8dc",
+  "source": "pr",
+  "pr_number": 365,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "7861b4a3a568a4ae0aa96f0454522045c0518167",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "685, 1028-1030",
+      "description": "The ask rules only cover tools named `mcp__<server>__*`. Claude Code also has two built-in tools, `ListMcpResourcesTool` and `ReadMcpResourceTool`, which list and read any server's resources by passing a `server` argument. They aren't `mcp__`-prefixed, so no ask rule matches them. As far as I know they run without asking, so `worker-permission` never sees the call and the lead never approves it. The doc says otherwise.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "650-657",
+      "description": "For a file-path `WORKER_MCP_CONFIG`, the launch checks the file's text at line 656, but `--mcp-config` gets the path (line 1124), and claude reads it again only when it starts. This round moves the read ahead of `create(&config, &key)` (a `git fetch` plus `git worktree add` for a fresh issue), which widens the gap between the check and claude's read from moments to the whole worktree creation.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1067-1068",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The launch copy of the MCP config, which may hold literal credentials (headers, env values, tokens), is written with `std::fs::write` (`let mcp_file = launch.join(format!(\"{name}.mcp.json\")); write_or_refuse(&mcp_file, &mcp_config);`), so it gets the default mode (0644 under a usual umask), inside `~/.agent-work/<checkout>/launch/`, created by `create_dir_all` at 0755. The copy is never removed. On a host where other local users can traverse the home directory, a config file the user had kept at 0600 is now readable by them for as long as the copy exists. For inline JSON the change is a net gain: before, the JSON sat in argv, where `ps` showed it. Creating the file with `OpenOptions::new().write(true).create(true).truncate(true).mode(0o600)` (or `set_permissions` 0o600 after writing) keeps the copy as private as the user's source file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1521-1530",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`claude_gets_a_copy_of_the_checked_config_file` rewrites the source only after `fixture.settings` returns, when the launch is already over. So it proves a copy with the source's text sits at the launch path, but not that the text written is the text that was parsed and checked: a mutant that re-reads the file when writing `mcp_file` still passes. The harness has no seam to change the file between the parse and the write, so either reword the test name (and the 'claude gets a copy of the text that was checked' comment at worker_launch.rs 637-638 that it stands for) to what it pins, or leave it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "40-58, 91-95, 1131-1138",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "This delta gives `RESERVED` a new job, refusing an extra argument that would 'load a server that no ask rule names', but it is still a deny-list, and other claude options of that kind pass it: `--plugin-dir` (a plugin can bring its own MCP servers, and it is unverified whether `--strict-mcp-config` drops them), `--agents <json>` (subagent definitions can carry `mcpServers`), a second `--settings` appended after the launcher's own, and `--dangerously-skip-permissions` / `--permission-mode bypassPermissions`. Only the lead passes extra arguments, so this protects against the lead's own mistakes. A closed rule fixes it for good: allow-list the extra options a launch accepts (`--model`, `--advisor`, `--effort`, a prompt) and refuse any other leading `-`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.2285677,
+  "duration_ms": 167024,
+  "num_turns": 12,
+  "tokens": {
+    "input": 14,
+    "output": 8478,
+    "cache_read": 390394,
+    "cache_creation": 66960,
+    "total": 465846
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 80,
+      "output": 28410,
+      "cache_read": 1548150,
+      "cache_creation": 183289,
+      "cost_usd": 1.9954749999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 7374,
+      "cache_read": 224017,
+      "cache_creation": 54758,
+      "cost_usd": 0.2330927
+    }
+  ],
+  "permission_denials": []
+}
