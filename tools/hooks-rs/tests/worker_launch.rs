@@ -261,7 +261,7 @@ impl Fixture {
             .chain(main)
             .chain(self.admin_files(dir))
             .chain(state)
-            .chain([claude, exe()])
+            .chain([format!("{}/.git", self.tree(dir)), claude, exe()])
             .collect()
     }
 }
@@ -1165,6 +1165,7 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["permissions"]["deny"]);
     for verb in [
+        "board",
         "worker-launch",
         "worker-merge",
         "install-drafts",
@@ -1175,7 +1176,12 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
         "workers",
         "launch-tick",
     ] {
-        for program in [exe(), "claude-hooks".to_owned()] {
+        for program in [
+            exe().as_str(),
+            "claude-hooks",
+            ".claude/bin/claude-hooks",
+            "./.claude/bin/claude-hooks",
+        ] {
             let rule = format!("Bash({program} {verb} *)");
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
@@ -1521,6 +1527,30 @@ fn a_worker_loads_no_mcp_server() {
         ),
         (r#"{"mcpServers":{}}"#, &json!(true))
     );
+}
+
+#[test]
+fn the_worktree_git_file_is_denied_to_the_sandbox_and_the_file_tools() {
+    let fixture = Fixture::new("git-file");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let file = format!("{}/.git", fixture.tree("issue-1"));
+    assert!(strings(&settings["sandbox"]["filesystem"]["denyWrite"]).contains(&file));
+    assert!(strings(&settings["permissions"]["deny"]).contains(&format!("Edit(/{file})")));
+}
+
+#[test]
+fn the_mcp_copy_is_readable_by_its_owner_only_even_over_an_older_one() {
+    let fixture = Fixture::new("mcp-mode");
+    fixture.worktree("issue-1");
+    let path = fixture.work.join("launch/w5-1.mcp.json");
+    std::fs::create_dir_all(fixture.work.join("launch")).expect("make launch/");
+    write(&path, "old");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    fixture.settings(&["w5-1"]);
+    let mode = path.metadata().expect("stat the copy").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(mcp_copy(&fixture), r#"{"mcpServers":{}}"#);
 }
 
 #[test]

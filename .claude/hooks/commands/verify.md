@@ -4,7 +4,8 @@ Event: run before a push
 
 Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, `TYPECHECK_CMD` and `TEST_CMD`.
 The commands (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`) come from the main checkout's `project.env`, never the worktree's own, and a command key left out stays empty: the environment is not consulted.
-The git hooks `pre-commit` and `pre-push` still run the `claude-hooks` binary of the checkout they fire in, which setup's pin of the `project.env` lines does not cover.
+The git hooks `pre-commit` and `pre-push` that `setup.sh` writes run the main checkout's `.claude/bin/claude-hooks`, from a worktree too, while `verify`, run by hand, and the session hooks of `settings.json` run the checkout's own copy.
+Where there is no main checkout (a separate git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule), the commands and the git hooks' binary are the checkout's own.
 A green run stamps the tree in the checkout's `verify-stamp`.
 A dirty tree, or a HEAD or tree that changed during the run, stamps nothing.
 With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gates side by side, each in its own checkout.

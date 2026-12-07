@@ -1216,3 +1216,57 @@ fn a_repository_whose_git_directory_is_elsewhere_reads_its_own_profile() {
     let log = fs::read_to_string(root.join("log")).unwrap_or_default();
     assert_eq!(log, "lint\n");
 }
+
+#[test]
+fn a_worktree_of_a_bare_clone_named_dot_git_reads_its_own_profile() {
+    reads_its_own_profile_beside(true);
+}
+
+#[test]
+fn a_worktree_of_a_git_dir_with_core_worktree_elsewhere_reads_its_own_profile() {
+    reads_its_own_profile_beside(false);
+}
+
+fn reads_its_own_profile_beside(bare: bool) {
+    let tmp = TempDir::new(if bare {
+        "deps-bare-dot-git"
+    } else {
+        "deps-core-worktree"
+    });
+    let root = tmp.path().canonicalize().expect("resolve the scratch dir");
+    executable(&root.join("bin/stub"), STUB);
+    git(&root, &["init", "-q", "-b", "main", "origin"]);
+    git(
+        &root.join("origin"),
+        &["commit", "--allow-empty", "-qm", "a"],
+    );
+    if bare {
+        git(&root, &["clone", "-q", "--bare", "origin", "proj/.git"]);
+    } else {
+        git(&root, &["clone", "-q", "origin", "proj"]);
+        let elsewhere = root.join("origin").display().to_string();
+        git(&root.join("proj"), &["config", "core.worktree", &elsewhere]);
+    }
+    git(
+        &root.join("proj/.git"),
+        &["worktree", "add", "-q", "-b", "x", "../wt"],
+    );
+    let wt = root.join("proj/wt");
+    write(
+        &wt.join(".claude/project.env"),
+        "SOURCE_EXTENSIONS=ts\nLINT_CMD='stub lint'\n",
+    );
+    write(&root.join("proj/.claude/project.env"), "LINT_CMD=false\n");
+    write(&wt.join("a.ts"), "let a\n");
+    git(&wt, &["add", "-A"]);
+    let mut command = hook("pre-commit");
+    command
+        .current_dir(&wt)
+        .env("PATH", path_with(&[&root.join("bin")]))
+        .env("LOG", root.join("log"))
+        .env("AGENT_WORK", root.join("work"));
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let log = fs::read_to_string(root.join("log")).unwrap_or_default();
+    assert_eq!(log, "lint\n");
+}
