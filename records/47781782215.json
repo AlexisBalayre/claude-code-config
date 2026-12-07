@@ -1,0 +1,150 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T08:43:27.115Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47781782215",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47781782215",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7861b4a3a568a4ae0aa96f0454522045c0518167",
+  "source": "pr",
+  "pr_number": 365,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2769b7050a3e72a164ff712b3ce4aa29fb53bc86",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1009-1013",
+      "description": "The server-name guard still lets through names whose `mcp__<name>` ask rule matches none of the server's tools: a name ending in `_` (`a_`, `_`). Claude Code joins server and tool with `__` and splits on the first `__` when it matches a rule, so tools of `a_` read as server `a`. Unasked tools are the same gap the prior important raised.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "974",
+      "description": "Test adequacy: dropping `.replace(\"\\\\\\r\\n\", \"\")` leaves every test passing.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "685, 1028-1030",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The ask rules only cover tools named `mcp__<server>__*`. Claude Code also has two built-in tools, `ListMcpResourcesTool` and `ReadMcpResourceTool`, which list and read any server's resources by passing a `server` argument. They aren't `mcp__`-prefixed, so no ask rule matches them. As far as I know they run without asking, so `worker-permission` never sees the call and the lead never approves it. The doc says otherwise.",
+      "body": "**MCP resource reads get around the `mcp__<server>` ask rules.**\n\nThe launch adds ask rules for tool names only:\n\n```rust\nlet servers: Vec<String> = map.keys().map(|name| format!(\"mcp__{name}\")).collect();\n```\n\nClaude Code also ships two built-in tools, `ListMcpResourcesTool` and `ReadMcpResourceTool`. They list and read the resources of any connected server, which they pick with a `server` argument. Neither name starts with `mcp__`, so nothing in this PR covers them:\n- no ask rule above matches them;\n- the template's deny list (`AskUserQuestion`, `SendFeedback`, `ScheduleWakeup`, `ReportFindings`) leaves them out;\n- the `worker-secrets` PreToolUse matcher is `mcp__.*`;\n- `worker_permission.rs` acts only on `tool.starts_with(\"mcp__\")`.\n\nAs far as I know (medium confidence: Claude Code internals), both are read-only tools that need no permission, like `Read` and `Grep`. Under `acceptEdits` they run without a prompt, so the `PermissionRequest` hook never fires and the lead never grants the call.\n\n**Consequence.** Take a worker whose config has a server that exposes resources, for example a GitHub server serving repo contents through its token. That worker can read those resources with no grant, then post what it read through an own-ticket write, which needs none either. That contradicts the PR body (\"every MCP call of a worker but a write on its own ticket needs the lead's grant, a read included\"). It also contradicts what the `worker-launch.md` sentence implies (\"no `mcp__` tool call of those servers runs unasked … a read included\"). This path is new in this PR: before it, a worker had no MCP server.\n\n**Fix.** When `servers` is non-empty, also add `ListMcpResourcesTool` and `ReadMcpResourceTool` to `permissions.ask`, or to `deny` if no worker needs them. `worker-permission` already sends a tool that is not `mcp__` to the lead's grant. Then name both tools in the doc sentence.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7861b4a3a568a4ae0aa96f0454522045c0518167/tools/hooks-rs/src/worker_launch.rs#L685-L685\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7861b4a3a568a4ae0aa96f0454522045c0518167/tools/hooks-rs/src/worker_launch.rs#L1028-L1030",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "650-657",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "For a file-path `WORKER_MCP_CONFIG`, the launch checks the file's text at line 656, but `--mcp-config` gets the path (line 1124), and claude reads it again only when it starts. This round moves the read ahead of `create(&config, &key)` (a `git fetch` plus `git worktree add` for a fresh issue), which widens the gap between the check and claude's read from moments to the whole worktree creation.",
+      "body": "**The config the launch checks is not the one claude loads.**\n\nThe `ask` rules and the name check come from the text read here:\n\n```rust\n    let text = if mcp_config.starts_with('{') {\n        mcp_config.clone()\n    } else {\n        std::fs::read_to_string(&mcp_config).unwrap_or_default()\n    };\n```\n\nClaude, though, gets the path and reads the file again when it starts:\n\n```rust\n        .args([\"--strict-mcp-config\", \"--mcp-config\", &mcp_config])\n```\n\nThis delta moves the read from about L975 to L636. For a fresh issue, the window between check and use now includes `create(&config, &key)` at L833, which is `worktree_create::create`: a `git fetch origin <trunk>` and a `git worktree add`. It takes seconds, and longer on a big repo or a slow network. Before the move, only the settings and prompt writes and `tmux new-window` sat in between. Correcting the reviewer's first read: `INSTALL_CMD` is not in this window, since worker-launch never calls `worktree_create::run`.\n\n**Consequence.** Say the lead pulls a merge that adds a server to the main checkout's config file during that window. The new server loads in the worker with no `mcp__<server>` ask rule and no name check, so a user-level allow rule runs its calls past `worker-permission` and the lead's grant. Only `worker-secrets` still screens them. A worker cannot write that file, so the trigger is the operator's own concurrent edit: narrow, but reachable. The new doc sentence (\"The check runs before the worktree … is made, so a refusal leaves nothing behind\") and \"Each server of the `WORKER_MCP_CONFIG` gets a `permissions.ask` rule\" hold only for the inline form. A queued launch is not affected, because `launch-tick` re-runs the check in a new process.\n\n**Fix.** Hand claude the exact text that was checked. For example, write `text` to `launch/<name>.mcp.json`, which a worker is already denied like the settings file. That keeps any credentials out of the process arguments. Then pass that path to `--mcp-config`. One path then covers the empty, inline and file forms.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7861b4a3a568a4ae0aa96f0454522045c0518167/tools/hooks-rs/src/worker_launch.rs#L650-L657\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7861b4a3a568a4ae0aa96f0454522045c0518167/tools/hooks-rs/src/worker_launch.rs#L1124-L1124",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1595-1596",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The assertion is `assert!(!fixture.work.join(\"launch/w5-1.settings.json\").exists());` under the comment \"Nothing is made before the refusal\". It also passed under the old order: an inline config was already refused before `write_or_refuse(&settings_file, ...)` (line 1063), just after the worktree was created. The thing the move actually prevents, a worktree left behind, is never checked in that loop or in the `--queue` case. Asserting that `fixture.repo.join(\".worktrees/issue-5\")` is absent would test the comment's claim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1600-1609",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `--queue` under-cap case covers only the bad-name refusal. The same diff also moved the \"WORKER_MCP_CONFIG names …, which is no file\" refusal and the no-`mcpServers` refusal ahead of `append_at_cap`, and no test shows that a queued launch refused for either of those leaves no queue line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "42-56",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`RESERVED` doesn't list `--mcp-config`. If the lead passes `--mcp-config other.json` among the extra arguments, it reaches `claude` after `--strict-mcp-config`, and its servers load with no ask rule and without the name check. Only the lead can pass extra arguments, so this guards against the lead's mistakes, not a security boundary. The fix is to add `\"--mcp-config\"` to `RESERVED`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "650-652",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment \"`ask` beats any allow rule, so no call of a server in the config runs unasked: the PermissionRequest hook sees it…\" moved with the block and now sits above `let text = …`, about 35 lines from the `servers` line (685) and the `permissions.ask` extend it explains. Moving it next to one of those keeps the WHY at its code (`docs/conventions/core.md` §Comments).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The Mode line's delta base 2769b7050a3e72a164ff712b3ce4aa29fb53bc86 (a replayed prior head) was not in the checkout (`git diff 2769b70..HEAD` gave an invalid revision range). The delta was taken as `aae81e1..6bc8aae` (the prior record's head up to the last PR commit before the merge of main), plus the plugin version bump in 7861b4a."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9873527000000006,
+  "duration_ms": 371923,
+  "num_turns": 17,
+  "tokens": {
+    "input": 26,
+    "output": 16042,
+    "cache_read": 649840,
+    "cache_creation": 63687,
+    "total": 729595
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 106,
+      "output": 53977,
+      "cache_read": 1898417,
+      "cache_creation": 222790,
+      "cost_usd": 2.7646584000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 7130,
+      "cache_read": 171603,
+      "cache_creation": 53676,
+      "cost_usd": 0.2226943
+    }
+  ],
+  "permission_denials": []
+}
