@@ -258,9 +258,9 @@ fn lead_loads_the_main_checkouts_board_mod() {
     }
 }
 
-/// A session's own plugin named `name` under the config directory `config`.
-fn dev_mod(config: &Path, name: &str) -> PathBuf {
-    let folder = config.join("dev-mods/a-session/a-mod");
+/// The session's own plugin named `name` under the config directory `config`.
+fn dev_mod(config: &Path, session: &str, name: &str) -> PathBuf {
+    let folder = config.join("dev-mods").join(session).join("a-mod");
     write(
         &folder.join(".claude-plugin/plugin.json"),
         &format!("{{\"name\": \"{name}\"}}\n"),
@@ -271,15 +271,18 @@ fn dev_mod(config: &Path, name: &str) -> PathBuf {
 #[test]
 fn lead_continue_refuses_a_sessions_own_copy_of_the_board_mod() {
     let fixture = Fixture::new("lead-dev-mod");
-    let copy = dev_mod(&fixture.root.join("home/.claude"), "lead-board");
+    let config = fixture.root.join("home/.claude");
+    let copies = ["a-session", "another"].map(|session| dev_mod(&config, session, "lead-board"));
     for flag in ["--continue", "-c"] {
         let out = fixture.run(&fixture.repo, &["lead", flag]);
         assert_eq!(out.code, 2, "{}", out.text());
-        assert!(
-            out.stderr.contains(&copy.display().to_string()),
-            "{}",
-            out.stderr
-        );
+        for copy in &copies {
+            assert!(
+                out.stderr.contains(&copy.display().to_string()),
+                "{}",
+                out.stderr
+            );
+        }
         assert!(out.stderr.contains("plain `lead`"), "{}", out.stderr);
     }
     assert!(fixture.record("claude.args").is_empty());
@@ -292,7 +295,7 @@ fn lead_continue_refuses_a_sessions_own_copy_of_the_board_mod() {
 #[test]
 fn lead_continue_runs_beside_a_dev_mod_of_another_name() {
     let fixture = Fixture::new("lead-dev-mod-other");
-    dev_mod(&fixture.root.join("home/.claude"), "other");
+    dev_mod(&fixture.root.join("home/.claude"), "a-session", "other");
     assert_eq!(fixture.lead(&fixture.repo, &["--continue"]), ["--continue"]);
 }
 
@@ -300,7 +303,7 @@ fn lead_continue_runs_beside_a_dev_mod_of_another_name() {
 fn lead_continue_looks_for_dev_mods_in_claude_config_dir() {
     let fixture = Fixture::new("lead-dev-mod-config");
     let config = fixture.root.join("config");
-    let copy = dev_mod(&config, "lead-board");
+    let copy = dev_mod(&config, "a-session", "lead-board");
     let mut command = fixture.command(&fixture.repo, &["lead", "--continue"]);
     command.env("CLAUDE_CONFIG_DIR", &config);
     let out = run(&mut command, "");
