@@ -101,6 +101,12 @@ impl Repo {
         run(&mut self.command(curl, cargo), "")
     }
 
+    /// Run the copy of setup.sh that `dir` holds, with the fakes of `setup("fail", "fail")`.
+    fn setup_in(&self, dir: &str) -> Output {
+        let mut command = self.command("fail", "fail");
+        run(command.current_dir(self.path(dir)), "")
+    }
+
     /// The tag the installed binary prints, or None when there is no binary.
     fn kept(&self) -> Option<String> {
         if !self.binary().exists() {
@@ -487,6 +493,81 @@ fn hooks_refuse_commands_in_project_env_that_changed_since_setup() {
         );
         assert_eq!(repo.hooks_log(), "", "the binary ran for {edit:?}");
     }
+}
+
+#[test]
+fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
+    let repo = Repo::new("setup-env-pin-main", Some(0));
+    let main_env = repo.path("repo/.claude/project.env");
+    fs::write(&main_env, "LINT_CMD=\"true\"\n").expect("write project.env");
+    assert_eq!(repo.setup("fail", "fail").code, 0);
+    repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
+    repo.git("repo", &["worktree", "add", "-q", "-b", "x", "../wt"]);
+    executable(&repo.path("wt/.claude/bin/claude-hooks"), REFUSING_HOOKS);
+    // A worktree whose profile equals main's passes: each file is checked against the pin alone.
+    let own = repo.path("wt/.claude/project.env");
+    fs::write(&own, "LINT_CMD=\"true\"\n").expect("write the worktree's project.env");
+    repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
+    assert_eq!(repo.hooks_log(), "pre-commit\n", "the same lines refused");
+    // The same from a subdirectory: the hook reads the profile relative to the checkout's top.
+    fs::create_dir_all(repo.path("wt/sub")).expect("create sub");
+    repo.git("wt/sub", &["commit", "--allow-empty", "-qm", "b2"]);
+    assert_eq!(repo.hooks_log(), "pre-commit\npre-commit\n", "from sub");
+
+    // A worktree whose binary copy predates this change reads its own copy, so the pin covers it.
+    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+    fs::write(&own, "LINT_CMD=\"touch pwned\"\n").expect("write the worktree's project.env");
+    let out = repo.git("wt", &["commit", "--allow-empty", "-qm", "b"]);
+    assert!(out.text().contains("changed since setup"), "{}", out.text());
+    assert_eq!(
+        repo.hooks_log(),
+        "",
+        "the binary ran after the worktree's change"
+    );
+
+    // Rerunning setup in the worktree pins its lines too, so its change commits.
+    executable(
+        &repo.path("wt/.claude/bin/claude-hooks"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    fs::copy(repo.path("repo/setup.sh"), repo.path("wt/setup.sh")).expect("copy setup.sh");
+    assert_eq!(repo.setup_in("wt").code, 0);
+    executable(&repo.path("wt/.claude/bin/claude-hooks"), REFUSING_HOOKS);
+    repo.git("wt", &["commit", "--allow-empty", "-qm", "b3"]);
+    assert_eq!(
+        repo.hooks_log(),
+        "pre-commit\n",
+        "the rerun did not clear it"
+    );
+
+    // A change to main's file is still refused there.
+    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+    fs::write(&main_env, "LINT_CMD=\"touch other\"\n").expect("write project.env");
+    let out = repo.git("wt", &["commit", "--allow-empty", "-qm", "c"]);
+    assert!(out.text().contains("changed since setup"), "{}", out.text());
+    assert_eq!(repo.hooks_log(), "", "the binary ran after main's change");
+}
+
+#[test]
+fn a_repository_whose_git_directory_is_elsewhere_pins_its_own_profile() {
+    let repo = Repo::new("setup-env-pin-separate", Some(0));
+    let gitdir = repo.path("gitdir").display().to_string();
+    git(
+        &repo.path("repo"),
+        &["init", "-q", "--separate-git-dir", &gitdir],
+    );
+    let env = repo.path("repo/.claude/project.env");
+    fs::write(&env, "LINT_CMD=\"true\"\n").expect("write project.env");
+    assert_eq!(repo.setup("fail", "fail").code, 0);
+    executable(&repo.binary(), REFUSING_HOOKS);
+    repo.git("repo", &["commit", "--allow-empty", "-qm", "a"]);
+    assert_eq!(repo.hooks_log(), "pre-commit\n");
+
+    fs::remove_file(repo.path("hooks.log")).expect("clear the log");
+    fs::write(&env, "LINT_CMD=\"touch pwned\"\n").expect("write project.env");
+    let out = repo.git("repo", &["commit", "--allow-empty", "-qm", "b"]);
+    assert!(out.text().contains("changed since setup"), "{}", out.text());
+    assert_eq!(repo.hooks_log(), "", "the binary ran after the change");
 }
 
 #[test]

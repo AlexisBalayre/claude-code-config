@@ -73,6 +73,14 @@ impl World {
         self.command_from_release().output().unwrap()
     }
 
+    /// The setup run from another checkout of the same repository.
+    fn setup_in(&self, dir: &std::path::Path) -> Output {
+        self.command_from_release()
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    }
+
     fn read(&self, rel: &str) -> Option<String> {
         std::fs::read_to_string(self.project().join(rel)).ok()
     }
@@ -577,6 +585,122 @@ fn a_file_added_after_setup_is_refused_even_with_a_nul_byte_in_it() {
         stderr(&out)
     );
     assert!(!world.project().join("ran").exists());
+}
+
+#[test]
+fn the_pin_hashes_the_main_checkouts_profile_from_any_worktree() {
+    let world = World::new("setup-env-main", Some(MARKING));
+    with_env(&world, "LINT_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    let project = world.project();
+    git(&project, &["commit", "--allow-empty", "-qm", "a"]);
+    let wt = world.dir.path().join("wt");
+    git(&project, &["worktree", "add", "-q", "-b", "x", "../wt"]);
+    std::fs::create_dir_all(wt.join(".claude/bin")).unwrap();
+    std::fs::copy(
+        project.join(".claude/bin/claude-hooks"),
+        wt.join(".claude/bin/claude-hooks"),
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(project.join("ran"));
+    let hook = |name: &str| {
+        Command::new(project.join(".git/hooks").join(name))
+            .current_dir(&wt)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    };
+    // A worktree whose profile equals main's passes: each file is checked against the pin alone.
+    let own = wt.join(".claude/project.env");
+    std::fs::write(&own, "LINT_CMD=\"true\"\n").unwrap();
+    let out = hook("pre-commit");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(wt.join("ran").exists());
+    std::fs::remove_file(wt.join("ran")).unwrap();
+    // The same from a subdirectory: the hook reads the profile relative to the checkout's top.
+    std::fs::create_dir_all(wt.join("sub")).unwrap();
+    let out = Command::new(project.join(".git/hooks/pre-commit"))
+        .current_dir(wt.join("sub"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "from sub: {}", stderr(&out));
+    assert!(wt.join("sub/ran").exists());
+
+    // The released binary reads the worktree's own copy, so the pin covers it too.
+    std::fs::write(&own, "LINT_CMD=\"touch pwned\"\n").unwrap();
+    let out = hook("pre-commit");
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("changed since claude-hooks-setup"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!wt.join("ran").exists(), "the binary ran");
+
+    // Rerunning the setup in the worktree pins its lines too, so its change commits.
+    let out = world.setup_in(&wt);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = hook("pre-commit");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(wt.join("ran").exists());
+    std::fs::remove_file(wt.join("ran")).unwrap();
+
+    // A change to main's file is still refused there.
+    with_env(&world, "LINT_CMD=\"touch other\"\n");
+    for name in ["pre-commit", "pre-push"] {
+        let out = hook(name);
+        assert!(!out.status.success(), "{name}");
+        assert!(
+            stderr(&out).contains("changed since claude-hooks-setup"),
+            "{}",
+            stderr(&out)
+        );
+    }
+    assert!(!wt.join("ran").exists(), "the binary ran");
+}
+
+#[test]
+fn a_repository_whose_git_directory_is_elsewhere_pins_its_own_profile() {
+    let world = World::new("setup-env-separate", Some(MARKING));
+    let project = world.project();
+    let gitdir = world.dir.path().join("gitdir");
+    git(
+        &project,
+        &["init", "-q", "--separate-git-dir", gitdir.to_str().unwrap()],
+    );
+    with_env(&world, "LINT_CMD=\"true\"\n");
+    assert!(world.setup().status.success());
+    let hook = || {
+        Command::new(gitdir.join("hooks/pre-commit"))
+            .current_dir(&project)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    };
+    let out = hook();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(project.join("ran").exists());
+
+    std::fs::remove_file(project.join("ran")).unwrap();
+    with_env(&world, "LINT_CMD=\"touch pwned\"\n");
+    let out = hook();
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("changed since claude-hooks-setup"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!project.join("ran").exists(), "the binary ran");
 }
 
 #[test]

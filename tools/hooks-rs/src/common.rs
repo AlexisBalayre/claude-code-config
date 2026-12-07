@@ -462,6 +462,15 @@ pub fn kill0(pid: &str) -> i32 {
 /// The `KEY=value` lines of `<dir>/.claude/project.env`.
 pub struct Config(HashMap<String, String>);
 
+/// The keys whose value a hook runs as a command.
+const COMMAND_KEYS: [&str; 5] = [
+    "FORMAT_FIX_CMD",
+    "LINT_CMD",
+    "TYPECHECK_CMD",
+    "TEST_CMD",
+    "INSTALL_CMD",
+];
+
 impl Config {
     // The shell scripts source this file. Only plain assignments are read here: one
     // layer of quotes is dropped and nothing is expanded.
@@ -487,11 +496,30 @@ impl Config {
         Config(values)
     }
 
-    /// A key the file leaves out falls back to the environment, as sourcing does.
+    /// The profile of the main checkout of the repository holding `dir`, which no linked
+    /// worktree's session can rewrite; `dir`'s own when git names no other checkout.
+    pub fn load_main(dir: impl AsRef<Path>) -> Config {
+        let dir = dir.as_ref();
+        let main = git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .filter(|common| common.starts_with('/') && !common.contains('\n'))
+        .and_then(|common| {
+            let common = Path::new(&common);
+            (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
+        });
+        Config::load(main.as_deref().unwrap_or(dir))
+    }
+
+    /// A key the file leaves out falls back to the environment, as sourcing does, except a
+    /// command: the session that runs the hook could set it.
     pub fn get(&self, key: &str) -> String {
-        self.0
-            .get(key)
-            .cloned()
+        let value = self.0.get(key).cloned();
+        if COMMAND_KEYS.contains(&key) {
+            return value.unwrap_or_default();
+        }
+        value
             .or_else(|| std::env::var(key).ok())
             .unwrap_or_default()
     }
@@ -519,6 +547,26 @@ pub fn agent_work(dir: impl AsRef<Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_key_left_out_of_the_profile_ignores_the_environment() {
+        let empty = Config(HashMap::new());
+        let keys = [
+            "FORMAT_FIX_CMD",
+            "LINT_CMD",
+            "TYPECHECK_CMD",
+            "TEST_CMD",
+            "INSTALL_CMD",
+        ];
+        for key in keys {
+            std::env::set_var(key, "planted");
+            assert_eq!(empty.get(key), "", "{key}");
+            std::env::remove_var(key);
+        }
+        std::env::set_var("WATCH_SECS", "7");
+        assert_eq!(empty.get("WATCH_SECS"), "7");
+        std::env::remove_var("WATCH_SECS");
+    }
 
     #[test]
     fn ensure_dir_replaces_only_an_empty_file() {

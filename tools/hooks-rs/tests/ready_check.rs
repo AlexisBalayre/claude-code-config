@@ -187,6 +187,24 @@ fn fails_a_review_that_is_not_on_the_head() {
 }
 
 #[test]
+fn passes_the_review_of_a_head_whose_verdict_ci_kept() {
+    let mut fixture = ReadyCheck::new("rc-kept-review")
+        .with_status("SUCCESS", "Verdict kept from 0123456; no blocking issues");
+    fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
+    assert_eq!(
+        fixture.rows("review"),
+        ["PASS review: verdict kept by CI; last round 2026-10-29T10:00:00Z on 0123456"]
+    );
+    let mut plain = ReadyCheck::new("rc-kept-no-review")
+        .with_status("SUCCESS", "Verdict kept from 0123456; no blocking issues");
+    plain.pr["reviews"] = json!([]);
+    assert_eq!(
+        plain.rows("review"),
+        ["FAIL review: the review bot has posted no review"]
+    );
+}
+
+#[test]
 fn judges_the_review_submitted_last_not_the_one_listed_last() {
     let mut fixture = ReadyCheck::new("rc-newest");
     fixture.pr["reviews"] = json!([
@@ -239,6 +257,30 @@ fn fails_on_the_importants_a_successful_status_counts() {
     assert_eq!(
         fixture.rows("importants"),
         ["FAIL importants: 2 blocking important finding(s) in the head's verdict"]
+    );
+}
+
+#[test]
+fn reads_the_count_after_the_last_semicolon_of_a_kept_verdict() {
+    let kept = ReadyCheck::new("rc-kept-open").with_status(
+        "SUCCESS",
+        "Verdict kept from abc1234; 2 important finding(s)",
+    );
+    assert_eq!(
+        kept.rows("importants"),
+        ["FAIL importants: 2 blocking important finding(s) in the head's verdict"]
+    );
+    let clean = ReadyCheck::new("rc-kept-clean")
+        .with_status("SUCCESS", "Verdict kept from abc1234; no blocking issues");
+    assert_eq!(
+        clean.rows("importants"),
+        ["PASS importants: no blocking important in the head's verdict"]
+    );
+    let unreadable = ReadyCheck::new("rc-kept-unreadable")
+        .with_status("SUCCESS", "Verdict kept from abc1234; no count");
+    assert_eq!(
+        unreadable.rows("importants"),
+        ["FAIL importants: the status counts no importants: Verdict kept from abc1234; no count"]
     );
 }
 

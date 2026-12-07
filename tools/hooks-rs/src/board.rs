@@ -256,7 +256,7 @@ impl Board {
             _ if failing.is_empty() => "ready".to_owned(),
             _ => "open".to_owned(),
         };
-        let stale = report.newest.as_ref().is_some_and(|(_, oid)| oid != head);
+        let stale = !report.kept && report.newest.as_ref().is_some_and(|(_, oid)| oid != head);
         let review = match (report.rounds, report.importants) {
             (0, _) => "review none".to_owned(),
             (rounds, _) if stale => format!("review r{rounds} (stale)"),

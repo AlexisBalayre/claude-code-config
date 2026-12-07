@@ -28,6 +28,30 @@ fn decided(hook: &mut Command, payload: Value) -> String {
 }
 
 #[test]
+fn an_mcp_call_with_the_users_own_words_or_a_merge_is_denied_and_a_plain_one_is_not() {
+    let call = |tool: &str, input: Value| {
+        decided(
+            &mut hook("worker-secrets"),
+            json!({"cwd": "/", "tool_name": tool, "tool_input": input}),
+        )
+    };
+    let marker = format!("review-cut{} nothing", ':');
+    assert_eq!(call("mcp__t__update", json!({"body": marker})), "deny");
+    assert_eq!(call("mcp__t__merge_pull_request", json!({})), "deny");
+    assert_eq!(
+        call(
+            "mcp__t__graphql",
+            json!({"query": "mutation { mergePullRequest }"})
+        ),
+        "deny"
+    );
+    assert_eq!(
+        call("mcp__t__update", json!({"body": "ready to merge"})),
+        "none"
+    );
+}
+
+#[test]
 fn a_secrets_tool_in_another_letter_case_is_denied() {
     for command in [
         "SECURITY help",

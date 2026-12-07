@@ -594,7 +594,7 @@ pub fn run(args: &[String]) {
     if std::env::set_current_dir(top).is_err() {
         exit(1)
     }
-    if let Err(reason) = ensure(&Config::load("."), mode) {
+    if let Err(reason) = ensure(&Config::load_main("."), mode) {
         eprintln!("ensure-deps: {reason}");
         exit(1)
     }

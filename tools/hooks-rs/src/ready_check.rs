@@ -313,6 +313,8 @@ pub(crate) struct Report {
     pub rounds: usize,
     /// The newest review round, as `(submittedAt, commit id)`.
     pub newest: Option<(String, String)>,
+    /// The head's verdict was kept by CI from an earlier head, so no review sits on the head itself.
+    pub kept: bool,
     /// The head's count of importants, while a full pass's verdict holds one.
     pub importants: Option<u64>,
 }
@@ -344,6 +346,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     let status = &state["object"]["status"]["context"];
     let description = text(&status["description"]);
     let reviewed = status["state"] == "SUCCESS";
+    let kept = reviewed && description.starts_with("Verdict kept from ");
     // A green status is the bot's verdict, which no comment overrides.
     let human = if reviewed {
         Err(Vec::new())
@@ -466,6 +469,11 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     let (on_head, mut detail) = match &newest {
         None => (false, "the review bot has posted no review".to_owned()),
         Some((at, oid)) if *oid == head => (true, format!("reviewed at {at}, on the head commit")),
+        // CI keeps a verdict on a head it posts no review on: the status names the head it was kept from.
+        Some((at, oid)) if kept => (
+            true,
+            format!("verdict kept by CI; last round {at} on {}", sha7(oid)),
+        ),
         Some((_, oid)) => (
             false,
             format!(
@@ -484,10 +492,13 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     // the findings it posted, while a body carries finding text that can quote a count line;
     // and a quick or area-restricted pass posts a body without being the head's verdict,
     // which only the status of a full pass is.
-    let importants = match description.strip_suffix(" important finding(s)") {
+    // A kept verdict reads `Verdict kept from <sha>; <count text>`: the count is the text after
+    // the last `; `, the whole description when there is none.
+    let counted = description.rsplit("; ").next().unwrap_or(&description);
+    let importants = match counted.strip_suffix(" important finding(s)") {
         _ if !reviewed => None,
         Some(count) => count.parse::<u64>().ok(),
-        None => (description == "no blocking issues").then_some(0),
+        None => (counted == "no blocking issues").then_some(0),
     };
     let detail = match importants {
         Some(0) => "no blocking important in the head's verdict".to_owned(),
@@ -549,6 +560,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         green,
         rounds: rounds.len(),
         newest,
+        kept,
         importants,
     }
 }
