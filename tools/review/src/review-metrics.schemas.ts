@@ -115,7 +115,7 @@ export const reviewSummarySchema = z.object({
   prior_importants: z
     .array(priorImportantSchema)
     .describe(
-      "When the Mode line names a prior record: its important findings and its unresolved prior_importants entries, checked against the current head; an entry stays until a round marks it resolved. Empty with no prior record.",
+      "When the Mode line names a prior record: its important findings and its unresolved, cut or overruled prior_importants entries, checked against the current head; an unresolved entry stays until a round marks it resolved, a cut or overruled one while the owner's comment stands. Empty with no prior record.",
     ),
   findings: z.array(findingSchema).describe("The confirmed findings the run acted on."),
   refuted_findings: z
