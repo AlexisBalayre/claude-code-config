@@ -30,7 +30,13 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 [`.claude/README.md`](../README.md) ("New hook").
 
 **Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). The git hooks
-`setup.sh` installs run its `pre-commit` and `pre-push`, and it also serves `added-lines`,
+`setup.sh` installs run its `pre-commit` and `pre-push` from the main checkout's copy, from a
+worktree too: a binary rebuilt in a worktree changes nothing there, and main's is updated by running
+`setup.sh` in main. Only when the common git directory is not the main checkout's `.git` (a separate
+git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule) do they run the copy
+of the checkout they fire in. Git itself finds its directory through the worktree's `.git` file, so
+whoever can rewrite that file can make git run hooks and config of their choosing. The binary also
+serves `added-lines`,
 `check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`,
 `gate-lock`, `verify`, `store`, `audit`, `trunk-update`, `plugin-export`, `memory-lint`, `next-version` and the status line (`statusline`). Its
 cases are `cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that
