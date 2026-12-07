@@ -1,0 +1,144 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T08:13:02.689Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47777328549",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47777328549",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7192549254076dc6c909f9f6350b06b458ab3312",
+  "source": "pr",
+  "pr_number": 370,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "949-960",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`ready-check` is not denied to workers: `.claude/settings.json` now allows `Bash(.claude/bin/claude-hooks ready-check *)`, and the verb loop in worker_launch.rs has no `ready-check`, so a worker can run it, against the ticket's \"the launcher denies those verbs to workers\" and \"a worker still cannot\".",
+      "body": "The PR closes #369, and the ticket lists `ready-check *` among the six lead calls. It then says: \"Workers load that file too, so the launcher denies those verbs to workers in every program spelling the file allows. Done when a clone's lead runs those calls without a prompt, and a worker still cannot.\"\n\nThe worker deny loop does not include `ready-check`. This PR adds only `board` to it ([worker_launch.rs#L949-L960](https://github.com/AlexisBalayre/claude-code-config/blob/7192549254076dc6c909f9f6350b06b458ab3312/tools/hooks-rs/src/worker_launch.rs#L949-L960)). The PR body's Done line and the new test also cover only `worker-tmux`, `grant` and `board`. So the checked-in allow `Bash(.claude/bin/claude-hooks ready-check *)` applies to workers too.\n\nLeaving `ready-check` out is probably on purpose. `.claude/worker/worker-prompt.md:12` tells workers to run `.claude/bin/claude-hooks ready-check --body-file … --branch …` before they push, and the command only reads. If so, the fix is to make the ticket say so, not to change the code. Either amend #369 to exempt `ready-check` (a worker's own audit call), or record the exception in the PR body. Do one of these so `Closes #369` doesn't claim more than the PR does. Adding `ready-check` to the deny loop would break the worker's audit step.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "20",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The worker-launch reference doc still lists the worker Bash deny verbs without `board`, and doesn't mention the `.claude/bin/claude-hooks` and `./.claude/bin/claude-hooks` spellings this PR adds to the deny loop (worker_launch.rs:949-967).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1167-1177",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The existing `the_leads_verbs_are_denied_to_the_workers_bash` verb list still omits `board`, so `board` is checked only under the `.claude/bin` spelling. Adding `\"board\",` there also pins its `exe()` and bare `claude-hooks` denies.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "23",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Bash(.claude/bin/claude-hooks board)` is redundant next to `Bash(.claude/bin/claude-hooks board *)`. A trailing ` *` also matches the bare command, as the repo's own matcher model in tests/worker_launch.rs:3201-3229 assumes. Drop the bare rule (-1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "965",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `./.claude/bin/claude-hooks` deny spelling matches no allow rule. The checked-in settings allow only `.claude/bin/claude-hooks`, yet the new comment says the spellings cover \"every one a loaded settings file allows\". Either name why `./` is needed or drop it, and its test assertion.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "945-948",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new spelling-coverage sentence shares one comment block with the older tmux/`grant` rationale, so the verb list and the spelling rule hang under a lead sentence about tmux. Splitting it would read more clearly; nothing in it is false.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "961-966",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The bare forms may not be denied: settings allows bare `Bash(.claude/bin/claude-hooks board)` and `Bash(.claude/bin/claude-hooks worker-tmux list)` while the launcher denies only `Bash(<spelling> <verb> *)`; if the matcher's ` *` does not match a call with no arguments, a worker can run bare `board` or `worker-tmux list`, against the ticket's \"a worker still cannot\".",
+      "refutation": "The repo's matcher model (`rule_matches`, tests/worker_launch.rs:3201-3229) treats a trailing ` *` that is the rule's only wildcard as also matching the bare command, so `Bash(.claude/bin/claude-hooks board *)` denies bare `board`. `worker-tmux list` is not bare under `worker-tmux *`, since `list` is the argument. The same holds for the `./` spelling. Also, board.rs:580-585 refuses to run from inside `.worktrees/`."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.083698,
+  "duration_ms": 302537,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 13107,
+    "cache_read": 276187,
+    "cache_creation": 51626,
+    "total": 340932
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 132,
+      "output": 50766,
+      "cache_read": 2263173,
+      "cache_creation": 203165,
+      "cost_usd": 2.639185599999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 12854,
+      "cache_read": 276854,
+      "cache_creation": 115278,
+      "cost_usd": 0.4445124000000001
+    }
+  ],
+  "permission_denials": []
+}
