@@ -1165,6 +1165,7 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["permissions"]["deny"]);
     for verb in [
+        "board",
         "worker-launch",
         "worker-merge",
         "install-drafts",
@@ -1175,7 +1176,12 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
         "workers",
         "launch-tick",
     ] {
-        for program in [exe(), "claude-hooks".to_owned()] {
+        for program in [
+            exe().as_str(),
+            "claude-hooks",
+            ".claude/bin/claude-hooks",
+            "./.claude/bin/claude-hooks",
+        ] {
             let rule = format!("Bash({program} {verb} *)");
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
