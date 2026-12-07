@@ -1176,7 +1176,12 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
         "workers",
         "launch-tick",
     ] {
-        for program in [exe(), "claude-hooks".to_owned()] {
+        for program in [
+            exe().as_str(),
+            "claude-hooks",
+            ".claude/bin/claude-hooks",
+            "./.claude/bin/claude-hooks",
+        ] {
             let rule = format!("Bash({program} {verb} *)");
             assert!(deny.contains(&rule), "no {rule} in {deny:?}");
         }
@@ -1227,20 +1232,6 @@ fn a_binary_path_with_a_space_and_an_apostrophe_is_quoted_where_a_shell_reads_it
             true
         )
     );
-}
-
-#[test]
-fn the_lead_verbs_are_denied_by_each_spelling_a_settings_file_allows() {
-    let fixture = Fixture::new("lead-verb-spellings");
-    fixture.worktree("issue-1");
-    let deny = strings(&fixture.settings(&["w5-1"])["permissions"]["deny"]);
-    for rule in [
-        "Bash(.claude/bin/claude-hooks worker-tmux *)",
-        "Bash(./.claude/bin/claude-hooks grant *)",
-        "Bash(.claude/bin/claude-hooks board *)",
-    ] {
-        assert!(deny.contains(&rule.to_owned()), "{rule} missing: {deny:?}");
-    }
 }
 
 #[test]
