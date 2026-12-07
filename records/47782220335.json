@@ -1,0 +1,144 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T08:45:49.853Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47782220335",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47782220335",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bd6e38fe416f04bed6fc4ac8c2f1ccb68fccf0ff",
+  "source": "pr",
+  "pr_number": 371,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "40-43, 5-8",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The generated hooks decide \"this is the main checkout's `.git`\" by the directory's name alone (`case $f in (/*/.git)`). So a bare repository stored at `<dir>/.git`, with linked worktrees, takes the main-checkout branch. The hooks then look for `<dir>/.claude/bin/claude-hooks`, which does not exist, and refuse every commit and push from every worktree. The fix they print (\"run bash setup.sh in <dir>\") cannot work, because `<dir>` is not a work tree. Before this PR these hooks ran the worktree's own binary. The header comment (lines 5-8) and the hooks README now say a bare repository runs the firing checkout's binary.",
+      "body": "**The hooks mistake a bare repository at `<dir>/.git` for a main checkout, and then refuse every commit and push.**\n\nThe new hook body decides that the common git dir belongs to a main checkout only from its last path component:\n\n```sh\nf=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)\"\ncase $f in (/*/.git) top=${f%/.git} ;; (*) top=\"$(git rev-parse --show-toplevel)\" ;; esac\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/bd6e38fe416f04bed6fc4ac8c2f1ccb68fccf0ff/setup.sh#L40-L43\n\nA common worktree layout is a bare clone into `.git` followed by worktrees (`git clone --bare <url> proj/.git`, then `git worktree add proj/<branch>`). From one of those worktrees, `--git-common-dir` prints `/…/proj/.git`, which matches `(/*/.git)`. So `top=/…/proj` and `bin=/…/proj/.claude/bin/claude-hooks`, which nothing ever creates, because `setup.sh` run in a worktree installs into that worktree's `.claude/bin`.\n\n- **Regression:** before this PR the hook ran `$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks`, the worktree's own binary, so these hooks worked in this layout. The gates only lost their command keys there, because `Config::load_main` reads a missing `proj/.claude/project.env`, and the pin hashed empty both times. Now every `git commit` and `git push` from every worktree is refused.\n- **The printed fix does not work:** `run bash setup.sh in /…/proj` fails there. `proj` is not a work tree and has no `.claude/project.env`, so `setup.sh` aborts at `${HOOKS_RELEASE_URL:?…}`, and there is no `tools/hooks-rs` to build from. The only way out is `--no-verify`.\n- **The docs are now false for this layout:** the `setup.sh` header (L5-L8, \"With any other common dir (a separate git dir, a bare repository, a submodule) it runs the binary of the checkout it fires in\"), the hooks README paragraph under **Source**, and the PR body all say a bare repository runs the firing checkout's copy. That holds only for a bare repository with another name, such as `proj.git` or `.bare`.\n\nA possible fix: treat the common dir as a main checkout's `.git` only when it is not bare, for example by also requiring `git config --file \"$f/config\" --bool core.bare` to be `false`. The same rule lives in `PINNED` (setup.sh L33), `pinned_cmd` in `plugins/guards/scripts/claude-hooks-setup` and `Config::load_main` in `tools/hooks-rs/src/common.rs`, so they should keep agreeing. The alternative is to narrow the docs to say a bare repository named `.git` is unsupported. The new fallback test uses a separate git dir named `gitdir`, so it never reaches this branch.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "36-38",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The declared limit \"whoever can rewrite that file can point the hooks elsewhere\" understates its reach. A rewritten worktree `.git` file makes git take the hooks dir and config (including `core.hooksPath`) from a repository the writer chooses, so the setup.sh hooks need not run at all. A worker can write `<worktree>/.git`, because `worker_launch.rs` denies only the admin dir's `commondir`/`gitdir`. Better wording would be \"can make git run hooks of their choosing\". Optionally, deny workers writes to that file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "233-286",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No hook test runs from a checkout path that contains a space. The suite would pass a mutant that unquotes `\"$bin\"` or `\"$top\"` in the generated hook. A test that renames the checkout to `a repo`, reruns setup and commits there would pin the quoting.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "40-44",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hook body now resolves `--git-common-dir` and the `/*/.git` case twice: once for `top` and again inside `$PINNED` for `m`. Deriving `m` from `top` would remove a duplicated branch that can drift, though `PINNED`'s `-ef` dedup makes the rewrite non-trivial.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/scripts/claude-hooks-setup",
+      "line": "56-62",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The 7-line pin-resolution comment is duplicated from setup.sh L26-32, and this PR extends both copies. A one-line pointer to setup.sh would save about 5 lines, unless the plugin script must stay standalone.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "48",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The same main-checkout-binary rule is stated in four places (setup.sh header, hooks README, verify.md, this Push gate row). The row's parenthetical \"(the firing checkout's own when the git directory is not the main checkout's `.git`)\" repeats the README and could go.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "860-862",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "On Linux a worker's sandbox can create `<main>/.git/commondir`: `git_dir` is in allowWrite and this path is denied only on macOS. A by-hand `git commit`/`push` in the main checkout would then read hooks and config from a repository the worker built. Not introduced by this PR.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.8918349,
+  "duration_ms": 341012,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 15640,
+    "cache_read": 308370,
+    "cache_creation": 61141,
+    "total": 385163
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 150,
+      "output": 71224,
+      "cache_read": 3116062,
+      "cache_creation": 268784,
+      "cost_usd": 3.5756354000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 6945,
+      "cache_read": 115330,
+      "cache_creation": 94069,
+      "cost_usd": 0.31619949999999997
+    }
+  ],
+  "permission_denials": []
+}
