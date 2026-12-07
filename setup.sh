@@ -2,8 +2,11 @@
 # Install the git hooks and fetch the hooks binary: bash setup.sh, once per clone and after a
 # pull that changes tools/hooks-rs (every worktree shares the git hooks, and claude-hooks
 # worktree-create copies the binary into each worktree).
-# Each git hook runs the binary of the checkout it fires in, and refuses the commit or push when
-# that checkout has none.
+# Each git hook runs the main checkout's binary (the parent of a .git common dir, when git names
+# that parent as its checkout), from a worktree too, so a binary rebuilt in a worktree changes
+# nothing there. Without such a checkout (a separate git dir, a bare repository whatever its name,
+# a core.worktree elsewhere, a submodule) it runs the binary of the checkout it fires in.
+# It refuses the commit or push when that binary is missing.
 # Run in the main checkout, it ends by printing the lead and workers shell functions; with
 # --shortcuts it writes them to .claude/bin/shortcuts.sh and sources that file from your shell's
 # startup file, once. From the main checkout it also prints the claudeMdExcludes line while
@@ -22,20 +25,24 @@ HOOKS="$(git rev-parse --git-common-dir)/hooks"
 mkdir -p "$HOOKS"
 if command -v shasum >/dev/null 2>&1; then HASH='shasum -a 256'; else HASH=sha256sum; fi
 # The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
-# The binary reads them from the main checkout (the parent of a .git common dir, else this
-# checkout); a binary copy older than that reads the firing checkout's own. The hooks hash each
-# of the two files on its own (the second only when it is another file) and refuse unless each
-# is among the pins: setup pins those two files' lines as they are in the checkout it runs in
-# (main's alone when that is main), so a rerun in a worktree whose change you read clears it.
-PINNED='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); case $f in (/*/.git) m=${f%/.git}/.claude/project.env;; (*) m=.claude/project.env;; esac; set -- "$m"; [ .claude/project.env -ef "$m" ] || set -- "$m" .claude/project.env'
+# The binary reads them from the main checkout (as above, else this
+# checkout); a binary older than that reads the firing checkout's own. The hooks hash each of the
+# two files on its own (the second only when it is another file) and refuse unless each file's
+# lines are among the pins: setup pins those two files' lines as they are in the checkout it runs
+# in (main's alone when that is main), so a rerun in a worktree whose change you read clears it.
+# With a separate git dir there is one file, so a setup in a worktree pins only its lines.
+PINNED='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); m=.claude/project.env; case $f in (/*/.git) d=${f%/.git}; [ "$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; cd "$d" && git rev-parse --show-toplevel 2>/dev/null)" != "$d" ] || m=$d/.claude/project.env;; esac; set -- "$m"; [ .claude/project.env -ef "$m" ] || set -- "$m" .claude/project.env'
 LINES='LC_ALL=C grep -a -v "^[[:space:]]*#" "$p" 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true'
 PIN=$( (eval "$PINNED"; for p; do { eval "$LINES"; } | $HASH | cut -d' ' -f1; done) | tr '\n' ' ')
 for hook in pre-commit pre-push; do
   cat >"$HOOKS/$hook" <<HOOK
 #!/bin/sh
 # Installed by setup.sh.
-bin="\$(git rev-parse --show-toplevel)/.claude/bin/claude-hooks"
-[ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash setup.sh" >&2; exit 1; }
+f="\$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+top="\$(git rev-parse --show-toplevel)"
+case \$f in (/*/.git) d=\${f%/.git}; [ "\$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; cd "\$d" && git rev-parse --show-toplevel 2>/dev/null)" != "\$d" ] || top=\$d ;; esac
+bin="\$top/.claude/bin/claude-hooks"
+[ -x "\$bin" ] || { echo "$hook: \$bin is missing: run bash setup.sh in \$top" >&2; exit 1; }
 ( cd "\$(git rev-parse --show-toplevel)" && { $PINNED; } && for p; do h="\$({ $LINES; } | $HASH | cut -d' ' -f1)"; case " $PIN" in *" \$h "*) ;; *) exit 1 ;; esac; done ) || { echo "$hook: LINT_CMD, INSTALL_CMD, DEPS_LOCKFILES or DEPS_DIRS in .claude/project.env changed since setup: refusing to run them; read the diff of the whole file (setup.sh sources it), then run bash setup.sh in the checkout whose lines you read: it pins main's lines and that checkout's own" >&2; exit 1; }
 exec "\$bin" $hook "\$@"
 HOOK

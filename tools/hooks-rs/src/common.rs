@@ -507,7 +507,22 @@ impl Config {
         .filter(|common| common.starts_with('/') && !common.contains('\n'))
         .and_then(|common| {
             let common = Path::new(&common);
-            (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
+            let parent = (common.file_name()? == ".git").then(|| common.parent())??;
+            // Only git knows whether `<dir>` is the checkout of `<dir>/.git`: a bare clone or
+            // core.worktree says no. A hook's variables would answer for its own checkout.
+            let mut ask = git_command();
+            ask.arg("-C").arg(parent);
+            for var in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_INDEX_FILE",
+            ] {
+                ask.env_remove(var);
+            }
+            let out = ask.args(["rev-parse", "--show-toplevel"]).output().ok()?;
+            let top = String::from_utf8_lossy(&out.stdout);
+            (Path::new(top.trim_end_matches('\n')) == parent).then(|| parent.to_path_buf())
         });
         Config::load(main.as_deref().unwrap_or(dir))
     }

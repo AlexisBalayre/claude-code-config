@@ -53,12 +53,14 @@ case $want in
 esac
 [ "${#want}" -eq 64 ] || { echo "claude-hooks-setup: could not hash $bin with $hashcmd: refusing to write hooks that cannot pin it" >&2; exit 1; }
 # The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
-# The binary reads them from the main checkout (the parent of a .git common dir, else this
-# checkout); a released binary older than that reads the firing checkout's own. The hooks hash
+# The binary reads them from the main checkout (the parent of a .git common dir when git names it
+# as that checkout, else this checkout); a released binary older than that reads the firing checkout's own. The hooks hash
 # each of the two files on its own (the second only when it is another file) and refuse unless
-# is among the pins: setup pins those two files' lines as they are in the checkout it runs in
-# (main's alone when that is main), so a rerun in a worktree whose change you read clears it.
-pinned_cmd='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); case $f in (/*/.git) m=${f%/.git}/.claude/project.env;; (*) m=.claude/project.env;; esac; set -- "$m"; [ .claude/project.env -ef "$m" ] || set -- "$m" .claude/project.env'
+# each file's lines are among the pins: setup pins those two files' lines as they are in the
+# checkout it runs in (main's alone when that is main), so a rerun in a worktree whose change you
+# read clears it. With a separate git dir there is one file, so a setup in a worktree pins only
+# its lines.
+pinned_cmd='f=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); m=.claude/project.env; case $f in (/*/.git) d=${f%/.git}; [ "$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; cd "$d" && git rev-parse --show-toplevel 2>/dev/null)" != "$d" ] || m=$d/.claude/project.env;; esac; set -- "$m"; [ .claude/project.env -ef "$m" ] || set -- "$m" .claude/project.env'
 lines_cmd='LC_ALL=C grep -a -v "^[[:space:]]*#" "$p" 2>/dev/null | LC_ALL=C grep -a -F -e LINT_CMD -e INSTALL_CMD -e DEPS_LOCKFILES -e DEPS_DIRS || true'
 pin=$( (eval "$pinned_cmd"; for p; do { eval "$lines_cmd"; } | $hashcmd | cut -d' ' -f1; done) | tr '\n' ' ')
 marker='# Installed by claude-hooks-setup.'
