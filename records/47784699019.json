@@ -1,0 +1,74 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T08:56:33.023Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47784699019",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47784699019",
+  "actor": "AlexisBalayre",
+  "commit_sha": "acfd8170366d7e46606400ce0779aaaa4963fcfa",
+  "source": "pr",
+  "pr_number": 370,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "7192549254076dc6c909f9f6350b06b458ab3312",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "949-960",
+      "description": "`ready-check` is not denied to workers: `.claude/settings.json` now allows `Bash(.claude/bin/claude-hooks ready-check *)`, and the verb loop in worker_launch.rs has no `ready-check`, so a worker can run it, against the ticket's \"the launcher denies those verbs to workers\" and \"a worker still cannot\".",
+      "status": "unresolved",
+      "resolution": null
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5186189,
+  "duration_ms": 48766,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 3572,
+    "cache_read": 218548,
+    "cache_creation": 39897,
+    "total": 262027
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 3572,
+      "cache_read": 218548,
+      "cache_creation": 39897,
+      "cost_usd": 0.4343656
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 1598,
+      "cache_read": 78353,
+      "cache_creation": 24164,
+      "cost_usd": 0.08425329999999999
+    }
+  ],
+  "permission_denials": []
+}
