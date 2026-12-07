@@ -1165,6 +1165,7 @@ fn the_leads_verbs_are_denied_to_the_workers_bash() {
     let settings = fixture.settings(&["w5-1"]);
     let deny = strings(&settings["permissions"]["deny"]);
     for verb in [
+        "board",
         "worker-launch",
         "worker-merge",
         "install-drafts",
