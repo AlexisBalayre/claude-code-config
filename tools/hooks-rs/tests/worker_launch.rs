@@ -1338,7 +1338,7 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 Start on issue #1: read it and your newest handoff if there is one, then follow your standing instructions. --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {{\"mcpServers\":{{}}}} --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 Start on issue #1: read it and your newest handoff if there is one, then follow your standing instructions. --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {launch}.mcp.json --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
         tree = fixture.tree("issue-1"),
         work = fixture.work.display(),
@@ -1496,53 +1496,52 @@ fn a_worker_in_a_repository_without_the_plugins_loads_none() {
     assert!(plugin_dirs(&fixture.claude_args()).is_empty());
 }
 
+/// What the launch's copy holds, which is the path claude got for `--mcp-config`.
+fn mcp_copy(fixture: &Fixture) -> String {
+    let args = fixture.claude_args();
+    assert!(args.contains(&"--strict-mcp-config".to_owned()));
+    let at = args.iter().position(|arg| arg == "--mcp-config");
+    let path = fixture.work.join("launch/w5-1.mcp.json");
+    assert_eq!(
+        args[at.expect("an --mcp-config") + 1],
+        path.display().to_string()
+    );
+    std::fs::read_to_string(path).expect("the launch copy")
+}
+
 #[test]
 fn a_worker_loads_no_mcp_server() {
     let fixture = Fixture::new("mcp");
     fixture.worktree("issue-1");
     let settings = fixture.settings(&["w5-1"]);
-    let args = fixture.claude_args();
-    let config = args.iter().position(|arg| arg == "--mcp-config");
-    let servers: Value = serde_json::from_str(&args[config.expect("an --mcp-config") + 1])
-        .expect("an inline MCP config");
     assert_eq!(
         (
-            args.contains(&"--strict-mcp-config".to_owned()),
-            servers,
+            mcp_copy(&fixture).as_str(),
             &settings["disableClaudeAiConnectors"]
         ),
-        (true, json!({"mcpServers": {}}), &json!(true))
+        (r#"{"mcpServers":{}}"#, &json!(true))
     );
 }
 
 #[test]
-fn the_projects_mcp_config_replaces_the_empty_one() {
+fn claude_gets_a_copy_of_the_checked_config_file() {
     let fixture = Fixture::new("mcp-config");
     fixture.worktree("issue-1");
-    write(&fixture.repo.join("mcp.json"), "{\"mcpServers\":{}}\n");
+    let source = fixture.repo.join("mcp.json");
+    write(&source, "{\"mcpServers\":{\"t\":{}}}\n");
     fixture.project_env("WORKER_MCP_CONFIG=\"mcp.json\"\n");
     fixture.settings(&["w5-1"]);
-    let args = fixture.claude_args();
-    let at = args.iter().position(|arg| arg == "--mcp-config");
-    assert_eq!(
-        args[at.expect("an --mcp-config") + 1],
-        fixture.repo.join("mcp.json").display().to_string()
-    );
-    assert!(args.contains(&"--strict-mcp-config".to_owned()));
+    write(&source, "{\"mcpServers\":{\"other\":{}}}\n");
+    assert_eq!(mcp_copy(&fixture), "{\"mcpServers\":{\"t\":{}}}\n");
 }
 
 #[test]
-fn an_inline_mcp_config_is_passed_as_it_is() {
+fn an_inline_mcp_config_is_copied_as_it_is() {
     let fixture = Fixture::new("mcp-config-inline");
     fixture.worktree("issue-1");
     fixture.project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"t\":{}}}'\n");
     fixture.settings(&["w5-1"]);
-    let args = fixture.claude_args();
-    let at = args.iter().position(|arg| arg == "--mcp-config");
-    assert_eq!(
-        args[at.expect("an --mcp-config") + 1],
-        "{\"mcpServers\":{\"t\":{}}}"
-    );
+    assert_eq!(mcp_copy(&fixture), "{\"mcpServers\":{\"t\":{}}}");
 }
 
 #[test]
@@ -1565,11 +1564,19 @@ fn each_mcp_server_of_the_config_gets_an_ask_rule_and_no_config_gets_none() {
         .map(|rule| rule.as_str().unwrap_or_default().to_owned())
         .collect();
     ask.sort();
-    assert_eq!(ask, ["mcp__docs", "mcp__tracker"]);
+    assert_eq!(
+        ask,
+        [
+            "ListMcpResourcesTool",
+            "ReadMcpResourceTool",
+            "mcp__docs",
+            "mcp__tracker"
+        ]
+    );
     fixture.project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"t\":{}}}'\n");
     assert_eq!(
         fixture.settings(&["w5-1"])["permissions"]["ask"],
-        json!(["mcp__t"])
+        json!(["mcp__t", "ListMcpResourcesTool", "ReadMcpResourceTool"])
     );
 }
 
@@ -1613,7 +1620,11 @@ fn an_mcp_config_the_ask_rules_cannot_name_stops_the_launch() {
         ));
         assert_eq!(
             fixture.settings(&["w5-1"])["permissions"]["ask"],
-            json!([format!("mcp__{name}")])
+            json!([
+                format!("mcp__{name}"),
+                "ListMcpResourcesTool",
+                "ReadMcpResourceTool"
+            ])
         );
     }
 }
@@ -1879,6 +1890,8 @@ fn an_extra_argument_that_names_resumes_or_moves_the_session_is_refused() {
         &["--remote", "task"],
         &["--worktree", "x"],
         &["--tmux"],
+        &["--mcp-config", "x.json"],
+        &["--mcp-config=x.json"],
         &["-w"],
         &["--effort", "high", "/resume lead"],
         &["/rename a/b"],
