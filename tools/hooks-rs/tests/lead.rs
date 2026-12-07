@@ -78,6 +78,7 @@ impl Fixture {
             .env("PWD", dir)
             .env("PATH", path_with(&[&self.root.join("bin")]))
             .env("HOME", self.root.join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR")
             .env("AGENT_WORK", &self.work)
             .env("FAKE", &self.root)
             // verify runs these tests from Claude sessions, where `workers` starts no server.
@@ -255,6 +256,61 @@ fn lead_loads_the_main_checkouts_board_mod() {
             [&flag[..], &["--continue".to_owned()]].concat()
         );
     }
+}
+
+/// A session's own plugin named `name` under the config directory `config`.
+fn dev_mod(config: &Path, name: &str) -> PathBuf {
+    let folder = config.join("dev-mods/a-session/a-mod");
+    write(
+        &folder.join(".claude-plugin/plugin.json"),
+        &format!("{{\"name\": \"{name}\"}}\n"),
+    );
+    folder
+}
+
+#[test]
+fn lead_continue_refuses_a_sessions_own_copy_of_the_board_mod() {
+    let fixture = Fixture::new("lead-dev-mod");
+    let copy = dev_mod(&fixture.root.join("home/.claude"), "lead-board");
+    for flag in ["--continue", "-c"] {
+        let out = fixture.run(&fixture.repo, &["lead", flag]);
+        assert_eq!(out.code, 2, "{}", out.text());
+        assert!(
+            out.stderr.contains(&copy.display().to_string()),
+            "{}",
+            out.stderr
+        );
+        assert!(out.stderr.contains("plain `lead`"), "{}", out.stderr);
+    }
+    assert!(fixture.record("claude.args").is_empty());
+    assert_eq!(
+        fixture.lead(&fixture.repo, &[]),
+        ["--name", "lead-repo", "/lead"]
+    );
+}
+
+#[test]
+fn lead_continue_runs_beside_a_dev_mod_of_another_name() {
+    let fixture = Fixture::new("lead-dev-mod-other");
+    dev_mod(&fixture.root.join("home/.claude"), "other");
+    assert_eq!(fixture.lead(&fixture.repo, &["--continue"]), ["--continue"]);
+}
+
+#[test]
+fn lead_continue_looks_for_dev_mods_in_claude_config_dir() {
+    let fixture = Fixture::new("lead-dev-mod-config");
+    let config = fixture.root.join("config");
+    let copy = dev_mod(&config, "lead-board");
+    let mut command = fixture.command(&fixture.repo, &["lead", "--continue"]);
+    command.env("CLAUDE_CONFIG_DIR", &config);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains(&copy.display().to_string()),
+        "{}",
+        out.stderr
+    );
+    assert!(fixture.record("claude.args").is_empty());
 }
 
 #[test]

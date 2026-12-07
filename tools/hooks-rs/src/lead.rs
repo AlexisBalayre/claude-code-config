@@ -1,6 +1,7 @@
-use crate::common::{agent_work, anchor_here, main_pin, pin};
+use crate::common::{agent_work, anchor_here, claude_dir, main_pin, pin};
 use crate::worker_launch::bind;
 use crate::worker_tmux::Tmux;
+use serde_json::Value;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -51,6 +52,25 @@ fn lead_name(main: &Path) -> String {
     }
 }
 
+/// The `lead-board` plugins that sessions hold under `dev-mods/<session id>/`.
+fn dev_mod_boards() -> Vec<PathBuf> {
+    let children = |dir: PathBuf| {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+    };
+    children(claude_dir().join("dev-mods"))
+        .flat_map(children)
+        .filter(|folder| {
+            std::fs::read_to_string(folder.join(".claude-plugin/plugin.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .is_some_and(|manifest| manifest["name"] == "lead-board")
+        })
+        .collect()
+}
+
 /// Replace this process with claude as the lead, in the main checkout.
 pub fn lead(args: &[String]) {
     let (main, work) = enter("lead");
@@ -63,6 +83,21 @@ pub fn lead(args: &[String]) {
     }
     match args.split_first() {
         Some((flag, rest)) if flag == "--continue" || flag == "-c" => {
+            // The resumed session loads its own copy beside the checkout's, and the two split
+            // the lead inbox between them.
+            let copies = dev_mod_boards();
+            if !copies.is_empty() {
+                for copy in copies {
+                    eprintln!(
+                        "claude-hooks lead: a second lead-board in {}",
+                        copy.display()
+                    );
+                }
+                eprintln!(
+                    "claude-hooks lead: delete each folder, or start a new lead with plain `lead`"
+                );
+                exit(2)
+            }
             eprintln!(
                 "claude-hooks lead: resuming the last session, which keeps its own name (a new lead is named {name})"
             );
