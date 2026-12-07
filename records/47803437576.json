@@ -1,0 +1,80 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T10:49:02.125Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47803437576",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47803437576",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1e742f05ed50cb2e3a447f908ee01a84d74f783b",
+  "source": "pr",
+  "pr_number": 370,
+  "action": "review",
+  "reviewers_spawned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "f0ccbefadd81744a251fa7548799ab4237bf1613",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".claude/settings.json",
+      "line": "24",
+      "description": "`board *` auto-allows `board --changes`. That mode moves the watch's own `board-seen.txt` record, so the actions it prints never reach `lead-inbox.txt`. board.md says of the watch's call \"no other caller should, or the watch would miss the actions it takes\". The intent only declares `--inbox` intentional.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer ran Grep over `.claude-pr/.claude/hooks`, which its brief told it not to read, and it did not Read `docs/conventions/core.md` as briefed. The delta is one exact allow rule and the reviewer found no prose that still claims `board *`, so the round's conclusion still holds."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6651189,
+  "duration_ms": 54315,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 3675,
+    "cache_read": 194468,
+    "cache_creation": 33564,
+    "total": 231717
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 26,
+      "output": 6104,
+      "cache_read": 296872,
+      "cache_creation": 56094,
+      "cost_usd": 0.5627204
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 1801,
+      "cache_read": 72410,
+      "cache_creation": 30851,
+      "cost_usd": 0.1023985
+    }
+  ],
+  "permission_denials": []
+}
