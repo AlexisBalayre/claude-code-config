@@ -1,0 +1,124 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T09:03:50.216Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47785241895",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47785241895",
+  "actor": "AlexisBalayre",
+  "commit_sha": "acfd8170366d7e46606400ce0779aaaa4963fcfa",
+  "source": "pr",
+  "pr_number": 370,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1179, 1233-1244",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the new test checks 3 of the 20 deny rules the new src/worker_launch.rs loop emits (10 verbs x 2 new spellings), and the other 17 can be dropped without a failure. Mutants the suite passes: remove the `./.claude/bin/claude-hooks` format line entirely (only the `grant` rule is asserted), or restrict either new spelling to `worker-tmux`, `grant` and `board`. `the_leads_verbs_are_denied_to_the_workers_bash` (line 1162) only loops the `exe()` and `claude-hooks` spellings. No other test in tests/ matches on `.claude/bin/claude-hooks` deny rules. So a worker could run `./.claude/bin/claude-hooks worker-launch` or `.claude/bin/claude-hooks launch-tick` unblocked.",
+      "body": "**Test adequacy: 17 of the 20 deny rules this PR adds have no test.**\n\nThe deny loop at [worker_launch.rs#L949-L967](https://github.com/AlexisBalayre/claude-code-config/blob/acfd8170366d7e46606400ce0779aaaa4963fcfa/tools/hooks-rs/src/worker_launch.rs#L949-L967) now emits `Bash(.claude/bin/claude-hooks {verb} *)` and `Bash(./.claude/bin/claude-hooks {verb} *)` for each of the 10 lead verbs. That is 20 new rules.\n\nThe new test [`the_lead_verbs_are_denied_by_each_spelling_a_settings_file_allows`](https://github.com/AlexisBalayre/claude-code-config/blob/acfd8170366d7e46606400ce0779aaaa4963fcfa/tools/hooks-rs/tests/worker_launch.rs#L1233-L1244) checks three literal strings: `.claude/bin/... worker-tmux`, `./.claude/bin/... grant` and `.claude/bin/... board`. The existing loop at [L1179](https://github.com/AlexisBalayre/claude-code-config/blob/acfd8170366d7e46606400ce0779aaaa4963fcfa/tools/hooks-rs/tests/worker_launch.rs#L1179) covers only `exe()` and `claude-hooks`.\n\nThe suite still passes if the `./` spelling is limited to `grant`, which drops 9 rules. It also passes if `worker-launch`, `worker-merge`, `install-drafts`, `remove-path`, `lead`, `workers` or `launch-tick` lose either new spelling. Correction to the summary line above: removing the `./` format line *entirely* would fail the `grant` assertion. The mutant that passes is the one that keeps only `grant`.\n\nThe PR's Done item says the test \"fails when the spellings are removed\". That is true only when a spelling is removed for every verb at once.\n\n**Fix, which also drops the duplicate test (from simplicity):** extend the program list in `the_leads_verbs_are_denied_to_the_workers_bash` to all four spellings, then delete the new test (about -15/+2 lines):\n\n```rust\nfor program in [\n    exe(),\n    \"claude-hooks\".to_owned(),\n    \".claude/bin/claude-hooks\".to_owned(),\n    \"./.claude/bin/claude-hooks\".to_owned(),\n] {\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1233",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test runs the matcher model (`rule_matches`, line 3204) over the allow/deny pair this PR is about. Nothing checks that the commands the lead's six new allow rules admit (`board`, `board x`, `grant show x`, `worker-tmux list`, `worker-tmux read x`) are each matched by some worker deny rule. `rule_matches` is only used in `each_secrets_tool_the_hook_refuses_is_denied_by_a_launch_rule`. The test also leaves `ready-check` unpinned, which the intent says must stay allowed for workers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/settings.json",
+      "line": "24",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`Bash(.claude/bin/claude-hooks board *)` is labelled read-only, but it also lets the lead run the state-writing forms without a prompt: `--inbox` moves `lead-inbox.read`, `--changes` rewrites `board-seen.txt`, `--changes --append` writes the inbox, and `--notify <file>` writes that file (board.md:14-28). An unprompted `--inbox` or `--changes` in a lead-board session takes lines away from the mod or the watch, which goes against the mod's own instruction \"Never run `claude-hooks board --inbox` yourself\" (register.tsx:11). The ticket lists `board *`, so this is only a gap between the label and what is allowed. Allowing exactly `board` and `board --inbox` would match the label.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "20",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new allows reach a worker through its worktree's checked-in `.claude/settings.json`, but the matching denies come from the launch-time binary (worker_launch.rs:949-967). A worker launched by a binary older than this PR has no `board` deny and none for the `.claude/bin/claude-hooks <verb>` spellings. That happens when the trunk is pulled without re-running `bash setup.sh`, or when a running worker merges this settings file. The gap only matters for a call that is not already auto-allowed in the sandbox, for example one the user's `excludedCommands` matches. A doc line saying to relaunch workers after updating the binary would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "949-967",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The worker deny list matches program spellings, and workers set `autoAllowBashIfSandboxed: true`. Any spelling the list does not name therefore runs every lead verb sandboxed without asking: the worktree's own binary by absolute path, `$PWD/.claude/bin/claude-hooks`, `.claude/bin//claude-hooks`, `cd .claude/bin && ./claude-hooks`, or `sh -c '...'`. The sandbox's write-deny on the state directory still contains the effect. A closed fix would have the `worker-secrets` PreToolUse hook resolve each command word to the claude-hooks binary and refuse the lead verbs, instead of adding more spellings.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.179803300000001,
+  "duration_ms": 242860,
+  "num_turns": 15,
+  "tokens": {
+    "input": 16,
+    "output": 14835,
+    "cache_read": 389602,
+    "cache_creation": 62666,
+    "total": 467119
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 124,
+      "output": 52387,
+      "cache_read": 2180302,
+      "cache_creation": 225733,
+      "cost_usd": 2.800959400000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 8754,
+      "cache_read": 356004,
+      "cache_creation": 102243,
+      "cost_usd": 0.37884390000000007
+    }
+  ],
+  "permission_denials": []
+}
