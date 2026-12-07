@@ -507,7 +507,11 @@ impl Config {
         .filter(|common| common.starts_with('/') && !common.contains('\n'))
         .and_then(|common| {
             let common = Path::new(&common);
-            (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
+            // A bare clone into `<dir>/.git` has no checkout at `<dir>`.
+            let config = common.join("config");
+            let bare = ["config", "--file", config.to_str()?, "--bool", "core.bare"];
+            (common.file_name()? == ".git" && git(dir, &bare)? == "false")
+                .then(|| common.parent().map(Path::to_path_buf))?
         });
         Config::load(main.as_deref().unwrap_or(dir))
     }

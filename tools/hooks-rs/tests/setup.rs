@@ -598,6 +598,33 @@ fn a_repository_whose_git_directory_is_elsewhere_pins_its_own_profile() {
 }
 
 #[test]
+fn a_bare_clone_named_dot_git_is_not_a_main_checkout() {
+    let repo = Repo::new("setup-bare-dot-git", None);
+    git(&repo.path("repo"), &["commit", "--allow-empty", "-qm", "a"]);
+    git(
+        repo.0.path(),
+        &["clone", "-q", "--bare", "repo", "proj/.git"],
+    );
+    git(&repo.path("proj/.git"), &["worktree", "add", "-q", "../wt"]);
+    let binary = repo.path("proj/wt/.claude/bin/claude-hooks");
+    executable(&binary, "#!/bin/sh\nexit 0\n");
+    write(
+        &repo.path("proj/wt/.claude/project.env"),
+        "LINT_CMD=\"true\"\n",
+    );
+    fs::copy(repo.path("repo/setup.sh"), repo.path("proj/wt/setup.sh")).expect("copy setup.sh");
+    assert_eq!(repo.setup_in("proj/wt").code, 0);
+    executable(&binary, REFUSING_HOOKS);
+    // Neither the binary nor the pin may come from beside the bare repository.
+    write(
+        &repo.path("proj/.claude/project.env"),
+        "LINT_CMD=\"touch other\"\n",
+    );
+    let out = repo.git("proj/wt", &["commit", "--allow-empty", "-qm", "b"]);
+    assert_eq!(repo.hooks_log(), "pre-commit\n", "{}", out.text());
+}
+
+#[test]
 fn the_hooks_check_the_pin_from_a_subdirectory() {
     let repo = Repo::new("setup-env-subdir", Some(0));
     let env = repo.path("repo/.claude/project.env");

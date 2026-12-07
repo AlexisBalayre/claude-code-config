@@ -704,6 +704,35 @@ fn a_repository_whose_git_directory_is_elsewhere_pins_its_own_profile() {
 }
 
 #[test]
+fn a_bare_clone_named_dot_git_is_not_a_main_checkout() {
+    let world = World::new("setup-env-bare-dot-git", Some(MARKING));
+    let project = world.project();
+    git(&project, &["commit", "--allow-empty", "-qm", "a"]);
+    let root = world.dir.path();
+    git(root, &["clone", "-q", "--bare", "project", "proj/.git"]);
+    git(&root.join("proj/.git"), &["worktree", "add", "-q", "../wt"]);
+    let wt = root.join("proj/wt");
+    std::fs::create_dir_all(wt.join(".claude")).unwrap();
+    std::fs::write(wt.join(".claude/project.env"), "LINT_CMD=\"true\"\n").unwrap();
+    let out = world.setup_in(&wt);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    // A file beside the bare repository is no main checkout's profile.
+    std::fs::create_dir_all(root.join("proj/.claude")).unwrap();
+    std::fs::write(root.join("proj/.claude/project.env"), "LINT_CMD=other\n").unwrap();
+    let out = Command::new(root.join("proj/.git/hooks/pre-commit"))
+        .current_dir(&wt)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(wt.join("ran").exists());
+}
+
+#[test]
 fn the_git_hooks_check_the_pin_from_a_subdirectory() {
     let world = World::new("setup-env-subdir", Some(MARKING));
     with_env(&world, "LINT_CMD=\"true\"\n");
