@@ -85,7 +85,7 @@ The action then loads it with `--plugin-dir`:
 ```yaml
             --allowedTools "Glob,Grep"
             --plugin-dir "${{ runner.temp }}/plugins/review"
-            --json-schema '${{ steps.gen-schema.outputs.schema }}'
+            --json-schema '${{ needs.review-gate.outputs.schema }}'
 ```
 
 The prompt of that step is `/review:pr-ci-review`, followed by the pull request number and the preflight's outputs. A pull request that edits the workflow cannot be reviewed until it merges (README, "The CI review pipeline").

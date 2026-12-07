@@ -57,7 +57,7 @@ pub fn run(_args: &[String]) {
             continue;
         };
         let Ok(count) = added_lines::count(&base, local_sha) else {
-            println!("ERROR: the size cap could not count '{branch}': git diff failed, or GENERATED_PATHS_REGEX is not a valid pattern.");
+            println!("ERROR: the size cap could not count '{branch}': git diff failed, or GENERATED_PATHS_REGEX or SIZE_SKIP_PATHS_REGEX is not a valid pattern.");
             exit(1)
         };
         let added = count.added;

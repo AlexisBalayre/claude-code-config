@@ -51,13 +51,14 @@ fn new_path(path: &str, braces: &Regex) -> String {
 }
 
 pub fn count(base: &str, head: &str) -> Result<Count, i32> {
-    let generated =
-        Config::load(git_loud(&["rev-parse", "--show-toplevel"])?).get("GENERATED_PATHS_REGEX");
-    let skipped = if generated.is_empty() {
-        SKIPPED.to_owned()
-    } else {
-        format!("{SKIPPED}|{generated}")
-    };
+    let config = Config::load(git_loud(&["rev-parse", "--show-toplevel"])?);
+    let mut skipped = SKIPPED.to_owned();
+    for key in ["GENERATED_PATHS_REGEX", "SIZE_SKIP_PATHS_REGEX"] {
+        let extra = config.get(key);
+        if !extra.is_empty() {
+            skipped = format!("{skipped}|{extra}");
+        }
+    }
     let skipped = Regex::new(&skipped).map_err(|_| 2)?;
     let braces = Regex::new(r"\{[^}]* => [^}]*\}").map_err(|_| 2)?;
 

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges, parseHeadReview } from "./kept-verdict.utils";
 import {
   budgetDecision,
   decideMode,
@@ -14,7 +15,7 @@ import {
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
-import { isRebaseOnly, replayOnTrunk, successVerdict } from "./rebase-only.utils";
+import { isRebaseOnly, replayOnTrunk } from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -78,14 +79,18 @@ function headRefOid(prNumber: string): string {
 }
 
 // The combined status lists each context once, at its latest state.
-function headReviewState(sha: string): string | null {
-  const state = gh(
+function headReview(sha: string): HeadReview | null {
+  const line = gh(
     "api",
     `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status`,
     "--jq",
-    '.statuses[] | select(.context == "claude-review") | .state',
+    '.statuses[] | select(.context == "claude-review") | .state + "\\t" + (.description // "")',
   );
-  return state || null;
+  return parseHeadReview(line);
+}
+
+function headReviewState(sha: string): string | null {
+  return headReview(sha)?.state ?? null;
 }
 
 function priorRecords(prNumber: string): PriorRecord[] {
@@ -109,6 +114,7 @@ function priorRecords(prNumber: string): PriorRecord[] {
         timestamp: typeof parsed.timestamp === "string" ? parsed.timestamp : "",
         is_error: parsed.is_error === true,
         partial: isPartialReview(parsed.review_depth, parsed.review_areas),
+        minors: minorRanges(parsed),
       });
     } catch {
       warn(`unreadable record ${hit}; skipping it`);
@@ -120,37 +126,37 @@ function priorRecords(prNumber: string): PriorRecord[] {
 /**
  * A push that only rebases the PR keeps the previous head's verdict: when the
  * old head's `success` status stands for the same patch, copy it to the new head
- * and skip the paid round. The description is copied verbatim: the state labels
- * and ready-check parse its importants count, and the run link marks the copy. Every other case, including any failure along the
- * way, returns false and reviews as usual.
+ * and skip the paid round. The description names the old head and ends with its
+ * count text (`keptDescription`): the state labels and ready-check parse the
+ * importants count after the last `; `, and the run link marks the copy. Every
+ * other case, including any failure along the way, returns false and reviews as usual.
  */
 function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): boolean {
-  const before = process.env.REVIEW_BEFORE_SHA ?? "";
-  const repository = process.env.GITHUB_REPOSITORY ?? "";
-  if (!/^[0-9a-f]{40}$/.test(before) || before === headSha || process.env.REVIEW_AFTER_SHA !== headSha) return false;
-  try {
-    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
-    if (verdict === null) return false;
-    if (!gitOk(...GH_CREDENTIAL, "fetch", "origin", before)) return false;
-    if (!isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase })) return false;
-    gh(
-      "api",
-      "--method",
-      "POST",
-      `repos/${repository}/statuses/${headSha}`,
-      "-f",
-      "state=success",
-      "-f",
-      "context=claude-review",
-      "-f",
-      `description=${verdict}`,
-      "-f",
-      `target_url=https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-    );
-    return true;
-  } catch {
-    return false;
-  }
+  return carry(headSha, (before) => isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }));
+}
+
+/**
+ * A push that changes only the lines of the old head's own round's nits keeps
+ * that round's verdict when the round listed no important. Only a head with its
+ * own record is a base, so a kept head never chains into another kept one; a
+ * merge in the range, a force-push or any doubt reviews as usual.
+ */
+function carryMinorOnlyVerdict(headSha: string, records: PriorRecord[]): boolean {
+  return carry(headSha, (before) => minorOnlyPush({ before, head: headSha, records, git, gitOk }));
+}
+
+function carry(headSha: string, samePush: (before: string) => boolean): boolean {
+  return keepVerdict({
+    head: headSha,
+    before: process.env.REVIEW_BEFORE_SHA ?? "",
+    after: process.env.REVIEW_AFTER_SHA,
+    repository: process.env.GITHUB_REPOSITORY ?? "",
+    runId: process.env.GITHUB_RUN_ID ?? "",
+    gh,
+    headReview,
+    fetchBefore: (before) => gitOk(...GH_CREDENTIAL, "fetch", "origin", before),
+    samePush,
+  });
 }
 
 async function main(): Promise<void> {
@@ -232,6 +238,12 @@ async function main(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 30_000));
     gitOk(...GH_CREDENTIAL, "fetch", "origin", "ci/review-metrics");
     records = priorRecords(prNumber);
+  }
+
+  if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, records)) {
+    process.stdout.write(`::notice::${headSha} changes only the lines of the previous head's minors; its claude-review verdict was kept\n`);
+    out("skip", "true");
+    return;
   }
 
   const prior = newestCleanRecord(records);

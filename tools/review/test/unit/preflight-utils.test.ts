@@ -4,6 +4,7 @@ import {
   generatedPathsRegex,
   isPartialReview,
   newestCleanRecord,
+  ownMinors,
   type PriorRecord,
   parseReviewRequest,
   porcelainPaths,
@@ -62,6 +63,30 @@ describe("porcelainPaths", () => {
 
   it("yields nothing for a clean tree", () => {
     expect(porcelainPaths("")).toEqual([]);
+  });
+});
+
+describe("ownMinors", () => {
+  const minors = [{ file: "a.ts", from: 1, to: 2 }];
+
+  it("takes the nit ranges of the old head's own newest complete record", () => {
+    const older = record({ commit_sha: "b", timestamp: "2026-08-01T00:00:00.000Z", minors: [] });
+    const newer = record({ commit_sha: "b", timestamp: "2026-08-02T00:00:00.000Z", minors });
+    expect(ownMinors([older, newer], "b")).toEqual(minors);
+  });
+
+  it("is null for a kept head, which has no record of its own", () => {
+    expect(ownMinors([record({ commit_sha: "a", minors })], "b")).toBeNull();
+  });
+
+  it("is null when the old head's record is partial or errored", () => {
+    expect(ownMinors([record({ commit_sha: "b", minors, partial: true })], "b")).toBeNull();
+    expect(ownMinors([record({ commit_sha: "b", minors, is_error: true })], "b")).toBeNull();
+  });
+
+  it("is null when the round listed an important", () => {
+    expect(ownMinors([record({ commit_sha: "b", minors: null })], "b")).toBeNull();
+    expect(ownMinors([record({ commit_sha: "b" })], "b")).toBeNull();
   });
 });
 
