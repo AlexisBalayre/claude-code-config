@@ -21,7 +21,7 @@
       "Bash(.claude/bin/claude-hooks verify)",
       "Bash(.claude/bin/claude-hooks gate-lock *)",
       "Bash(.claude/bin/claude-hooks board)",
-      "Bash(.claude/bin/claude-hooks board *)",
+      "Bash(.claude/bin/claude-hooks board --inbox)",
       "Bash(.claude/bin/claude-hooks ready-check *)",
       "Bash(.claude/bin/claude-hooks grant show *)",
       "Bash(.claude/bin/claude-hooks worker-tmux list)",
