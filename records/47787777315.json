@@ -1,0 +1,107 @@
+{
+  "schema_version": 8,
+  "timestamp": "2026-12-07T09:20:20.144Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "47787777315",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/47787777315",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a65bc42dbd9436d918aa707d10fc7d338ec7b9d4",
+  "source": "pr",
+  "pr_number": 371,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "bd6e38fe416f04bed6fc4ac8c2f1ccb68fccf0ff",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "setup.sh",
+      "line": "40-43, 5-8",
+      "description": "The generated hooks decide \"this is the main checkout's `.git`\" by the directory's name alone (`case $f in (/*/.git)`). So a bare repository stored at `<dir>/.git`, with linked worktrees, takes the main-checkout branch. The hooks then look for `<dir>/.claude/bin/claude-hooks`, which does not exist, and refuse every commit and push from every worktree. The fix they print (\"run bash setup.sh in <dir>\") cannot work, because `<dir>` is not a work tree. Before this PR these hooks ran the worktree's own binary. The header comment (lines 5-8) and the hooks README now say a bare repository runs the firing checkout's binary.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "34, 41-43",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new check `git config --file \"$f/config\" --bool core.bare` reads only the common `config` file, which is not where git itself decides whether a `.git` dir has a checkout. Git also honours `core.worktree` in `config`, and this check does not read it. A `.git` with `core.worktree` set (`git init --work-tree=...`, `GIT_WORK_TREE` at init) has `core.bare=false`, but its checkout is not `${f%/.git}`. The hooks refuse every commit, including in the main checkout itself, and `load_main` reads a directory that is not a checkout.",
+      "body": "**The main-checkout test still treats `${f%/.git}` as the checkout when `core.worktree` points somewhere else.**\n\nThe delta adds a `core.bare` test but keeps the assumption that a non-bare `.git` sits inside its checkout:\n\n```sh\ntop=\"$(git rev-parse --show-toplevel)\"\ncase $f in (/*/.git) [ \"$(git config --file \"$f/config\" --bool core.bare)\" != false ] || top=${f%/.git} ;; esac\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a65bc42dbd9436d918aa707d10fc7d338ec7b9d4/setup.sh#L34-L43\n\nTake a repository created with `GIT_WORK_TREE=/y git init` in `/x`, or with `git --work-tree=/y init`. Its `/x/.git/config` holds `core.bare = false` and `core.worktree = /y`. In the hook, `--git-common-dir` prints `/x/.git` and `--show-toplevel` prints `/y`, so the hook sets `top=/x`. It then looks for `/x/.claude/bin/claude-hooks`, which does not exist, and refuses every commit and push, in the real checkout `/y` too. At the merge base the hook used `--show-toplevel` and handled this case. The name-based `top` came in with bd04231 earlier in this PR, so the PR owns the regression. The trigger is unusual, but it is the same symptom as the prior round's bare-clone bug, from another member of the same class.\n\nThe same rule is used in three other places, and each resolves to `/x/.claude/project.env`, which is not in a checkout:\n- `PINNED`, setup.sh L34\n- `pinned_cmd`, https://github.com/AlexisBalayre/claude-code-config/blob/a65bc42dbd9436d918aa707d10fc7d338ec7b9d4/plugins/guards/scripts/claude-hooks-setup#L63\n- `Config::load_main`, https://github.com/AlexisBalayre/claude-code-config/blob/a65bc42dbd9436d918aa707d10fc7d338ec7b9d4/tools/hooks-rs/src/common.rs#L510-L514\n\n**Possible fix.** Ask git for the checkout instead of rebuilding git's discovery one key at a time. Run `git rev-parse --show-toplevel` in `${f%/.git}` with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` and `GIT_INDEX_FILE` unset, since a hook exports them. Treat `${f%/.git}` as the main checkout only when the result is that directory. This fails for a bare repository and gives another path when `core.worktree` is set. A narrower option is to also require `git config --file \"$f/config\" core.worktree` to be unset. Either way, all four copies should change together, and the fix needs a test with `core.worktree` set.",
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "42-43",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The test `core.bare == false` treats a `.git` whose `config` has no `core.bare` key as having no main checkout, so its worktrees run their own binary and `project.env` (the same holds in `PINNED`, `pinned_cmd` and `load_main`'s `? == \"false\"`). `git init` and `git clone` always write the key and workers cannot edit `.git/config`, so only a hand-edited config reaches this. Testing `!= true` would fail toward main's copy instead and still catch `git clone --bare`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The delta touches 10 files across more than two top-level areas, which nominally clears the correctness/security two-instance gate. Only 3 of those files hold logic (about 15 changed lines); the rest are docs and tests. Each area ran with one instance."
+    },
+    {
+      "component": "validator",
+      "description": "The validator refuted half of the correctness important. Its case (1) assumed git-worktree(1) says to move `core.bare=false` into config.worktree, but git-config(1) moves core.bare there only when it is true. The orchestrator trimmed that case from the finding's description and body, so the description is not the reviewer's verbatim text. Case (2), `core.worktree` set, was confirmed."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.2401535,
+  "duration_ms": 316854,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 12678,
+    "cache_read": 303234,
+    "cache_creation": 58972,
+    "total": 374896
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 52,
+      "output": 44287,
+      "cache_read": 743919,
+      "cache_creation": 156122,
+      "cost_usd": 1.9922578
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 6609,
+      "cache_read": 263422,
+      "cache_creation": 62163,
+      "cost_usd": 0.2478957
+    }
+  ],
+  "permission_denials": []
+}
