@@ -54,10 +54,11 @@ interface AnchoredComment {
 
 function fileDiff(from: string, file: string): string | null {
   try {
-    // `:/` anchors the pathspec at the repo root: run from the package directory
+    // `top` anchors the pathspec at the repo root: run from the package directory
     // (tests, a local run), a plain repo-relative path would match nothing and
-    // quietly send every finding to the summary instead of the diff.
-    // Two-dot from the resolved merge base, never three-dot from `origin/main`,
+    // quietly send every finding to the summary instead of the diff. `literal`
+    // keeps a name such as `:x` from reading as pathspec magic for another file.
+    // Two-dot from a resolved commit, never three-dot from `origin/main`,
     // which the action's depth-1 base fetch grafts parentless.
     // The model has had the checkout by now, and this runs with the job's
     // token: nothing the head or the model could have configured may run a
@@ -83,7 +84,7 @@ function fileDiff(from: string, file: string): string | null {
         `${from}..HEAD`,
         "--unified=0",
         "--",
-        `:/${file}`,
+        `:(top,literal)${file}`,
       ],
       { encoding: "utf8", cwd: process.env.GITHUB_WORKSPACE, env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" } },
     );

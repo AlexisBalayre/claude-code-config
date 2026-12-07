@@ -105,3 +105,9 @@ describe("touchesDiff", () => {
     expect(touchesDiff(line, "")).toBe(true);
   });
 });
+
+describe("touchesDiff on a line no file has", () => {
+  it.each(["0", "42-40", "0-3"])("keeps %s blocking", (line) => {
+    expect(touchesDiff(line, "@@ -41 +41 @@\n")).toBe(true);
+  });
+});

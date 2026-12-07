@@ -50,7 +50,10 @@ function lineRanges(line: string | null): [number, number][] | null {
   for (const part of (line ?? "").split(",")) {
     const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(part);
     if (!match) return null;
-    ranges.push([Number(match[1]), Number(match[2] ?? match[1])]);
+    const from = Number(match[1]);
+    const to = Number(match[2] ?? match[1]);
+    if (from < 1 || to < from) return null;
+    ranges.push([from, to]);
   }
   return ranges;
 }
