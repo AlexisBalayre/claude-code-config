@@ -38,8 +38,9 @@ const QUEUE_WAIT: Duration = Duration::from_secs(30);
 const TICKED: &str = "AGENT_LAUNCH_TICKED";
 
 // Options that would name the session, resume or join another one (whose name could be the
-// lead's), or start it outside the worktree its sandbox profile is built for.
-const RESERVED: [&str; 13] = [
+// lead's), start it outside the worktree its sandbox profile is built for, or load a server that
+// no ask rule names.
+const RESERVED: [&str; 14] = [
     "--name",
     "--resume",
     "--continue",
@@ -53,6 +54,7 @@ const RESERVED: [&str; 13] = [
     "--remote",
     "--worktree",
     "--tmux",
+    "--mcp-config",
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
@@ -630,6 +632,60 @@ pub fn run(args: &[String]) {
     } else {
         None
     };
+    // Before anything is created: a worktree or a queue line must not outlive a refusal.
+    // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
+    // missing file stops the launch: falling back to no server would hide the mistake. The file
+    // is read once, and claude gets a copy of the text that was checked.
+    let mcp_config = match config.get("WORKER_MCP_CONFIG").trim() {
+        "" => r#"{"mcpServers":{}}"#.to_owned(),
+        value if value.starts_with('{') => value.to_owned(),
+        value => {
+            let path = main.join(value);
+            if !path.is_file() {
+                refuse(&format!(
+                    "WORKER_MCP_CONFIG names {}, which is no file",
+                    path.display()
+                ));
+            }
+            std::fs::read_to_string(&path).unwrap_or_default()
+        }
+    };
+    // `ask` beats any allow rule, so no call of a server in the config runs unasked: the
+    // PermissionRequest hook sees it, allows only the worker's own ticket and leaves the rest to
+    // the lead's grant.
+    // A rule names a server as Claude Code names its tools, which this launcher does not guess:
+    // a name outside `[A-Za-z0-9_-]`, or one that does not come back from a split of the tool
+    // name `mcp__<name>__<tool>` at `__` (a trailing `_` joins the next `__`), could leave a rule
+    // that matches nothing, so the launch stops. So does a config that does not parse or holds
+    // no `mcpServers` object.
+    let Some(map) = serde_json::from_str::<Value>(&mcp_config)
+        .ok()
+        .and_then(|parsed| parsed["mcpServers"].as_object().cloned())
+    else {
+        refuse("WORKER_MCP_CONFIG is no JSON with an mcpServers object");
+    };
+    for name in map.keys() {
+        let parts: Vec<String> = format!("mcp__{name}__x")
+            .split("__")
+            .map(str::to_owned)
+            .collect();
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            || parts != ["mcp", name, "x"]
+        {
+            refuse(&format!(
+                "WORKER_MCP_CONFIG names the server {name:?}, which is not made of letters, digits, `_` and `-`, or does not stay whole when the tool name is split at `__`"
+            ));
+        }
+    }
+    let mut servers: Vec<String> = map.keys().map(|name| format!("mcp__{name}")).collect();
+    // The two tools that read a server's resources bear no `mcp__` name, so no rule above
+    // covers them.
+    if !servers.is_empty() {
+        servers.extend(["ListMcpResourcesTool", "ReadMcpResourceTool"].map(str::to_owned));
+    }
     let or_default = |key: &str, default: &str| {
         Some(config.get(key))
             .filter(|value| !value.is_empty())
@@ -925,6 +981,14 @@ pub fn run(args: &[String]) {
             .map(str::to_owned)
             .collect(),
     );
+    let excluded: Vec<String> = config
+        .get("WORKER_EXCLUDED_COMMANDS")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    if !excluded.is_empty() {
+        extend(&mut settings, &["sandbox", "excludedCommands"], excluded);
+    }
     // The Edit and Write tools ignore the sandbox, so each write deny has an Edit rule too.
     let mut deny: Vec<String> = siblings
         .iter()
@@ -964,6 +1028,9 @@ pub fn run(args: &[String]) {
     // the secrets tools it refuses are denied here as well.
     deny.extend(crate::worker_permission::deny_rules());
     extend(&mut settings, &["permissions", "deny"], deny);
+    if !servers.is_empty() {
+        extend(&mut settings, &["permissions", "ask"], servers);
+    }
     // With no prompt to show, a call that would open one reaches this hook, and the lead
     // answers it. 30 s, not the 600 s default: a hung hook must not hold a worker's call.
     settings["hooks"]["PermissionRequest"] = json!([{
@@ -984,6 +1051,11 @@ pub fn run(args: &[String]) {
             "matcher": "Bash",
             "hooks": [{"type": "command", "command": format!("{exe} worker-secrets"), "timeout": 30, "onFailure": "block"}],
         },
+        // The same hook for an MCP tool, which auto-allow could run past worker-permission.
+        {
+            "matcher": "mcp__.*",
+            "hooks": [{"type": "command", "command": format!("{exe} worker-secrets"), "timeout": 30, "onFailure": "block"}],
+        },
     ]);
 
     // In the state directory, not TMPDIR: a worker that could rewrite its own settings file
@@ -992,6 +1064,8 @@ pub fn run(args: &[String]) {
     let settings_file = launch.join(format!("{name}.settings.json"));
     let prompt_file = launch.join(format!("{name}.prompt.md"));
     write_or_refuse(&settings_file, &format!("{settings:#}\n"));
+    let mcp_file = launch.join(format!("{name}.mcp.json"));
+    write_or_refuse(&mcp_file, &mcp_config);
     write_or_refuse(
         &prompt_file,
         &prompt
@@ -1052,11 +1126,8 @@ pub fn run(args: &[String]) {
         .arg(format!("Start on issue #{issue}: read it and your newest handoff if there is one, then follow your standing instructions."))
         .arg("--append-system-prompt-file")
         .arg(&prompt_file)
-        .args([
-            "--strict-mcp-config",
-            "--mcp-config",
-            r#"{"mcpServers":{}}"#,
-        ])
+        .args(["--strict-mcp-config", "--mcp-config"])
+        .arg(&mcp_file)
         .arg("--settings")
         .arg(&settings_file)
         .args(plugins)
