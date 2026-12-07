@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
-import { commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
+import { commentableLines, resolveAnchor, touchesDiff, trueLine } from "./diff-anchor.utils";
 import { positiveInt } from "./preflight.utils";
+import { replayOnTrunk } from "./rebase-only.utils";
 import { bodyLines, commentBody, DEFAULT_MAX_MINORS, openPriors, outcomeDescription } from "./review-body.utils";
 import { noVerdictReason } from "./review-completeness.utils";
 import { type Finding, postedRecordSchema, type ReviewSummary, reviewSummarySchema } from "./review-metrics.schemas";
@@ -51,7 +52,7 @@ interface AnchoredComment {
   finding: Finding;
 }
 
-function fileDiff(mergeBase: string, file: string): string {
+function fileDiff(from: string, file: string): string | null {
   try {
     // `:/` anchors the pathspec at the repo root: run from the package directory
     // (tests, a local run), a plain repo-relative path would match nothing and
@@ -79,7 +80,7 @@ function fileDiff(mergeBase: string, file: string): string {
         // The head's .gitattributes can mark a file -diff, which prints no hunks.
         "--text",
         "--no-color",
-        `${mergeBase}..HEAD`,
+        `${from}..HEAD`,
         "--unified=0",
         "--",
         `:/${file}`,
@@ -87,19 +88,61 @@ function fileDiff(mergeBase: string, file: string): string {
       { encoding: "utf8", cwd: process.env.GITHUB_WORKSPACE, env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" } },
     );
   } catch {
-    warn(`could not diff ${file}; its findings go in the review body`);
-    return "";
+    warn(`could not diff ${file}`);
+    return null;
   }
+}
+
+function git(...args: string[]): string {
+  return execFileSync("git", args, { encoding: "utf8", cwd: process.env.GITHUB_WORKSPACE }).trim();
+}
+
+/**
+ * What the delta of a delta-blocking full round starts from: the prior head the
+ * preflight named, replayed onto the merge base when a merge came after it.
+ * Null, so that everything blocks, on every other round and on any doubt.
+ */
+function deltaStart(mergeBase: string): string | null {
+  const prior = process.env.REVIEW_DELTA_BASE ?? "";
+  if (!mergeBase || !/^[0-9a-f]{40}$/.test(prior)) return null;
+  try {
+    if (git("rev-list", `${prior}..HEAD`, "--merges") === "") return prior;
+  } catch {
+    return null;
+  }
+  return replayOnTrunk({ cwd: process.env.GITHUB_WORKSPACE, baseRef: process.env.BASE_REF ?? "", prior, mergeBase });
+}
+
+/** Whether a finding is on code the delta left alone, so an earlier round read it. */
+function outsideDelta(from: string, finding: Finding): boolean {
+  if (!finding.file) return false;
+  try {
+    // A path the head does not have would diff as empty, and read as untouched.
+    git("cat-file", "-e", `HEAD:${finding.file}`);
+  } catch {
+    return false;
+  }
+  const diff = fileDiff(from, finding.file);
+  return diff !== null && !touchesDiff(finding.line, diff);
 }
 
 function prepare(summary: ReviewSummary, mergeBase: string) {
   const anchored: AnchoredComment[] = [];
   const unanchored: Finding[] = [];
-  for (const finding of summary.findings.filter((candidate) => candidate.tag === "important")) {
+  const from = deltaStart(mergeBase);
+  // A security important blocks wherever it is.
+  const earlier = new Set(
+    from === null
+      ? []
+      : summary.findings.filter(
+          (finding) => !(finding.tag === "important" && finding.area === "security") && outsideDelta(from, finding),
+        ),
+  );
+  for (const finding of summary.findings.filter((candidate) => candidate.tag === "important" && !earlier.has(candidate))) {
     const target = trueLine(finding.line);
     const anchor =
       finding.file && target !== null
-        ? resolveAnchor(commentableLines(fileDiff(mergeBase, finding.file)), target)
+        ? resolveAnchor(commentableLines(fileDiff(mergeBase, finding.file) ?? ""), target)
         : null;
     if (finding.file === null || target === null || anchor === null) {
       unanchored.push(finding);
@@ -113,7 +156,7 @@ function prepare(summary: ReviewSummary, mergeBase: string) {
       finding,
     });
   }
-  return { anchored, unanchored };
+  return { anchored, unanchored, earlier };
 }
 
 function postReview(repository: string, prNumber: number, body: string, comments: AnchoredComment[]): void {
@@ -195,15 +238,17 @@ function main(): void {
   const noVerdict = noVerdictReason(summary, stepOutcome);
   // A round with no verdict asks for a re-run, which raises any findings it
   // carries again, so anchoring them now would put each one on the diff twice.
-  const { anchored, unanchored } =
-    summary && !noVerdict ? prepare(summary, env.REVIEW_MERGE_BASE ?? "") : { anchored: [], unanchored: [] };
+  const { anchored, unanchored, earlier } =
+    summary && !noVerdict
+      ? prepare(summary, env.REVIEW_MERGE_BASE ?? "")
+      : { anchored: [], unanchored: [], earlier: new Set<Finding>() };
 
   const runUrl = `https://github.com/${repository}/actions/runs/${runId}`;
   const body = (findings: Finding[], anchoredCount: number) =>
     [
       REVIEW_HEADING,
       "",
-      ...bodyLines(summary, noVerdict, findings, anchoredCount, positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS)),
+      ...bodyLines(summary, noVerdict, findings, anchoredCount, positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS), earlier),
       "",
       `<sub>[review run](${runUrl})</sub>`,
     ].join("\n");
@@ -248,7 +293,13 @@ function main(): void {
       appendFileSync(env.GITHUB_OUTPUT, `reaction=${reaction}\n`);
     }
     const output = env.REVIEW_POSTED_OUTPUT ?? "posted.json";
-    writeFileSync(output, `${JSON.stringify(postedRecordSchema.parse({ comments_posted: posted }), null, 2)}\n`);
+    // Indexes into the record's findings. Only a posted review has told the
+    // author about them, so an unposted one leaves them blocking.
+    const notBlocking = (reviewPosted ? (summary?.findings ?? []) : []).flatMap((finding, index) =>
+      finding.tag === "important" && earlier.has(finding) ? [index] : [],
+    );
+    const record = postedRecordSchema.parse({ comments_posted: posted, not_blocking: notBlocking });
+    writeFileSync(output, `${JSON.stringify(record, null, 2)}\n`);
   }
   if (noVerdict) {
     process.stdout.write(`::error::${noVerdict}\n`);

@@ -168,14 +168,14 @@ function platformMetrics(executionFile: string | undefined): PlatformMetrics {
  * counts GitHub's response to its own call, so there is no longer a self-report
  * to distrust nor a window of foreign comments to filter out.
  */
-function postedCount(path: string | undefined): number | null {
+function postedRecord(path: string | undefined) {
   if (!path || !existsSync(path)) {
     warn("no posted.json; comment count unknown");
     return null;
   }
   try {
     const result = postedRecordSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    if (result.success) return result.data.comments_posted;
+    if (result.success) return result.data;
     warn(`posted.json did not match the schema: ${result.error.message}`);
   } catch {
     warn("posted.json was not valid JSON");
@@ -254,6 +254,12 @@ function main(): void {
   const incomplete = noVerdictReason(summary, env.REVIEW_STEP_OUTCOME ?? "");
   if (incomplete) warn(`${incomplete}; marking the record errored`);
 
+  const posted = postedRecord(env.REVIEW_POSTED_INPUT);
+  const notBlocking = new Set(posted?.not_blocking);
+  const findings = summary?.findings.map((finding, index) =>
+    notBlocking.has(index) ? { ...finding, blocking: false as const } : finding,
+  );
+
   const record: MetricsRecord = {
     schema_version: SCHEMA_VERSION,
     timestamp: new Date().toISOString(),
@@ -275,10 +281,10 @@ function main(): void {
     review_depth: request.depth,
     review_areas: request.areas,
     prior_importants: summary?.prior_importants ?? null,
-    findings: summary?.findings ?? null,
+    findings: findings ?? null,
     refuted_findings: summary?.refuted_findings ?? null,
     process_issues: summary?.process_issues ?? null,
-    comments_posted_actual: postedCount(env.REVIEW_POSTED_INPUT),
+    comments_posted_actual: posted?.comments_posted ?? null,
     is_error: platform.is_error || incomplete !== null,
     incomplete_reason: incomplete,
     cost_usd: platform.cost_usd,
