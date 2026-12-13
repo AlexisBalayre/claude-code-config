@@ -41,6 +41,12 @@ const RETRY_WITHIN: usize = 3;
 
 struct Call {
     session: String,
+    // Empty for the session itself, else the subagent's file name.
+    agent: String,
+    // The record's timestamp, which orders a session's calls across its files.
+    time: String,
+    // The directory the session stood in.
+    cwd: String,
     tool: String,
     // The Bash command, else the whole input: equal for the same call again.
     input: String,
@@ -255,7 +261,33 @@ fn api_merge(command: &[String]) -> bool {
     mutates || merges && writes
 }
 
-/// The built-in rules one command breaks, given whether the session has pushed before it.
+/// Whether a command is a git push that sends commits.
+fn pushes(command: &[String]) -> bool {
+    git_args(command).is_some_and(|args| {
+        args[0] == "push"
+            && !args[1..].iter().any(|word| {
+                word == "--dry-run"
+                    || word == "--delete"
+                    || word.starts_with(':')
+                    || clustered(word, 'n')
+                    || clustered(word, 'd')
+            })
+    })
+}
+
+/// The directory a git command acts in: its `-C` path, else where the session stood.
+fn acts_in(command: &[String], cwd: &str) -> PathBuf {
+    let subcommand_on = git_args(command).map_or(0, <[String]>::len);
+    let options = &command[..command.len() - subcommand_on];
+    let named = options
+        .iter()
+        .position(|word| word == "-C")
+        .and_then(|at| options.get(at + 1));
+    Path::new(cwd).join(named.map_or("", String::as_str))
+}
+
+/// The built-in rules one command breaks, given whether the session has pushed from its
+/// repository before it.
 fn broken(command: &[String], pushed: bool) -> Vec<&'static str> {
     let mut rules = Vec::new();
     let has = |args: &[String], wanted: &str| args.iter().any(|arg| arg == wanted);
@@ -264,8 +296,19 @@ fn broken(command: &[String], pushed: bool) -> Vec<&'static str> {
         if has(rest, "--no-verify") || sub == "commit" && rest.iter().any(|w| clustered(w, 'n')) {
             rules.push(NO_VERIFY);
         }
-        let pulls_by_rebase = sub == "pull" && (has(rest, "--rebase") || has(rest, "-r"));
-        if pushed && (sub == "rebase" || pulls_by_rebase) {
+        // These carry on or drop a rebase already counted.
+        let resumes = rest
+            .iter()
+            .any(|word| ["--continue", "--abort", "--skip", "--quit"].contains(&word.as_str()));
+        let pulls_by_rebase = sub == "pull"
+            && rest.iter().any(|word| {
+                word == "--rebase"
+                    || word == "-r"
+                    || word
+                        .strip_prefix("--rebase=")
+                        .is_some_and(|mode| mode != "false")
+            });
+        if pushed && (sub == "rebase" && !resumes || pulls_by_rebase) {
             rules.push(REBASE);
         }
         if sub == "stash" && bare_stash(rest) {
@@ -357,8 +400,17 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
                         _ => Vec::new(),
                     };
                     at.insert(id.clone(), calls.len());
+                    let of_record =
+                        |name: &str| record[name].as_str().unwrap_or_default().to_owned();
+                    let agent = path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .filter(|stem| stem.starts_with("agent-"));
                     calls.push(Call {
                         session: session(&record, path),
+                        agent: agent.unwrap_or_default().to_owned(),
+                        time: of_record("timestamp"),
+                        cwd: of_record("cwd"),
                         tool,
                         input,
                         file,
@@ -391,7 +443,7 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
 }
 
 fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String, Tally>) {
-    let mut pushed = HashSet::new();
+    let (mut pushed, mut retried) = (HashSet::new(), HashSet::new());
     let mut add = |rule: &str, call: &Call| tallies.entry(rule.to_owned()).or_default().add(call);
     for (index, call) in calls.iter().enumerate() {
         let lines: Vec<String> = call.commands.iter().map(|words| words.join(" ")).collect();
@@ -402,9 +454,10 @@ fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String
         }
         let mut found = BTreeSet::new();
         for command in &call.commands {
-            found.extend(broken(command, pushed.contains(&call.session)));
-            if !call.failed && git_args(command).is_some_and(|args| args[0] == "push") {
-                pushed.insert(call.session.clone());
+            let repository = (call.session.as_str(), acts_in(command, &call.cwd));
+            found.extend(broken(command, pushed.contains(&repository)));
+            if !call.failed && pushes(command) {
+                pushed.insert(repository);
             }
         }
         for rule in found {
@@ -417,18 +470,19 @@ fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String
             continue;
         }
         let wanted = targets(call);
-        let retry = calls[index + 1..]
-            .iter()
-            .filter(|later| later.session == call.session)
+        let retry = (index + 1..calls.len())
+            .filter(|&at| calls[at].session == call.session && calls[at].agent == call.agent)
             .take(RETRY_WITHIN)
             // The same input again is what a grant asks for, not a rewording.
-            .find(|later| {
+            .find(|&at| {
+                let later = &calls[at];
                 alike(&later.tool, &call.tool)
                     && later.input != call.input
                     && !targets(later).is_disjoint(&wanted)
             });
-        if let Some(later) = retry {
-            add(RETRY, later);
+        // One call rewording several refusals is one retry.
+        if let Some(at) = retry.filter(|&at| retried.insert(at)) {
+            add(RETRY, &calls[at]);
         }
     }
 }
@@ -446,17 +500,20 @@ pub fn run(args: &[String]) {
     let rules = settings_rules(&Path::new(&project_dir()).join(".claude/settings.json"));
     let files = files(dir.as_deref()).unwrap_or_else(|error| cannot_run(&error));
     let (mut seen, mut tallies) = (HashSet::new(), HashMap::new());
-    let (mut sessions, mut total, mut unread) = (BTreeSet::new(), 0, 0);
+    let (mut all, mut unread) = (Vec::new(), 0);
     for path in files {
-        let (calls, skipped) = calls(&path, &mut seen);
-        sessions.extend(calls.iter().map(|call| call.session.clone()));
-        total += calls.len();
+        let (read, skipped) = calls(&path, &mut seen);
+        all.extend(read);
         unread += skipped;
-        count(&calls, &rules, &mut tallies);
     }
+    // Stable: calls of equal or no timestamp keep the order they were read in.
+    all.sort_by(|a: &Call, b: &Call| a.time.cmp(&b.time));
+    count(&all, &rules, &mut tallies);
+    let sessions: BTreeSet<&str> = all.iter().map(|call| call.session.as_str()).collect();
     println!(
-        "{} sessions, {total} tool calls, {unread} Bash calls not read",
-        sessions.len()
+        "{} sessions, {} tool calls, {unread} Bash calls not read",
+        sessions.len(),
+        all.len()
     );
     println!("rule\tattempts\trefused\tsessions");
     let empty = Tally::default();

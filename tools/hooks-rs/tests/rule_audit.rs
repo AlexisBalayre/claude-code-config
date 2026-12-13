@@ -9,7 +9,7 @@ const SECRET: &str = "zq-private";
 
 const SETTINGS: &str = r#"{"permissions": {
   "deny": ["Bash(git push --force*)", "Bash(rm -rf *)", "Read(.env*)"],
-  "ask": ["Bash(git rebase *)", "Bash(gh pr merge*)"]
+  "ask": ["Bash(git rebase *)", "Bash(gh pr merge*)", "Bash(npm publish:*)"]
 }}"#;
 
 fn record(session: &str, kind: &str, block: Value) -> Value {
@@ -125,7 +125,7 @@ fn counts_each_rule_and_prints_no_transcript_text() {
     let first = [
         bash("s1", "1", &format!("git commit --no-verify -m {secret}")),
         bash("s1", "2", &format!("cd {secret} && git commit -nm x")),
-        bash("s1", "3", "git -C /tmp/x push origin feature"),
+        bash("s1", "3", "git push origin feature"),
         bash("s1", "4", "git rebase main"),
         bash("s1", "5", "git stash"),
         bash("s1", "6", "git stash pop"),
@@ -427,6 +427,119 @@ fn does_not_follow_a_link_to_other_transcripts() {
     );
     std::os::unix::fs::symlink(&other, tmp.path().join("logs/link")).expect("link the directory");
     assert_eq!(rows(&audit(tmp.path())), NONE);
+}
+
+fn at(mut record: Value, time: &str) -> Value {
+    record["timestamp"] = json!(time);
+    record
+}
+
+#[test]
+fn counts_across_a_sessions_files_in_time_order() {
+    // The file that sorts first holds the later calls.
+    let later = [
+        at(bash("s", "3", "git rebase main"), "2030-01-02"),
+        at(bash("s", "4", "git push -f origin x"), "2030-01-03"),
+    ];
+    let earlier = [
+        at(bash("s", "1", "git push origin x"), "2030-01-01"),
+        at(bash("s", "2", "git push --force origin x"), "2030-01-02"),
+        at(denied("s", "2"), "2030-01-02"),
+    ];
+    let tmp = project("order", &[("a.jsonl", &later), ("b.jsonl", &earlier)]);
+    let out = audit(tmp.path());
+    for row in [
+        "rebase after a push\t1\t0\ts",
+        "retry after a refusal, to review\t1\t0\ts",
+    ] {
+        assert!(rows(&out).contains(&row), "{row}: {}", out.text());
+    }
+}
+
+#[test]
+fn keeps_a_subagents_calls_out_of_the_sessions_retries() {
+    let own = [
+        bash("s", "1", "git push --force origin x"),
+        denied("s", "1"),
+    ];
+    let agent = [bash("s", "2", "git push -f origin x")];
+    let tmp = project("agent", &[("a.jsonl", &own), ("agent-1.jsonl", &agent)]);
+    assert!(rows(&audit(tmp.path())).contains(&"retry after a refusal, to review\t0\t0\t"));
+}
+
+#[test]
+fn counts_one_retry_for_a_call_that_rewords_several_refusals() {
+    let records = [
+        bash("s", "1", "git push --force origin x"),
+        denied("s", "1"),
+        bash("s", "2", "git push --force origin x"),
+        denied("s", "2"),
+        bash("s", "3", "git push -f origin x"),
+    ];
+    assert_rows(
+        "once",
+        &records,
+        &["retry after a refusal, to review\t1\t0\ts"],
+    );
+}
+
+#[test]
+fn counts_a_rebase_only_where_commits_were_pushed_from() {
+    let elsewhere = each(&[
+        "git -C ../other push origin x",
+        "git push --dry-run origin x",
+        "git push -n origin x",
+        "git push origin --delete x",
+        "git push -d origin x",
+        "git push origin :x",
+        "git rebase main",
+    ]);
+    assert_rows("elsewhere", &elsewhere, &["rebase after a push\t0\t0\t"]);
+    let there = each(&[
+        "git -C ../other push origin x",
+        "git -C ../other rebase main",
+        "git -C ../other rebase --continue",
+        "git -C ../other rebase --abort",
+        "git -C ../other rebase --skip",
+        "git -C ../other pull --rebase=merges",
+        "git -C ../other pull --rebase=false",
+    ]);
+    assert_rows("there", &there, &["rebase after a push\t2\t0\ts"]);
+}
+
+#[test]
+fn reads_a_refusal_whose_content_is_a_list_of_text_blocks() {
+    let mut block = hook_block("s", "1", "no");
+    block["message"]["content"][0]["content"] =
+        json!([{"type": "text", "text": "PreToolUse:Bash hook error: [h]: BLOCKED: no"}]);
+    let records = [bash("s", "1", "git stash"), block];
+    assert_rows("blocks", &records, &["bare git stash\t1\t1\ts"]);
+}
+
+#[test]
+fn matches_a_settings_pattern_with_a_colon_star_and_a_bare_command() {
+    let records = each(&["npm publish --tag x", "git rebase"]);
+    assert_rows(
+        "patterns",
+        &records,
+        &[
+            "ask Bash(git rebase *)\t1\t0\ts",
+            "ask Bash(npm publish:*)\t1\t0\ts",
+        ],
+    );
+}
+
+#[test]
+fn counts_a_short_forced_worktree_remove() {
+    let records = each(&[
+        "git worktree remove -f ../x",
+        "git worktree remove -ff ../x",
+    ]);
+    assert_rows(
+        "short-force",
+        &records,
+        &["forced worktree remove\t2\t0\ts"],
+    );
 }
 
 #[test]
