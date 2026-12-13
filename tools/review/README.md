@@ -39,7 +39,9 @@ CI review executes an LLM on untrusted PR content, so the defenses do not rely o
 behaving: claude-code-action restores startup-read config (`.claude/`, `CLAUDE.md`,
 `.mcp.json`, …) from the base branch before the model starts (the workflow extends this to
 `AGENTS.md`), preserving the PR's copies unexecuted under `.claude-pr/` (`AGENTS.md`'s under
-`.claude-pr-agents/`); reviewers read the PR's versions with `git show HEAD:<path>`;
+`.claude-pr-agents/`), both of which the model may not read; `bin/strip-pr-context.sh` removes
+the PR's symlinks, nested `CLAUDE.md` and `.claude/`, and local `origin/*` refs, and takes
+`docs/conventions/` from the merge base; reviewers read the PR's versions with `git show HEAD:<path>`;
 the model's permissions come from managed settings written before it starts, which discard
 every repo and skill grant and allow only read verbs, with no `git checkout`/`git fetch`
 (which could revert that restore); its shell runs in a sandbox that cannot write outside the

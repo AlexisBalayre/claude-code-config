@@ -98,7 +98,7 @@ function priorRecords(prNumber: string): PriorRecord[] {
   try {
     // `:(top)` anchors the pathspec at the repo root: run from the package
     // directory (tests, a local run), a plain `records/` would match nothing.
-    hits = git("grep", "-l", `"pr_number": ${prNumber},`, METRICS_REF, "--", ":(top)records/");
+    hits = git("grep", "-l", `"pr_number": ${prNumber},`, `refs/remotes/${METRICS_REF}`, "--", ":(top)records/");
   } catch {
     // git grep exits non-zero on no match and when the ref is absent; either
     // way there is no prior record to key off.
@@ -189,7 +189,7 @@ function main(): void {
   if (
     workflow &&
     defaultBranch &&
-    blob(`${process.env.GITHUB_SHA}:${workflow}`) !== blob(`origin/${defaultBranch}:${workflow}`)
+    blob(`${process.env.GITHUB_SHA}:${workflow}`) !== blob(`refs/remotes/origin/${defaultBranch}:${workflow}`)
   ) {
     gh(
       "api",
@@ -217,7 +217,7 @@ function main(): void {
 
   const baseRef = (JSON.parse(gh("pr", "view", prNumber, "--json", "baseRefName")) as { baseRefName: string })
     .baseRefName;
-  const mergeBase = git("merge-base", `origin/${baseRef}`, "HEAD");
+  const mergeBase = git("merge-base", `refs/remotes/origin/${baseRef}`, "HEAD");
   out("merge_base", mergeBase);
 
   if (trigger === "synchronize" && carryOverVerdict(headSha, baseRef, mergeBase)) {
@@ -300,8 +300,8 @@ function main(): void {
   // The regex comes from the base branch's profile: the PR's own copy could set
   // it to match everything and hide the whole change from the reviewers.
   try {
-    const profile = gitOk("cat-file", "-e", `origin/${baseRef}:.claude/project.env`)
-      ? git("show", `origin/${baseRef}:.claude/project.env`)
+    const profile = gitOk("cat-file", "-e", `refs/remotes/origin/${baseRef}:.claude/project.env`)
+      ? git("show", `refs/remotes/origin/${baseRef}:.claude/project.env`)
       : "";
     const delta = reviewableChanges(
       git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",

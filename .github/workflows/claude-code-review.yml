@@ -264,11 +264,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # These four steps and "Rebuild the trunk replay" run only on a round whose
-      # delta starts at a replay commit. Same tooling as the gate's: see its
-      # steps for where it comes from and why.
+      # Same tooling as the gate's: see its steps for where it comes from and
+      # why. The next three steps and "Rebuild the trunk replay" run only on a
+      # round whose delta starts at a replay commit.
       - name: Stage the review tooling
-        if: needs.review-gate.outputs.replay_sha != ''
         run: |
           mkdir -p "$REVIEW_TOOLING"
           git archive "refs/remotes/origin/$BASE_REF:tools/review" | tar -x -C "$REVIEW_TOOLING"
@@ -302,7 +301,7 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          git archive "origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
+          git archive "refs/remotes/origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
           chmod -R a-w "$RUNNER_TEMP/plugins/review"
 
       # The PR head, as the gate resolved it: see the gate's checkout. A head
@@ -331,6 +330,15 @@ jobs:
           MERGE_BASE: ${{ needs.review-gate.outputs.merge_base }}
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/replay-rebuild.script.ts
+
+      # The action restores the root's config from the base, and nothing below
+      # it: nested config, symlinks, the conventions the rules link to and refs
+      # named to shadow `origin/` would all stay the PR's. Before the AGENTS.md
+      # restore, so a link the base itself holds comes back.
+      - name: Strip the PR's startup context
+        env:
+          MERGE_BASE: ${{ needs.review-gate.outputs.merge_base }}
+        run: bash "$REVIEW_TOOLING/bin/strip-pr-context.sh"
 
       # AGENTS.md is startup-read config like CLAUDE.md (which imports it), but
       # the action's SENSITIVE_PATHS list predates it: it restores CLAUDE.md,
@@ -407,7 +415,10 @@ jobs:
       # API; failIfUnavailable makes a sandbox that cannot start fail the run,
       # never run it unsandboxed. allowManagedHooksOnly turns off the project's
       # hooks: they call .claude/bin/claude-hooks, which the runner never builds,
-      # and they would run outside the sandbox.
+      # and they would run outside the sandbox. The two `.claude-pr*` denies
+      # keep the PR's copies of the restored config out of the session, and
+      # strictKnownMarketplaces and --strict-mcp-config keep out any marketplace
+      # or MCP server a file names.
       - name: Lock the review's permissions
         run: |
           sudo mkdir -p /etc/claude-code
@@ -416,6 +427,7 @@ jobs:
             "allowManagedPermissionRulesOnly": true,
             "allowManagedHooksOnly": true,
             "disableAutoMode": "disable",
+            "strictKnownMarketplaces": [],
             "permissions": {
               "defaultMode": "dontAsk",
               "disableBypassPermissionsMode": "disable",
@@ -437,6 +449,8 @@ jobs:
                 "Edit",
                 "Write",
                 "NotebookEdit",
+                "Read(./.claude-pr/**)",
+                "Read(./.claude-pr-agents/**)",
                 "Bash(git *--output*)",
                 "Bash(gh issue view*/*)",
                 "Bash(gh pr view*/*)",
@@ -509,6 +523,7 @@ jobs:
             --model "claude-opus-5-5"
             ${{ needs.review-gate.outputs.depth == 'deep' && '--effort high' || '' }}
             --allowedTools "Glob,Grep"
+            --strict-mcp-config
             --plugin-dir "${{ runner.temp }}/plugins/review"
             --json-schema '${{ needs.review-gate.outputs.schema }}'
 
