@@ -1,0 +1,200 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T20:26:32.297Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49158577466",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49158577466",
+  "actor": "AlexisBalayre",
+  "commit_sha": "136f4af1a9eab098832d04a82531fc827afc7cd7",
+  "source": "pr",
+  "pr_number": 420,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "554a99ef0654da8e8c525b65ecc9319e5c806f28",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "384-413",
+      "description": "template-sync writes template files at paths the checkout's `.gitignore` hides, including `.claude/settings.local.json`, so a release can add auto-loaded hooks that neither the settings.json exclusion nor the git status/diff review the doc relies on will show.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "171-174, 278-282, 295-299",
+      "description": "The \"never edited\" test compares raw disk state (exec bits, link-ness, bytes) with the template blob and ignores core.fileMode, core.symlinks and core.autocrlf. Where git checks out differently from the blob, unedited files count as local edits, so template removals are kept and links or CRLF files are reported as conflicts.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "407-417",
+      "description": "Test adequacy: `.git` component and case-fold collision guards in `tree()` have no test",
+      "status": "unresolved"
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "186-211",
+      "description": "Test adequacy: `Local::Blocked` for a hard-linked file and for a local folder at a template file's path are untested",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "78-114",
+      "description": "Test adequacy: the `binary file changed on both sides` branch in `apply()` is untested",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "181-196, 329-333",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`ignored()` is now the only check on whether a write will show in `git status` or `git diff`. git says \"not ignored\" for every tracked file, including one flagged `--skip-worktree` or `--assume-unchanged`. `git status` and `git diff` never show changes to such a file, so the release's merge into it is never shown for review.",
+      "body": "**Concern.** The delta adds `ignored()` so that no change lands where \"`git status` and `git diff` would not show it\". That closes the case of files the ignore rules hide. A second case is not covered: tracked files whose index entry is flagged `--skip-worktree` or `--assume-unchanged`. For these, `git check-ignore` exits 1 (the function's own doc says git reports no tracked file as ignored), and `git status` / `git diff` hide their worktree changes.\n\n```rust\n    // Neither `git status` nor `git diff` would show a change there.\n    if ignored(root, path)? {\n```\n\nA common case is `git update-index --skip-worktree .claude/project.env`, which keeps machine-local values in a tracked config file. On such a file:\n1. The dirty-tree gate (`git status --porcelain`, ~L400-403) passes, even though there are real local edits.\n2. `comparable()` passes, because a present file reads `i/lf w/lf`.\n3. `apply()` merges the release into the hidden edit and prints `merged .claude/project.env`. `git diff` shows nothing for that file. The doc says to read exactly that diff before running a merged `project.env` or `setup.sh`.\n4. The lock moves to the new tag, so the change is never offered again.\n\nThe crate already treats these flags as a way to hide an edited file: `pinned.rs:484-485` says \"a skip-worktree or assume-unchanged flag … would keep an edited file out of the refresh and the checkout\".\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/136f4af1a9eab098832d04a82531fc827afc7cd7/tools/hooks-rs/src/template_sync.rs#L181-L196\nhttps://github.com/AlexisBalayre/claude-code-config/blob/136f4af1a9eab098832d04a82531fc827afc7cd7/tools/hooks-rs/src/template_sync.rs#L326-L333\n\n**Fix direction.** In `comparable()`, which already reads the index before anything is written, run `git ls-files -v -z`. Stop the run when any path in `paths` has a lowercase tag (assume-unchanged) or an `S` tag (skip-worktree). Add the case to the doc's \"It stops before writing anything when …\" line.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "211-228",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`comparable()` detects a converting checkout by comparing the eol class of index and worktree, not their bytes. A filter, `ident`, or any conversion that keeps the eol class passes, although the doc says a filter is refused.",
+      "body": "**Root cause.** The `i/` and `w/` fields of `git ls-files --eol` hold the eol *class* of each side (`lf`, `crlf`, `mixed`, `none`, `-text`), not the bytes. L222 `if index != disk` therefore fires only when a conversion changes that class.\n\n- **Caught:** `core.autocrlf` and eol attributes (`lf`→`crlf`), `working-tree-encoding` to UTF-16, and filters that turn text into binary.\n- **Missed:** any conversion that keeps the class:\n  - an LFS filter on a text file (the pointer reads `i/lf`, the smudged text `w/lf`);\n  - the `ident` attribute (`$Id$` expanded on checkout);\n  - any keyword-expanding clean/smudge filter.\n\nThe PR's `.claude/hooks/commands/template-sync.md` says it stops when \"git converts one of the template's files on checkout (`core.autocrlf`, an eol attribute, a filter)\". The error message at L223-226 says the same, and so does the PR body.\n\n**Consequence.** With a clean status and an unedited file, `local != base` (converted bytes against the raw blob), so `apply()` treats the file as edited:\n- **Template removed it:** the run prints `kept …: the template removed it, and you changed it`, exits 0 and moves the lock, so the removal is never applied.\n- **Template changed it:** the file takes the merge path. For LFS that is smudged content against pointer text, which gives a spurious `CONFLICT`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/136f4af1a9eab098832d04a82531fc827afc7cd7/tools/hooks-rs/src/template_sync.rs#L198-L230\n\n**Fix direction.** Once `git status` is clean, a tracked path is unconverted exactly when its raw worktree bytes hash to its index blob. For the tracked dest paths in `paths`, compare the oid from `git ls-files -s -z` with `git hash-object --no-filters --stdin-paths`. That one test covers autocrlf, eol, filter, ident and working-tree-encoding, and the eol-class parse can go. If you keep the current check instead, narrow the doc and the error message to line-ending conversion.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "329-333",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `ignored()` check is untested on the removal path: no test has the template remove a file the checkout's git ignores, so moving the check below the `let Some(new) = new else` removal branch leaves the suite green while an ignored file gets deleted.",
+      "body": "The doc promises that a file git ignores is \"never written or deleted\". `a_file_git_ignores_is_never_written` only covers additions: in its fixture's v1 tree only `.gitignore` exists, so every ignored path it exercises has `new = Some`. Suppose the check moved below the removal branch:\n\n```rust\n    let Some(new) = new else {\n        if local == base {\n            remove(root, path)?;\n```\n\nThen an untracked, ignored local file equal to `base`, which the template removes, would be deleted, and every test would stay green.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/136f4af1a9eab098832d04a82531fc827afc7cd7/tools/hooks-rs/src/template_sync.rs#L326-L340\n\nSuggested test. It may need the copy's file left untracked (`git rm --cached`) so that check-ignore reports it:\n\n```rust\n#[test]\nfn a_file_git_ignores_is_not_removed() {\n    let repo = fixture(\"sync-ignored-rm\", &[(\"tools/gone\", \"x\\n\")]);\n    git(&repo.copy, &[\"rm\", \"-q\", \"--cached\", \"tools/gone\"]);\n    write(&repo.copy.join(\".gitignore\"), \"tools/gone\\n\");\n    commit(&repo.copy);\n    std::fs::remove_file(repo.template.join(\"tools/gone\")).unwrap();\n    repo.release();\n    let out = repo.sync(\"template-v2\");\n    assert_eq!(out.code, 1, \"{}{}\", out.stdout, out.stderr);\n    assert_eq!(repo.read(\"tools/gone\").as_deref(), Some(\"x\\n\"));\n    assert!(out.stdout.contains(\"kept tools/gone: git ignores it\"), \"{}\", out.stdout);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "218-224",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `paths.contains(path)` filter in `comparable()` has no test: dropping it makes any converted file anywhere in the checkout refuse the sync, and `a_checkout_that_converts_files_is_not_synced` only converts a file the sync touches.",
+      "body": "`comparable()` limits its refusal to the template's dest paths:\n\n```rust\n        if index != disk && paths.contains(path) {\n```\n\nThe only conversion test, `a_checkout_that_converts_files_is_not_synced`, converts `tools/a`. That file is in both template trees, so the test refuses with or without the `paths.contains` filter. Drop the filter and one CRLF file in the user's own code blocks every sync, with the suite still green.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/136f4af1a9eab098832d04a82531fc827afc7cd7/tools/hooks-rs/src/template_sync.rs#L211-L228\n\nSuggested test. It uses a local-only path the template never holds, because `paths` covers every template path, unchanged ones included:\n\n```rust\n#[test]\nfn a_converted_file_outside_the_template_is_tolerated() {\n    let repo = fixture(\"sync-convert-other\", &[(\"tools/a\", \"a\\n\")]);\n    write(&repo.copy.join(\"src/c\"), \"c\\n\");\n    write(&repo.copy.join(\".gitattributes\"), \"src/c text eol=crlf\\n\");\n    commit(&repo.copy);\n    std::fs::remove_file(repo.copy.join(\"src/c\")).unwrap();\n    git(&repo.copy, &[\"checkout\", \"-q\", \"--\", \"src/c\"]);\n    write(&repo.template.join(\"tools/a\"), \"b\\n\");\n    repo.release();\n    ok(&repo.sync(\"template-v2\"));\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "438-444, 329-333",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The ignore check runs on a release-added `.gitignore` before that file exists, so a `.gitignore` that ignores itself is still written. Example: the release adds `.claude/agents/.gitignore` with the content `*` (or one line, `.gitignore`). `check-ignore` says \"not ignored\", `put` writes it, and from then on it ignores itself. It is untracked, so `git status` never lists it and it never gets committed. It stays in the checkout and hides any later untracked file in that folder from `git status` (and from ripgrep-based search). This breaks the doc's claim that \"a file git ignores: never written\". The depth sort makes this the only case left: an inner `.gitignore` can't affect an outer one, and same-depth siblings can't affect each other. Fix: after `put` of a `.gitignore`, call `ignored()` on it again. If it is now ignored, `remove()` it and report it as kept.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "186-188",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`git check-ignore` reads its argument as a pathspec with glob matching, and `plain_part` allows `[` and `]`. A template name like `.env.[e]xample` that globs onto a tracked file is reported \"not ignored\" even when the literal name matches an ignore rule, so it would be written. Reaching this needs a custom `TEMPLATE_HOME` and a tracked file inside an ignore rule, and nothing auto-loads the bracketed name. Run `git --literal-pathspecs check-ignore` (or set `GIT_LITERAL_PATHSPECS=1`). The `./` prefix's comment guards a leading colon that `plain_part` already refuses.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "438-444",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `.gitignore` handling doesn't cover `.gitattributes`, which also changes what `git diff` shows. A release can add `.claude/.gitattributes` with `project.env -diff` (`.claude` is a home path by default). `git diff` then shows a merged `.claude/project.env` only as \"Binary files ... differ\", and the doc says to read exactly that diff before running it. The new `.gitattributes` still shows as untracked, and the binary line is itself a signal. Either print a changed `.gitattributes` in a home path like `.claude/settings.json` (never written), or tell the reader to review with `git diff --text --no-textconv --no-ext-diff`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "442",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `path.components().count()` sort key (outermost `.gitignore` first) has no test: the only `.gitignore` in `a_file_git_ignores_is_never_written` is at the root, so reverting the depth key passes the suite. A nested `.gitignore` case would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "437-457",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `a_file_git_ignores_is_never_written`, only `.claude/late` pins the `.gitignore`-first sort, because it sorts before `.gitignore` while `tools/other` and `tools/secret` sort after it and would pass under the old order. The test is adequate, but it hangs on that one path; a comment saying so would stop a later edit from dropping it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9961129000000004,
+  "duration_ms": 453867,
+  "num_turns": 15,
+  "tokens": {
+    "input": 16,
+    "output": 16152,
+    "cache_read": 430627,
+    "cache_creation": 65663,
+    "total": 512458
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 54,
+      "output": 71647,
+      "cache_read": 870948,
+      "cache_creation": 177205,
+      "cost_usd": 2.6903596000000007
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 11439,
+      "cache_read": 268623,
+      "cache_creation": 65770,
+      "cost_usd": 0.30575330000000006
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr view 420 --json comments,reviews -q '.comments[] | [.author.login,.authorAssociation,.includesCreatedEdit,.body] | @json' | tail -c 6000"
+    }
+  ]
+}
