@@ -38,7 +38,7 @@ Merge findings with one root cause, then give every `important` to one `review:r
 
 ## 4. File
 
-Pass the confirmed findings to `core:file-ticket` as candidates, anchored on their `file:line`, the worst first: at most 5 issues written, creations and folds together. Its confirm and its public-repository rule apply.
+Pass the confirmed findings to `core:file-ticket` as candidates, anchored on their `file:line`, the worst first: at most 5 issues written, creations and folds together. Its confirm and its visibility rule apply.
 
 ## 5. Report
 
