@@ -1,0 +1,108 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T18:33:27.885Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49147237423",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49147237423",
+  "actor": "AlexisBalayre",
+  "commit_sha": "23e238dd97187af162e00491dc8736c4c13e6bb2",
+  "source": "pr",
+  "pr_number": 415,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "ab6b2cf5a64f5019d68a605fcd59967ca13a3bc0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/adr/0002-offer-third-party-skills-pinned-to-a-commit.md",
+      "line": "22",
+      "description": "The sha-mover guidance names only `wizard` and `diagnosing-bugs` shell scripts as the risk. `security-model.md` does not list the new third-party boundary.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "319-335",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The remote never-ship check (`NEVER.contains(part)`) matches names exactly, but `plain_parts` accepts uppercase letters and a trailing `.`. So `./WIZ`, `./wiz.` or `source.path` `skills/Wiz` pass the check and still resolve to the never-ship folder on a case-insensitive or Win32 disk. The duplicate-name and shadow checks have the same exact-match gap, so a remote `Core` passes both. `plugin-export` already refuses these forms: refuse uppercase and a trailing dot in `plain_parts`, and compare names lowercased.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "667-669",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The only duplicate-name row is a remote entry repeating the local `core`. No test covers a duplicate or nameless local entry, or two remote entries with the same name. A mutant that runs the new `seen`/empty-name check only for remote entries still passes the suite. A test listing `core` twice, and one with a nameless local entry, would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "326-335",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No accepting test uses `_` or `.` in a folder name: the fixture and the real marketplace use only letters and `-`. A mutant that narrows the `plain_parts` charset to drop `_` or `.` passes every test. A pass case with a path like `my_skills/v1.2` and a skill like `./a.b/c_d-e` would pin it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.3336195,
+  "duration_ms": 94733,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 7492,
+    "cache_read": 272131,
+    "cache_creation": 48355,
+    "total": 327990
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 18708,
+      "cache_read": 509871,
+      "cache_creation": 95838,
+      "cost_usd": 1.1005652
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 6694,
+      "cache_read": 175668,
+      "cache_creation": 59403,
+      "cost_usd": 0.2330543
+    }
+  ],
+  "permission_denials": []
+}
