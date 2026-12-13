@@ -26,6 +26,8 @@ Read each hit that could be the same problem with `gh issue view <n> --comments`
 
 ## 3. Give each candidate a verdict
 
+First, when `gh repo view --json visibility` says public, take out each exploitable security defect: it gets no verdict, and nothing about it is written to the repository's issues, as a new issue, an addition or a comment. Ask the user how to report it (private vulnerability reporting is one way).
+
 | Verdict | When | Action |
 | :--- | :--- | :--- |
 | duplicate | an issue already states it | comment only a fact that issue lacks |
@@ -54,9 +56,6 @@ Group the new candidates one PR would fix into one issue. Each issue:
 ```
 
 The title names the symptom and where it is. Keep secrets, personal data and private paths out of title and body.
-
-When `gh repo view --json visibility` says public, an exploitable security defect stays out of the issues: stop, and ask the user how to report it (private vulnerability reporting is one way).
-
 ## 5. File and read back
 
 Show each candidate's verdict, each draft and each command, and get a confirm before any write, unless told to just file. Asked for a dry run: stop here.
