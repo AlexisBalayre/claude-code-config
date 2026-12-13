@@ -42,8 +42,17 @@ These ship from [`plugins/core`](../../plugins/core/README.md); install it once,
 | Skill | When to use | Invoke |
 | :---- | :---------- | :----- |
 | `pr-description` | Draft or rewrite a PR title and body (Goal, What changed, Done, then Merge danger with the closing line after it and the Proof line last), then create or update the draft PR via `gh`. Other skills call it when they open PRs. | Auto or `/pr-description` |
+| `file-ticket` | File one issue or several: search by anchor first, give each candidate a verdict (duplicate, fold, drop, new), group by PR, write Goal, Why and Done when, then read it back. | Auto or `/file-ticket` |
 | `address-review-comments` | Triage, decide, challenge, and implement a PR's open review threads end to end, replying as you go, with a human in the loop. | Auto or `/address-review-comments` |
 | `resolve-merge-conflicts` | A merge, pull, rebase or cherry-pick stopped on a conflict, or a PR conflicts with its base. | Auto or `/resolve-merge-conflicts` |
+
+## The `review` plugin
+
+These ship from [`plugins/review`](../../plugins/review/README.md). Its `pr-ci-review` is run by CI only.
+
+| Skill | When to use | Invoke |
+| :---- | :---------- | :----- |
+| `bugs-hunt` | Hunt for bugs in one area of trunk code, up to 1,500 lines: four reviewers and the validator, then at most 5 issues through `file-ticket`. Needs the `core` plugin. | Manual only (`/bugs-hunt`) |
 
 ## Companion plugin
 
@@ -56,4 +65,4 @@ claude plugin install mattpocock-skills@claude-plugins-official
 Two things differ from the plugin's defaults in a repo built from this template:
 
 - **Domain language.** The plugin's skills look for a `CONTEXT.md`. Here the vocabulary lives in `docs/glossary.md` and decisions in `docs/adr/`; tell the plugin's setup skill to use those paths.
-- **Tracker.** `pr-description` reads `TRACKER_ISSUE_PREFIX` from `.env`. The plugin keeps its own tracker setting; point both at the same project.
+- **Tracker.** `pr-description` and `file-ticket` read `TRACKER_ISSUE_PREFIX` from `.env`. The plugin keeps its own tracker setting; point both at the same project.

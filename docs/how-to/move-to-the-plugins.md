@@ -43,6 +43,7 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 | Local path | Replaced by |
 | --- | --- |
 | `.claude/skills/address-review-comments/` | `core:address-review-comments` |
+| `.claude/skills/file-ticket/` | `core:file-ticket` |
 | `.claude/skills/pr-description/` | `core:pr-description` |
 | `.claude/skills/resolve-merge-conflicts/` | `core:resolve-merge-conflicts` |
 | `.claude/agents/architecture-explainer.md` | `core:architecture-explainer` |
@@ -55,6 +56,7 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 | Local path | Replaced by |
 | --- | --- |
 | `.claude/skills/pr-ci-review/` | `review:pr-ci-review` |
+| `.claude/skills/bugs-hunt/` | `review:bugs-hunt` |
 | `.claude/agents/review-correctness.md` | `review:review-correctness` |
 | `.claude/agents/review-perf.md` | `review:review-perf` |
 | `.claude/agents/review-qa.md` | `review:review-qa` |

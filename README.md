@@ -46,7 +46,7 @@ around one stack. This one is built on three different bets:
 | **`AGENTS.md`** + **`CLAUDE.md`** | 2 | Always-on project memory, layered: `AGENTS.md` is the tool-agnostic base (role, conventions map, comments/altitude discipline, git workflow) any coding agent can read; `CLAUDE.md` just imports it and adds Claude Code-only notes. Kept tiny on purpose. |
 | **`project.env`** | 1 | The project profile: format/lint/typecheck/test/install commands, generated paths, file-naming pattern, trunk. Every hook and script reads it; an empty key turns its check off. |
 | **`rules/`** | 2+ | Path-scoped symlinks (core, testing, plus one per project area once adapted) that load `docs/conventions/*.md` only when you touch files matching the doc's `paths:`. |
-| **`plugins/core/`** | 7 | The [`core` plugin](plugins/core/README.md): `pr-description`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
+| **`plugins/core/`** | 8 | The [`core` plugin](plugins/core/README.md): `pr-description`, `file-ticket`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
 | **`skills/`** | 5 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), CI review tuning (`review-retro`; the review itself is the `review` plugin), worker sessions (`lead`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (planning, TDD, debugging, grilling, domain modeling) come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin: `claude plugin install mattpocock-skills@claude-plugins-official`. |
 | **`agents/`** | 1 | `comment-pruner`, dispatched by its Stop hook. The 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review` ship in the `review` plugin. |
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
@@ -168,8 +168,8 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    claude plugin install review@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    ```
-   - `core`: the PR skills and the proactive review agents.
-   - `review`: the `pr-ci-review` skill, seven reviewers and a validator. Your own CI workflow and sandbox setup run it: the plugin carries neither.
+   - `core`: the PR and issue skills and the proactive review agents.
+   - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt`, run by hand on one area of the trunk.
    - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; install it with the plugin's setup script, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Step 1 already copied the same hooks into `.claude/settings.json`, so enable `guards` only in a project that drops that hooks block, or each hook runs twice.
 
    The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
