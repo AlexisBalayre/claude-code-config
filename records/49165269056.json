@@ -1,0 +1,153 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T21:24:58.221Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49165269056",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49165269056",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f7947f5a0bb47b5327d35fe262d50517fc71c2ed",
+  "source": "pr",
+  "pr_number": 427,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "19-21",
+      "description": "The test now reads `../../../hooks-rs/tests/fixtures/kept-verdict.txt`, a file outside `tools/review`. The repo's own docs tell other projects to copy `tools/review` and not the crate. In those copies `pnpm --dir tools/review test` fails with ENOENT, and so does the required `Review tooling` check (`review-tooling.yml`), which always runs the tests on a push to main.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "109",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The keep doc comment still says the kept description \"names the old head\", but `keptDescription` now names the originally reviewed head, which in a chained keep is not the old head. Say \"the reviewed head\", as `docs/workflow.md` and `REVIEW.md` now do.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "127",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `ownMinors` doc comment says \"a kept head posts no record, so a kept verdict never chains\", but this PR chains the reviewed head's sha through kept pushes (`keptDescription` reuses it). What still holds is that a kept head is never the base of a further nit-only keep; reword it to say that.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/.claude-plugin/plugin.json",
+      "line": "3",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The PR body says the `review` plugin goes to 1.5.2, but the diff correctly raises it from 1.6.0 to 1.6.1. Fix the PR description.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "473-475",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "If the newest review has an empty commit oid, `sha7(oid)` is `\"\"`, so a status `Verdict kept from ; …` makes `kept` true. The preflight never writes that form, and no test pins it. Filtering out an empty `named` in the `kept_from` map closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "197-205, 213, 254-262",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `beforeStatus` option on the shared `run` harness has one caller, the chained-keep `keepVerdict` test. That test re-checks naming and re-run behaviour that the `keptDescription` and `hasOwnVerdict` unit tests already pin. Delete both (-17 lines), or if you keep the test, build the status inline without the option.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "485-494",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `match kept_from` adds a second message for a stale kept verdict. The original \"last reviewed on Y, but the head is Z\" is still true there. Restoring the single `format!` saves about 8 lines, but loses the `comment @claude review` hint.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/package-standalone.test.ts",
+      "line": "1-19",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "This new 19-line repo-scanning guard, with its split-string trick, only keeps `tools/review` from naming the hooks crate again, and moving the fixture already did that. Drop it (-19), or shorten it to one recursive `readdirSync` scan.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8507176,
+  "duration_ms": 217248,
+  "num_turns": 16,
+  "tokens": {
+    "input": 12,
+    "output": 13422,
+    "cache_read": 327193,
+    "cache_creation": 65466,
+    "total": 406093
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 100,
+      "output": 44708,
+      "cache_read": 1802793,
+      "cache_creation": 209029,
+      "cost_usd": 2.4966616
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 28,
+      "output": 8741,
+      "cache_read": 145425,
+      "cache_creation": 100819,
+      "cost_usd": 0.35405600000000004
+    }
+  ],
+  "permission_denials": []
+}
