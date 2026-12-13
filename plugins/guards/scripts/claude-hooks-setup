@@ -1,7 +1,9 @@
 #!/bin/sh
 # Fetch the claude-hooks release named in this plugin's PIN into the current project, and install
 # the git pre-commit and pre-push hooks that run it. Run from the project: sh <plugin>/scripts/claude-hooks-setup
-# It builds nothing and runs nothing it downloaded. HOOKS_RELEASE_URL overrides the release
+# It builds nothing and runs nothing it downloaded. It keeps a binary only when the release's
+# SHA256SUMS lists it and, with a gh that can verify, release.yml on main attested it; a release up to
+# v2.0.0 carries no SHA256SUMS and passes with a warning. HOOKS_RELEASE_URL overrides the release
 # download base, for a test.
 set -eu
 unset CDPATH
@@ -36,22 +38,51 @@ mkdir -p .claude/bin
 # The default URL must stay on https through every redirect; only a test sets an override.
 set --
 [ -n "${HOOKS_RELEASE_URL:-}" ] || set -- --proto '=https' --tlsv1.2
-if curl -fsSL "$@" -o "$bin.part" "$base/$tag/$asset"; then
-  chmod +x "$bin.part"
-  mv "$bin.part" "$bin"
-  printf '%s\n' "$tag" >"$bin.tag"
-  echo "Fetched $asset $tag into $bin"
-else
+refuse() {
   rm -f "$bin.part"
-  echo "claude-hooks-setup: no $asset in release $tag; the binary and its tag are unchanged" >&2
+  echo "claude-hooks-setup: $1; the binary and its tag are unchanged" >&2
   exit 1
-fi
+}
 
-want=$($hashcmd <"$bin" | cut -d' ' -f1)
+# Where gh can verify, the download must carry an attestation that release.yml signed on main: the
+# identity is matched whole, since any branch can rewrite its own copy of the workflow.
+attest() {
+  command -v gh >/dev/null 2>&1 || return 0
+  if ! gh attestation verify --help >/dev/null 2>&1 || ! gh auth token --hostname github.com >/dev/null 2>&1; then
+    echo "claude-hooks-setup: warning: this gh is too old to verify attestations or is not logged in: $asset is checked by checksum alone" >&2
+    return 0
+  fi
+  repo=AlexisBalayre/claude-code-config
+  GH_HOST=github.com gh attestation verify "$bin.part" --repo "$repo" --cert-identity "https://github.com/$repo/.github/workflows/release.yml@refs/heads/main" >&2 ||
+    refuse "no attestation of release.yml on main for $asset $tag"
+}
+
+curl -fsSL "$@" -o "$bin.part" "$base/$tag/$asset" || refuse "no $asset in release $tag"
+# Nothing runs or keeps the download before these checks. The git hooks pin the hash taken here.
+want=$($hashcmd <"$bin.part" | cut -d' ' -f1)
 case $want in
   *[!0-9a-f]*) want= ;;
 esac
-[ "${#want}" -eq 64 ] || { echo "claude-hooks-setup: could not hash $bin with $hashcmd: refusing to write hooks that cannot pin it" >&2; exit 1; }
+[ "${#want}" -eq 64 ] || refuse "could not hash $asset with $hashcmd"
+if sums=$(curl -fsSL "$@" "$base/$tag/SHA256SUMS" 2>&1); then
+  listed=$(printf '%s\n' "$sums" | awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }')
+  [ "$listed" = "$want" ] || refuse "$asset does not match SHA256SUMS of $tag"
+  attest
+else
+  # 404 over https, curl's exit 37 over file://: the release has no such file.
+  case "$?:$sums" in
+    37:* | *"error: 404"*) ;;
+    *) echo "$sums" >&2; refuse "could not fetch SHA256SUMS of $tag" ;;
+  esac
+  case $tag in
+    v1.* | v2.0.0) echo "claude-hooks-setup: warning: release $tag predates SHA256SUMS: $asset is unverified" >&2 ;;
+    *) refuse "release $tag has no SHA256SUMS" ;;
+  esac
+fi
+chmod +x "$bin.part"
+mv "$bin.part" "$bin"
+printf '%s\n' "$tag" >"$bin.tag"
+echo "Fetched $asset $tag into $bin"
 # The commands the binary runs from project.env: the hooks refuse once these lines differ from now.
 # The binary reads them from the main checkout (the parent of a .git common dir when git names it
 # as that checkout, else this checkout); a released binary older than that reads the firing checkout's own. The hooks hash

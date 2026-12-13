@@ -163,19 +163,19 @@ function platformMetrics(executionFile: string | undefined): PlatformMetrics {
 }
 
 /**
- * What the poster wrote this round, from its own hand-off rather than from a
- * query over the PR's comments. The poster is the only writer and
- * counts GitHub's response to its own call, so there is no longer a self-report
- * to distrust nor a window of foreign comments to filter out.
+ * The poster's hand-off for this round, rather than a query over the PR's
+ * comments. The poster is the only writer and counts GitHub's response to its
+ * own call, so there is no self-report to distrust nor a window of foreign
+ * comments to filter out.
  */
-function postedCount(path: string | undefined): number | null {
+function postedRecord(path: string | undefined): ReturnType<typeof postedRecordSchema.parse> | null {
   if (!path || !existsSync(path)) {
     warn("no posted.json; comment count unknown");
     return null;
   }
   try {
     const result = postedRecordSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    if (result.success) return result.data.comments_posted;
+    if (result.success) return result.data;
     warn(`posted.json did not match the schema: ${result.error.message}`);
   } catch {
     warn("posted.json was not valid JSON");
@@ -243,6 +243,7 @@ function main(): void {
   // Parsed whatever the step outcome, unlike the poster, which discards a failed
   // step's output: the record keeps what that step reported for the retro.
   const summary = parseSummary(env.REVIEW_STRUCTURED_OUTPUT ?? "");
+  const posted = postedRecord(env.REVIEW_POSTED_INPUT);
   const platform = platformMetrics(env.REVIEW_EXECUTION_FILE);
   const request = parseReviewRequest(env.REVIEW_COMMENT ?? "");
 
@@ -274,11 +275,11 @@ function main(): void {
     incremental_from_sha: summary?.incremental_from_sha ?? null,
     review_depth: request.depth,
     review_areas: request.areas,
-    prior_importants: summary?.prior_importants ?? null,
+    prior_importants: posted?.prior_importants ?? summary?.prior_importants ?? null,
     findings: summary?.findings ?? null,
     refuted_findings: summary?.refuted_findings ?? null,
     process_issues: summary?.process_issues ?? null,
-    comments_posted_actual: postedCount(env.REVIEW_POSTED_INPUT),
+    comments_posted_actual: posted?.comments_posted ?? null,
     is_error: platform.is_error || incomplete !== null,
     incomplete_reason: incomplete,
     cost_usd: platform.cost_usd,

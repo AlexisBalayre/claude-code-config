@@ -178,10 +178,15 @@ pub fn executable(path: &Path, text: &str) {
 
 /// The git on PATH, for a wrapper script that runs it.
 pub fn find_git() -> PathBuf {
+    find_on_path("git")
+}
+
+/// The `tool` on PATH.
+pub fn find_on_path(tool: &str) -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join("git"))
+        .map(|dir| dir.join(tool))
         .find(|candidate| candidate.is_file())
-        .expect("git on PATH")
+        .unwrap_or_else(|| panic!("{tool} on PATH"))
 }
 
 /// Put `dirs` ahead of the inherited PATH, first one searched first.

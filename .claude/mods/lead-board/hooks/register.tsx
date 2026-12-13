@@ -57,6 +57,9 @@ function refresh($: EngineInterface): Promise<void> {
   return running
 }
 
+// True while a tick waits, on its read or its submit: the next ones leave the inbox unread.
+let draining = false
+
 // True from the first failed `board --inbox` until one succeeds.
 let inboxFailed = false
 
@@ -105,8 +108,10 @@ async function drainInbox($: EngineInterface) {
     // No @ either: a worker writes part of a line, and a mention names something to attach.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
     .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/@/g, '(at)'))
-  // Taken before the await: a later tick can run while this submit waits, and must not repeat them.
-  const lines = [...held, ...fresh]
+  // A line can come again: a retried request, or a PR state that cleared and came back. The last
+  // copy stays, so the lines still end on each PR's current state.
+  const all = [...held, ...fresh]
+  const lines = all.filter((line, at) => all.lastIndexOf(line) === at)
   held = []
   if (lines.length === 0) return
   const sent = await $.prompt
@@ -141,8 +146,14 @@ export const register: Register = (on) => {
     root = await $.session.root()
     $.clock.every(POLL_MS, () => refresh($))
     $.clock.every(INBOX_MS, async () => {
-      await drainInbox($)
-      await showStatus($)
+      if (draining) return
+      draining = true
+      try {
+        await drainInbox($)
+        await showStatus($)
+      } finally {
+        draining = false
+      }
     })
     await $.command.register({ name: 'board', description: 'Show the PR board in a pane', immediate: true })
     void refresh($)

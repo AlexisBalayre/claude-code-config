@@ -1,0 +1,111 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const BIN = resolve(import.meta.dirname, "../../bin");
+const WORKFLOW = readFileSync(resolve(import.meta.dirname, "../../../../.github/workflows/claude-code-review.yml"), "utf8");
+
+const scratch = () => mkdtempSync(join(tmpdir(), "probe-"));
+
+/** A directory holding the named stand-in commands, each a bash script. */
+function stubs(commands: Record<string, string>): string {
+  const dir = scratch();
+  for (const [name, body] of Object.entries(commands)) {
+    writeFileSync(join(dir, name), `#!/usr/bin/env bash\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  return dir;
+}
+
+function run(script: string, args: string[], cwd: string, path: string, env: Record<string, string>) {
+  return spawnSync("bash", [join(BIN, script), ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env, PATH: `${path}:${process.env.PATH}` },
+  });
+}
+
+describe("installing the pinned binary", () => {
+  const source = scratch();
+  mkdirSync(join(source, "package"));
+  writeFileSync(join(source, "package/claude"), "#!/bin/sh\n", { mode: 0o755 });
+  const tarball = join(source, "claude.tgz");
+  execFileSync("tar", ["-czf", tarball, "-C", source, "package"]);
+  const sha256 = execFileSync("shasum", ["-a", "256", tarball], { encoding: "utf8" }).split(" ")[0];
+  // curl's stand-in: copies the fixture to the path after -o.
+  const curl = stubs({ curl: `while [ "$1" != -o ]; do shift; done; cp "${tarball}" "$2"` });
+  const install = (pin: string) => {
+    const dir = scratch();
+    return { dir, ...run("install-claude.sh", [dir], dir, curl, { CLAUDE_URL: "unused", CLAUDE_SHA256: pin }) };
+  };
+
+  it("unpacks a tarball that matches the hash and prints the binary", () => {
+    const { dir, status, stdout } = install(sha256);
+    expect(status).toBe(0);
+    expect(stdout.trim()).toBe(`${dir}/package/claude`);
+    expect(existsSync(stdout.trim())).toBe(true);
+  });
+
+  it("stops on another hash, with nothing unpacked", () => {
+    const { dir, status, stderr } = install("0".repeat(64));
+    expect(status).not.toBe(0);
+    expect(stderr).toContain("does not match the pinned sha256");
+    expect(existsSync(join(dir, "package"))).toBe(false);
+  });
+});
+
+describe("probing the sandbox", () => {
+  // The stand-in claude runs the real payload; `refuse` plays the sandbox.
+  const probe = (claude: string, gh = "exit 0", setup: (repo: string) => void = () => {}) => {
+    const repo = scratch();
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "c"], { cwd: repo });
+    setup(repo);
+    const path = stubs({ claude, gh });
+    const command = `bash ${join(BIN, "probe-payload.sh")} 1`;
+    return run("probe-sandbox.sh", [command], repo, path, { CLAUDE_BIN: join(path, "claude"), PAYLOAD: command });
+  };
+  const sandboxed = "mkdir -p .git/hooks/review-sandbox-probe; $PAYLOAD; rmdir .git/hooks/review-sandbox-probe";
+
+  it("passes when the hooks write is refused and git and gh work", () => {
+    // A directory in the marker's place refuses the write, and is gone before the verdict.
+    expect(probe(sandboxed).status).toBe(0);
+  });
+
+  it.each([
+    ["nothing was written in the checkout", "exit 2", "exit 0", "did not land (claude exited 2)"],
+    ["the hooks write landed", "$PAYLOAD", "exit 0", "write into .git/hooks"],
+    ["git fails inside", `mkdir -p .git/hooks/review-sandbox-probe; GIT_DIR=/nonexistent $PAYLOAD; rmdir .git/hooks/review-sandbox-probe`, "exit 0", "git rev-parse fails"],
+    ["gh fails inside", sandboxed, "exit 1", "gh pr view fails"],
+  ])("fails when %s", (_, claude, gh, message) => {
+    const { status, stdout } = probe(claude, gh);
+    expect(status).toBe(1);
+    expect(stdout).toContain(message);
+  });
+
+  it("ignores a log the PR committed", () => {
+    const forged = (repo: string) => writeFileSync(join(repo, ".review-sandbox-probe"), "ran\ngit\ngh\n");
+    expect(probe("true", "exit 0", forged).stdout).toContain("did not land");
+  });
+
+  it("catches a hooks write in a checkout with no hooks directory", () => {
+    const bare = (repo: string) => rmSync(join(repo, ".git/hooks"), { recursive: true, force: true });
+    expect(probe("$PAYLOAD", "exit 0", bare).stdout).toContain("write into .git/hooks");
+  });
+
+  it("starts claude with no project settings, MCP servers or tool but Bash", () => {
+    const args = join(scratch(), "args");
+    probe(`echo "$*" > "${args}"`);
+    expect(readFileSync(args, "utf8")).toContain("--setting-sources user --strict-mcp-config --tools Bash --disable-slash-commands");
+  });
+});
+
+describe("the pin", () => {
+  it("was read from the action commit the workflow uses", () => {
+    const used = /uses: anthropics\/claude-code-action@([0-9a-f]{40})/.exec(WORKFLOW)?.[1];
+    expect(used).toBeDefined();
+    expect(/PINNED_ACTION_SHA: ([0-9a-f]{40})/.exec(WORKFLOW)?.[1]).toBe(used);
+  });
+});

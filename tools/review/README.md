@@ -30,22 +30,25 @@ the model buys three guarantees a model-posted review cannot make:
 | :----- | :------------ | :----------- |
 | `review-preflight.script.ts` | before the model | Asserts the tree is the PR's clean current head, resolves the merge base, and decides **full vs. incremental** against the prior record on `ci/review-metrics` (same-SHA retriggers skip; rebases, force-pushes, and deltas with a merge of anything but the base resolve to full, while a delta whose merges only bring the base in is reviewed from the prior head replayed onto the base, a commit the model job rebuilds under the same SHA (`replay-rebuild.script.ts`) before the review; a quick or area-restricted review is never the prior). Every round with a prior record names it, a full one included, so open importants carry. A push that only rebases the PR, or changes only the lines of its own round's nits when that round listed no important, keeps the old head's verdict (`Verdict kept from <sha>; <count text>`) with no round. A push on a PR with `REVIEW_MAX_ROUNDS` (default 5) non-errored records skips the review and posts a pending `claude-review` status; a comment always runs. It also parses the depth and areas a `@claude review` comment asks for. |
 | `print-schema.script.ts` | before the model | Emits the structured-output contract as JSON Schema for `--json-schema`, generated from the zod source so the contract cannot drift. |
-| `post-review.script.ts` | after the model, `always()` | The review's only writer: posts one review with anchored inline comments (falling back to per-comment posting if the batch 422s), and pins the `claude-review` commit status. On a `@claude review` comment, it also picks the reaction the workflow leaves there. |
+| `post-review.script.ts` | after the model, `always()` | The review's only writer: posts one review with anchored inline comments (falling back to per-comment posting if the batch 422s), and pins the `claude-review` commit status. It carries the owner's cuts and overrules itself: an entry an earlier record closed that way stays closed while the owner's marker comment stands, whatever the model returns, and one the model calls cut or overruled with no standing marker is reopened, unless it has no file or line a marker could name. On a `@claude review` comment, it also picks the reaction the workflow leaves there. |
 | `review-metrics.script.ts` | after the poster, `always()` | Builds the normalized run record (findings, refutations, mode, requested depth and areas, reviewers returned, cost and its split by model, the orchestrator's tokens, the tool calls its permission rules refused, `is_error` with its `incomplete_reason`) from the model output + execution log + poster hand-off; the workflow's fourth job appends it to the `ci/review-metrics` orphan branch for the `tooling` skill's retro mode. |
 
 ## Threat model, in short
 
 CI review executes an LLM on untrusted PR content, so the defenses do not rely on the model
 behaving: claude-code-action restores startup-read config (`.claude/`, `CLAUDE.md`,
-`.mcp.json`, …) from the base branch before the model starts (the workflow extends this to
-`AGENTS.md`), preserving the PR's copies unexecuted under `.claude-pr/` (`AGENTS.md`'s under
+`AGENTS.md`, `.mcp.json`, …) from the base branch before the model starts, preserving the PR's
+copies unexecuted under `.claude-pr/` (`AGENTS.md`'s, by the workflow, under
 `.claude-pr-agents/`), both of which the model may not read; `bin/strip-pr-context.sh` removes
 the PR's symlinks, nested `CLAUDE.md`, `AGENTS.md` and `.claude/`, and local `origin/*` refs, and takes
 `docs/conventions/` from the merge base; reviewers read the PR's versions with `git show HEAD:<path>`;
 the model's permissions come from managed settings written before it starts, which discard
 every repo and skill grant and allow only read verbs, with no `git checkout`/`git fetch`
 (which could revert that restore); its shell runs in a sandbox that cannot write outside the
-checkout or reach any host but GitHub's API; these scripts run from a copy of the base branch's
+checkout or in `.git/hooks`, or reach any host but GitHub's API; before each review
+`bin/probe-sandbox.sh` has one Haiku call show that the sandbox starts and refuses the hooks
+write, with the same Claude Code binary as the review, which `bin/install-claude.sh` holds to
+a sha256; the file tools may not read `/proc` or `/sys`; these scripts run from a copy of the base branch's
 `tools/review` (`git archive` of the base ref), never the PR's, so a PR cannot change the code
 that holds a write token; the model runs in a job whose own token has read scopes only and
 no `id-token`, so the action cannot mint an app token, the gate (preflight) and the poster in jobs of
@@ -55,7 +58,8 @@ and a write token.
 ## Using it in your repo
 
 Follow the setup comment at the top of the workflow: add the OAuth token secret and create the
-`ci/review-metrics` orphan branch. The package is deliberately
+`ci/review-metrics` orphan branch. Rules of your own that every reviewer must read go in
+`.claude/review-manifest.md`, which the review reads from the default branch. The package is deliberately
 standalone (no workspace, no shared config) so it drops into any repo layout and any stack: the
 workflow installs Node and pnpm for this tool alone, whatever the host project builds with. Keep
 it standalone even in a pnpm workspace: the workflow runs a copy of the base branch's `tools/review`, whose

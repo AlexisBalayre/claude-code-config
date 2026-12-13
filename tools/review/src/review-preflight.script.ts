@@ -15,6 +15,7 @@ import {
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
+import { METRICS_REF, storedRecords } from "./prior-records.utils";
 import { isRebaseOnly, replayOnTrunk } from "./rebase-only.utils";
 
 /**
@@ -26,8 +27,6 @@ import { isRebaseOnly, replayOnTrunk } from "./rebase-only.utils";
  * of it. The action's config restore has not happened yet at this point, so the
  * tree must be exactly the PR head with nothing dirty at all.
  */
-
-const METRICS_REF = "origin/ci/review-metrics";
 
 function fail(message: string): never {
   process.stdout.write(`::error::${message}\n`);
@@ -94,33 +93,14 @@ function headReviewState(sha: string): string | null {
 }
 
 function priorRecords(prNumber: string): PriorRecord[] {
-  let hits: string;
-  try {
-    // `:(top)` anchors the pathspec at the repo root: run from the package
-    // directory (tests, a local run), a plain `records/` would match nothing.
-    hits = git("grep", "-l", `"pr_number": ${prNumber},`, `refs/remotes/${METRICS_REF}`, "--", ":(top)records/");
-  } catch {
-    // git grep exits non-zero on no match and when the ref is absent; either
-    // way there is no prior record to key off.
-    return [];
-  }
-  const records: PriorRecord[] = [];
-  for (const hit of hits.split("\n").filter(Boolean)) {
-    try {
-      const parsed = JSON.parse(git("show", hit)) as Record<string, unknown>;
-      records.push({
-        path: hit.slice(hit.indexOf(":") + 1),
-        commit_sha: typeof parsed.commit_sha === "string" ? parsed.commit_sha : null,
-        timestamp: typeof parsed.timestamp === "string" ? parsed.timestamp : "",
-        is_error: parsed.is_error === true,
-        partial: isPartialReview(parsed.review_depth, parsed.review_areas),
-        minors: minorRanges(parsed),
-      });
-    } catch {
-      warn(`unreadable record ${hit}; skipping it`);
-    }
-  }
-  return records;
+  return storedRecords(prNumber, git, warn).map(({ path, record }) => ({
+    path,
+    commit_sha: typeof record.commit_sha === "string" ? record.commit_sha : null,
+    timestamp: typeof record.timestamp === "string" ? record.timestamp : "",
+    is_error: record.is_error === true,
+    partial: isPartialReview(record.review_depth, record.review_areas),
+    minors: minorRanges(record),
+  }));
 }
 
 /**
