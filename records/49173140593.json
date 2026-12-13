@@ -1,0 +1,105 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T22:37:09.079Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49173140593",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49173140593",
+  "actor": "AlexisBalayre",
+  "commit_sha": "34ade515d5ef507f0b92f925ed1e0c3ff06409af",
+  "source": "pr",
+  "pr_number": 434,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "7197727f1b24eccffd69d7ce4e11bc759b37b4e5",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "270-294",
+      "description": "On a head another open PR shares, an over-budget push now posts `pending` with \"Not reviewed: this PR used its N review rounds\" to the commit. Before this change the keep path wrote nothing. That status is the other PR's status too, so its real verdict is replaced by a message that is false for it.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "116-122, 155",
+      "description": "The guard only checks which PRs have the commit as their head right now. It never checks which PR posted the `success` it carries or keeps. Two orderings get past it: 1. The other PR moved on. PR B is reviewed at H0 after PR A, so B's verdict is the latest status on H0. B then pushes on to H2. A's next rebase-only push has `before` = H0. `gh pr list` shows B at H2, so `headsAnotherPr` is false and B's verdict, judged against B's base, is copied to A's new head. 2. The other PR closed. Same sequence, but B is closed instead (it can be reopened later). `--state open` drops it, and the carry goes through.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "257-261",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "description": "No test runs the preflight's over-budget `spend === \"keep\"` branch, which should write nothing and output `skip=true`. Only `budgetDecision` returning \"keep\" is pinned (`preflight-utils.test.ts:330`). This delta removed the `shared-head.test.ts` budget cases that drove the branch, and the branch is unchanged from the base.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/shared-head.test.ts",
+      "line": "14, 72",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `spawnSync` result is still ignored, so a preflight crash leaves `posts` empty and \"keeps none of a verdict posted for another PR\" passes anyway. Assert `status === 0`. The two `mkdtempSync` dirs (`dir`, `repo`) are also never removed.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6049001000000003,
+  "duration_ms": 122550,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 9572,
+    "cache_read": 288350,
+    "cache_creation": 54037,
+    "total": 351971
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 58,
+      "output": 22930,
+      "cache_read": 853335,
+      "cache_creation": 124253,
+      "cost_usd": 1.412875
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 5431,
+      "cache_read": 108041,
+      "cache_creation": 50750,
+      "cost_usd": 0.1920251
+    }
+  ],
+  "permission_denials": []
+}
