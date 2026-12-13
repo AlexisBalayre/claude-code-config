@@ -1,0 +1,184 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T18:11:08.611Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49144520023",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49144520023",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ab6b2cf5a64f5019d68a605fcd59967ca13a3bc0",
+  "source": "pr",
+  "pr_number": 415,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/adr/0002-offer-third-party-skills-pinned-to-a-commit.md",
+      "line": "22",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The sha-mover guidance names only `wizard` and `diagnosing-bugs` shell scripts as the risk. `security-model.md` does not list the new third-party boundary.",
+      "body": "This PR adds a new trust boundary: files written by `mattpocock/skills`, at whatever commit a later PR pins, load into adopters' sessions.\n\n- **The security model leaves it out.** `docs/explanation/security-model.md` (lines 11-12) says: \"Every boundary where data or control crosses from a less-trusted to a more-trusted side must be listed here, with the check that guards it.\" Its plugin row ([line 18](https://github.com/AlexisBalayre/claude-code-config/blob/ab6b2cf5a64f5019d68a605fcd59967ca13a3bc0/docs/explanation/security-model.md#L18-L18)) covers only this repository's own plugins. No row names `pocock`, its upstream author, or the human read of a sha move that guards it. The PR does not change that file.\n- **The ADR's guidance is too narrow.** With `strict: false`, the marketplace entry is the whole manifest. `REMOTE_ENTRY_KEYS` refuses `hooks` and `mcpServers`, but Claude Code's default discovery at the plugin root (upstream `skills/`) appears to stay on (medium confidence, loader not tried). If it does, a future sha that adds `skills/hooks/hooks.json` or `skills/.mcp.json` would load hooks or MCP servers for everyone who enabled `pocock`. Those run outside the sandbox on every session, whether or not a skill is invoked. Someone moving the sha who follows line 22 and reads only the eleven listed skills' diffs would miss it.\n\n```\n- New upstream versions arrive only when a commit here moves the `sha`. Whoever moves it reads the upstream change first: nothing here checks the files it fetches, and `wizard` and `diagnosing-bugs` ship shell scripts.\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ab6b2cf5a64f5019d68a605fcd59967ca13a3bc0/docs/adr/0002-offer-third-party-skills-pinned-to-a-commit.md#L22-L22\n\n**Fix:**\n1. Widen line 22 to cover the whole tree under `path`, as in the suggestion.\n2. Add a row to `security-model.md` for the `pocock` plugin:\n   - **Untrusted side:** `mattpocock/skills` at the pinned commit.\n   - **Guarded by:** the 40-hex `sha` pin (`check-plugins`) and a read of the whole `path` tree on each sha move. Nothing checks the fetched files.",
+      "suggestion": "- New upstream versions arrive only when a commit here moves the `sha`. Whoever moves it reads the whole upstream change under `path` first, not only the listed skills: nothing here checks the files it fetches, `wizard` and `diagnosing-bugs` ship shell scripts, and a `hooks/hooks.json` or `.mcp.json` at that root would load too and run outside the sandbox."
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "279, 334-338",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A remote entry with a missing or empty `name` passes: the shadow-folder check becomes `plugins//` and matches nothing. Two remote entries sharing a name (with different `sha` or `skills`) also pass, because remote names are never recorded. Requiring a non-empty name and tracking seen names across local and remote entries would close both gaps.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "280-320",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`remote_entry` never validates `source.path`: `\"\"`, `\"..\"`, `\"../x\"`, `\"/abs\"` and a path through a never-ship folder all pass. Skill parts are split only on `/`, so a backslash form like `\"./x\\\\wiz\"` hides a never-ship name. Checking the parts of both `path` and each skill against a closed charset, and applying NEVER to both, would close the class.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "305-318",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The never-ship rule only checks the names written in a skill path. If Claude Code treats a folder with no `SKILL.md` as a folder of skills, `\"skills\": [\"./engineering\"]` passes and loads every upstream skill under it, never-ship names included. ADR 0002 could say the rule holds only when each path names one skill folder.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "189-193",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Step 2 now installs `pocock@claude-code-config`, but the \"Updates and pinning\" `enabledPlugins` JSON that teams are told to check into `.claude/settings.json` still lists only core, review and guards. A team that copies it gives teammates no `pocock`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/claude-code-practices.md",
+      "line": "73",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "This line still says \"the companion plugin's `handoff` skill\", and `plugins/core/skills/address-review-comments/SKILL.md:35` still says \"the companion plugin's `/grilling` skill\". The PR renamed that concept to the `pocock` plugin, so the term no longer names anything. Editing the SKILL.md line would also need a `core` version bump.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "ADR 0001 still says each plugin lives in `plugins/<name>/` and sets its own semver in `plugin.json`, which `pocock` no longer meets. ADR 0002 says it \"adds to 0001\", but 0001 has no link back; `docs/adr/README.md` asks for links both ways. A one-line \"see also 0002\" would fix it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "216",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new sentence listing what `check-plugins` requires of a remote entry leaves out one rule that `remote_entry` enforces: the entry's `plugins/<name>/` folder must not exist. This is the rule a contributor is most likely to trip over.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "643-648",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The shadow test never pins the trailing slash in `plugins/{name}/`. A mutant that drops it would make remote `far` collide with a local `plugins/farther`, and the suite would still pass. A test with a held `plugins/farther` that expects a pass would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "569-636",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "In `a_remote_entry_is_refused_unless_pinned_and_bounded`, about seven rows re-test a branch another row already covers: sha Null, skills as a string, skills `[1]`, `./a/./b`, `./wiz/tdd`, the `http://` url and the removed `strict`. Dropping them saves about 20 lines with no loss of branch coverage.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "562-564, 642-647",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_remote_entry_may_not_shadow_a_local_folder` builds the same fixture as `a_remote_entry_pinned_to_a_commit_needs_no_folder`. It is a one-line write plus `fails_with`, so it could fold into a separate small assertion that reuses the fixture, saving a test function.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.1825447000000002,
+  "duration_ms": 290333,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 16357,
+    "cache_read": 308506,
+    "cache_creation": 65094,
+    "total": 389969
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 88,
+      "output": 59572,
+      "cache_read": 1403353,
+      "cache_creation": 219911,
+      "cost_usd": 2.7672996000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 11962,
+      "cache_read": 298701,
+      "cache_creation": 106270,
+      "cost_usd": 0.41524510000000014
+    }
+  ],
+  "permission_denials": []
+}
