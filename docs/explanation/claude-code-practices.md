@@ -54,7 +54,8 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Pick the model by task size. | Small, well-specified changes run fine on a smaller model at high effort. Keep the largest model for design and hard debugging. | |
 | No acknowledgements between agents; batch questions. | Every message to an agent wakes it and re-reads its whole context. | |
 | Ask the user short multiple-choice questions with a recommended answer. | A question that can be answered with one choice takes one turn, not a thread. | |
-| Measure where the usage goes before cutting it. | Local transcripts show the split by session, model and cache reads. In a lead-and-workers setup, the main sessions far outweigh their subagents, and a lead held on the largest model near its context limit is often the biggest single item. | |
+| Measure where the usage goes before cutting it. | Local transcripts show the split by session, model and cache reads. In a lead-and-workers setup, the main sessions far outweigh their subagents, and a lead held on the largest model near its context limit is often the biggest single item. | `claude-hooks cost-retro` |
+| Keep transcripts long enough to measure. | Claude Code deletes them after 30 days by default. Set `cleanupPeriodDays` higher in your user settings; 365 keeps a year. | `~/.claude/settings.json` |
 | Put a cost cap in the plan of every paid run. | Launch each run once, resume it rather than restart, and try it small before the full size. | |
 | Weigh cost, quality and latency together when picking a model or a route. | A pick on quality alone can cost several times as much for no gain. | |
 | Turn prompt suggestions off in agent sessions. | They cost tokens on every turn and nobody reads them. | |
@@ -83,7 +84,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Ask on merges, token reads and first pushes. | An allow rule broad enough to be useful also allows the irreversible call. | `claude-hooks push-gate`, `permissions.ask` |
 | Sandbox unattended sessions; refuse instead of prompting. | Nobody answers a prompt in an unattended session. | |
 | A block goes to the user. | Rewording a command past a refusal defeats the guard. | `AGENTS.md` §Precedence |
-| Guard the irreversible steps, measure the rest. | A deny list is never complete. Protect merge, delete, secrets and production; replay transcripts to see which blocks were noise. | |
+| Guard the irreversible steps, measure the rest. | A deny list is never complete. Protect merge, delete, secrets and production; replay transcripts to see which blocks were noise. | `claude-hooks rule-audit` |
 | Settings belong to the user. | An agent never edits settings to unblock itself. Review `settings.local.json` now and then: a "don't ask again" given in one worktree applies in all of them. | `permissions.deny` |
 
 ## Review automation
