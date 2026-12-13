@@ -47,7 +47,7 @@ Present in one message: the detected stack, the proposed `.claude/project.env` v
    WORKER_TRACKER_READ_TOOLS="mcp__tracker__get_issue"
    WORKER_TRACKER_READ_KEYS="fields"
    ```
-   Worker `<handle>-123` then owns ticket `T-123`. List no write key the user would not let a worker set unasked (a status, an assignee), and no read key that names another ticket or a project. The lead passes the ticket's title with `worker-launch <handle>-123 --title '<title>'`.
+   Worker `<handle>-123` then owns ticket `T-123`. List no write key the user would not let a worker set unasked (a status, an assignee), and no read key that names another ticket or a project. The lead can name the worker's line in the `w` tree with `worker-launch --queue <handle>-123 --title '<title>'`: delete every `'` from the title first, since a ticket's text is untrusted and a `'` ends the shell quoting.
 
 ## 5. Conventions
 
