@@ -9,6 +9,7 @@ Each `Bash(...)` entry of the `deny` and `ask` lists in `.claude/settings.json` 
 A settings rule with no attempt has no row.
 The built-in rows always print and cover what those lists cannot express: `--no-verify`, `rebase after a push`, `bare git stash`, `forced worktree remove`, `merge through gh api` and `frozen-path edit`.
 A bare stash is one saved without a message, any `pop`, or an `apply` that names no entry.
+A rebase, or a pull that rebases, counts when the same session had pushed from the same directory; `--continue`, `--abort`, `--skip` and `--quit` do not count.
 The `retry after a refusal, to review` row lists a reworded call that followed a refused one: read the session before you call it a break.
 
 Each row holds the rule, the attempts, how many were refused and the session ids.
