@@ -1364,6 +1364,28 @@ fn the_agent_socket_alone_is_opened_under_its_resolved_path() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn an_mcp_config_hides_ssh_auth_sock_only_while_no_agent_socket_is_set() {
+    let fixture = Fixture::new("s-mcp");
+    fixture.worktree("issue-1");
+    let socket = fixture.root.join("s");
+    let _agent = UnixListener::bind(&socket).expect("bind the socket");
+    let config = r#"{"mcpServers":{"t":{"command":"x","args":["${SSH_AUTH_SOCK}","${KEY}"]}}}"#;
+    let key = json!({"name": "KEY", "mode": "deny"});
+    let sock = json!({"name": "SSH_AUTH_SOCK", "mode": "deny"});
+    for (value, hidden) in [
+        (socket.display().to_string(), json!([key])),
+        (String::new(), json!([key, sock])),
+    ] {
+        fixture.project_env(&format!(
+            "WORKER_MCP_CONFIG='{config}'\nWORKER_SSH_AGENT_SOCK=\"{value}\"\n"
+        ));
+        let settings = fixture.settings(&["w5-1"]);
+        assert_eq!(settings["sandbox"]["credentials"]["envVars"], hidden);
+    }
+}
+
 /// A launch that must refuse, naming the key, before any worktree exists.
 fn refused_agent_socket(fixture: &Fixture, value: &str) {
     fixture.project_env(&format!("WORKER_SSH_AGENT_SOCK=\"{value}\"\n"));

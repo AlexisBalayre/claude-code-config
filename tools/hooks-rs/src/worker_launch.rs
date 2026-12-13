@@ -1154,7 +1154,9 @@ pub fn run(args: &[String]) {
         .filter(|name| {
             !(SHELL_VARIABLES.contains(&name.as_str())
                 || name.starts_with("XDG_")
-                || name.starts_with("AGENT_"))
+                || name.starts_with("AGENT_")
+                // The agent's socket is opened to these commands.
+                || (agent.is_some() && name.as_str() == "SSH_AUTH_SOCK"))
         })
         .map(|name| json!({"name": name, "mode": "deny"}))
         .collect();
