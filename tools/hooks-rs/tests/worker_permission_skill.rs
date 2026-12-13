@@ -20,6 +20,10 @@ impl Skills {
         let main = lead.repo("repo", "main");
         write(&main.join(SKILL).join("SKILL.md"), "body\n");
         write(&main.join(SKILL).join("ref/NOTES.md"), "notes\n");
+        write(&main.join(".claude/skills/two-part_2/SKILL.md"), "body\n");
+        write(&main.join(".claude/skills/bare/notes.md"), "notes\n");
+        write(&main.join("docs/copy/SKILL.md"), "other\n");
+        write(&main.join("docs/copy/ref/NOTES.md"), "notes\n");
         for plugin in ["core", "review", "other"] {
             let dir = main.join("plugins").join(plugin);
             write(&dir.join(".claude-plugin/plugin.json"), "{}\n");
@@ -37,7 +41,11 @@ impl Skills {
     }
 
     fn ask(&self, input: Value) -> Verdict {
-        let payload = json!({"cwd": self.tree, "tool_name": "Skill", "tool_input": input});
+        self.ask_tool("Skill", input)
+    }
+
+    fn ask_tool(&self, tool: &str, input: Value) -> Verdict {
+        let payload = json!({"cwd": self.tree, "tool_name": tool, "tool_input": input});
         let mut hook = self.lead.hook(WORKER);
         hook.env("CLAUDE_PROJECT_DIR", &self.tree)
             .env("AGENT_GIT_COMMON_DIR", self.main.join(".git"));
@@ -65,6 +73,24 @@ fn a_skill_as_the_trunk_has_it_loads_with_no_grant() {
     let skills = Skills::new("wps-own");
     skills.assert_allowed("own");
     assert_eq!(skills.lead.requests(), 0);
+}
+
+#[test]
+fn a_skill_name_with_a_hyphen_underscore_or_digit_needs_no_grant() {
+    let skills = Skills::new("wps-chars");
+    skills.assert_allowed("two-part_2");
+}
+
+#[test]
+fn a_directory_with_no_skill_file_takes_the_grant_route() {
+    Skills::new("wps-bare").assert_grant_route("bare");
+}
+
+#[test]
+fn another_tool_that_names_a_skill_gets_no_allow() {
+    let skills = Skills::new("wps-tool");
+    let verdict = skills.ask_tool("mcp__x__run", json!({"skill": "own"}));
+    assert!(!verdict.id().is_empty(), "{}", verdict.message);
 }
 
 #[test]
@@ -97,6 +123,20 @@ fn a_skill_that_holds_or_is_a_link_takes_the_grant_route() {
     skills.assert_grant_route("own");
 }
 
+// Both links stay inside the worktree and resolve to files the trunk has, so only the refusal
+// of the link itself stops them.
+#[test]
+fn a_link_that_stays_in_the_worktree_takes_the_grant_route() {
+    let skills = Skills::new("wps-link-inside");
+    let own = skills.tree.join(SKILL);
+    std::fs::remove_file(own.join("SKILL.md")).expect("remove the file");
+    symlink("ref/NOTES.md", own.join("SKILL.md")).expect("link inside the skill");
+    skills.assert_grant_route("own");
+    std::fs::remove_dir_all(&own).expect("remove the skill");
+    symlink("../../docs/copy", &own).expect("link the skill");
+    skills.assert_grant_route("own");
+}
+
 #[test]
 fn a_skill_the_trunk_does_not_have_takes_the_grant_route() {
     let skills = Skills::new("wps-new");
@@ -123,6 +163,12 @@ fn a_plugin_skill_the_launcher_loads_from_the_main_checkout_needs_no_grant() {
     );
     skills.assert_grant_route("core:branch");
     skills.assert_grant_route("other:shared");
+    write(
+        &skills.tree.join("review/.claude/skills/shared/SKILL.md"),
+        "nested\n",
+    );
+    skills.assert_grant_route("review:shared");
+    skills.assert_allowed("core:shared");
     let manifest = skills.main.join("plugins/core/.claude-plugin/plugin.json");
     std::fs::remove_file(manifest).expect("remove the manifest");
     skills.assert_grant_route("core:shared");
