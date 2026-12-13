@@ -10,9 +10,9 @@ const conversation = (body: string, over: object = {}) =>
 describe("standingMarkers", () => {
   it("reads each marker line of the owner's comment", () => {
     const body = ["Deciding:", marker("cut", "a.ts:10 #400"), marker("overrule", "`b.ts:2-4` as intended")].join("\r\n");
-    expect([...standingMarkers(conversation(body))]).toEqual([
-      ["a.ts:10", "cut"],
-      ["b.ts:2-4", "overruled"],
+    expect(standingMarkers(conversation(body))).toEqual([
+      { file: "a.ts", from: 10, to: 10, resolution: "cut" },
+      { file: "b.ts", from: 2, to: 4, resolution: "overruled" },
     ]);
   });
 
@@ -22,7 +22,7 @@ describe("standingMarkers", () => {
     ["a quoted line", conversation(`> ${marker("cut", "a.ts:10 #400")}`)],
     ["a cut that names no issue", conversation(marker("cut", "a.ts:10"))],
   ])("ignores %s", (_label, view) => {
-    expect(standingMarkers(view).size).toBe(0);
+    expect(standingMarkers(view)).toEqual([]);
   });
 
   it("refuses an answer that is no conversation", () => {
@@ -35,7 +35,23 @@ describe("carryOwnerCuts", () => {
   const cut = { ...open, status: "resolved" as const, resolution: "cut" as const };
   const overruled = { ...open, status: "resolved" as const, resolution: "overruled" as const };
   const records = [{ timestamp: "1", prior_importants: [cut] }];
-  const standing = new Map([["a.ts:10", "cut" as const]]);
+  const named = (from: number, to = from, file = "a.ts") => [{ file, from, to, resolution: "cut" as const }];
+  const standing = named(10);
+
+  it.each([
+    ["a line inside the entry's range", "8-12", named(10)],
+    ["a range around the entry's line", "10", named(8, 12)],
+  ])("holds an entry a marker names by %s", (_label, line, markers) => {
+    const ranged = { ...cut, line };
+    expect(carryOwnerCuts([], [{ prior_importants: [ranged] }], markers)).toEqual([ranged]);
+  });
+
+  it.each([
+    ["another file", named(10, 10, "b.ts")],
+    ["other lines", named(11, 12)],
+  ])("does not hold an entry for a marker on %s", (_label, markers) => {
+    expect(carryOwnerCuts([], records, markers)).toEqual([]);
+  });
 
   it("restores an entry the model dropped", () => {
     expect(carryOwnerCuts([], records, standing)).toEqual([cut]);
@@ -47,7 +63,8 @@ describe("carryOwnerCuts", () => {
 
   it("carries an overrule as the marker names it", () => {
     const recorded = [{ timestamp: "1", prior_importants: [overruled] }];
-    expect(carryOwnerCuts([], recorded, new Map([["a.ts:10", "overruled" as const]]))).toEqual([overruled]);
+    const markers = [{ file: "a.ts", from: 10, to: 10, resolution: "overruled" as const }];
+    expect(carryOwnerCuts([], recorded, markers)).toEqual([overruled]);
   });
 
   it("takes the newest record's text", () => {
@@ -57,7 +74,7 @@ describe("carryOwnerCuts", () => {
   });
 
   it("reopens an entry the model closed once no marker names it", () => {
-    expect(carryOwnerCuts([cut], records, new Map())).toEqual([{ ...open, resolution: null }]);
+    expect(carryOwnerCuts([cut], records, [])).toEqual([{ ...open, resolution: null }]);
   });
 
   it("leaves a first cut and every other entry to the model", () => {

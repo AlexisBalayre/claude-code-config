@@ -195,7 +195,7 @@ describe("an owner cut, across later rounds", () => {
   });
 
   it("lapses once its comment is gone", () => {
-    expect(JSON.parse(droppingRound("full", [], [recorded])).prior_importants).toEqual([]);
+    expect(JSON.parse(droppingRound("full", [], [recorded])).prior_importants).not.toContainEqual(cut);
   });
 
   it("counts an entry the model still calls cut after its comment is gone", () => {

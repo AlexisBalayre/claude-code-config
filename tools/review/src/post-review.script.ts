@@ -50,8 +50,7 @@ function parseSummary(raw: string): ReviewSummary | null {
  * conversation that cannot be read leaves the model's own list.
  */
 function withOwnerCuts(summary: ReviewSummary, repository: string, prNumber: number): ReviewSummary {
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { encoding: "utf8", cwd: process.env.GITHUB_WORKSPACE });
+  const git = (...args: string[]) => checkoutGit(args);
   try {
     const markers = standingMarkers(gh(["pr", "view", String(prNumber), "--repo", repository, "--json", "comments"]));
     const records = storedRecords(String(prNumber), git, warn).map(({ record }) => record);
@@ -70,6 +69,28 @@ interface AnchoredComment {
   finding: Finding;
 }
 
+// The model has had the checkout by now, and the poster runs with the job's
+// token: nothing the head or the model could have configured may run a command
+// here (fsmonitor, hooks, an external diff or a textconv driver), nor a lazy
+// fetch through a rewritten remote: it reads local commits.
+function checkoutGit(args: string[]): string {
+  return execFileSync(
+    "git",
+    [
+      "-c",
+      "protocol.allow=never",
+      "-c",
+      "core.fsmonitor=",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "diff.external=",
+      ...args,
+    ],
+    { encoding: "utf8", cwd: process.env.GITHUB_WORKSPACE, env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" } },
+  );
+}
+
 function fileDiff(mergeBase: string, file: string): string {
   try {
     // `:/` anchors the pathspec at the repo root: run from the package directory
@@ -77,34 +98,18 @@ function fileDiff(mergeBase: string, file: string): string {
     // quietly send every finding to the summary instead of the diff.
     // Two-dot from the resolved merge base, never three-dot from `origin/main`,
     // which the action's depth-1 base fetch grafts parentless.
-    // The model has had the checkout by now, and this runs with the job's
-    // token: nothing the head or the model could have configured may run a
-    // command here (fsmonitor, hooks, an external diff or a textconv driver),
-    // nor a lazy fetch through a rewritten remote: the diff reads local commits.
-    return execFileSync(
-      "git",
-      [
-        "-c",
-        "protocol.allow=never",
-        "-c",
-        "core.fsmonitor=",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "diff.external=",
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        // The head's .gitattributes can mark a file -diff, which prints no hunks.
-        "--text",
-        "--no-color",
-        `${mergeBase}..HEAD`,
-        "--unified=0",
-        "--",
-        `:/${file}`,
-      ],
-      { encoding: "utf8", cwd: process.env.GITHUB_WORKSPACE, env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" } },
-    );
+    return checkoutGit([
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      // The head's .gitattributes can mark a file -diff, which prints no hunks.
+      "--text",
+      "--no-color",
+      `${mergeBase}..HEAD`,
+      "--unified=0",
+      "--",
+      `:/${file}`,
+    ]);
   } catch {
     warn(`could not diff ${file}; its findings go in the review body`);
     return "";
