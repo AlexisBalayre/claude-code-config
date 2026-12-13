@@ -313,7 +313,7 @@ pub(crate) struct Report {
     pub rounds: usize,
     /// The newest review round, as `(submittedAt, commit id)`.
     pub newest: Option<(String, String)>,
-    /// The head's verdict was kept by CI from an earlier head, so no review sits on the head itself.
+    /// The head's status keeps the verdict of the newest round's commit, so the head needs no review of its own.
     pub kept: bool,
     /// The head's count of importants, while a full pass's verdict holds one.
     pub importants: Option<u64>,
@@ -346,7 +346,11 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     let status = &state["object"]["status"]["context"];
     let description = text(&status["description"]);
     let reviewed = status["state"] == "SUCCESS";
-    let kept = reviewed && description.starts_with("Verdict kept from ");
+    let kept_from = description
+        .strip_prefix("Verdict kept from ")
+        .filter(|_| reviewed)
+        .and_then(|rest| rest.split_once("; "))
+        .map(|(named, _)| named);
     // A green status is the bot's verdict, which no comment overrides.
     let human = if reviewed {
         Err(Vec::new())
@@ -466,22 +470,27 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         .collect();
     rounds.sort_by(|a, b| a.0.cmp(&b.0));
     let newest = rounds.last().cloned();
+    let kept = newest
+        .as_ref()
+        .is_some_and(|(_, oid)| kept_from == Some(sha7(oid)));
     let (on_head, mut detail) = match &newest {
         None => (false, "the review bot has posted no review".to_owned()),
         Some((at, oid)) if *oid == head => (true, format!("reviewed at {at}, on the head commit")),
-        // CI keeps a verdict on a head it posts no review on: the status names the head it was kept from.
+        // CI keeps a verdict on a head it posts no review on: the status names the reviewed head.
         Some((at, oid)) if kept => (
             true,
             format!("verdict kept by CI; last round {at} on {}", sha7(oid)),
         ),
-        Some((_, oid)) => (
-            false,
-            format!(
-                "last reviewed on {}, but the head is {}",
-                if oid.is_empty() { "?" } else { sha7(oid) },
-                sha7(&head)
-            ),
-        ),
+        Some((_, oid)) => {
+            let last = if oid.is_empty() { "?" } else { sha7(oid) };
+            let why = match kept_from {
+                Some(named) => format!(
+                    "the status keeps the verdict of {named}, but the last round is on {last}; comment @claude review"
+                ),
+                None => format!("last reviewed on {last}, but the head is {}", sha7(&head)),
+            };
+            (false, why)
+        }
     };
     if !on_head && !reviewed && by_human.is_none() {
         detail += &format!("; to pass on your own verdict, comment: /approve {head}");
