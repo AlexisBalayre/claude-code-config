@@ -20,7 +20,7 @@ For each file:
 - a path behind a local link: left alone;
 - a file git ignores: never written or deleted, since `git status` and `git diff` would not show it.
 
-Removals come first, then each `.gitignore` and `.gitattributes`, so a release's new rules apply to its own files. A rename in the template is a removal and an addition: local edits stay on the old path.
+Removals come first, then each `.gitignore`, so a release's new ignore lines apply to its own files. A rename in the template is a removal and an addition: local edits stay on the old path.
 
 It stops before writing anything when `core.fileMode` or `core.symlinks` is false, or git converts one of the template's files on checkout (`core.autocrlf`, an eol attribute, `ident`, a filter), since an unedited file would read as edited. It stops too when one of them is flagged skip-worktree or assume-unchanged, which hides its edits from `git status` and `git diff`.
 
@@ -28,7 +28,7 @@ It stops midway, leaving that file unwritten, when an attribute or a filter woul
 
 A template path that a disk could write elsewhere (a part that is not plain printable ASCII, a `.git` part, two paths that differ only in case) stops the run.
 
-`.claude/settings.json` is never written: its diff between the two releases is printed for you to apply.
+`.claude/settings.json` and every `.gitattributes`, which says what `git diff` shows, are never written or removed, and no `.gitattributes` is copied under `vendor/`: their diffs between the two releases are printed for you to apply.
 
 A merged `setup.sh` or `.claude/project.env` is code that you or your hooks run: read the diff before you run either.
 
