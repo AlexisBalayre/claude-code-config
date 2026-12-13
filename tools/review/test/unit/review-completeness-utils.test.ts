@@ -138,6 +138,7 @@ describe("noVerdictReason", () => {
     ["a rejection with no reset time", JSON.stringify([limit("rejected")])],
     ["a reset time no date holds", JSON.stringify([limit("rejected", 1e20)])],
     ["a log that is not JSON", "not json"],
+    ["a rejection on another message type", JSON.stringify([{ ...limit("rejected", 1_797_181_200), type: "assistant" }])],
   ])("keeps the step's reason for %s", (_label, content) => {
     expect(noVerdictReason(null, "failure", executionFile(content))).toBe(failed);
   });
