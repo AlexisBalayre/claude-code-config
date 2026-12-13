@@ -1,6 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges, parseHeadReview } from "./kept-verdict.utils";
+import {
+  type HeadReview,
+  headsAnotherPr,
+  keepVerdict,
+  minorOnlyPush,
+  minorRanges,
+  OPEN_PR_LIMIT,
+  parseHeadReview,
+} from "./kept-verdict.utils";
 import {
   budgetDecision,
   decideMode,
@@ -125,6 +133,11 @@ function carryMinorOnlyVerdict(headSha: string, records: PriorRecord[]): boolean
   return carry(headSha, (before) => minorOnlyPush({ before, head: headSha, records, git, gitOk }));
 }
 
+function sharedHead(shas: string[]): boolean {
+  const open = gh("pr", "list", "--state", "open", "--json", "number,headRefOid", "--limit", String(OPEN_PR_LIMIT));
+  return headsAnotherPr(JSON.parse(open), Number(process.env.REVIEW_PR_NUMBER), shas);
+}
+
 function carry(headSha: string, samePush: (before: string) => boolean): boolean {
   return keepVerdict({
     head: headSha,
@@ -136,6 +149,7 @@ function carry(headSha: string, samePush: (before: string) => boolean): boolean 
     headReview,
     fetchBefore: (before) => gitOk(...GH_CREDENTIAL, "fetch", "origin", before),
     samePush,
+    sharedHead,
   });
 }
 

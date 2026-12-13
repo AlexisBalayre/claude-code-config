@@ -110,11 +110,24 @@ export function hasOwnVerdict(review: HeadReview | null, carried: string): boole
   return !(review.state === "success" && review.description === carried);
 }
 
+/** The most open PRs the shared-head check lists. */
+export const OPEN_PR_LIMIT = 1000;
+
+/**
+ * True when an open PR other than `pr` has one of `shas` as its head, or the
+ * list is full and so may be cut.
+ */
+export function headsAnotherPr(open: { number: number; headRefOid: string }[], pr: number, shas: string[]): boolean {
+  return open.length >= OPEN_PR_LIMIT || open.some((other) => other.number !== pr && shas.includes(other.headRefOid));
+}
+
 /**
  * Copies `before`'s `success` verdict to `head` and returns true, or returns
  * false having posted nothing: the event must be this push (`before` a full sha
  * other than `head`, `after` the head), `head` must have no verdict of its own,
- * `before` must hold a `success` verdict, and `samePush` must clear the push.
+ * `before` must hold a `success` verdict, `samePush` must clear the push, and
+ * neither sha may head another PR (`sharedHead`): a status belongs to the
+ * commit, so it would be that PR's verdict, or show on that PR.
  * Any failure along the way answers false, so the PR reviews as usual.
  */
 export function keepVerdict(args: {
@@ -127,8 +140,9 @@ export function keepVerdict(args: {
   headReview: (sha: string) => HeadReview | null;
   fetchBefore: (before: string) => boolean;
   samePush: (before: string) => boolean;
+  sharedHead: (shas: string[]) => boolean;
 }): boolean {
-  const { head, before, after, repository, runId, gh, headReview, fetchBefore, samePush } = args;
+  const { head, before, after, repository, runId, gh, headReview, fetchBefore, samePush, sharedHead } = args;
   if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
   try {
     const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
@@ -138,6 +152,7 @@ export function keepVerdict(args: {
     if (hasOwnVerdict(headReview(head), carried)) return false;
     if (!fetchBefore(before)) return false;
     if (!samePush(before)) return false;
+    if (sharedHead([before, head])) return false;
     gh(
       "api",
       "--method",

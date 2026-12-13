@@ -64,6 +64,27 @@ describe("a push on a PR", () => {
     expect(check(before, git("rev-parse", "HEAD"))).toBe(true);
   });
 
+  const edited = (from: string, to: string) => readFileSync(join(repo, "f"), "utf8").replace(from, to);
+
+  function mergeBaseChange(branch: string, patch: [string, string], change: [string, string]): boolean {
+    git("checkout", "-q", "-b", branch, "main");
+    const before = commit(edited(...patch), "patch");
+    git("checkout", "-q", "main");
+    moveBase(edited(...change));
+    git("checkout", "-q", branch);
+    git("merge", "-q", "--no-edit", "refs/remotes/origin/main");
+    return check(before, git("rev-parse", "HEAD"));
+  }
+
+  it("is rebase only when a base merge changes lines away from the patch", () => {
+    expect(mergeBaseChange("base-merge", ["d\n", "D\n"], ["o\n", "O\n"])).toBe(true);
+  });
+
+  // A known limit: the patch id covers context lines.
+  it("is not rebase only when a base merge changes a context line of the patch", () => {
+    expect(mergeBaseChange("context-merge", ["m\n", "M\n"], ["k\n", "K\n"])).toBe(false);
+  });
+
   it("is not rebase only when the patch itself changed", () => {
     git("checkout", "-q", "-b", "other-patch", "main");
     const before = commit(LINES.replace("d\n", "D\n"), "change d");
