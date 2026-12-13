@@ -674,6 +674,8 @@ fn a_call_that_runs_no_script_of_the_workers_gets_no_decision() {
             "[[ -f new.sh ]] || echo no",
             "bash --version",
             "xargs bash same.sh",
+            "find . -exec rm {} +",
+            "echo $((1+2)); (ls); git log @{1}",
             "git commit -m \"$(cat <<'EOF'\nfix: source new.sh\n\n. new.sh\nEOF\n)\"",
             "cat > notes <<'EOF'\nbash new.sh\nEOF",
         ],
