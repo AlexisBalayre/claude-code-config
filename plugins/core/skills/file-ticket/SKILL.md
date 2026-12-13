@@ -1,6 +1,6 @@
 ---
 name: file-ticket
-description: File issues that duplicate nothing and say what done means. Use when asked to file, open or log an issue or ticket, or to turn findings or follow-ups into tickets.
+description: File issues that duplicate nothing and say what done means. Use when filing an issue, or turning findings or follow-ups into issues.
 allowed-tools: Bash(gh issue list *), Bash(gh issue view *), Bash(gh repo view *), Read, Grep, Glob
 ---
 
@@ -61,6 +61,10 @@ When `gh repo view --json visibility` says public, an exploitable security defec
 
 Show each candidate's verdict, each draft and each command, and get a confirm before any write, unless told to just file. Asked for a dry run: stop here.
 
-Write each body to a file and pass it: `gh issue create --title '<title>' --body-file <file>`, or `gh issue edit <n> --body-file <file>` for a fold, which keeps the existing body and adds to it.
+Write each body to a file and pass it with `--body-file <file>`:
+
+- new: `gh issue create --title '<title>'`
+- fold: `gh issue edit <n>`. It replaces the whole body, so the file holds the current body (`gh issue view <n> --json body`) with the addition.
+- duplicate with a new fact: `gh issue comment <n>`
 
 Read every issue written back with `gh issue view <n>`. Done when each one's title and body match its draft. Report each candidate with its verdict and URL.
