@@ -22,7 +22,7 @@ For each file:
 
 Removals come first, then each `.gitignore`, so a release's new ignore lines apply to its own files. A rename in the template is a removal and an addition: local edits stay on the old path.
 
-It stops before writing anything when `core.fileMode` or `core.symlinks` is false, or git converts one of the template's files on checkout (`core.autocrlf`, an eol attribute, a filter), since an unedited file would read as edited.
+It stops before writing anything when `core.fileMode` or `core.symlinks` is false, or git converts one of the template's files on checkout (`core.autocrlf`, an eol attribute, `ident`, a filter), since an unedited file would read as edited. It stops too when one of them is flagged skip-worktree or assume-unchanged, which hides its edits from `git status` and `git diff`.
 
 A template path that a disk could write elsewhere (a part that is not plain printable ASCII, a `.git` part, two paths that differ only in case) stops the run.
 
@@ -30,4 +30,4 @@ A template path that a disk could write elsewhere (a part that is not plain prin
 
 A merged `setup.sh` or `.claude/project.env` is code that you or your hooks run: read the diff before you run either.
 
-Exit 0 when nothing is left to resolve. Exit 1 on a conflict, or on a file it cannot merge or write (a binary file or a link changed on both sides, a path behind a local link, a file git ignores); a `kept` line about a removal or a deletion exits 0. Exit 2 when it stops: no lock, a dirty tree, the trunk, a moved tag, a converting checkout, or a failure midway, after which `git restore .` and delete the files it added. It also exits 1, having synced nothing, when the repository cannot be pinned (`extensions.worktreeConfig`).
+Exit 0 when nothing is left to resolve. Exit 1 on a conflict, or on a file it cannot merge or write (a binary file or a link changed on both sides, a path behind a local link, a file git ignores); a `kept` line about a removal or a deletion exits 0. Exit 2 when it stops: no lock, a dirty tree, the trunk, a moved tag, a converting checkout, a flagged file, or a failure midway, after which `git restore .` and delete the files it added. It also exits 1, having synced nothing, when the repository cannot be pinned (`extensions.worktreeConfig`).
