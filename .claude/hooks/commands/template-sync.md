@@ -2,11 +2,13 @@
 
 Event: run by hand, on a branch
 
-Brings this repository's copy of the template from the release `.claude/template.lock` names to `<tag>`, a tag or a full commit id of `TEMPLATE_REPO`. It commits nothing: read `git diff`, resolve what it lists, commit.
+Brings this repository's copy of the template from the release `.claude/template.lock` names to `<tag>`, a tag or a full commit id of `TEMPLATE_REPO`. It commits nothing: read `git status`, which also lists the files it added, and `git diff`, resolve what it lists, commit. Run it with no Claude Code session open on the checkout, since a session's hooks run commands from the merged `.claude/project.env`.
 
 Write the lock once and commit it: `TEMPLATE_TAG=<the tag or commit this repository was copied from>`. Each run rewrites it with `TEMPLATE_TAG` and `TEMPLATE_COMMIT`, conflicts or not, and refuses a later run when that tag no longer names that commit.
 
-`TEMPLATE_REPO` and `TEMPLATE_HOME` of the main checkout's `.claude/project.env` say where the template is and which of its files keep their path; every other file lands under `vendor/claude-code-config/`.
+`TEMPLATE_REPO` and `TEMPLATE_HOME` of the main checkout's `.claude/project.env` say where the template is and which of its files keep their path; every other file lands under `vendor/claude-code-config/`. A relative `TEMPLATE_REPO` starts at the main checkout.
+
+The template is read in the store of the state folder (`~/.agent-work/<checkout>/store.git`), not in this repository, whose objects a worker can write.
 
 For each file:
 
@@ -17,10 +19,12 @@ For each file:
 - a binary file, or a link, changed on both sides: kept;
 - a path behind a local link: left alone.
 
-A rename in the template is a removal and an addition: local edits stay on the old path.
+Removals come first. A rename in the template is a removal and an addition: local edits stay on the old path.
+
+A template path that a disk could write elsewhere (a part that is not plain printable ASCII, a `.git` part, two paths that differ only in case) stops the run.
 
 `.claude/settings.json` is never written: its diff between the two releases is printed for you to apply.
 
-A merged `setup.sh` or `.claude/project.env` is code your hooks run: read the diff before you run either.
+A merged `setup.sh` or `.claude/project.env` is code that you or your hooks run: read the diff before you run either.
 
-Exit 0 when nothing is left to resolve, 1 when a file holds a conflict or was kept for you to resolve, 2 when it synced nothing (no lock, a dirty tree, the trunk, a moved tag). A failure midway also exits 2: `git restore .` and delete the files it added.
+Exit 0 when nothing is left to resolve. Exit 1 on a conflict, or on a file it cannot merge or write (a binary file or a link changed on both sides, a path behind a local link); a `kept` line about a removal or a deletion exits 0. Exit 2 when it stops: no lock, a dirty tree, the trunk, a moved tag, or a failure midway, after which `git restore .` and delete the files it added. It also exits 1, having synced nothing, when the repository cannot be pinned (`extensions.worktreeConfig`).
