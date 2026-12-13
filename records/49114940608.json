@@ -1,0 +1,203 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T13:32:31.636Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49114940608",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49114940608",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e0a69b47ad583f352d1d90b4e184b407fd2bb7cf",
+  "source": "pr",
+  "pr_number": 405,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "675-682",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The MCP config's deny is a deny on one file by itself, the form this same diff says doesn't survive a rename on Linux. When the lead rewrites the file by rename, the new token becomes readable to every running worker.",
+      "body": "**The `WORKER_MCP_CONFIG` file is denied as a single file, which this diff itself says does not survive a rename on Linux**\n\nThe launch adds only the config path and, when it differs, its canonical target:\n\n```rust\nlet path: PathBuf = path.components().collect();\nmcp_files.push(path.display().to_string());\nif let Ok(real) = path.canonicalize() {\n    if real != path {\n        mcp_files.push(real.display().to_string());\n    }\n}\n```\n\nTwenty lines below, the same hunk explains why `private/` and `launch/` are denied as whole directories: *\"Both are denied whole: on Linux a rename over a file denied by itself removes that deny from a running worker.\"* The codebase states the same rule at `worker_launch.rs:26-27` and in the new `push_gate.rs` comment on `unlist_plan`: *\"Written in place: on Linux a rename over a file a worker is denied removes that deny\"*.\n\nNo wider read deny covers this file. `DENIED_READS` lists only home-directory credential stores, and `HIDDEN_NAMES` lists only env and credentials file names. The documented example location, `.claude/worker/mcp.json` in the main checkout, matches neither list. So when the lead rotates a token with a rename-based edit (`sed -i`, `jq … > tmp && mv tmp mcp.json`, or an editor that saves atomically), every running worker can read the new token. Running workers don't need the file, because they use their denied `launch/` copy.\n\n`project.env` (\"The worker is denied reading this file, what it links to and its launch copy\") and `worker-launch.md` claim this file is covered. Neither lists this case among the exposures they admit.\n\nPossible fixes:\n- Deny the config file's parent directory.\n- Require `WORKER_MCP_CONFIG` to sit in a directory that holds nothing else, and deny that directory.\n- At minimum, document that a rename-based rewrite lifts the deny for running workers, so the lead edits the file in place or relaunches.\n\nThe mechanism depends on how the Linux sandbox runtime handles bind mounts, which is why confidence is medium.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e0a69b47ad583f352d1d90b4e184b407fd2bb7cf/tools/hooks-rs/src/worker_launch.rs#L675-L682\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e0a69b47ad583f352d1d90b4e184b407fd2bb7cf/tools/hooks-rs/src/worker_launch.rs#L754-L760",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "75-84",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "merge-poll drops a branch's approved-plans line for every MERGED line it reports for the first time, with no check that the line still belongs to that PR. A late MERGED line for an older PR therefore deletes the fresh approval of a follow-up worker that now holds the same branch name. The lead skill says such late lines happen.",
+      "body": "**A late first report of a merge deletes a follow-up worker's fresh approval**\n\n```rust\nlet url = git(main, &[\"remote\", \"get-url\", \"--push\", \"origin\"])\n    .ok_or(\"origin has no push URL here\")?;\nfor (_, branch, _) in &new {\n    for file in plans {\n        unlist_plan(file, branch, &url)\n```\n\nmerge-poll treats \"a merge of `<branch>` reported for the first time\" as \"the current approval of `<branch>` is spent\". Branch names get reused: a worker's branch is `<prefix>/issue-<N>`, so a follow-up worker on the same issue holds the same name. `unlist_plan` matches only `<branch> <url>`.\n\nThe lead skill expects this case. §8 says *\"a late line can name an older PR whose branch name a follow-up worker now holds\"*, and §7 says *\"the first cycle after a restart reports every merge it missed\"*. The PR's own `merge-poll.md` also says a cut or replaced inbox has merges reported again.\n\nTrigger:\n1. PR #10 of `feature/issue-5` merges while the watch is down, or while merge-poll fails. It can fail on gh auth, or on an unwritable plans file, which this PR adds.\n2. The lead ran the merge itself, so it goes on: it runs `worktree-remove`, launches a follow-up worker on issue 5, the user approves the plan, and the lead appends `feature/issue-5 <url>`.\n3. The watch restarts and reports `MERGED 10 feature/issue-5` for the first time, and `unlist_plan` deletes the new approval.\n\nThe result fails closed, since the follow-up's push now needs a grant. But the user's approval disappears without any notice to the lead, and the lead's §8 test for a late line (worker window, worktree and `approved-plans` line are all gone) loses one of its three signals.\n\n`worktree_remove::drop_branch` avoids this. It unlists only after it shows that a merged PR's head contains the local branch tip (`is_ancestor(tip, oid)`). merge-poll could apply the same rule: request `headRefOid` from `gh pr list`, and keep the line when `refs/heads/<branch>` exists and is not an ancestor of that head.\n\nNo test covers this. `a_reported_merge_drops_its_plan_line_from_the_state_directorys_file` checks only the merge that was already reported.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e0a69b47ad583f352d1d90b4e184b407fd2bb7cf/tools/hooks-rs/src/merge_poll.rs#L75-L84",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "90-94",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `Err` arm of the `for file in &self.plans` loop in `Repo::unlist_plan` is untested. The mutant is `if let Err(error) = unlist_plan(..) { eprintln!(..); }` with the `exit(1)` removed, or a loop that swallows the error. The suite still passes.",
+      "body": "**Test adequacy: no test makes the plans rewrite fail in `worktree-remove`**\n\nThis PR rewrote the error arm as a loop over up to two files: the state directory's `approved-plans` and the file `AGENT_APPROVED_PLANS` names. A failed read or rewrite of either file must stop `worktree-remove` with exit 1:\n\n```rust\nfor file in &self.plans {\n    if let Err(error) = unlist_plan(file, branch, &url) {\n        eprintln!(\"{}: {error}\", file.display());\n        exit(1)\n    }\n}\n```\n\nNone of the plan-line tests in `tools/hooks-rs/tests/worktree_remove.rs` makes `unlist_plan` fail. Each one either succeeds or takes the push-URL early return. So the suite stays green if you drop the `exit(1)` or swallow the error. Only merge-poll has a stuck-file test, `a_plan_line_it_cannot_drop_leaves_the_merge_unreported`.\n\nThe gap is older than this PR, but the PR rewrote these lines and added a second file that can fail. A missing file now returns `Ok`, so the test has to fail some other way, for example a directory where the file should be:\n\n```rust\n#[test]\nfn a_plans_file_it_cannot_rewrite_stops_the_removal_with_its_path() {\n    let fixture = Fixture::new(\"plans-stuck\");\n    fixture.worktree(\"s\");\n    fixture.merged_pr_ships_every_branch();\n    std::fs::create_dir_all(&fixture.plans).expect(\"put a directory in the way\");\n    let out = fixture.remove(&[\"s\"]);\n    assert_eq!(out.code, 1, \"{}\", out.text());\n    assert!(out.text().contains(\"approved-plans\"), \"{}\", out.text());\n}\n```\n\nAdjust this to the fixture's real helper names.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/e0a69b47ad583f352d1d90b4e184b407fd2bb7cf/tools/hooks-rs/src/worktree_remove.rs#L83-L97",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "142-151",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The nested names include `**/secrets.env`, which neither the ticket nor `.claude/settings.json` asks for, but no nested form of `secrets.*.env` or `secrets.env*`. So `config/secrets.prod.env` in any checkout stays readable while the root rules treat that form as secret. `**/secrets.*.env` can't hide a tracked `.example` file, since such names don't end in `.env`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "142-151",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The ticket prescribes `**/.env`, and it also hides a tracked nested `.env` (e.g. a monorepo's `apps/web/.env` of defaults) in the worker's own worktree. The worker then sees it as a /dev/null stub: `git status` shows it changed and `git add -A` fails, the same break the ticket names for `.env.example`. Worth a line in the `HIDDEN_NAMES` doc.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "602-621",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "unlist_plan reads, then truncates and rewrites the plans file with no lock. merge-poll now runs it every minute from the watch window, at the same time as the lead's appends and worktree-remove. An approval appended between the read and the write is lost, and a worker's planned() can read the truncated file. Both fail closed, and the window is tiny.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "589-596",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "plans_files reads AGENT_APPROVED_PLANS from project.env, falling back to the process env. The watch window that runs merge-poll is started without that variable, which lives in the user's Claude settings `env`, so the scheduled merge-poll prunes only `<work>/approved-plans`. Yet merge-poll.md and push-gate.md say it also prunes the named file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1045-1057",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Config::load_main` falls back to the worktree's own project.env when its git call fails. A worker can make it fail by breaking its admin dir's `HEAD`, which is writable. The worker cannot write that fallback file (`{start}/.claude` is write-denied), so this reaches at most the branch's stale copy, not worker-chosen keys. A fail-closed read from `AGENT_GIT_COMMON_DIR` would remove the fallback.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/merge-poll.md",
+      "line": "10",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "\"It prints nothing on success, writes nothing else and runs no cleanup\" is now false: the paragraph this PR adds just above it says merge-poll rewrites the approved-plans files. Say \"writes nothing but the inbox and those files\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "83",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment `// Drops a deleted branch's line from the approved-plans file.` is singular, but `Repo::plans` is now a Vec of up to two files and the loop prunes each one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "589-596",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Both guards in plans_files are redundant. unlist_plan already returns Ok for a missing path (an empty path included), and a second pass over the same file finds nothing to drop and writes nothing. `vec![work.join(\"approved-plans\"), PathBuf::from(config.get(\"AGENT_APPROVED_PLANS\"))]` does the same job (-6 +3).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "678-682",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `real != path` guard only avoids a harmless duplicate deny entry, and the new test `a_plain_mcp_config_file_is_read_denied_once` exists only to pin it. Pushing the canonical path unconditionally lets both go (about -16 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "security",
+      "description": "One security instance's `git show HEAD:.claude/settings.json` failed in the sandbox with a bwrap error (`Can't get type of source …/.git/config.worktree.lock`). It read the in-tree copy instead, which is equivalent here because the PR does not change that file."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.866848800000002,
+  "duration_ms": 470479,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 24367,
+    "cache_read": 465921,
+    "cache_creation": 77928,
+    "total": 568234
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 244,
+      "output": 131311,
+      "cache_read": 4897999,
+      "cache_creation": 467137,
+      "cost_usd": 6.176264800000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 82,
+      "output": 19147,
+      "cache_read": 945200,
+      "cache_creation": 161772,
+      "cost_usd": 0.6905839999999999
+    }
+  ],
+  "permission_denials": []
+}
