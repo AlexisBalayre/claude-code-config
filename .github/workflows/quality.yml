@@ -45,7 +45,21 @@ jobs:
           printf 'BASE=%s\nHEAD_SHA=%s\n' "$base" "$head" >>"$GITHUB_ENV"
           echo "Merged $head into $BASE_REF at $(git rev-parse "refs/remotes/origin/$BASE_REF"); merge base $base."
 
-      # TODO(adapt): set up the toolchain your commands need beyond the runner's own.
+      # A PR of docs pages alone skips the profile's commands, step by step: the job itself
+      # always reports. Every other Markdown file counts as code (a test fixture, a skill, an
+      # agent). No rename detection, which would hide the code file a PR moves into docs/.
+      # TODO(adapt): narrow the list if your tests read a file in it.
+      - name: Scope
+        id: scope
+        run: |
+          code=$(git diff --no-renames --name-only "$BASE" "$HEAD_SHA" -- . ':(exclude,glob)docs/**/*.md' ':(exclude,glob)README.md')
+          if [ -z "$code" ]; then
+            echo "docs_only=true" >>"$GITHUB_OUTPUT"
+            echo "The PR changes only docs/**/*.md and README.md: Install, Lint, Typecheck and Test skipped."
+          fi
+
+      # TODO(adapt): set up the toolchain your commands need beyond the runner's own. Give each
+      # step `if: steps.scope.outputs.docs_only != 'true'` to skip it on a docs-only PR too.
 
       # In the crate, so cargo picks the toolchain rust-toolchain.toml pins.
       - name: Build claude-hooks
@@ -83,20 +97,6 @@ jobs:
           for target in . plugins/*/; do
             npx --yes @anthropic-ai/claude-code@2.1.332 plugin validate --strict "$target"
           done
-
-      # A PR of docs pages alone skips the profile's commands, step by step: the job itself
-      # always reports. Every other Markdown file counts as code (a test fixture, a skill, an
-      # agent). No rename detection, which would hide the code file a PR moves into docs/.
-      # TODO(adapt): narrow the list if your tests read a file in it, and give your own
-      # toolchain steps the same `if:`.
-      - name: Scope
-        id: scope
-        run: |
-          code=$(git diff --no-renames --name-only "$BASE" "$HEAD_SHA" -- . ':(exclude,glob)docs/**/*.md' ':(exclude,glob)README.md')
-          if [ -z "$code" ]; then
-            echo "docs_only=true" >>"$GITHUB_OUTPUT"
-            echo "The PR changes only docs/**/*.md and README.md: Install, Lint, Typecheck and Test skipped."
-          fi
 
       - name: Install
         if: steps.scope.outputs.docs_only != 'true'

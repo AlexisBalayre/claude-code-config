@@ -110,5 +110,19 @@ fn a_docs_only_pr_skips_the_profile_commands_and_nothing_else() {
             "{name} runs on a docs-only PR"
         );
     }
-    assert_eq!(workflow.matches(gated).count(), 4);
+    let conditions = workflow.lines().filter(|line| line.trim() == gated);
+    assert_eq!(conditions.count(), 4);
+}
+
+// A step reads the output of an earlier step alone, so an adopter's toolchain step can carry
+// the same `if:` only below the Scope step.
+#[test]
+fn the_scope_is_known_before_the_toolchain_steps() {
+    let workflow = workflow();
+    let at = |text: &str| {
+        workflow
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text} in the workflow"))
+    };
+    assert!(at("- name: Scope") < at("TODO(adapt): set up the toolchain"));
 }
