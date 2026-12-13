@@ -566,7 +566,7 @@ fn a_remote_entry_pinned_to_a_commit_needs_no_folder() {
 #[test]
 fn a_remote_entry_is_refused_unless_pinned_and_bounded() {
     type Change = fn(&mut Value);
-    let rows: [(Change, &str); 14] = [
+    let rows: [(Change, &str); 19] = [
         (
             |e| e["agents"] = json!("./x"),
             "the key agents is not allowed",
@@ -612,6 +612,25 @@ fn a_remote_entry_is_refused_unless_pinned_and_bounded() {
         (|e| e["skills"] = json!([1]), "must be a path below ./"),
         (
             |e| e["skills"] = json!(["./engineering/wiz"]),
+            "wiz must never ship",
+        ),
+        (
+            |e| {
+                e.as_object_mut().expect("entry").remove("strict");
+            },
+            "needs \"strict\": false",
+        ),
+        (
+            |e| e["source"]["url"] = json!("http://example.com/skills.git"),
+            "needs an https url",
+        ),
+        (|e| e["skills"] = json!(["./"]), "must be a path below ./"),
+        (
+            |e| e["skills"] = json!(["./a/./b"]),
+            "must be a path below ./",
+        ),
+        (
+            |e| e["skills"] = json!(["./wiz/tdd"]),
             "wiz must never ship",
         ),
     ];
