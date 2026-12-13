@@ -1638,6 +1638,47 @@ fn an_inline_mcp_config_is_copied_as_it_is() {
 }
 
 #[test]
+fn a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands() {
+    let fixture = Fixture::new("mcp-env");
+    fixture.worktree("issue-1");
+    // Each field Claude Code expands, a default that names another variable, a name named twice,
+    // and what is not hidden: a shell's own variables, and what is not expanded.
+    let config = concat!(
+        r#"{"mcpServers":{"#,
+        r#""stdio":{"command":"${HOME}/bin/${SERVER_BIN}","#,
+        r#""args":["--key=${API_KEY}","${PATH}:${XDG_DATA_HOME}","$BARE ${} ${1ST} ${OPEN"],"#,
+        r#""env":{"TOKEN":"${TRACKER_TOKEN:-${FALLBACK_TOKEN}}","W":"${AGENT_WORKER}"}},"#,
+        r#""http":{"url":"https://${MCP_HOST:-localhost}/mcp","#,
+        r#""headers":{"Authorization":"Bearer ${API_KEY}"}}}}"#,
+    );
+    let hidden = [
+        "API_KEY",
+        "FALLBACK_TOKEN",
+        "MCP_HOST",
+        "SERVER_BIN",
+        "TRACKER_TOKEN",
+    ]
+    .map(|name| json!({"name": name, "mode": "deny"}));
+    write(&fixture.repo.join("mcp.json"), config);
+    for value in ["mcp.json", config] {
+        fixture.project_env(&format!("WORKER_MCP_CONFIG='{value}'\n"));
+        let settings = fixture.settings(&["w5-1"]);
+        assert_eq!(settings["sandbox"]["credentials"]["envVars"], json!(hidden));
+        assert_eq!(mcp_copy(&fixture), config);
+    }
+}
+
+#[test]
+fn an_mcp_config_naming_no_hidden_variable_adds_no_credentials_setting() {
+    let fixture = Fixture::new("mcp-env-none");
+    fixture.worktree("issue-1");
+    fixture
+        .project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"t\":{\"command\":\"${HOME}/t\"}}}'\n");
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(settings["sandbox"]["credentials"], Value::Null);
+}
+
+#[test]
 fn each_mcp_server_of_the_config_gets_an_ask_rule_and_no_config_gets_none() {
     let fixture = Fixture::new("mcp-ask");
     fixture.worktree("issue-1");
