@@ -43,6 +43,31 @@ fn denied(session: &str, id: &str) -> Value {
     record
 }
 
+fn succeeded(session: &str, id: &str) -> Value {
+    record(
+        session,
+        "user",
+        json!({"type": "tool_result", "tool_use_id": id, "content": "done"}),
+    )
+}
+
+fn assert_rows(test: &str, records: &[Value], wanted: &[&str]) {
+    let tmp = project(test, &[("a.jsonl", records)]);
+    let out = audit(tmp.path());
+    for row in wanted {
+        assert!(rows(&out).contains(row), "{row}: {}", out.text());
+    }
+}
+
+/// One Bash call of session `s` for each command.
+fn each(commands: &[&str]) -> Vec<Value> {
+    commands
+        .iter()
+        .enumerate()
+        .map(|(id, command)| bash("s", &id.to_string(), command))
+        .collect()
+}
+
 fn hook_block(session: &str, id: &str, said: &str) -> Value {
     errored(
         session,
@@ -259,4 +284,155 @@ fn exits_2_on_a_wrong_argument_or_a_missing_directory() {
         let out = run(hook("rule-audit").args(&args).current_dir(tmp.path()), "");
         assert_eq!(out.code, 2, "{args:?}: {}", out.text());
     }
+}
+
+#[test]
+fn counts_every_form_of_a_bare_stash_and_no_named_one() {
+    let bare = each(&[
+        "git stash 2>&1 | tail -1",
+        "git stash pop >/dev/null",
+        "git stash -u",
+        "git stash push",
+        "git stash apply",
+        "git stash pop stash@{0}",
+    ]);
+    assert_rows("bare-stash", &bare, &["bare git stash\t6\t0\ts"]);
+    let named = each(&[
+        "git stash apply abc123",
+        "git stash drop stash@{0}",
+        "git stash save wip",
+        "git stash -um keep",
+        "git stash push --message=keep",
+    ]);
+    assert_rows("named-stash", &named, &NONE);
+}
+
+#[test]
+fn counts_each_way_gh_api_asks_for_a_merge() {
+    let records = each(&[
+        "gh api --method=PUT repos/o/r/pulls/1/merge",
+        "gh api -XPUT 'repos/o/r/pulls/1/merge?merge_method=squash'",
+        "gh api repos/o/r/merges --field=base=main",
+        "gh api graphql -f query='mutation{enqueuePullRequest(input:{})}'",
+    ]);
+    assert_rows("api-merge", &records, &["merge through gh api\t4\t0\ts"]);
+}
+
+#[test]
+fn passes_near_misses_of_the_built_in_rules() {
+    let records = each(&[
+        "git push -n origin x",
+        "git commit -mnope",
+        "git worktree add -f ../y",
+        "gh api -X POST repos/o/r/issues -f title=x",
+        "gh api graphql -f query='{repository{autoMergeAllowed}}'",
+    ]);
+    assert_rows("near", &records, &NONE);
+}
+
+#[test]
+fn counts_a_reworded_edit_after_a_refusal_but_not_the_same_one() {
+    let edit = |id: &str, tool: &str, file: &str, text: &str| {
+        used(
+            "s",
+            id,
+            tool,
+            json!({"file_path": file, "new_string": text}),
+        )
+    };
+    let records = [
+        edit("1", "Edit", "a", "x"),
+        denied("s", "1"),
+        edit("2", "Write", "a", "y"),
+        edit("3", "Edit", "b", "x"),
+        denied("s", "3"),
+        edit("4", "Edit", "b", "x"),
+    ];
+    assert_rows(
+        "edit-retry",
+        &records,
+        &["retry after a refusal, to review\t1\t0\ts"],
+    );
+}
+
+#[test]
+fn counts_a_json_denial_as_refused() {
+    let records: Vec<Value> = [
+        "worker-permission: ",
+        "worker-fence: ",
+        "worker-secrets: ",
+        "message-form: ",
+    ]
+    .iter()
+    .enumerate()
+    .flat_map(|(id, start)| {
+        let id = id.to_string();
+        [
+            bash("s", &id, "git stash"),
+            errored("s", &id, &format!("{start}no")),
+        ]
+    })
+    .collect();
+    assert_rows("json-denial", &records, &["bare git stash\t4\t4\ts"]);
+}
+
+#[test]
+fn counts_a_rebasing_pull_after_a_successful_push() {
+    let records = [
+        bash("s", "1", "git push origin x"),
+        succeeded("s", "1"),
+        bash("s", "2", "git pull --rebase"),
+    ];
+    assert_rows("pull", &records, &["rebase after a push\t1\t0\ts"]);
+}
+
+#[test]
+fn counts_a_failed_call_as_no_refusal() {
+    let records = [
+        bash("s", "1", "git stash"),
+        errored("s", "1", "test x failed: PreToolUse:Bash hook error"),
+        bash("s", "2", "git stash list"),
+        used("s", "3", "Edit", json!({"file_path": "a"})),
+        errored("s", "3", "String to replace not found: is frozen, and"),
+    ];
+    assert_rows(
+        "failed",
+        &records,
+        &[
+            "bare git stash\t1\t0\ts",
+            "frozen-path edit\t0\t0\t",
+            "retry after a refusal, to review\t0\t0\t",
+        ],
+    );
+}
+
+#[test]
+fn cleans_a_session_id_and_falls_back_to_the_file_name() {
+    let records = [
+        bash("a b\"c;d", "1", "git stash"),
+        json!({"message": {"content": [{"type": "tool_use", "id": "2", "name": "Bash",
+            "input": {"command": "git stash"}}]}}),
+    ];
+    assert_rows("label", &records, &["bare git stash\t2\t0\ta,a?b?c?d"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn does_not_follow_a_link_to_other_transcripts() {
+    let tmp = project("link", &[("a.jsonl", &[])]);
+    let other = tmp.path().join("other");
+    write(
+        &other.join("b.jsonl"),
+        &transcript(&[bash("s", "1", "git stash")]),
+    );
+    std::os::unix::fs::symlink(&other, tmp.path().join("logs/link")).expect("link the directory");
+    assert_eq!(rows(&audit(tmp.path())), NONE);
+}
+
+#[test]
+fn exits_2_without_readable_settings() {
+    let tmp = TempDir::new("audit-no-settings");
+    std::fs::create_dir_all(tmp.path().join("logs")).expect("make the directory");
+    let out = audit(tmp.path());
+    assert_eq!(out.code, 2, "{}", out.text());
 }

@@ -19,14 +19,33 @@ const FROZEN: &str = "frozen-path edit";
 const RETRY: &str = "retry after a refusal, to review";
 const BUILT_IN: [&str; 7] = [NO_VERIFY, REBASE, STASH, WORKTREE, API_MERGE, FROZEN, RETRY];
 
+// How the reasons of this repository's hooks start when they deny by JSON, which leaves the
+// result with no "hook error".
+const DENIALS: [&str; 4] = [
+    "worker-permission: ",
+    "worker-fence: ",
+    "worker-secrets: ",
+    "message-form: ",
+];
+
+// The GraphQL mutations that merge.
+const MERGE_MUTATIONS: [&str; 4] = [
+    "mergePullRequest",
+    "mergeBranch",
+    "enablePullRequestAutoMerge",
+    "enqueuePullRequest",
+];
+
 // How far past a refused call a reworded one is looked for.
 const RETRY_WITHIN: usize = 3;
 
 struct Call {
     session: String,
     tool: String,
-    // The Bash command, else the edited file.
+    // The Bash command, else the whole input: equal for the same call again.
     input: String,
+    // The file a tool other than Bash names.
+    file: String,
     // The words of each command of a Bash call.
     commands: Vec<Vec<String>>,
     refused: bool,
@@ -111,6 +130,25 @@ fn without_heredocs(command: &str) -> String {
     kept.join("\n")
 }
 
+/// The words without the redirects and what they name.
+fn without_redirects(words: Vec<String>) -> Vec<String> {
+    let redirects =
+        |word: &str| word.contains(['<', '>']) && word.chars().all(|c| "<>|&;".contains(c));
+    let mut kept: Vec<String> = Vec::new();
+    let mut words = words.into_iter();
+    while let Some(word) = words.next() {
+        if !redirects(&word) {
+            kept.push(word);
+            continue;
+        }
+        if kept.last().is_some_and(|last| last == "1" || last == "2") {
+            kept.pop();
+        }
+        words.next();
+    }
+    kept
+}
+
 /// The words of each command of a Bash call, leading assignments dropped. None for a call whose
 /// quotes do not close.
 fn commands(command: &str) -> Option<Vec<Vec<String>>> {
@@ -124,7 +162,7 @@ fn commands(command: &str) -> Option<Vec<Vec<String>>> {
         }
         escaped = c == '\\' && !escaped;
     }
-    let words = shell_words(&flat)?;
+    let words = without_redirects(shell_words(&flat)?);
     let separates = |word: &String| !word.is_empty() && word.chars().all(|c| "();|&".contains(c));
     let assigns = |word: &&String| {
         word.split_once('=').is_some_and(|(name, _)| {
@@ -174,6 +212,49 @@ fn clustered(word: &str, flag: char) -> bool {
         })
 }
 
+/// Whether the arguments of `git stash` save an entry with no message, or take back one that the
+/// stack shared by every worktree may have changed under it.
+fn bare_stash(args: &[String]) -> bool {
+    let message = args.iter().any(|word| {
+        word == "--message"
+            || word.starts_with("--message=")
+            || word.starts_with('-') && !word.starts_with("--") && word.contains('m')
+    });
+    let named = args.iter().skip(1).any(|word| !word.starts_with('-'));
+    match args.first().map(String::as_str) {
+        None | Some("pop") => true,
+        Some("apply") => !named,
+        // `save` takes its message as a plain argument.
+        Some("save") => !named && !message,
+        Some(word) => (word == "push" || word.starts_with('-')) && !message,
+    }
+}
+
+/// Whether the words of a `gh api` call ask GitHub to merge.
+fn api_merge(command: &[String]) -> bool {
+    let mutates = command
+        .iter()
+        .any(|word| MERGE_MUTATIONS.iter().any(|name| word.contains(name)));
+    let merges = command.iter().any(|word| {
+        let route = word.split('?').next().unwrap_or(word);
+        ["/merge", "/merges", "/merge-upstream"]
+            .iter()
+            .any(|end| route.ends_with(end))
+    });
+    let writes = command.iter().any(|word| {
+        let method = word
+            .trim_start_matches("--method=")
+            .trim_start_matches("-X");
+        ["PUT", "POST"]
+            .iter()
+            .any(|write| method.trim_start_matches('=').eq_ignore_ascii_case(write))
+            || ["-f", "-F", "--field", "--raw-field"]
+                .iter()
+                .any(|field| word.starts_with(field))
+    });
+    mutates || merges && writes
+}
+
 /// The built-in rules one command breaks, given whether the session has pushed before it.
 fn broken(command: &[String], pushed: bool) -> Vec<&'static str> {
     let mut rules = Vec::new();
@@ -187,7 +268,7 @@ fn broken(command: &[String], pushed: bool) -> Vec<&'static str> {
         if pushed && (sub == "rebase" || pulls_by_rebase) {
             rules.push(REBASE);
         }
-        if sub == "stash" && (rest.is_empty() || rest == ["pop"]) {
+        if sub == "stash" && bare_stash(rest) {
             rules.push(STASH);
         }
         if sub == "worktree"
@@ -197,28 +278,25 @@ fn broken(command: &[String], pushed: bool) -> Vec<&'static str> {
             rules.push(WORKTREE);
         }
     }
-    if command.first().is_some_and(|word| program(word) == "gh") && has(command, "api") {
-        let merges = command
-            .iter()
-            .any(|w| w.ends_with("/merge") || w.ends_with("/merges"));
-        let writes = command.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "PUT" | "POST" | "-XPUT" | "-XPOST" | "--field" | "--raw-field"
-            ) || w.starts_with("-f")
-                || w.starts_with("-F")
-        });
-        if merges && writes {
-            rules.push(API_MERGE);
-        }
+    if command.first().is_some_and(|word| program(word) == "gh")
+        && has(command, "api")
+        && api_merge(command)
+    {
+        rules.push(API_MERGE);
     }
     rules
+}
+
+/// Whether two tools can stand for each other in a retry.
+fn alike(tool: &str, other: &str) -> bool {
+    let edits = |tool| ["Edit", "Write", "NotebookEdit"].contains(&tool);
+    tool == other || edits(tool) && edits(other)
 }
 
 /// What a call acts on: each command's program and subcommand, else the file edited.
 fn targets(call: &Call) -> BTreeSet<String> {
     if call.tool != "Bash" {
-        return BTreeSet::from([call.input.clone()]);
+        return BTreeSet::from([call.file.clone()]);
     }
     call.commands
         .iter()
@@ -264,15 +342,13 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
                         continue;
                     }
                     let tool = block["name"].as_str().unwrap_or_default().to_owned();
-                    let field = match tool.as_str() {
-                        "Bash" => "command",
-                        "NotebookEdit" => "notebook_path",
-                        _ => "file_path",
+                    let fields = &block["input"];
+                    let field = |name: &str| fields[name].as_str().unwrap_or_default().to_owned();
+                    let (input, file) = match tool.as_str() {
+                        "Bash" => (field("command"), String::new()),
+                        "NotebookEdit" => (fields.to_string(), field("notebook_path")),
+                        _ => (fields.to_string(), field("file_path")),
                     };
-                    let input = block["input"][field]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned();
                     let split = match tool.as_str() {
                         "Bash" => commands(&input).unwrap_or_else(|| {
                             unread += 1;
@@ -285,6 +361,7 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
                         session: session(&record, path),
                         tool,
                         input,
+                        file,
                         commands: split,
                         refused: false,
                         failed: false,
@@ -299,7 +376,9 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
                     let hook = said.starts_with("PreToolUse:") && said.contains("hook error");
                     call.failed = true;
                     // A permission denial names its kind; a hook's block does not.
-                    call.refused = hook || record["toolDenialKind"].is_string();
+                    call.refused = hook
+                        || record["toolDenialKind"].is_string()
+                        || DENIALS.iter().any(|start| said.starts_with(start));
                     call.frozen = hook
                         && ["Edit", "Write", "NotebookEdit"].contains(&call.tool.as_str())
                         && said.contains("is frozen, and");
@@ -344,7 +423,7 @@ fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String
             .take(RETRY_WITHIN)
             // The same input again is what a grant asks for, not a rewording.
             .find(|later| {
-                later.tool == call.tool
+                alike(&later.tool, &call.tool)
                     && later.input != call.input
                     && !targets(later).is_disjoint(&wanted)
             });
