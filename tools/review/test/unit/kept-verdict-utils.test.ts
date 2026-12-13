@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import {
   hasOwnVerdict,
   keepVerdict,
@@ -14,7 +16,9 @@ const BEFORE = "0123456789abcdef0123456789abcdef01234567";
 
 describe("keptDescription", () => {
   it("names the old head and ends with its count text", () => {
-    expect(keptDescription(BEFORE, "no blocking issues")).toBe("Verdict kept from 0123456; no blocking issues");
+    // ready-check's own test reads the same file, so the two sides cannot drift apart.
+    const fixture = new URL("../../../hooks-rs/tests/fixtures/kept-verdict.txt", import.meta.url);
+    expect(keptDescription(BEFORE, "no blocking issues")).toBe(readFileSync(fixture, "utf8").trim());
     expect(keptDescription(BEFORE, "2 important finding(s)")).toBe("Verdict kept from 0123456; 2 important finding(s)");
   });
 

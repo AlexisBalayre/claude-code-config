@@ -188,8 +188,9 @@ fn fails_a_review_that_is_not_on_the_head() {
 
 #[test]
 fn passes_the_review_of_a_head_whose_verdict_ci_kept() {
-    let mut fixture = ReadyCheck::new("rc-kept-review")
-        .with_status("SUCCESS", "Verdict kept from 0123456; no blocking issues");
+    // The line the preflight's own test writes, so the two sides cannot drift apart.
+    let written = include_str!("fixtures/kept-verdict.txt").trim();
+    let mut fixture = ReadyCheck::new("rc-kept-review").with_status("SUCCESS", written);
     fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
     assert_eq!(
         fixture.rows("review"),
@@ -201,6 +202,19 @@ fn passes_the_review_of_a_head_whose_verdict_ci_kept() {
     assert_eq!(
         plain.rows("review"),
         ["FAIL review: the review bot has posted no review"]
+    );
+}
+
+#[test]
+fn keeps_no_verdict_from_a_status_that_is_not_a_success() {
+    let mut fixture = ReadyCheck::new("rc-kept-pending")
+        .with_status("PENDING", "Verdict kept from 0123456; no blocking issues");
+    fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
+    assert_eq!(
+        fixture.rows("review"),
+        [format!(
+            "FAIL review: last reviewed on 0123456, but the head is abcdef1; to pass on your own verdict, comment: /approve {PR_HEAD}"
+        )]
     );
 }
 

@@ -46,7 +46,7 @@ jobs:
             exit 0
           fi
           head=$(git rev-parse HEAD^2)
-          if git diff --quiet "refs/remotes/origin/$BASE_REF...$head" -- tools/review .github/workflows/review-tooling.yml .github/workflows/claude-code-review.yml; then
+          if git diff --quiet "refs/remotes/origin/$BASE_REF...$head" -- tools/review .github/workflows/review-tooling.yml .github/workflows/claude-code-review.yml tools/hooks-rs/tests/fixtures/kept-verdict.txt; then
             echo "The PR leaves tools/review and its workflows alone: install, typecheck and tests skipped."
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
