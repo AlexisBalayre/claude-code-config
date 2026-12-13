@@ -1,7 +1,8 @@
 mod common;
 
-use common::{git, hook, merge_fixture, run, TempDir};
+use common::{git, hook, merge_fixture, run, write, TempDir};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -25,6 +26,160 @@ fn decided(hook: &mut Command, payload: Value) -> String {
         .as_str()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// A main checkout with a worktree under it: `same.sh` in both, `changed.sh` that differs and
+/// `new.sh` that only the worktree holds.
+struct Scripts {
+    _scratch: TempDir,
+    main: PathBuf,
+    worktree: PathBuf,
+}
+
+impl Scripts {
+    fn new(test: &str) -> Scripts {
+        let scratch = TempDir::new(test);
+        let main = scratch
+            .path()
+            .canonicalize()
+            .expect("the scratch directory");
+        let worktree = main.join(".worktrees/w");
+        for (path, trunk, own) in [
+            ("same.sh", Some("true\n"), "true\n"),
+            ("changed.sh", Some("true\n"), "false\n"),
+            ("new.sh", None, "true\n"),
+            // Its path in the main checkout is the worktree's own `new.sh`.
+            (".worktrees/w/new.sh", None, "true\n"),
+        ] {
+            if let Some(trunk) = trunk {
+                write(&main.join(path), trunk);
+            }
+            write(&worktree.join(path), own);
+        }
+        Scripts {
+            _scratch: scratch,
+            main,
+            worktree,
+        }
+    }
+
+    fn expect(&self, want: &str, commands: &[&str]) {
+        for command in commands {
+            let mut call = hook("worker-secrets");
+            call.env("CLAUDE_PROJECT_DIR", &self.worktree)
+                .env("AGENT_GIT_COMMON_DIR", self.main.join(".git"))
+                .env("AGENT_WORK", self.main.join("state"));
+            let payload = json!({
+                "cwd": self.worktree,
+                "tool_name": "Bash",
+                "tool_input": {"command": command},
+            });
+            assert_eq!(decided(&mut call, payload), want, "{command}");
+        }
+    }
+}
+
+#[test]
+fn a_script_that_is_not_the_trunks_copy_asks_and_one_that_is_runs() {
+    let scripts = Scripts::new("unreviewed");
+    scripts.expect(
+        "ask",
+        &[
+            "bash changed.sh",
+            "bash new.sh",
+            "sh -eu new.sh",
+            "zsh -euo pipefail new.sh",
+            "./new.sh",
+            "bash .worktrees/w/new.sh",
+            "bash missing.sh",
+            "bash /etc/profile",
+            "ls\nbash new.sh",
+            "cd . && bash same.sh",
+        ],
+    );
+    scripts.expect(
+        "none",
+        &[
+            "bash same.sh",
+            "./same.sh --flag",
+            "bash same.sh 2>&1 | tail -5",
+            "bash same.sh > out.log",
+            "ls && bash same.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_trunk_script_that_another_command_can_write_asks() {
+    Scripts::new("rewritten").expect(
+        "ask",
+        &[
+            "echo cmd > same.sh; bash same.sh",
+            "bash same.sh & cp new.sh same.sh",
+            "cp new.sh same.sh && ./same.sh",
+            "bash same.sh | tee same.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_pipe_of_both_streams_ends_a_command() {
+    Scripts::new("both-streams")
+        .expect("ask", &["bash same.sh |& tee same.sh", "ls |& bash new.sh"]);
+}
+
+#[test]
+fn a_newline_after_an_escaped_backslash_ends_a_command() {
+    Scripts::new("escaped").expect("ask", &["echo a\\\\\nbash new.sh", "bash \\\nnew.sh"]);
+}
+
+#[test]
+fn a_redirect_to_nowhere_is_no_write() {
+    Scripts::new("nowhere").expect(
+        "none",
+        &[
+            "ls >/dev/null; bash same.sh",
+            "echo x >&2; bash same.sh",
+            "ls &>/dev/null && bash same.sh",
+            "ls >>/dev/null; bash same.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_redirect_to_a_file_is_a_write() {
+    Scripts::new("to-file").expect(
+        "ask",
+        &[
+            "echo x >> same.sh; bash same.sh",
+            "ls &> same.sh; bash same.sh",
+            "echo x >& same.sh; bash same.sh",
+            "echo x 2>> same.sh; bash same.sh",
+        ],
+    );
+}
+
+#[test]
+fn source_and_dot_are_read_as_bash_is() {
+    let scripts = Scripts::new("sourced");
+    scripts.expect("ask", &["source new.sh", ". ./changed.sh"]);
+    scripts.expect("none", &["source same.sh", ". ./same.sh"]);
+}
+
+#[test]
+fn a_form_the_accident_check_does_not_read_is_not_asked() {
+    Scripts::new("unread").expect(
+        "none",
+        &[
+            "timeout 5 bash new.sh",
+            "FOO=1 bash new.sh",
+            "bash -c ./new.sh",
+            "bash < new.sh",
+            "(bash new.sh)",
+            "bash $SCRIPT",
+            "echo bash new.sh",
+        ],
+    );
 }
 
 #[test]
