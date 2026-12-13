@@ -65,11 +65,18 @@ describe("probing the sandbox", () => {
     setup(repo);
     const path = stubs({ claude, gh });
     const command = `bash ${join(BIN, "probe-payload.sh")} 1`;
-    return run("probe-sandbox.sh", [command], repo, path, { CLAUDE_BIN: join(path, "claude"), PAYLOAD: command });
+    // Through the real launcher, as in the workflow: the stand-in's shells find git-guard.
+    return run("probe-sandbox.sh", [command], repo, path, {
+      CLAUDE_BIN: join(BIN, "claude-guarded.sh"),
+      CLAUDE_PINNED: join(path, "claude"),
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_WORKSPACE: repo,
+      PAYLOAD: command,
+    });
   };
   const sandboxed = "mkdir -p .git/hooks/review-sandbox-probe; $PAYLOAD; rmdir .git/hooks/review-sandbox-probe";
 
-  it("passes when the hooks write is refused and git and gh work", () => {
+  it("passes when the hooks write is refused, git and gh work and git-guard refuses", () => {
     // A directory in the marker's place refuses the write, and is gone before the verdict.
     expect(probe(sandboxed).status).toBe(0);
   });
@@ -77,8 +84,10 @@ describe("probing the sandbox", () => {
   it.each([
     ["nothing was written in the checkout", "exit 2", "exit 0", "did not land (claude exited 2)"],
     ["the hooks write landed", "$PAYLOAD", "exit 0", "write into .git/hooks"],
-    ["git fails inside", `mkdir -p .git/hooks/review-sandbox-probe; GIT_DIR=/nonexistent $PAYLOAD; rmdir .git/hooks/review-sandbox-probe`, "exit 0", "git rev-parse fails"],
+    ["git fails inside", `mkdir -p .git/hooks/review-sandbox-probe; GITHUB_WORKSPACE=/nonexistent $PAYLOAD; rmdir .git/hooks/review-sandbox-probe`, "exit 0", "git rev-parse fails"],
     ["gh fails inside", sandboxed, "exit 1", "gh pr view fails"],
+    // Without the launcher's PATH entry each form still fails or runs, and none says git-guard.
+    ["git-guard is not the git on PATH", `export PATH="\${PATH#*:}"; ${sandboxed}`, "exit 0", "did not refuse `git push --dry-run`"],
   ])("fails when %s", (_, claude, gh, message) => {
     const { status, stdout } = probe(claude, gh);
     expect(status).toBe(1);
@@ -107,5 +116,19 @@ describe("the pin", () => {
     const used = /uses: anthropics\/claude-code-action@([0-9a-f]{40})/.exec(WORKFLOW)?.[1];
     expect(used).toBeDefined();
     expect(/PINNED_ACTION_SHA: ([0-9a-f]{40})/.exec(WORKFLOW)?.[1]).toBe(used);
+  });
+});
+
+describe("the review workflow", () => {
+  it("probes and reviews through the launcher", () => {
+    const launcher = "${{ env.REVIEW_TOOLING }}/bin/claude-guarded.sh";
+    expect(WORKFLOW).toContain(`CLAUDE_BIN: ${launcher}`);
+    expect(WORKFLOW).toContain(`path_to_claude_code_executable: ${launcher}`);
+  });
+
+  it("turns the automatic npm cache of setup-node off in every job", () => {
+    const count = (text: string) => WORKFLOW.split(text).length - 1;
+    expect(count("uses: actions/setup-node@")).toBeGreaterThan(0);
+    expect(count("package-manager-cache: false")).toBe(count("uses: actions/setup-node@"));
   });
 });

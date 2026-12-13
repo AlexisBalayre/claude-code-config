@@ -129,11 +129,14 @@ jobs:
 
       # No `cache: pnpm`: a cache entry saved by one run is restored by later
       # runs, so a cache the review restores is an input its own earlier runs
-      # wrote. The install is small; a cold one is cheap.
+      # wrote. The install is small; a cold one is cheap. And no npm cache either:
+      # setup-node turns one on by itself when the checkout's package.json, the
+      # PR's here, names npm.
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
 
       - name: Install review tooling
         run: |
@@ -283,6 +286,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
 
       - name: Install review tooling
         if: needs.review-gate.outputs.replay_sha != ''
@@ -306,9 +310,9 @@ jobs:
 
       # The action would install the CLI with `curl | bash`, unchecked. Download
       # the version it installs, hold it to a hash, and run that one binary for
-      # the probe and the review. A bump of the action bumps all three values.
+      # the probe and the review, both through bin/claude-guarded.sh. A bump of
+      # the action bumps all three values.
       - name: Pin Claude Code
-        id: claude-code
         env:
           CLAUDE_URL: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.336.tgz
           CLAUDE_SHA256: d34581cc521bc47fdc4882a580388edee8cc350219c57c77896a2d8e17d42260
@@ -319,7 +323,7 @@ jobs:
           mkdir "$RUNNER_TEMP/claude-code"
           path=$(bash "$REVIEW_TOOLING/bin/install-claude.sh" "$RUNNER_TEMP/claude-code")
           chmod -R a-w "$RUNNER_TEMP/claude-code"
-          echo "path=$path" >> "$GITHUB_OUTPUT"
+          echo "CLAUDE_PINNED=$path" >> "$GITHUB_ENV"
 
       # The PR head, as the gate resolved it: see the gate's checkout. A head
       # that moved since the gate ran is a different review than the gate's
@@ -499,13 +503,14 @@ jobs:
           sudo cp "$RUNNER_TEMP/lock.json" "$lock"
 
       # One Haiku call under the same settings, plus a rule for the probe's
-      # script, before the review is billed: a sandbox that cannot start, or lets
-      # a write into .git/hooks, fails the job and leaves the PR "not reviewed".
-      # The rule is gone before the review starts.
+      # script, before the review is billed: a sandbox that cannot start or lets
+      # a write into .git/hooks, or a git-guard that lets a push, a config or a -C
+      # through, fails the job and leaves the PR "not reviewed". The rule is gone
+      # before the review starts.
       - name: Probe the sandbox
         timeout-minutes: 5
         env:
-          CLAUDE_BIN: ${{ steps.claude-code.outputs.path }}
+          CLAUDE_BIN: ${{ env.REVIEW_TOOLING }}/bin/claude-guarded.sh
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           DISABLE_AUTOUPDATER: "1"
           GH_TOKEN: ${{ github.token }}
@@ -531,8 +536,9 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          # The probed binary; without it the action installs its own.
-          path_to_claude_code_executable: ${{ steps.claude-code.outputs.path }}
+          # The probed launcher, which runs the pinned binary with git-guard on
+          # PATH; without it the action installs its own.
+          path_to_claude_code_executable: ${{ env.REVIEW_TOOLING }}/bin/claude-guarded.sh
           prompt: |
             /review:pr-ci-review
 
@@ -645,6 +651,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
 
       - name: Install review tooling
         run: |

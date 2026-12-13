@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The `git` the model's session finds first on PATH, through claude-guarded.sh:
+# the review's seven read verbs, run from inside the checkout, under a git
+# environment nothing inherited can redirect. A refusal says
+# `git-guard: refused`, which probe-payload.sh looks for. Env: GITHUB_WORKSPACE.
+set -euo pipefail
+
+refuse() {
+  echo "git-guard: refused: $1" >&2
+  exit 126
+}
+
+# The first argument is the verb, so no global option (-C, -c, --git-dir) passes.
+case "${1-}" in
+  diff | status | log | show | rev-parse | rev-list | merge-base) ;;
+  *) refuse "git ${1-} is not one of the review's read verbs" ;;
+esac
+
+workspace=$(cd "$GITHUB_WORKSPACE" && pwd -P)
+case "$(pwd -P)/" in
+  "$workspace"/*) ;;
+  *) refuse "not inside the checkout" ;;
+esac
+
+for arg in "$@"; do
+  # --ou*: git takes --output by any unambiguous prefix, and it writes a file.
+  case "$arg" in
+    --no-index* | --ou*) refuse "$arg" ;;
+  esac
+  # A path outside the checkout turns `git diff` into --no-index by itself.
+  if [ "$1" = diff ]; then
+    case "/$arg/" in
+      //* | /~* | */../*) refuse "$arg leaves the checkout" ;;
+    esac
+  fi
+done
+
+for name in "${!GIT_@}"; do unset "$name"; done
+export GIT_DIR="$workspace/.git" GIT_WORK_TREE="$workspace"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+exec /usr/bin/git "$@"

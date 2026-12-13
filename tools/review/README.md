@@ -48,7 +48,9 @@ every repo and skill grant and allow only read verbs, with no `git checkout`/`gi
 checkout or in `.git/hooks`, or reach any host but GitHub's API; before each review
 `bin/probe-sandbox.sh` has one Haiku call show that the sandbox starts and refuses the hooks
 write, with the same Claude Code binary as the review, which `bin/install-claude.sh` holds to
-a sha256; the file tools may not read `/proc` or `/sys`; these scripts run from a copy of the base branch's
+a sha256, and both start it through `bin/claude-guarded.sh`, so the session's `git` is
+`bin/git-guard/git`: the seven read verbs, inside the checkout, under a pinned git
+environment, and the probe fails unless it refuses `push`, `config` and `-C`; the file tools may not read `/proc` or `/sys`; these scripts run from a copy of the base branch's
 `tools/review` (`git archive` of the base ref), never the PR's, so a PR cannot change the code
 that holds a write token; the model runs in a job whose own token has read scopes only and
 no `id-token`, so the action cannot mint an app token, the gate (preflight) and the poster in jobs of

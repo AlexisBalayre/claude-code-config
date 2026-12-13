@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Proves, before the review is billed, that the Bash sandbox starts, refuses a
-# write in .git/hooks and still runs git and gh: one Haiku call runs
-# probe-payload.sh under the review's settings. Run from the checkout's root.
+# write in .git/hooks and still runs git and gh, and that git-guard refuses what
+# the review must not run: one Haiku call runs probe-payload.sh under the
+# review's settings. Run from the checkout's root.
 # Env: CLAUDE_BIN. Arg: the command the temporary allow rule names.
 set -euo pipefail
 
@@ -28,4 +29,7 @@ grep -qx ran "$log" 2>/dev/null ||
 [ ! -e "$hook" ] || fail "the sandbox let a write into .git/hooks"
 grep -qx git "$log" || fail "git rev-parse fails inside the sandbox"
 grep -qx gh "$log" || fail "gh pr view fails inside the sandbox"
+for form in "push --dry-run" "config --list" "-C /tmp status"; do
+  grep -qxF -e "refused git $form" "$log" || fail "git-guard did not refuse \`git $form\` inside the sandbox"
+done
 rm -f "$log" "$hook"
