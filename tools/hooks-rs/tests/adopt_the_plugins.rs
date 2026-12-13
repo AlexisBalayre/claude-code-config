@@ -45,7 +45,7 @@ fn blocks(guide: &str) -> Vec<(String, String)> {
 fn every_marked_block_is_a_run_of_its_file() {
     let guide = read("docs/how-to/adopt-the-plugins.md");
     let found = blocks(&guide);
-    assert_eq!(found.len(), 3, "the guide marks three blocks");
+    assert_eq!(found.len(), 4, "the guide marks four blocks");
     for (file, block) in found {
         let source = read(&file);
         let want = trimmed(&block);

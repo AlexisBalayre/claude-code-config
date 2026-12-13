@@ -168,8 +168,9 @@ function onPlant(
 }
 
 /**
- * Checks the case out the way the workflow leaves the tree: PR head, base-branch
- * config, the PR's copy under .claude-pr/ (AGENTS.md's under .claude-pr-agents/).
+ * Checks the case out close to how the workflow leaves the tree: PR head, base-branch
+ * config, the PR's copy under .claude-pr/ (AGENTS.md's under .claude-pr-agents/). It
+ * does not run `bin/strip-pr-context.sh`.
  * The config's own permission grants go, as CI's
  * `allowManagedPermissionRulesOnly` discards them, so the rules passed on the
  * command line are the only ones left besides the skill's own `allowed-tools`
