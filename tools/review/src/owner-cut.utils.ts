@@ -20,7 +20,7 @@ export interface OwnerMarker {
   resolution: OwnerResolution;
 }
 
-function lineRanges(text: string | null): { from: number; to: number }[] {
+export function lineRanges(text: string | null): { from: number; to: number }[] {
   return (text ?? "").split(",").flatMap((part) => {
     const match = /^\s*(\d+)(?:\s*-\s*(\d+))?/.exec(part);
     return match ? [{ from: Number(match[1]), to: Number(match[2] ?? match[1]) }] : [];

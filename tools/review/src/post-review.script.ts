@@ -4,7 +4,14 @@ import { commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
 import { carryOwnerCuts, standingMarkers } from "./owner-cut.utils";
 import { positiveInt } from "./preflight.utils";
 import { storedRecords } from "./prior-records.utils";
-import { bodyLines, commentBody, DEFAULT_MAX_MINORS, openPriors, outcomeDescription } from "./review-body.utils";
+import {
+  bodyLines,
+  commentBody,
+  DEFAULT_MAX_MINORS,
+  mergeDuplicateFindings,
+  openPriors,
+  outcomeDescription,
+} from "./review-body.utils";
 import { noVerdictReason } from "./review-completeness.utils";
 import { type Finding, postedRecordSchema, type ReviewSummary, reviewSummarySchema } from "./review-metrics.schemas";
 
@@ -37,7 +44,7 @@ function parseSummary(raw: string): ReviewSummary | null {
   if (!raw.trim()) return null;
   try {
     const result = reviewSummarySchema.safeParse(JSON.parse(raw));
-    if (result.success) return result.data;
+    if (result.success) return { ...result.data, findings: mergeDuplicateFindings(result.data.findings) };
     warn(`structured output did not match the schema: ${result.error.message}`);
   } catch {
     warn("structured output was not valid JSON");
@@ -216,7 +223,7 @@ function main(): void {
   const stepOutcome = env.REVIEW_STEP_OUTCOME ?? "";
   const parsed =
     stepOutcome === "" || stepOutcome === "success" ? parseSummary(env.REVIEW_STRUCTURED_OUTPUT ?? "") : null;
-  const noVerdict = noVerdictReason(parsed, stepOutcome);
+  const noVerdict = noVerdictReason(parsed, stepOutcome, env.REVIEW_EXECUTION_FILE);
   const summary = parsed && !noVerdict ? withOwnerCuts(parsed, repository, prNumber) : parsed;
   // A round with no verdict asks for a re-run, which raises any findings it
   // carries again, so anchoring them now would put each one on the diff twice.
