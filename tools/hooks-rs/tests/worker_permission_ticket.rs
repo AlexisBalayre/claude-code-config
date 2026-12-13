@@ -111,6 +111,28 @@ fn a_read_tool_reads_the_workers_own_ticket_with_the_read_keys_alone() {
 }
 
 #[test]
+fn a_set_tool_keeps_reads_and_writes_in_the_workers_own_repository() {
+    let lines = PREFIXED
+        .replace("\"fields limit\"", "\"owner repo\"")
+        .replace("\"id body\"", "\"id body owner\"");
+    let ticket = prefixed("wpt-prefixed-repo", &lines);
+    for (tool, input) in [
+        (READ, json!({"id": "T-12", "owner": "o", "repo": "repo"})),
+        (TOOL, json!({"id": "T-12", "owner": "o"})),
+    ] {
+        let verdict = ticket.ask(tool, input.clone());
+        assert_eq!(
+            verdict.behavior, "allow",
+            "{tool} {input}: {}",
+            verdict.message
+        );
+    }
+    ticket.assert_grant_route(READ, json!({"id": "T-12", "owner": "x", "repo": "repo"}));
+    ticket.assert_grant_route(READ, json!({"id": "T-12", "owner": "o", "repo": "other"}));
+    ticket.assert_grant_route(TOOL, json!({"id": "T-12", "owner": "x"}));
+}
+
+#[test]
 fn with_no_write_tool_the_bare_number_rule_stays_and_no_tool_reads() {
     let ticket = prefixed(
         "wpt-no-tool",
