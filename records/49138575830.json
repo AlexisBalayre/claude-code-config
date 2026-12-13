@@ -1,0 +1,110 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T17:14:23.854Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49138575830",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49138575830",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f15fa74cc3e749581247fb98219b8f79e02ea69a",
+  "source": "pr",
+  "pr_number": 409,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "020d4bf6622d0751cfdb47baf70ecbccd55c7ecc",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "64-76",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the new `writes` loop rewrites `>>`, `&>` and `>&` so that `split_commands` sees an explicit fd. No test shows that one of these redirecting to a real file still counts as a write. Line 117 covers only plain `>` to a real file (`echo cmd > same.sh; bash same.sh`). Line 106 covers `bash same.sh > out.log`. The new `a_redirect_to_nowhere_is_no_write` test covers only the `none` direction. The suite still passes a mutant that matches only `\">\"` in the rewrite, or one that treats `>>`, `&>` and `>&` as discardable. In that case `echo x >> same.sh; bash same.sh` would stop asking and would run an unreviewed script.",
+      "body": "**Test adequacy:** the new rewrite in `writes()` handles `>>`, `&>` and `>&`, but every test of it asserts only the `none` direction (`a_redirect_to_nowhere_is_no_write`). The only real-file write tests use a plain `>` (`echo cmd > same.sh; bash same.sh` in `a_trunk_script_that_another_command_can_write_asks`, and `bash same.sh > out.log`).\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f15fa74cc3e749581247fb98219b8f79e02ea69a/tools/hooks-rs/src/unreviewed_script.rs#L64-L76\n\nValidation traced this. A mutant that leaves these words un-rewritten fails closed, and the `/dev/null` tests catch it. But a mutant that skips `>>`, `&>` and `>&` instead of pushing them survives every test:\n- `ls >>/dev/null` becomes `ls /dev/null` and `echo x >&2` becomes `echo x 2`, which are still read-only, so the `none` cases pass.\n- `echo x >> same.sh; bash same.sh` becomes `echo x same.sh`, which counts as no write. The call then runs a script that the `>>` is about to change, with no ask.\n\nThat is the unsafe direction, in code this delta added. Pin it with real-file cases, for example in `tools/hooks-rs/tests/worker_secrets.rs`:\n\n```rust\n#[test]\nfn a_redirect_to_a_file_is_a_write() {\n    Scripts::new(\"to-file\").expect(\n        \"ask\",\n        &[\n            \"echo x >> same.sh; bash same.sh\",\n            \"ls &> same.sh; bash same.sh\",\n            \"echo x >& same.sh; bash same.sh\",\n            \"echo x 2>> same.sh; bash same.sh\",\n        ],\n    );\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "11-18",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A backslash at the end of a `#` comment is no continuation in bash: the comment swallows it and the newline still ends the command. Here `.replace(\"\\\\\\n\", \"\")` joins the lines, and `shell_words` knows no comments, so in `ls # tidy up \\` + newline + `bash new.sh` (or a commented-out flag line inside a multi-line command) the `bash new.sh` becomes arguments of `ls` and runs without an ask. To fix it, end an unquoted word-initial `#` at the next raw newline before joining continuations, or ask whenever a word starts with `#`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-secrets.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The \"A script no reviewer saw\" section still says the call is split \"at newlines, `;`, `&&`, `||`, `|` and `&`\", but the code now splits at `|&` too (`a_pipe_of_both_streams_ends_a_command`). Add `|&` here and in the PR body's matching sentence.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "131-134",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_newline_after_an_escaped_backslash_ends_a_command` pins the `\\\\` stash step, but nothing pins the restore (`.replace('\\0', r\"\\\\\")`). Dropping it leaves a NUL in the word and every asserted outcome stays the same. A case such as `bash \\\\` + newline + `new.sh` would make the restore matter.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.5676143,
+  "duration_ms": 246297,
+  "num_turns": 12,
+  "tokens": {
+    "input": 12,
+    "output": 10758,
+    "cache_read": 270257,
+    "cache_creation": 46033,
+    "total": 327060
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 34,
+      "output": 34934,
+      "cache_read": 388325,
+      "cache_creation": 86590,
+      "cost_usd": 1.3475300000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 8179,
+      "cache_read": 140198,
+      "cache_creation": 49689,
+      "cost_usd": 0.2200843
+    }
+  ],
+  "permission_denials": []
+}
