@@ -1,0 +1,145 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T20:41:18.179Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49160335723",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49160335723",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a6772ab2e5be6aa101142f0c503e2092c2d704f0",
+  "source": "pr",
+  "pr_number": 427,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "19-21",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The test now reads `../../../hooks-rs/tests/fixtures/kept-verdict.txt`, a file outside `tools/review`. The repo's own docs tell other projects to copy `tools/review` and not the crate. In those copies `pnpm --dir tools/review test` fails with ENOENT, and so does the required `Review tooling` check (`review-tooling.yml`), which always runs the tests on a push to main.",
+      "body": "**The `tools/review` test suite now needs `tools/hooks-rs`, which copied projects do not have.**\n\nThe `keptDescription` test reads ready-check's fixture from inside the Rust crate, with no existence check:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a6772ab2e5be6aa101142f0c503e2092c2d704f0/tools/review/test/unit/kept-verdict-utils.test.ts#L19-L21\n\nThe package is documented as standalone and copied without the crate:\n- `tools/review/vitest.config.ts:4-5`: \"Self-contained ... rides along in repos that are not pnpm workspaces\".\n- `tools/review/README.md:58-64`: \"deliberately standalone ... drops into any repo layout\". It says to verify with `pnpm --dir tools/review test`.\n- `docs/how-to/adopt-the-plugins.md:64`: \"Copy `tools/review/` from this template into your project, whole\". That setup has no `tools/hooks-rs/`.\n- `docs/how-to/move-to-the-plugins.md:22,36` tells a template copy to delete `tools/hooks-rs/`. It keeps `review-tooling.yml`, which sets `run=true` on any non-PR event (`:44-46`) and then runs `pnpm --dir tools/review test` (`:90-92`).\n\nIn both flows `readFileSync` throws ENOENT. Locally the suite goes red, and in a migrated copy the `Review tooling` check fails on the next push to main. The same coupling forced the cross-tree pathspec added to `.github/workflows/review-tooling.yml:49`.\n\nPossible fixes:\n- Keep the shared line inside the package that ships, e.g. `tools/review/test/fixtures/kept-verdict.txt`. The crate, which is template-only, then reads it with `include_str!(\"../../review/test/fixtures/kept-verdict.txt\")` in `tools/hooks-rs/tests/ready_check.rs`. Add that path to `hooks-rs.yml`'s `paths:` and drop the cross-tree entry from `review-tooling.yml`.\n- Or inline the literal in the TS test and keep the drift check on the Rust side only.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/REVIEW.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "REVIEW.md §1 keeps \"the verdict is kept, never chained from a head that was itself kept\" (true only for the nit-only push) right beside the new \"`<sha>` being the reviewed head even through several kept pushes\" (rebase keeps do chain). Read together, the two clauses look contradictory; scope the first to the nit-only push, e.g. \"a nit-only push is never kept from a head that was itself kept\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "126-133",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `carryOverVerdict` doc comment still says the kept description \"names the old head\", but `keptDescription` now keeps the sha already in a kept old head's description. In a chained rebase keep it names the originally reviewed head, so this PR made the comment stale.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-tooling.yml",
+      "line": "50",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The skip message still reads \"The PR leaves tools/review and its workflows alone\", but the path filter on line 49 now also covers `tools/hooks-rs/tests/fixtures/kept-verdict.txt`, so the message no longer describes everything the skip checks.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "190-235",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two edge cases have no test. Nothing feeds a SUCCESS `Verdict kept from 0123456` status with no `; `, so dropping the `split_once(\"; \")` requirement passes the suite. No test names a sha that shares a prefix with the newest round's oid without equalling it, so a `starts_with` match in place of equality would also pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "254-262",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The chained-keep test only runs through the generic `run(samePush, …)` stub, so nothing pins the same reviewed-head naming on the nit-only keep path (the `minorOnlyPush` closure in `review-preflight.script.ts`). That path shares `carry`, so the risk is low.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/board.rs",
+      "line": "372-383",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`marks_a_kept_verdict_that_names_an_older_round_stale` re-checks the older-round decision that `fails_a_kept_verdict_that_names_an_older_round` already pins through the same `evaluate`. All it adds is the board's `(stale)` label; delete it (-13 lines) unless that label is worth pinning separately.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.0043405000000005,
+  "duration_ms": 400877,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 15462,
+    "cache_read": 361647,
+    "cache_creation": 63515,
+    "total": 440638
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 160,
+      "output": 69042,
+      "cache_read": 3298052,
+      "cache_creation": 278663,
+      "cost_usd": 3.6249503999999995
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 10686,
+      "cache_read": 238721,
+      "cache_creation": 99436,
+      "cost_usd": 0.37939010000000006
+    }
+  ],
+  "permission_denials": []
+}
