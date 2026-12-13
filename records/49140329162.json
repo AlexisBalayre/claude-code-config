@@ -1,0 +1,78 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T17:28:19.271Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49140329162",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49140329162",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0f591d9d2791476f852575b6fafeab047f3952b5",
+  "source": "pr",
+  "pr_number": 410,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "663052bb13d92e13ef1b76ce57a547e64f23df52",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/core/skills/file-ticket/SKILL.md",
+      "line": "29",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The rule says to proceed only if `gh repo view --json visibility` \"prints `PRIVATE`\", but that command prints JSON (`{\"visibility\":\"PRIVATE\"}`), not the bare word. A literal reader can only over-withhold, so the rule still fails closed. To make the text match the output, use `gh repo view --json visibility --jq .visibility`, which prints the bare value.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5683300000000001,
+  "duration_ms": 65099,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 3069,
+    "cache_read": 188905,
+    "cache_creation": 31756,
+    "total": 223740
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 18,
+      "output": 6650,
+      "cache_read": 228895,
+      "cache_creation": 49978,
+      "cost_usd": 0.5240090000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 807,
+      "cache_read": 12455,
+      "cache_creation": 13999,
+      "cost_usd": 0.044321
+    }
+  ],
+  "permission_denials": []
+}
