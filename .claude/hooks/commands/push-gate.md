@@ -3,6 +3,7 @@
 Fires on: `PreToolUse(Bash)`
 
 Asks the user before a push that can create a branch on `origin`, unless the branch is listed in `$AGENT_APPROVED_PLANS`, and before a `gh` call that can merge.
+The lead's `merge-poll` drops a merged PR's line and `worktree-remove` a deleted branch's, each from the state directory's `approved-plans` and from another file `$AGENT_APPROVED_PLANS` names.
 Only a plain `git push origin <branch>`, alone in its call, can skip the prompt.
 
 `push-gate` also asks in these cases:
