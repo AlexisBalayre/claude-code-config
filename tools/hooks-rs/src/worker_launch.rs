@@ -135,11 +135,21 @@ const DENIED_READS: [&str; 25] = [
     "~/.azure",
 ];
 
-/// The paths a worker's sandbox hides from reads, as `Read` deny patterns: `.claude/settings.json`
-/// names the same four, and a deny added there must be added here too. The launch denies them
-/// as well, and `worker-merge` reads the list to leave such a path to the lead.
-pub(crate) const HIDDEN_NAMES: [&str; 4] =
-    [".env*", "secrets.env*", "secrets.*.env", "**/credentials*"];
+/// The paths a worker's sandbox hides from reads, as `Read` deny patterns: a deny added to
+/// `.claude/settings.json` must be added here too. The launch denies them in the worktree and at
+/// the top of the main checkout and of every other worktree, and `worker-merge` leaves such a path
+/// to the lead.
+/// A nested env file is named whole: a glob would hide a tracked `.env.example`.
+pub(crate) const HIDDEN_NAMES: [&str; 8] = [
+    ".env*",
+    "secrets.env*",
+    "secrets.*.env",
+    "**/credentials*",
+    "**/.env",
+    "**/.env.local",
+    "**/.env.*.local",
+    "**/secrets.env",
+];
 
 // The variables that move one of those stores, each with what it moves under the path it names.
 // npm reads its own in either case. KUBECONFIG holds a colon-separated list.
@@ -689,6 +699,8 @@ pub fn run(args: &[String]) {
     // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
     // missing file stops the launch: falling back to no server would hide the mistake. The file
     // is read once, and claude gets a copy of the text that was checked.
+    // The file can hold tokens: the worker is denied it, and what it links to.
+    let mut mcp_files = Vec::new();
     let mcp_config = match config.get("WORKER_MCP_CONFIG").trim() {
         "" => r#"{"mcpServers":{}}"#.to_owned(),
         value if value.starts_with('{') => value.to_owned(),
@@ -699,6 +711,14 @@ pub fn run(args: &[String]) {
                     "WORKER_MCP_CONFIG names {}, which is no file",
                     path.display()
                 ));
+            }
+            // By components, which drops a `./` that no rule would match.
+            let path: PathBuf = path.components().collect();
+            mcp_files.push(path.display().to_string());
+            if let Ok(real) = path.canonicalize() {
+                if real != path {
+                    mcp_files.push(real.display().to_string());
+                }
             }
             std::fs::read_to_string(&path).unwrap_or_default()
         }
@@ -767,11 +787,20 @@ pub fn run(args: &[String]) {
         .display()
         .to_string();
     // The lead's list of private names for `audit --terms` lives in private/: a worker that read
-    // it could write around the audit, or post the names in a comment on its own issue. Denied
-    // whole, as launch/ is: on Linux a rename over a file denied by itself removes that deny
-    // from a running worker.
+    // it could write around the audit, or post the names in a comment on its own issue. launch/
+    // holds each worker's copy of the MCP config, which can hold tokens. Both are denied whole:
+    // on Linux a rename over a file denied by itself removes that deny from a running worker.
     let mut denied_reads = denied_reads;
-    denied_reads.push(format!("{work}/private"));
+    denied_reads.extend([format!("{work}/private"), format!("{work}/launch")]);
+    denied_reads.extend(mcp_files);
+    // The relative names above reach the worker's own worktree alone. `.worktrees/*` covers a
+    // worktree made after this launch too. No `**` under the root: it would reach into `.git/`,
+    // where a ref named `credentials-x` must stay readable.
+    for name in HIDDEN_NAMES {
+        let name = name.strip_prefix("**/").unwrap_or(name);
+        denied_reads.push(format!("{root}/{name}"));
+        denied_reads.push(format!("{root}/.worktrees/*/{name}"));
+    }
     let tmux = || {
         let mut command = Command::new("tmux");
         command.arg("-S").arg(&socket).stderr(Stdio::inherit());
