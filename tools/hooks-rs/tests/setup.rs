@@ -12,7 +12,13 @@ const CURL: &str = r#"#!/bin/sh
 for url; do :; done
 echo "$url" >>"$T/curl.log"
 case $url in
-  */releases/latest) echo "${url%/latest}/tag/v${FAKE_LATEST:-9.9.9}"; exit 0 ;;
+  */releases/latest)
+    [ "$FAKE_LATEST" = fail ] && { echo 'curl: (6) Could not resolve host: releases.example' >&2; exit 6; }
+    # The tag's page shows only when curl follows redirects and prints the last URL.
+    case "$1 $*" in
+      -*L*"-w %{url_effective}"*) echo "${url%/latest}/tag/v${FAKE_LATEST:-9.9.9}" ;;
+    esac
+    exit 0 ;;
   */SHA256SUMS)
     case $FAKE_SUMS in
       absent) echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
@@ -20,7 +26,12 @@ case $url in
       other) sum=$(printf '%064d' 0) ;;
       *) sum=$( (shasum -a 256 2>/dev/null || sha256sum) <"$T/asset" | cut -d' ' -f1) ;;
     esac
-    echo "$sum  claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+    name=claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)
+    case $FAKE_SUMS in
+      elsewhere) echo "$sum  claude-hooks-plan9-mips" ;;
+      star) echo "$sum *$name" ;;
+      *) echo "$sum  $name" ;;
+    esac
     exit 0 ;;
 esac
 case $FAKE_CURL in
@@ -204,6 +215,12 @@ fn refuses_a_binary_it_cannot_check_without_running_it() {
     // name, the sums, the latest tag, what it says.
     let rows = [
         ("unlisted", "other", "9.9.9", "does not match SHA256SUMS"),
+        (
+            "other-asset",
+            "elsewhere",
+            "9.9.9",
+            "does not match SHA256SUMS",
+        ),
         ("sums-error", "fail", "2.0.0", "could not fetch SHA256SUMS"),
         ("sums-absent", "absent", "2.0.1", "has no SHA256SUMS"),
         ("sums-absent-ten", "absent", "10.0.0", "has no SHA256SUMS"),
@@ -221,6 +238,30 @@ fn refuses_a_binary_it_cannot_check_without_running_it() {
         assert!(!part.exists(), "{name}");
         assert_eq!(repo.kept().as_deref(), Some("seeded"), "{name}");
     }
+}
+
+#[test]
+fn a_binary_mode_sha256sums_line_is_accepted() {
+    let repo = latest("setup-sums-binary-mode", None);
+    let mut command = repo.command("0", "fail");
+    command.env("FAKE_SUMS", "star");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("fetched"), "{}", out.text());
+}
+
+#[test]
+fn an_unreadable_latest_tag_downloads_nothing() {
+    let repo = latest("setup-latest-error", Some(1));
+    let mut command = repo.command("0", "ok");
+    command.env("FAKE_LATEST", "fail");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("built"), "{}", out.text());
+    assert_eq!(
+        fs::read_to_string(repo.path("curl.log")).expect("a curl call"),
+        "https://releases.example/releases/latest\n"
+    );
 }
 
 #[test]

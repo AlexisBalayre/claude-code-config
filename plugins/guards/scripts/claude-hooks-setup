@@ -2,7 +2,7 @@
 # Fetch the claude-hooks release named in this plugin's PIN into the current project, and install
 # the git pre-commit and pre-push hooks that run it. Run from the project: sh <plugin>/scripts/claude-hooks-setup
 # It builds nothing and runs nothing it downloaded. It keeps a binary only when the release's
-# SHA256SUMS lists it and, with a gh that can verify, release.yml attested it; a release up to
+# SHA256SUMS lists it and, with a gh that can verify, release.yml on main attested it; a release up to
 # v2.0.0 carries no SHA256SUMS and passes with a warning. HOOKS_RELEASE_URL overrides the release
 # download base, for a test.
 set -eu
@@ -44,7 +44,8 @@ refuse() {
   exit 1
 }
 
-# Where gh can verify, the download must carry an attestation that release.yml signed.
+# Where gh can verify, the download must carry an attestation that release.yml signed on main: the
+# identity is matched whole, since any branch can rewrite its own copy of the workflow.
 attest() {
   command -v gh >/dev/null 2>&1 || return 0
   if ! gh attestation verify --help >/dev/null 2>&1 || ! gh auth token --hostname github.com >/dev/null 2>&1; then
@@ -52,8 +53,8 @@ attest() {
     return 0
   fi
   repo=AlexisBalayre/claude-code-config
-  GH_HOST=github.com gh attestation verify "$bin.part" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" >&2 ||
-    refuse "no attestation of release.yml for $asset $tag"
+  GH_HOST=github.com gh attestation verify "$bin.part" --repo "$repo" --cert-identity "https://github.com/$repo/.github/workflows/release.yml@refs/heads/main" >&2 ||
+    refuse "no attestation of release.yml on main for $asset $tag"
 }
 
 curl -fsSL "$@" -o "$bin.part" "$base/$tag/$asset" || refuse "no $asset in release $tag"

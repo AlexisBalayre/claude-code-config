@@ -22,7 +22,7 @@ const GH: &str = r#"#!/bin/sh
 echo "$@" >>"$0.log"
 case "$FAKE_GH $*" in
   "old attestation verify --help" | "logged-out auth token"*) exit 1 ;;
-  "refuse attestation verify "*--signer-workflow*) exit 1 ;;
+  "refuse attestation verify "*--cert-identity*) exit 1 ;;
 esac
 "#;
 
@@ -408,12 +408,12 @@ fn a_sha256sums_that_cannot_be_fetched_is_refused_not_skipped() {
 }
 
 #[test]
-fn gh_verifies_the_download_against_the_release_workflow() {
+fn gh_verifies_the_download_against_the_release_workflow_on_main() {
     let world = World::new("setup-attested", Some(GOOD));
     let out = world.setup();
     assert!(out.status.success(), "{}", stderr(&out));
     let log = world.gh_log();
-    let call = "attestation verify .claude/bin/claude-hooks.part --repo AlexisBalayre/claude-code-config --signer-workflow AlexisBalayre/claude-code-config/.github/workflows/release.yml\n";
+    let call = "attestation verify .claude/bin/claude-hooks.part --repo AlexisBalayre/claude-code-config --cert-identity https://github.com/AlexisBalayre/claude-code-config/.github/workflows/release.yml@refs/heads/main\n";
     assert!(log.contains(call), "{log}");
 }
 
@@ -440,7 +440,7 @@ fn a_gh_that_cannot_verify_leaves_the_checksum_alone_with_a_warning() {
             .unwrap();
         assert!(out.status.success(), "{fake}: {}", stderr(&out));
         assert!(stderr(&out).contains("checksum alone"), "{}", stderr(&out));
-        assert!(!world.gh_log().contains("--signer-workflow"), "{fake}");
+        assert!(!world.gh_log().contains("--cert-identity"), "{fake}");
     }
 }
 
@@ -467,6 +467,49 @@ fn without_gh_the_checksum_alone_applies() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("checksum alone"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_binary_mode_sha256sums_line_is_accepted() {
+    let world = World::new("setup-sums-binary-mode", Some(GOOD));
+    let line = format!("{} *{}\n", sha256(GOOD), asset());
+    std::fs::write(world.dir.path().join("release/v9.9.9/SHA256SUMS"), line).unwrap();
+    let out = world.setup();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn an_https_404_for_sha256sums_reads_as_absent() {
+    let world = World::new("setup-sums-404", None);
+    world.publish_unlisted("v2.0.0", GOOD);
+    let curl = format!(
+        "#!/bin/sh\ncase \"$*\" in *SHA256SUMS) echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;; esac\nexec {} \"$@\"\n",
+        find_on_path("curl").display()
+    );
+    executable(&world.dir.path().join("bin/curl"), &curl);
+    let out = world.setup();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("unverified"), "{}", stderr(&out));
+}
+
+#[test]
+fn the_default_sha256sums_fetch_is_limited_to_https_too() {
+    let world = World::new("setup-https-sums", None);
+    let log = world.dir.path().join("curl-args");
+    let curl = format!(
+        "#!/bin/sh\ncase \"$*\" in *SHA256SUMS) echo \"$@\" >{}; exit 6 ;; esac\nwhile [ \"$1\" != -o ]; do shift; done\necho x >\"$2\"\n",
+        log.display()
+    );
+    executable(&world.dir.path().join("bin/curl"), &curl);
+    let fakes = world.dir.path().join("bin");
+    let mut path = fakes.into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let out = world.command(&path).output().unwrap();
+    assert!(!out.status.success());
+    let args = std::fs::read_to_string(&log).unwrap();
+    assert!(args.contains("--proto =https --tlsv1.2"), "{args}");
 }
 
 const GOOD: &str = "#!/bin/sh\nexit 0\n";
