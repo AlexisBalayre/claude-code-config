@@ -1,0 +1,87 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T22:02:59.437Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49169525520",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49169525520",
+  "actor": "AlexisBalayre",
+  "commit_sha": "44b606be338e4fa7b22a8274760845d013d087bd",
+  "source": "pr",
+  "pr_number": 431,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "4cbe6e355d1285cf0332f0aa8463c17ef126ae99",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "323-325",
+      "description": "The trunk is read from `project_dir()`, which is `CLAUDE_PROJECT_DIR` or else `\".\"`. Transcript discovery doesn't work that way: it finds the main checkout from any directory through `files(None)` → `anchor_here()`. So if a user runs the command by hand from anywhere except the checkout root, it never sees the configured `GIT_TRUNK` and falls back to `\"main\"`. On a repo whose trunk is not `main`, the lead's trunk work then gets spread over the PRs the lead linked.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/cost_retro.rs",
+      "line": "291",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No cost-retro test covers the point of switching to Config::load_main: a run started from a linked worktree (or with the profile only in the main checkout) should read the main checkout's GIT_TRUNK. The trunk test only covers a subdirectory of the main checkout. Reverting load_main to a worktree-local read would pass whenever the worktree has no profile or an identical one. Add a test that does `git init`, commits, then `git worktree add` a sibling, writes `GIT_TRUNK=develop` only in the main profile, runs cost-retro from the worktree, and asserts the `develop` row. Outside a git repo, `load_main` falls back to `dir`'s own profile (also untested here).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.9502341000000001,
+  "duration_ms": 82238,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 6481,
+    "cache_read": 264909,
+    "cache_creation": 43088,
+    "total": 314490
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 36,
+      "output": 11563,
+      "cache_read": 470524,
+      "cache_creation": 69032,
+      "cost_usd": 0.7999328000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 4087,
+      "cache_read": 126753,
+      "cache_creation": 38688,
+      "cost_usd": 0.15030130000000003
+    }
+  ],
+  "permission_denials": []
+}
