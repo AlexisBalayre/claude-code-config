@@ -210,9 +210,14 @@ jobs:
       # The ticket crosses to the model job as a file, never a job output or an
       # env value, which the log of a public repository would print. A broken
       # script costs the ticket, not the review.
+      # Only for a PR the repository's own people opened: an outside author names
+      # the ticket through their PR, and the review quotes it in public.
       - name: Read the ticket
         id: ticket
-        if: steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
+        if: >-
+          steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true' &&
+          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+          github.event.pull_request.author_association || github.event.issue.author_association)
         continue-on-error: true
         timeout-minutes: 3
         env:

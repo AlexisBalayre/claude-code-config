@@ -47,7 +47,9 @@ function main(): void {
     killSignal: "SIGKILL",
     maxBuffer: 1024 * 1024,
   });
-  if (run.status !== 0) {
+  // Output past `maxBuffer` kills the script; what was read is still the ticket, to be cut.
+  const overflowed = (run.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS";
+  if (run.status !== 0 && !overflowed) {
     const why = run.error?.message ?? `exit ${run.status ?? run.signal}`;
     process.stdout.write(`::warning::REVIEW_TICKET_SCRIPT failed (${why}); no ticket\n`);
     return;

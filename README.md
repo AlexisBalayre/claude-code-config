@@ -94,14 +94,15 @@ git push origin "$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 're
 **Tickets in another tracker.** The review reads the GitHub issues a PR closes or links. For a
 tracker such as `T-123`, commit a bash script that prints the PR's ticket, name it in
 `REVIEW_TICKET_SCRIPT` (`.claude/project.env`), and store a read-only token of that tracker:
-`gh secret set REVIEW_TICKET_TOKEN`. The script and the key are read from the default branch. The
+`gh secret set REVIEW_TICKET_TOKEN`. The script and the key are read from the default branch, and
+the script runs only for a PR that the owner, a member or a collaborator opened. The
 script gets the PR number as `$1`, an empty directory and only `PATH`, `HOME` and
 `REVIEW_TICKET_TOKEN`, so it names the repository itself and has no GitHub token. Its first
 64,000 bytes are the round's ticket; a script that fails, or prints nothing, leaves the review
 without one. The review quotes ticket lines on the PR, and the run's artifacts hold the ticket
 for a day: on a public repository that publishes a private tracker's text.
 
-The review bills whoever's token that secret holds, so the job runs **only when the actor is the
+The review bills whoever's token `CLAUDE_CODE_OAUTH_TOKEN` holds, so the job runs **only when the actor is the
 repository owner**: the person who opened or pushed to the PR, or who commented `@claude review`.
 A PR from anyone else is skipped, spending nothing, and so is a re-run anyone else starts. Widen
 or narrow that gate in the job's `if:` and in the workflow's `concurrency.group`, which repeats

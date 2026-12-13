@@ -92,6 +92,18 @@ describe("the review's ticket script", () => {
     expect(step.ticket).toBe(`${"a".repeat(64_000)}\n[ticket cut at 64000 bytes]\n`);
   });
 
+  it("cuts a ticket too long to buffer, rather than dropping it", () => {
+    const step = ticketStep(withScript("head -c 2000000 /dev/zero | tr '\\0' a\n"));
+
+    expect(step.ticket).toBe(`${"a".repeat(64_000)}\n[ticket cut at 64000 bytes]\n`);
+  });
+
+  it("sends no ticket when the script prints nothing", () => {
+    const step = ticketStep(withScript("printf ' \\n'\n"));
+
+    expect(step).toMatchObject({ status: 0, ticket: null, outputs: "" });
+  });
+
   it("warns and sends no ticket when the script fails", () => {
     const step = ticketStep(withScript("echo partial\nexit 3\n"));
 
