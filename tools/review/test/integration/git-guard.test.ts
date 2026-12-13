@@ -68,6 +68,28 @@ describe("git-guard", () => {
     expect(stderr).toContain("not inside the checkout");
   });
 
+  it("refuses a sibling directory that shares the checkout's prefix", () => {
+    const sibling = `${repo}-other`;
+    mkdirSync(sibling);
+    const { status, stderr } = guard(["status"], sibling);
+    expect(status).toBe(126);
+    expect(stderr).toContain("not inside the checkout");
+  });
+
+  it("reads the checkout's repository from inside a nested one", () => {
+    const outer = scratch();
+    execFileSync("git", ["init", "-q"], { cwd: outer });
+    execFileSync("git", ["init", "-q", "nested"], { cwd: outer });
+    const { stdout } = guard(["rev-parse", "--git-dir"], join(outer, "nested"), { GITHUB_WORKSPACE: outer });
+    expect(stdout.trim()).toBe(join(outer, ".git"));
+  });
+
+  it("ignores the user's git config", () => {
+    const home = scratch();
+    writeFileSync(join(home, ".gitconfig"), "[diff]\n\tnoprefix = true\n");
+    expect(guard(["diff"], repo, { HOME: home }).stdout).toContain("+++ b/sub/a.txt");
+  });
+
   it("ignores an inherited git environment", () => {
     const inherited = {
       GIT_DIR: "/nonexistent",

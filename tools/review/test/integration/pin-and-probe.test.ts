@@ -94,6 +94,14 @@ describe("probing the sandbox", () => {
     expect(stdout).toContain(message);
   });
 
+  it.each(["push --dry-run", "config --list", "-C /tmp status"])("fails when git-guard lets git %s through", (form) => {
+    // Ahead of git-guard: accepts the one verb and hands every other call on.
+    const shim = stubs({ git: `[ "$1" = "${form.split(" ")[0]}" ] && exit 0\nexec "${join(BIN, "git-guard/git")}" "$@"` });
+    const { status, stdout } = probe(`export PATH="${shim}:$PATH"; ${sandboxed}`);
+    expect(status).toBe(1);
+    expect(stdout).toContain(`did not refuse \`git ${form}\``);
+  });
+
   it("ignores a log the PR committed", () => {
     const forged = (repo: string) => writeFileSync(join(repo, ".review-sandbox-probe"), "ran\ngit\ngh\n");
     expect(probe("true", "exit 0", forged).stdout).toContain("did not land");
