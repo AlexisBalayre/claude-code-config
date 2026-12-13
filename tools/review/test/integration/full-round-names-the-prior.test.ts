@@ -22,7 +22,14 @@ function preflight(comment: string, trigger = "comment", recorded = true) {
     return git("rev-parse", "HEAD");
   };
   git("init", "-q", "-b", "pr");
-  git("update-ref", "refs/remotes/origin/main", commit("start\n"));
+  const workflow = ".github/workflows/review.yml";
+  mkdirSync(join(repo, ".claude"));
+  mkdirSync(join(repo, ".github/workflows"), { recursive: true });
+  writeFileSync(join(repo, ".claude/project.env"), "GENERATED_PATHS_REGEX='^app\\.txt$'\n");
+  writeFileSync(join(repo, workflow), "on: pull_request\n");
+  git("add", ".claude", ".github");
+  const start = commit("start\n");
+  git("update-ref", "refs/remotes/origin/main", start);
   const prior = commit("one\n");
   const head = commit("two\n");
 
@@ -34,6 +41,9 @@ function preflight(comment: string, trigger = "comment", recorded = true) {
   git("add", "records");
   git("commit", "-q", "-m", "records");
   if (recorded) git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
+  // Local branches with the remote refs' short names, which only a full ref name gets past.
+  git("update-ref", "refs/heads/origin/main", "HEAD");
+  git("update-ref", "refs/heads/origin/ci/review-metrics", start);
   git("checkout", "-q", "pr");
 
   writeFileSync(
@@ -41,7 +51,6 @@ function preflight(comment: string, trigger = "comment", recorded = true) {
     `#!/bin/sh\ncase "$*" in *headRefOid*) echo '{"headRefOid":"${head}"}';; *baseRefName*) echo '{"baseRefName":"main"}';; esac\n`,
   );
   chmodSync(join(dir, "gh"), 0o755);
-  const { GITHUB_WORKFLOW_REF: _ref, ...env } = process.env;
   const output = join(dir, "output");
   spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/review-preflight.script.ts")], {
     cwd: PACKAGE_DIR,
@@ -49,10 +58,14 @@ function preflight(comment: string, trigger = "comment", recorded = true) {
     // A wait for a late record is killed here, before the Mode line is written.
     timeout: 10_000,
     env: {
-      ...env,
-      PATH: `${dir}:${env.PATH ?? ""}`,
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
       GITHUB_WORKSPACE: repo,
       GITHUB_OUTPUT: output,
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_SHA: head,
+      GITHUB_WORKFLOW_REF: `o/r/${workflow}@refs/heads/main`,
+      REVIEW_DEFAULT_BRANCH: "main",
       REVIEW_PR_NUMBER: "1",
       REVIEW_TRIGGER: trigger,
       REVIEW_COMMENT: comment,
@@ -66,6 +79,10 @@ describe("the preflight's Mode line", () => {
     expect(preflight("@claude review full")).toContain(
       "mode_line=Mode: full (prior record: records/1.json on origin/ci/review-metrics)\n",
     );
+  });
+
+  it("reads the generated paths from the base branch's profile", () => {
+    expect(preflight("@claude review full")).toContain("skipped_line=Skipped files: app.txt\n");
   });
 
   it("resolves a push with no record without waiting for one", () => {

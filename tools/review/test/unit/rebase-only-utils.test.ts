@@ -30,7 +30,6 @@ function commit(content: string, message: string): string {
   return git("rev-parse", "HEAD");
 }
 
-// `origin/main` is a plain branch of this repo, which is all the code reads.
 function moveBase(content: string): string {
   git("checkout", "-q", "main");
   const sha = commit(content, "base moves");
@@ -39,7 +38,7 @@ function moveBase(content: string): string {
 }
 
 function check(before: string, head: string): boolean {
-  return isRebaseOnly({ cwd: repo, baseRef: "main", before, head, mergeBase: git("merge-base", head, "origin/main") });
+  return isRebaseOnly({ cwd: repo, baseRef: "main", before, head, mergeBase: git("merge-base", head, "refs/remotes/origin/main") });
 }
 
 beforeAll(() => {
@@ -49,6 +48,8 @@ beforeAll(() => {
   git("add", "f");
   git("commit", "-qm", "root");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
+  // A local branch with the trunk's short name, sharing no history with it.
+  git("update-ref", "refs/heads/origin/main", git("commit-tree", "HEAD^{tree}", "-m", "orphan"));
 });
 
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
@@ -59,7 +60,7 @@ describe("a push on a PR", () => {
     const before = commit(LINES.replace("d\n", "D\n"), "change d");
     moveBase(`z\n${LINES}`);
     git("checkout", "-q", "same-patch");
-    git("rebase", "-q", "origin/main");
+    git("rebase", "-q", "refs/remotes/origin/main");
     expect(check(before, git("rev-parse", "HEAD"))).toBe(true);
   });
 
@@ -82,7 +83,7 @@ describe("a push on a PR", () => {
   });
 
   it("is not rebase only when the patch is empty", () => {
-    const head = git("rev-parse", "origin/main");
+    const head = git("rev-parse", "refs/remotes/origin/main");
     expect(check(head, head)).toBe(false);
   });
 });
@@ -97,7 +98,7 @@ describe("replayOnTrunk", () => {
   }
 
   function replay(prior: string): string | null {
-    return replayOnTrunk({ cwd: repo, baseRef: "main", prior, mergeBase: git("merge-base", "HEAD", "origin/main") });
+    return replayOnTrunk({ cwd: repo, baseRef: "main", prior, mergeBase: git("merge-base", "HEAD", "refs/remotes/origin/main") });
   }
 
   it("leaves out what a trunk merge brought in", () => {
@@ -105,7 +106,7 @@ describe("replayOnTrunk", () => {
     const prior = edit("g\n", "G\n", "change g");
     moveTrunk("b\n", "B\n");
     git("checkout", "-q", "trunk-merge");
-    git("merge", "-q", "--no-edit", "origin/main");
+    git("merge", "-q", "--no-edit", "refs/remotes/origin/main");
     edit("n\n", "N\n", "change n");
     const base = replay(prior);
     expect(base).not.toBeNull();
@@ -120,7 +121,7 @@ describe("replayOnTrunk", () => {
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     git("checkout", "-q", "-b", "trunk-history", "HEAD~1");
     const prior = edit("h\n", "H\n", "change h");
-    git("merge", "-q", "--no-edit", "origin/main");
+    git("merge", "-q", "--no-edit", "refs/remotes/origin/main");
     expect(git("diff", `${replay(prior)}..HEAD`)).toBe("");
   });
 
@@ -138,7 +139,7 @@ describe("replayOnTrunk", () => {
     const prior = edit("j\n", "J1\n", "change j");
     moveTrunk("j\n", "J2\n");
     git("checkout", "-q", "conflict");
-    expect(() => git("merge", "-q", "--no-edit", "origin/main")).toThrow();
+    expect(() => git("merge", "-q", "--no-edit", "refs/remotes/origin/main")).toThrow();
     writeFileSync(join(repo, "f"), readFileSync(join(repo, "f"), "utf8").replace(/<<<<<<<[\s\S]*>>>>>>> [^\n]*\n/, "J3\n"));
     git("commit", "-qam", "resolve");
     expect(replay(prior)).toBeNull();

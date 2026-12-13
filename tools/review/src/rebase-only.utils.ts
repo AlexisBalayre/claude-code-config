@@ -23,7 +23,7 @@ export function isRebaseOnly(args: {
 }): boolean {
   const { cwd, baseRef, before, head, mergeBase } = args;
   try {
-    const oldMergeBase = execFileSync("git", ["merge-base", before, `origin/${baseRef}`], {
+    const oldMergeBase = execFileSync("git", ["merge-base", before, `refs/remotes/origin/${baseRef}`], {
       encoding: "utf8",
       cwd,
     }).trim();
@@ -77,7 +77,7 @@ export function replayOnTrunk(args: {
     // The trunk's own merge commits are in the range too; their other parents
     // are on the trunk, so they pass like the PR's merge of it.
     for (const line of git("rev-list", "--merges", "--parents", `${prior}..HEAD`).split("\n").filter(Boolean)) {
-      for (const parent of line.split(" ").slice(2)) git("merge-base", "--is-ancestor", parent, `origin/${baseRef}`);
+      for (const parent of line.split(" ").slice(2)) git("merge-base", "--is-ancestor", parent, `refs/remotes/origin/${baseRef}`);
     }
     return replayCommit({ cwd, prior, mergeBase });
   } catch {

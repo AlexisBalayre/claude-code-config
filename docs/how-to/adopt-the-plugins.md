@@ -73,7 +73,7 @@ What makes the plugin safe to run is a subset of that workflow, and it is the pa
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          git archive "origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
+          git archive "refs/remotes/origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
           chmod -R a-w "$RUNNER_TEMP/plugins/review"
 ```
 
@@ -84,6 +84,7 @@ The action then loads it with `--plugin-dir`:
 <!-- drift: .github/workflows/claude-code-review.yml -->
 ```yaml
             --allowedTools "Glob,Grep"
+            --strict-mcp-config
             --plugin-dir "${{ runner.temp }}/plugins/review"
             --json-schema '${{ needs.review-gate.outputs.schema }}'
 ```
@@ -102,6 +103,7 @@ Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tool
   "allowManagedPermissionRulesOnly": true,
   "allowManagedHooksOnly": true,
   "disableAutoMode": "disable",
+  "strictKnownMarketplaces": [],
   "permissions": {
     "defaultMode": "dontAsk",
     "disableBypassPermissionsMode": "disable",
@@ -123,6 +125,8 @@ Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tool
       "Edit",
       "Write",
       "NotebookEdit",
+      "Read(./.claude-pr/**)",
+      "Read(./.claude-pr-agents/**)",
       "Bash(git *--output*)",
       "Bash(gh issue view*/*)",
       "Bash(gh pr view*/*)",
