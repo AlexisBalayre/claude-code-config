@@ -8,7 +8,7 @@ It also denies, before the secrets check, a Bash call that carries a review mark
 
 Denies a Bash call that runs a secrets tool: the same check `worker-permission` applies (`op`, `vault`, macOS's `security`, `aws ssm` or `secretsmanager`, `gcloud secrets`, a script named for secrets), in any letter case (macOS's filesystem finds `SECURITY` as `security`) and behind the wrappers it unwraps (`env`, `sudo`, `exec`, `npx`, `bunx`, `pnpm|npm|yarn exec|dlx`).
 After a wrapper or a package runner, a secrets tool named anywhere later counts, so an option that takes a value (`pnpm exec --filter app op`, `env -P dir op`, `xargs -J % op`) hides nothing; a package script named `secrets*` counts behind any option (`npm --prefix x run secrets`).
-A call that only names a tool in an argument, a string or a heredoc gets no decision, unless it holds a construct listed below as unreadable.
+A call that only names a tool in an argument, a string or a heredoc gets no deny, unless it holds a construct listed below as unreadable.
 An `mcp__` tool call is denied, with no grant route, before the Bash checks, by the check `worker-permission` runs on it: a review marker, `frozen-allow` or `size-waiver` in the tool name or in any key or string of the input, `merge` or `enqueue` in the tool name, or a merge mutation name in the input (see `worker-permission` for how the input is decoded). It looks for no secrets tool, since an MCP input has no shell. Any other tool, and any other `mcp__` call, gets no decision.
 First of all, a sandboxed Bash call that is, byte for byte, the command `worker-merge` last printed for that worker (the `merge-command.<handle>-<N>` file in the state directory, as `worker-permission` reads it) gets no decision, since the hidden-name patterns in that command read as a secrets tool and `worker-permission` allows it; a changed byte, another worker's command, or a call that asks to leave the sandbox meets the check below.
 A sandboxed call that `autoAllowBashIfSandboxed` runs never reaches `worker-permission`, and the Bash deny rules from the same table match the call's raw text, which misses another letter case and a package runner; this hook sees every Bash call, so it closes both.
@@ -19,3 +19,23 @@ A backslash-newline is a continuation, not a command separator, except inside a 
 The cost is a false refusal of one command: a call with one of those constructs that also names `op`, `security` or another tool as a word, `sudo ls op`, `npm install secrets-lib`, a command that starts with an expansion (`$HOME/bin/x`), or a file named `secrets.md` inside such a call.
 
 Left open, because no text shows them: a tool name built at run time (`eval "$x"`, `sh -c "$x"`, `p=p; o$p read`, a decoded `$'\x6f\x70'`), and a string run by another interpreter or reader (`echo "op read x" | sh`, `env -S "op read x"`, `find -ok`, `python3 -c`, `node -e`). Only a sandbox or a deny of the shell could close them. The list of forms is examples, not all of them.
+
+## A script no reviewer saw
+
+After every deny above, the hook asks, which takes the lead's grant route through `worker-permission`, on a Bash call that runs a shell script nobody reviewed. A sandboxed call would otherwise run unasked a file the worker just wrote.
+
+The call runs a script through `bash`, `sh`, `zsh`, `dash` or `ksh` (a file operand, `--rcfile`, or, with no operand, its input from a redirect, a heredoc or a here-string), through `source` or `.`, or through a command word that is a path or an expansion and no executable binary (an ELF or Mach-O header). The text of `-c`, `eval`, `trap`, `env -S`, `$(...)`, backticks and `find -exec|-execdir|-ok|-okdir` is judged command by command, behind the wrappers above and `builtin`, `noglob`, `nocorrect` and `repeat N`. A script no word names asks: an expansion or a glob, or a shell that reads a pipe or an input set around it (a group, `exec`, `xargs`).
+
+A script counts as reviewed when both hold:
+
+- it is a file of the worktree, byte for byte the file at the same path in the main checkout the launcher names. That is the checkout's working file, not a ref: the worker can move a ref. A path that leads back into the worktrees directory or `.git` does not count. A main checkout left behind the trunk, or on another branch, makes more calls ask, or lets its own copy pass;
+- every other command of the call leaves files as they were: a known read (the list `worker-permission` allows) or a `cd`, with no redirect to a file. The script command's own redirects do not count, since the shell opens them before it reads the script.
+
+So `echo cmd > x.sh; bash x.sh` and `bash x.sh & cp other x.sh` ask, even when `x.sh` matches, and so does any script outside the worktree. A binary run by its path asks only when another command of the call can rewrite it, never under `/bin`, `/sbin`, `/usr`, `/opt` or the worktree's `.claude/`. A relative path after a `cd` to a target that is not written out as absolute, `./` or `../`, or after a long chain of them, asks.
+
+The call also asks, script or not:
+
+- when it can make a name run another file: it sets `PATH`, `path`, `FPATH`, `fpath`, `BASH_ENV`, `ENV` or `ZDOTDIR` (by assignment, `export` and its kin, `read`, `for`, `select`, `printf` or `getopts`), defines an alias or a function, or gives `hash` an argument;
+- when the hook cannot read it: an unquoted `{` or `}` past the command word (zsh's `if x { ... }`), a `(` glued to a glob (a zsh qualifier), or a heredoc with no end line, which `1<<3` in arithmetic looks like.
+
+Left open: what a reviewed script runs in its turn, another call that rewrites the file while this one runs, a variable or alias an earlier call set, `HOME`, a wrapper outside the list (`arch`, `caffeinate`, `script`, `flock`), and code another program runs (`python3`, `node`, `make`, `cargo test`, `npm run`). This is a checkpoint for the lead, not a sandbox.
