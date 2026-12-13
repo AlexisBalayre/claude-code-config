@@ -472,11 +472,54 @@ fn a_checkout_that_converts_files_is_not_synced() {
         git(&repo.copy, &["config", key, "true"]);
     }
 
-    write(&repo.copy.join(".gitattributes"), "tools/a text eol=crlf\n");
+    for flag in ["skip-worktree", "assume-unchanged"] {
+        git(
+            &repo.copy,
+            &["update-index", &format!("--{flag}"), "tools/a"],
+        );
+        refused("git hides changes to tools/a");
+        let off = format!("--no-{flag}");
+        git(&repo.copy, &["update-index", &off, "tools/a"]);
+    }
+
+    // A conversion that leaves the line endings as they were.
+    write(&repo.copy.join("tools/a"), "a\n$Id$\n");
+    write(&repo.copy.join(".gitattributes"), "tools/a ident\n");
     commit(&repo.copy);
     std::fs::remove_file(repo.copy.join("tools/a")).unwrap();
     git(&repo.copy, &["checkout", "-q", "--", "tools/a"]);
     refused("git converts tools/a");
+}
+
+#[test]
+fn a_converted_file_outside_the_template_is_tolerated() {
+    let repo = fixture("sync-convert-other", &[("tools/a", "a\n")]);
+    write(&repo.copy.join("src/c"), "c\n");
+    write(&repo.copy.join(".gitattributes"), "src/c text eol=crlf\n");
+    commit(&repo.copy);
+    std::fs::remove_file(repo.copy.join("src/c")).unwrap();
+    git(&repo.copy, &["checkout", "-q", "--", "src/c"]);
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+
+    ok(&repo.sync("template-v2"));
+}
+
+#[test]
+fn a_file_git_ignores_is_not_removed() {
+    let repo = fixture("sync-ignored-rm", &[("tools/gone", "x\n")]);
+    git(&repo.copy, &["rm", "-q", "--cached", "tools/gone"]);
+    write(&repo.copy.join(".gitignore"), "tools/gone\n");
+    commit(&repo.copy);
+    std::fs::remove_file(repo.template.join("tools/gone")).unwrap();
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert_eq!(repo.read("tools/gone").as_deref(), Some("x\n"));
+    let kept = "kept tools/gone: git ignores it";
+    assert!(out.stdout.contains(kept), "{}", out.stdout);
 }
 
 #[test]
@@ -538,10 +581,13 @@ fn a_binary_file_changed_on_both_sides_is_kept() {
 
 /// The stdout of a git call in `repo` fed `input`.
 fn fed(repo: &Path, args: &[&str], input: &str) -> String {
-    let out = run(
-        common::isolated("git").arg("-C").arg(repo).args(args),
-        input,
-    );
+    let mut command = common::isolated("git");
+    // `commit-tree` needs an identity, which no config here gives.
+    for role in ["AUTHOR", "COMMITTER"] {
+        command.env(format!("GIT_{role}_NAME"), "t");
+        command.env(format!("GIT_{role}_EMAIL"), "t@t");
+    }
+    let out = run(command.arg("-C").arg(repo).args(args), input);
     assert_eq!(out.code, 0, "{}", out.stderr);
     out.stdout.trim().to_owned()
 }

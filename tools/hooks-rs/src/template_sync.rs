@@ -208,20 +208,42 @@ fn comparable(root: &Path, paths: &BTreeSet<PathBuf>) -> Result<(), String> {
             ));
         }
     }
-    let listed = git(root, &["ls-files", "--eol", "-z"])?;
+    let listed = git(root, &["ls-files", "-s", "-v", "-z"])?;
+    let (mut files, mut blobs) = (Vec::new(), Vec::new());
     for record in listed.split(|b| *b == 0) {
         let Some(tab) = record.iter().position(|b| *b == b'\t') else {
             continue;
         };
         let (meta, path) = record.split_at(tab);
         let path = Path::new(std::ffi::OsStr::from_bytes(&path[1..]));
+        if !paths.contains(path) {
+            continue;
+        }
         let meta = String::from_utf8_lossy(meta);
-        let mut fields = meta.split_whitespace();
-        let index = fields.next().and_then(|field| field.strip_prefix("i/"));
-        let disk = fields.next().and_then(|field| field.strip_prefix("w/"));
-        if index != disk && paths.contains(path) {
+        let mut fields = meta.split(' ');
+        let (tag, mode) = (fields.next(), fields.next().unwrap_or_default());
+        // A skip-worktree or assume-unchanged flag hides an edit from status and diff.
+        if tag != Some("H") {
             return Err(format!(
-                "git converts {} on checkout (core.autocrlf, an eol attribute or a filter)",
+                "git hides changes to {} (skip-worktree or assume-unchanged)",
+                path.display()
+            ));
+        }
+        // A link's blob is its target, which hash-object would follow.
+        if mode.starts_with("100") {
+            files.push(path.to_owned());
+            blobs.push(fields.next().unwrap_or_default().to_owned());
+        }
+    }
+    let mut command = crate::pinned::git();
+    command.arg("-C").arg(root);
+    command.args(["hash-object", "--no-filters", "--"]);
+    command.args(&files);
+    let hashed = String::from_utf8_lossy(&run_git(command, &[])?).into_owned();
+    for ((path, blob), raw) in files.iter().zip(&blobs).zip(hashed.lines()) {
+        if blob != raw {
+            return Err(format!(
+                "git converts {} on checkout (line endings, ident or a filter)",
                 path.display()
             ));
         }
