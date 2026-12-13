@@ -47,7 +47,7 @@ Creates: `.claude/project.env`, copied then edited.
 
 The reviewers and the convention checks read your project's own rules: they take no rule from the plugin. Write one file per area, for example `docs/conventions/core.md`, and map paths to files in a table under a `## Conventions` heading in your `AGENTS.md` (this template's table is the model: area, paths, conventions file).
 
-To change what a reviewer enforces, write it in the convention file. A project agent file does not override a plugin agent: the plugin's skill dispatches `review:review-security` by its namespaced name, and a file named `.claude/agents/review-security.md` is only a second agent that nothing calls.
+To change what a reviewer enforces, write it in the convention file. A rule every CI reviewer must read, whatever files a change touches, such as your security controls, goes in `.claude/review-manifest.md` instead: CI reads it from the default branch. A project agent file does not override a plugin agent: the plugin's skill dispatches `review:review-security` by its namespaced name, and a file named `.claude/agents/review-security.md` is only a second agent that nothing calls.
 
 A reviewer gets a convention doc only when it reads a file in the doc's area, and the doc reaches it through a rule, so three more files are needed:
 
