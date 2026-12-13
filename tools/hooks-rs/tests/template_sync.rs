@@ -434,6 +434,166 @@ fn a_linked_lock_is_not_written_through() {
 }
 
 #[test]
+fn a_file_git_ignores_is_never_written() {
+    let repo = fixture("sync-ignored", &[(".gitignore", "tools/secret\n")]);
+    write(&repo.copy.join("tools/secret"), "mine\n");
+    // The template tracks what its own rules ignore, so plain `add -A` would skip it.
+    for name in ["tools/secret", "tools/other", ".claude/late"] {
+        write(&repo.template.join(name), "theirs\n");
+        git(&repo.template, &["add", "-f", name]);
+    }
+    let rules = "tools/secret\ntools/other\n.claude/late\n";
+    write(&repo.template.join(".gitignore"), rules);
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert_eq!(repo.read("tools/secret").as_deref(), Some("mine\n"));
+    assert_eq!(repo.read("tools/other"), None);
+    assert_eq!(repo.read(".claude/late"), None);
+    let kept = "kept .claude/late: git ignores it";
+    assert!(out.stdout.contains(kept), "{}", out.stdout);
+}
+
+#[test]
+fn a_checkout_that_converts_files_is_not_synced() {
+    let repo = fixture("sync-convert", &[("tools/a", "a\n")]);
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+    let refused = |why: &str| {
+        let out = repo.sync("template-v2");
+        assert_eq!(out.code, 2, "{why}: {}{}", out.stdout, out.stderr);
+        assert!(out.stderr.contains(why), "{why}: {}", out.stderr);
+    };
+    for key in ["core.fileMode", "core.symlinks"] {
+        git(&repo.copy, &["config", key, "false"]);
+        refused(key);
+        git(&repo.copy, &["config", key, "true"]);
+    }
+
+    write(&repo.copy.join(".gitattributes"), "tools/a text eol=crlf\n");
+    commit(&repo.copy);
+    std::fs::remove_file(repo.copy.join("tools/a")).unwrap();
+    git(&repo.copy, &["checkout", "-q", "--", "tools/a"]);
+    refused("git converts tools/a");
+}
+
+#[test]
+fn only_the_owner_bit_makes_a_file_executable() {
+    let repo = fixture("sync-mode", &[("tools/a", "a\n")]);
+    let group = std::fs::Permissions::from_mode(0o654);
+    std::fs::set_permissions(repo.copy.join("tools/a"), group).unwrap();
+    std::fs::remove_file(repo.template.join("tools/a")).unwrap();
+    repo.release();
+
+    ok(&repo.sync("template-v2"));
+
+    assert_eq!(repo.read("tools/a"), None);
+}
+
+#[test]
+fn a_hard_link_or_a_folder_in_the_way_is_left_alone() {
+    let repo = fixture("sync-blocked", &[("tools/h", "h\n")]);
+    let outside = repo.dir.path().join("outside");
+    write(&outside, "h\n");
+    std::fs::remove_file(repo.copy.join("tools/h")).unwrap();
+    std::fs::hard_link(&outside, repo.copy.join("tools/h")).unwrap();
+    write(&repo.copy.join("tools/n/mine"), "mine\n");
+    commit(&repo.copy);
+    write(&repo.template.join("tools/h"), "new\n");
+    write(&repo.template.join("tools/n"), "new\n");
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    for said in [
+        "kept tools/h: it has another hard link",
+        "kept tools/n: it is a folder",
+    ] {
+        assert!(out.stdout.contains(said), "{}", out.stdout);
+    }
+    assert_eq!(std::fs::read_to_string(outside).unwrap(), "h\n");
+}
+
+#[test]
+fn a_binary_file_changed_on_both_sides_is_kept() {
+    let files = [("tools/b", "a\0\n"), ("tools/z", "z\n")];
+    let repo = fixture("sync-binary", &files);
+    write(&repo.copy.join("tools/b"), "mine\0\n");
+    commit(&repo.copy);
+    write(&repo.template.join("tools/b"), "theirs\0\n");
+    write(&repo.template.join("tools/z"), "z2\n");
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    let kept = "kept tools/b: a binary file changed on both sides";
+    assert!(out.stdout.contains(kept), "{}", out.stdout);
+    assert_eq!(repo.read("tools/b").as_deref(), Some("mine\0\n"));
+    assert_eq!(repo.read("tools/z").as_deref(), Some("z2\n"));
+}
+
+/// The stdout of a git call in `repo` fed `input`.
+fn fed(repo: &Path, args: &[&str], input: &str) -> String {
+    let out = run(
+        common::isolated("git").arg("-C").arg(repo).args(args),
+        input,
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    out.stdout.trim().to_owned()
+}
+
+#[test]
+fn two_spellings_of_one_name_are_refused() {
+    let repo = fixture("sync-fold", &[("tools/a", "a\n")]);
+    let blob = fed(&repo.template, &["hash-object", "-w", "--stdin"], "x\n");
+    // Through the index, since a case-insensitive disk holds one file for both.
+    for name in ["tools/Dup", "tools/dup"] {
+        let added = format!("100644,{blob},{name}");
+        git(
+            &repo.template,
+            &["update-index", "--add", "--cacheinfo", &added],
+        );
+    }
+    git(&repo.template, &["commit", "-q", "-m", "c"]);
+    git(&repo.template, &["tag", "template-v2"]);
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("elsewhere"), "{}", out.stderr);
+}
+
+#[test]
+fn a_dot_git_part_is_never_written() {
+    let repo = fixture("sync-dot-git", &[("tools/a", "a\n")]);
+    let template = &repo.template;
+    let blob = fed(template, &["hash-object", "-w", "--stdin"], "x\n");
+    let entry = |mode: &str, kind: &str, id: &str, name: &str| {
+        fed(
+            template,
+            &["mktree"],
+            &format!("{mode} {kind} {id}\t{name}\n"),
+        )
+    };
+    let hooks = entry("100644", "blob", &blob, "planted");
+    let tools = entry("040000", "tree", &hooks, ".git");
+    let root = entry("040000", "tree", &tools, "tools");
+    let commit = fed(template, &["commit-tree", "-m", "c", &root], "");
+    git(template, &["tag", "template-v2", &commit]);
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    // The store's fsck refuses the tree on arrival, ahead of the path guard.
+    assert!(out.stderr.contains("cannot fetch"), "{}", out.stderr);
+    assert!(!repo.copy.join("tools/.git").exists());
+}
+
+#[test]
 fn a_repository_that_cannot_be_pinned_is_not_synced() {
     let repo = fixture("sync-pin", &[("tools/a", "a\n")]);
     write(&repo.template.join("tools/a"), "b\n");

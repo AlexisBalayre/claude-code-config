@@ -168,13 +168,65 @@ fn local(root: &Path, path: &Path) -> Result<Local, String> {
         } else if found.nlink() > 1 {
             return Ok(Local::Blocked("it has another hard link"));
         } else {
-            let exec = found.permissions().mode() & 0o111 != 0;
+            // The bit git goes by.
+            let exec = found.permissions().mode() & 0o100 != 0;
             let mode = if exec { EXEC } else { FILE };
             let data = fs::read(&at).map_err(fail)?;
             return Ok(Local::Found(Entry { mode, data }));
         }
     }
     Ok(Local::Blocked("it is the checkout itself"))
+}
+
+/// Whether git ignores `path`, which it says of no tracked file.
+fn ignored(root: &Path, path: &Path) -> Result<bool, String> {
+    let status = crate::pinned::git()
+        .arg("-C")
+        .arg(root)
+        .args(["check-ignore", "-q", "--"])
+        // Keeps a leading colon from reading as pathspec magic.
+        .arg(Path::new(".").join(path))
+        .status()
+        .map_err(|error| format!("git check-ignore: {error}"))?;
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!("git check-ignore failed on {}", path.display())),
+    }
+}
+
+/// Refuse a checkout whose files can differ from their blobs with no edit: each would pass for
+/// one you changed.
+fn comparable(root: &Path, paths: &BTreeSet<PathBuf>) -> Result<(), String> {
+    for key in ["core.fileMode", "core.symlinks"] {
+        // Exit 1, for an unset key, is git's default: true.
+        let off = git(root, &["config", "--type=bool", "--get", key])
+            .is_ok_and(|value| value.starts_with(b"false"));
+        if off {
+            return Err(format!(
+                "{key} is false here, so an unedited file can read as edited"
+            ));
+        }
+    }
+    let listed = git(root, &["ls-files", "--eol", "-z"])?;
+    for record in listed.split(|b| *b == 0) {
+        let Some(tab) = record.iter().position(|b| *b == b'\t') else {
+            continue;
+        };
+        let (meta, path) = record.split_at(tab);
+        let path = Path::new(std::ffi::OsStr::from_bytes(&path[1..]));
+        let meta = String::from_utf8_lossy(meta);
+        let mut fields = meta.split_whitespace();
+        let index = fields.next().and_then(|field| field.strip_prefix("i/"));
+        let disk = fields.next().and_then(|field| field.strip_prefix("w/"));
+        if index != disk && paths.contains(path) {
+            return Err(format!(
+                "git converts {} on checkout (core.autocrlf, an eol attribute or a filter)",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Write `entry` where `local` found a file, a link or nothing.
@@ -273,6 +325,11 @@ fn apply(
     };
     if local == new {
         return Ok(true);
+    }
+    // Neither `git status` nor `git diff` would show a change there.
+    if ignored(root, path)? {
+        println!("kept {shown}: git ignores it");
+        return Ok(false);
     }
     let Some(new) = new else {
         if local == base {
@@ -379,20 +436,29 @@ fn sync(tag: &str) -> Result<bool, String> {
     let all: BTreeSet<_> = before.keys().chain(after.keys()).collect();
     let mut paths: Vec<_> = all.into_iter().collect();
     // Removals first: a new name can differ from a gone one only in case, or take the place of
-    // its folder.
-    paths.sort_by_key(|path| after.contains_key(*path));
+    // its folder. Then each `.gitignore`, outermost first, so no file is written before the
+    // rule that hides it.
+    paths.sort_by_key(|path| {
+        let rules = path.file_name() == Some(".gitignore".as_ref());
+        (after.contains_key(*path), !rules, path.components().count())
+    });
+    let placed = |path: &Path| {
+        let home = homes.split_whitespace().any(|home| path.starts_with(home));
+        let dest = if home {
+            path.to_owned()
+        } else {
+            Path::new(VENDOR).join(path)
+        };
+        (home, dest)
+    };
+    comparable(&root, &paths.iter().map(|path| placed(path).1).collect())?;
     for path in paths {
         let text = path.to_string_lossy();
         // A case-insensitive disk would take another spelling for the same file.
         if text.eq_ignore_ascii_case(SETTINGS) || text.eq_ignore_ascii_case(LOCK) {
             continue;
         }
-        let home = homes.split_whitespace().any(|home| path.starts_with(home));
-        let dest = if home {
-            path.clone()
-        } else {
-            Path::new(VENDOR).join(path)
-        };
+        let (home, dest) = placed(path);
         let (old, next) = (before.get(path), after.get(path));
         // The vendored copy is kept whole, so a file it lacks is written even unchanged.
         if old == next && home {
