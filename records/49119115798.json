@@ -1,0 +1,146 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T14:13:29.853Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49119115798",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49119115798",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c1965a440cc4603d3be4a7e770fc15525ccaea59",
+  "source": "pr",
+  "pr_number": 405,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/merge_poll.rs",
+      "line": "75-84",
+      "description": "merge-poll drops a branch's approved-plans line for every MERGED line it reports for the first time, with no check that the line still belongs to that PR. A late MERGED line for an older PR therefore deletes the fresh approval of a follow-up worker that now holds the same branch name. The lead skill says such late lines happen. The owner overruled it.",
+      "status": "resolved",
+      "resolution": "overruled"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "763-768",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new `{root}/**/<name>` read denies (`**/credentials*`, `**/secrets.env`, and the rest) also match files inside the main checkout's `.git/`, which the worker reads and writes. Git stores branch refs and reflogs as files named after the branch. So in every worker's sandbox and for the Read tool, a branch or remote branch named `credentials-<x>`, or a `.git/worktrees/credentials-*` admin dir, becomes read-denied. On macOS the take command that `worker-merge` prints then fails, because its `find` over `.git/logs` and `.git/refs` cannot stat the denied files. Git commands that list refs see broken refs.",
+      "body": "**The new absolute `**/` denies reach into the main checkout's `.git/`.**\n\n```rust\nfor name in HIDDEN_NAMES {\n    denied_reads.push(format!(\"{root}/{name}\"));\n    if !name.starts_with(\"**/\") {\n        denied_reads.push(format!(\"{root}/.worktrees/*/{name}\"));\n    }\n}\n```\n\nBefore this PR, `**/credentials*` was only a relative deny, resolved from the worker's own worktree, where `.git` is a file. This loop adds `{root}/**/credentials*`, `{root}/**/secrets.env`, `{root}/**/.env` and the others. `root` is the main checkout (`let root = main.display()`, and `git_dir = format!(\"{root}/.git\")` at line 930). These entries go into `sandbox.filesystem.denyRead` at lines 1009-1013 and into `Read(...)` rules at lines 1049-1056. Nothing carves `.git` out: `git_dir` is in `allowWrite`, but no read exception is added.\n\nThe `.env*` names can't match a ref, because git refuses ref components that start with `.`. `credentials*` and `secrets.env` can. `worktree-create credentials-rotation` alone creates all three of these:\n\n- `.git/refs/heads/feature/credentials-rotation`\n- `.git/logs/refs/heads/feature/credentials-rotation`\n- `.git/worktrees/credentials-rotation/`\n\nA fetched `origin/credentials-fix` does the same. Every worker's sandbox now denies reads of those files.\n\n**What breaks:**\n- **worker-merge's take command.** It runs inside the worker's sandbox. `written = [admin, common.join(\"logs\"), common.join(\"refs\")]`, with `common = main.join(\".git\")` ([worker_merge.rs#L425-L433](https://github.com/AlexisBalayre/claude-code-config/blob/c1965a440cc4603d3be4a7e770fc15525ccaea59/tools/hooks-rs/src/worker_merge.rs#L425-L433)). It then runs `find {written} ... || echo 'find failed'` piped to `grep .` ([worker_merge.rs#L311-L313](https://github.com/AlexisBalayre/claude-code-config/blob/c1965a440cc4603d3be4a7e770fc15525ccaea59/tools/hooks-rs/src/worker_merge.rs#L311-L313)). On macOS a Seatbelt `file-read*` deny also blocks `lstat`, so `find` fails, and no worker can take a trunk merge while such a ref or reflog exists.\n- **Git commands that walk refs.** `for-each-ref`, `log --all`, `push`, `pack-refs` and `gc` report broken refs, or fail with EPERM.\n- **A sibling worktree named `credentials-*`.** It is hidden entirely, including its admin dir.\n\nHow sandbox-runtime applies the rules on each OS isn't in the tree, hence medium confidence. On Linux, a `/dev/null` bind over a matched path would make git read an empty ref instead. Either way, the generated rules plainly cover `.git/`.\n\n**Possible fix.** The glob has no exclusion, so don't root a `**/` name at `{root}`. Instead emit:\n- `{root}/{rest}` for the top level;\n- `{root}/.worktrees/*/**/{rest}` for the other worktrees;\n- `{root}/<entry>/**/{rest}` for each top-level entry of the main checkout other than `.git` and `.worktrees`, read at launch.\n\nThe doc should then say that a top-level directory created after launch isn't covered.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/c1965a440cc4603d3be4a7e770fc15525ccaea59/tools/hooks-rs/src/worker_launch.rs#L761-L768",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "83",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment `// Drops a deleted branch's line from the approved-plans file.` restates what `unlist_plan` does, and since this PR it is also inexact, because the function now prunes several files. core.md §Comments says WHY, never WHAT, and `push_gate.rs`'s `unlist_plan` already documents the contract. Delete the line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "662",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The added `// The file can hold tokens: the worker is denied it, and what it links to.` repeats the `denied_reads` comment at line 756 (\"which can hold tokens\") and `worker-launch.md`. That is the call-site duplication core.md §Comments asks to delete.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "679",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `if real != path` guard in the MCP config denies only avoids listing the same path twice, and a duplicate deny entry is harmless. Pushing both entries unconditionally drops the nesting, and with it the `a_plain_mcp_config_file_is_read_denied_once` test that only pins the dedup: about -15 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "592",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `plans_files`, the `named != files[0]` check only avoids pruning one file twice. `unlist_plan` is idempotent, since a second pass finds no line and doesn't write, so the comparison can go.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "158-180",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "worktree-remove picks the approved-plans line to drop from the worktree's checked-out branch (`git branch --show-current`), and the worker writes its admin dir's HEAD. A worker that switches HEAD to another branch with the same tree before removal makes worktree-remove delete that branch instead and silently keep the `feature/issue-<N>` branch and its plan line. A later worker on the same issue would then inherit the approval if the PR never merged. The fix is to take the branch from the worktree name, or refuse when it isn't `<prefix>/issue-<N>`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.892021099999999,
+  "duration_ms": 452439,
+  "num_turns": 21,
+  "tokens": {
+    "input": 18,
+    "output": 20141,
+    "cache_read": 512752,
+    "cache_creation": 70805,
+    "total": 603716
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 264,
+      "output": 130755,
+      "cache_read": 6069500,
+      "cache_creation": 472213,
+      "cost_usd": 6.403536
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 60,
+      "output": 12544,
+      "cache_read": 571326,
+      "cache_creation": 122317,
+      "cost_usd": 0.48848509999999995
+    }
+  ],
+  "permission_denials": []
+}
