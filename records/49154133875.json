@@ -1,0 +1,201 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T19:44:38.155Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49154133875",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49154133875",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b9bb920ce2ca6959d77be45d51a786a3a2de9bbd",
+  "source": "pr",
+  "pr_number": 421,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "12, 22-25, 48-54, 91-95",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The poster reopens every entry the model closed unless `namedBy` matches it, but `namedBy` and `MARKER` only recognise one `file:N` or `file:N-M` on each side. Cuts on entries with no line, on multi-range lines, or written with a comma-list location get reopened every round.",
+      "body": "**The poster reopens any owner cut that its marker grammar cannot name, on every round, including the round of the owner's first cut.**\n\nLine 94 reopens every model-closed entry that `namedBy` does not match:\n\n```ts\nbyOwner(entry) && !namedBy(entry, markers) ? { ...entry, status: \"unresolved\", resolution: null } : entry,\n```\n\nA match needs both the entry and the marker to reduce to one `file` plus a single `N` or `N-M`. `lineRange` (L22-24) reads only the first segment of a line. The cut branch of `MARKER` (L12) takes the location as one whitespace-free token followed directly by `#\\d+`. Before this PR the model's cut stood in each of these cases; now the poster reopens it:\n\n1. **An entry with `file: null` or `line: null`.** The schema allows both (`review-metrics.schemas.ts:49-50`). `lineRange(null)` returns null, and `standingMarkers` drops any marker without a `file:N` (L40), so no marker can ever name such an entry. The model's first cut on it is reopened in the same round, and the owner has no way to keep it closed.\n2. **A cut copied from the bot's own rendering of a list location.** The body renders `` `a.ts:12, 40-42` `` (`review-body.utils.ts:137`). For ``review-cut: `a.ts:12, 40-42` #400``, `[^\\s`]+` captures `a.ts:12,`, and `[ \\t]+#\\d+` then meets `40-42`, so the cut is not seen. The overrule branch parses the same location, so the two verbs behave differently.\n3. **A marker on a later segment.** For an entry with `line: \"12, 40-42\"`, `review-cut: a.ts:41 #400` does not overlap, because `lineRange` returns only `12..12`. The same miss stops the held side (L83) from restoring a recorded cut.\n\nIn each case the owner's cut shows up as an open important in the `claude-review` status and the body, and is written as `unresolved` to the next record through `posted.json`.\n\n**Suggested fix:**\n- Parse a line field, on markers and entries alike, as a comma-separated list of ranges, and match when any pair overlaps.\n- Take a cut's location as everything up to the trailing ` #\\d+`.\n- Never reopen an entry that no marker could name (null `file` or no parseable line). Leave it to the model, as the PR already does when the conversation cannot be read.\n\nNo test covers a line-less entry or a list location.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b9bb920ce2ca6959d77be45d51a786a3a2de9bbd/tools/review/src/owner-cut.utils.ts#L12-L54\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b9bb920ce2ca6959d77be45d51a786a3a2de9bbd/tools/review/src/owner-cut.utils.ts#L91-L95",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "79-95",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`carryOwnerCuts` decides whether a returned entry is the model's copy of a held cut by its exact `file:line` string. When the cut's line has moved, the model's copy is either reopened or kept beside the held entry, so a standing owner cut counts as an open important again.",
+      "body": "**A held cut is recognised only by an exact `file:line` string. Markers match by overlap, so a moved or restated line slips past the filter.**\n\n```ts\nconst rest = returned\n  .filter((entry) => !(heldAt.has(location(entry)) && (byOwner(entry) || held.has(finding(entry)))))\n  .map((entry): PriorImportant =>\n    byOwner(entry) && !namedBy(entry, markers) ? { ...entry, status: \"unresolved\", resolution: null } : entry,\n  );\n```\n\nTake a record holding `{a.ts, \"10\", D, cut}`, with a standing marker `a.ts:10`:\n\n- **The model drops the cut and moves the line** (`{a.ts, \"14\", D, unresolved}`). This is the #380 failure combined with SKILL.md's instruction to \"check its flagged location in the current head\". `heldAt` and `held` are both keyed on `a.ts:10`, so the entry survives next to the held copy.\n- **The model keeps the cut but moves the line** (`{a.ts, \"14\", D, cut}`). The filter misses it, `namedBy` finds no marker at line 14, and L94 reopens it.\n\nEither way the record lists the same finding twice, once resolved and once open. The open copy is then:\n- counted by `openPriors` in the `claude-review` status (`post-review.script.ts` ~L254), which reads `1 important finding(s)`;\n- listed as open in the review body;\n- written to `posted.json` and from there to the next record;\n- the reason `minorRanges` refuses that record as a kept-verdict base.\n\nThis breaks the PR's promise that a cut stays closed \"whatever the model returns\".\n\nA smaller symptom of the same key: a copy restated on an overlapping range (`\"10-12\"` against `\"10\"`) is kept next to the held entry, and both stay held under two keys from then on.\n\nOne direction: recognise the model's copy by file and description (or by marker overlap), and drop it before the reopen step runs. The \"closes again an entry the model reopened\" test covers only an unchanged line.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b9bb920ce2ca6959d77be45d51a786a3a2de9bbd/tools/review/src/owner-cut.utils.ts#L79-L95",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "89-92",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A model entry that claims a cut or overrule at a held cut's exact `file:line` is removed even when its description differs. Nothing replaces it, so a second finding cut on that line drops out of the ledger and is never checked against its marker again.",
+      "body": "**The filter deletes a different finding's first cut when it sits on a held cut's line.**\n\n```ts\n.filter((entry) => !(heldAt.has(location(entry)) && (byOwner(entry) || held.has(finding(entry)))))\n```\n\n`held` is built only from earlier records. So a second finding cut for the first time this round has no held counterpart, and `byOwner(entry)` alone removes it:\n\n1. Round 2's record holds X at `a.ts:10`, cut under `review-cut: a.ts:10 #400`.\n2. Y, a different important also at `a.ts:10`, is carried into round 3.\n3. The owner cuts Y with `review-cut: a.ts:10 #401`, and the model returns Y as `resolved`/`cut`.\n4. `heldAt` has `a.ts:10` and `byOwner(Y)` is true, so Y is filtered out. The output is `[X]`.\n5. `posted.json`, and so the next record, holds only X. `review-metrics.script.ts` now prefers the poster's list, so Y never reappears: it is never held, and never reopened if #401's marker is later deleted. That breaks the contract that a cut stays closed only while its marker stands.\n\nThe same path erases a Y the model wrongly calls cut on X's line: it vanishes instead of being reopened. The unit test \"holds two findings cut on one line\" covers only the case where both cuts are already in records.\n\nOne direction: drop a returned owner-closed entry only when it is the held cut's copy. Otherwise keep it, so it is recorded and checked against its marker next round.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b9bb920ce2ca6959d77be45d51a786a3a2de9bbd/tools/review/src/owner-cut.utils.ts#L89-L96",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "51-53, 81-86",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Holding matches only file plus overlapping lines and ignores the marker's `#issue`, so a recorded cut whose own marker was deleted is re-closed while a neighbouring cut's marker (e.g. `a.ts:15` against a withdrawn cut on `a.ts:12-18`) still overlaps it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.script.ts",
+      "line": "278",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The record's `prior_importants` now stores the poster's corrected list instead of the model's, which changes what the field measures without bumping `SCHEMA_VERSION` (the file's own rule asks for a bump) and loses the retro's view of rounds where the model dropped or wrongly claimed a cut.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "55",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The poster reads markers only from `--json comments`, while SKILL.md §3 has the model read owner cuts from `--json reviews,comments,author`; a marker in an owner's review summary can be honoured by the model and then reopened by the poster. Either read reviews too or tell the model only conversation comments count.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/owner-cut-utils.test.ts",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test fixes which marker wins when two name one entry (e.g. a cut, then an overrule on the same lines); changing `findLast` to `find` in owner-cut.utils.ts:51 passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/comment-requested-review.test.ts",
+      "line": "189-200",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The owner-cut integration tests only run a standing OWNER comment; the non-owner and edited-comment rejections, which are the trust boundary, are pinned at unit level only, and \"lapses once its comment is gone\" asserts `.not.toContainEqual(cut)` where `toEqual([])` would be exact.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "118",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `prior_importants` describe string (one of the three prompt-side places #380 names) still presents the carry as the model's job; a clause saying the poster restores or reopens cut entries would keep it accurate now that `carryOwnerCuts` overrides the model.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.script.ts",
+      "line": "329",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`postedRecord` returns `ReturnType<typeof postedRecordSchema.parse>`, where every sibling schema in review-metrics.schemas.ts exports a `z.infer` type alias; add `export type PostedRecord` to match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "139-144",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`const git = (...args: string[]) => checkoutGit(args)` only reshapes the call; making `checkoutGit` variadic lets `withOwnerCuts` pass it straight to `storedRecords`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/comment-requested-review.test.ts",
+      "line": "497-532",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"lapses once its comment is gone\" and \"counts an entry the model still calls cut after its comment is gone\" repeat the unit test \"reopens an entry the model closed once no marker names it\" at the cost of a git-repo fixture each; only the two-round hand-off case tests new wiring.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.938069,
+  "duration_ms": 476159,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 18873,
+    "cache_read": 325296,
+    "cache_creation": 59883,
+    "total": 404066
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 166,
+      "output": 107417,
+      "cache_read": 3005178,
+      "cache_creation": 322155,
+      "cost_usd": 4.540463599999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 11235,
+      "cache_read": 358744,
+      "cache_creation": 99714,
+      "cost_usd": 0.3976054
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 421 -- tools/review/src/post-review.script.ts tools/review/src/review-metrics.script.ts"
+    }
+  ]
+}
