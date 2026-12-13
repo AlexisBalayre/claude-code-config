@@ -1,0 +1,174 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T19:10:17.143Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49150940329",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49150940329",
+  "actor": "AlexisBalayre",
+  "commit_sha": "87dc53df9bcee869572b898b8b0e3a5c64a44ad0",
+  "source": "pr",
+  "pr_number": 412,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "a16617ae72996aa12068cd05cf1c7914645fd1a5",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "474",
+      "description": "`count` records a push from the whole Bash call's exit status (`if !call.failed && pushes(command)`). That status is the last command's, not the push's, so `git push && gh pr create` with gh failing drops a real push, and `git push 2>&1 | tail` with the push rejected records a push that never happened.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "472",
+      "description": "Test adequacy: keying `pushed` by session is untested. Keying it by directory alone survives, so one session's push would make another session's rebase in the same directory count.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "489",
+      "description": "Test adequacy: the `calls[at].session == call.session` filter in the retry search is untested. `keeps_a_subagents_calls_out_of_the_sessions_retries` uses one session, so removing the session test survives.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "490",
+      "description": "Test adequacy: the `RETRY_WITHIN` limit of 3 is untested. `take(3)` changed to `take(100)`, or removed, survives, because no test puts the reword more than 3 calls after the refusal.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "354",
+      "description": "Test adequacy: the `program(&command[0]) != \"cd\"` filter in `targets` is untested. Removing it survives, so two calls that share only a `cd dir &&` prefix would count as a retry.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "182, 191, 202",
+      "description": "Test adequacy: dropping leading `VAR=value` words (line 182) and git's `-c name=value` option (line 202) is untested. Tests only use `-C`, so a path-qualified `git`, an env prefix and `-c` all survive being broken.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/transcripts.rs",
+      "line": "49",
+      "description": "Test adequacy: the `.jsonl` extension filter in `walk` has no test. Dropping `path.extension().is_some_and(|end| end == \"jsonl\")` still passes the suite.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "388-391, 443-445, 490",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`sent` is set by any ref-update line in the call's output whose destination does not start with `origin/`. Some fetch lines pass that filter: new tags, other remotes, and lines in a pull's output. If such a line shares a call with a push that git rejected or the pre-push hook refused, the push is still recorded. The next `git pull --rebase` or `git rebase` then counts as \"rebase after a push\". This false positive is new in this delta: before it, a failed call never recorded a push.",
+      "body": "**A fetch's ref line can still mark a failed push as sent.**\n\nEvery `tool_result` now sets `call.sent` from any line matching `updated` whose destination does not start with `origin/` ([L388-L391](https://github.com/AlexisBalayre/claude-code-config/blob/87dc53df9bcee869572b898b8b0e3a5c64a44ad0/tools/hooks-rs/src/rule_audit.rs#L388-L391), [L443-L445](https://github.com/AlexisBalayre/claude-code-config/blob/87dc53df9bcee869572b898b8b0e3a5c64a44ad0/tools/hooks-rs/src/rule_audit.rs#L443-L445)). Then [L490](https://github.com/AlexisBalayre/claude-code-config/blob/87dc53df9bcee869572b898b8b0e3a5c64a44ad0/tools/hooks-rs/src/rule_audit.rs#L490-L490) records the push even when `call.failed` is set:\n\n```rust\nif pushes(command) && (call.sent || alone && !call.failed) {\n```\n\nThe comment at L388 already says a fetch prints the same line. The `origin/` prefix is a deny-list, and some fetch lines get past it:\n\n- A new tag: ` * [new tag]         v2024.12.01 -> v2024.12.01`.\n- Another remote: ` * [new branch]      feature/login -> upstream/feature/login`.\n\nFetch pads the source column to at least 10 characters, or to its longest ref. So only lines whose source fills that width have the single space before `->` that the regex requires. Short names such as `main` do not match.\n\nA rejected push prints ` ! [rejected]`, and a pre-push hook refusal prints no ref line, so neither sets `sent` on its own. In `git fetch upstream && git push origin x` or `git pull && git push`, though, a matching fetch line records the push that failed. The next `git pull --rebase` in that directory is then counted as \"rebase after a push\". Before this delta a failed call never recorded a push.\n\n`sent` is also per call. In `cd a && git push && cd ../b && git push`, a ref line from `a` records the push in `b` too, even if that one was rejected.\n\nThis is not the declared limit. The PR body says a shape change *lowers* the counts; this case *raises* them with today's output format.\n\n**Fix direction:** git prints a push's ref lines under a `To <url>` header and a fetch's under `From <url>`. Count only the lines in a block opened by `To `. That also lets you drop the `origin/` filter and the capture group. For a call with more than one push, fall back to `alone`, or declare it as a limit.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "390, 445",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the hex-range alternative `[0-9a-f]+\\.{2,3}[0-9a-f]+` of the `updated` regex is unpinned. Mutant: delete it, leaving only `\\[new [a-z]+\\]`. The suite still passes. `follows_a_cd_earlier_in_the_same_call` (cd-away) feeds a range line, but its rebase runs in another directory and expects 0 whether or not the push is recorded. `counts_no_push_that_shares_its_status…` expects 0 with a range line, which `origin/` also excludes. So no test shows a push that moved an existing ref is recorded in a call that has other commands, which is the common `git push && gh pr create` case.",
+      "body": "**Test adequacy:** two parts of the new `sent` detection are unpinned.\n\n**1. The hex-range alternative.** The range alternative of `updated` ([L390](https://github.com/AlexisBalayre/claude-code-config/blob/87dc53df9bcee869572b898b8b0e3a5c64a44ad0/tools/hooks-rs/src/rule_audit.rs#L390-L390)) can be deleted and the suite still passes. Only `[new branch]` is shown to set `sent`.\n\n- In `follows_a_cd_earlier_in_the_same_call`, the `cd-away` case feeds `1a2b..3c4d  x -> x`. But its rebase runs in `../b`, so the test expects 0 whether or not the push is recorded.\n\n**2. The `origin/` filter.** `!found[1].starts_with(\"origin/\")` ([L445](https://github.com/AlexisBalayre/claude-code-config/blob/87dc53df9bcee869572b898b8b0e3a5c64a44ad0/tools/hooks-rs/src/rule_audit.rs#L445-L445)) can also be removed and the suite still passes.\n\n- The fixture line in `counts_no_push_that_shares_its_status_and_shows_no_moved_ref` is `\"   1a2b..3c4d  main       -> origin/main\"`. It has seven spaces before `->`, but the regex accepts exactly one, so the line never matches.\n- Nothing reaches the predicate. The test does not show what it is meant to show: that a fetch's `origin/` line is not counted as a push.\n\nMissing tests:\n\n```rust\n#[test]\nfn counts_a_push_that_moved_an_existing_ref_in_a_compound_call() {\n    let records = [\n        bash(\"s\", \"1\", \"git push origin x && gh pr view\"),\n        succeeded(\"s\", \"1\", \"To remote\\n   1a2b..3c4d  x -> x\"),\n        bash(\"s\", \"2\", \"git rebase main\"),\n    ];\n    assert_rows(\"moved\", &records, &[\"rebase after a push\\t1\\t0\\ts\"]);\n}\n\n#[test]\nfn counts_no_push_from_a_fetch_line_into_origin() {\n    let records = [\n        bash(\"s\", \"1\", \"git fetch && git push origin x\"),\n        errored(\"s\", \"1\", \"   1a2b..3c4d  main -> origin/main\\nrejected\"),\n        bash(\"s\", \"2\", \"git pull --rebase\"),\n    ];\n    assert_rows(\"origin\", &records, &[\"rebase after a push\\t0\\t0\\t\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "443",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`captures_iter(..).any(..)` is not pinned against checking only the first ref line. Every fixture has a single ref line. A call such as `git fetch && git push` that prints an `-> origin/main` line before the pushed branch's line would pass the suite if the code looked only at the first match. Add one result holding `   1a2b..3c4d  main -> origin/main\\n * [new branch]      x -> x` after a compound `git fetch && git push`, and expect the later rebase to count 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "59",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `sent` field comment says \"Its output shows a ref that a push updated.\" That is false: the `updated` comment in `calls()` concedes that a fetch prints the same line, and refs under `origin/` are skipped. Reword it to say the output holds an updated-ref line outside `origin/`, which `count()` trusts only for a push.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/rule-audit.md",
+      "line": "13",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new line \"A push counts when … its output shows a ref it updated\" leaves out two things. Refs under `origin/` are ignored, and a fetch's ref line in the same call also counts, because the code tests `sent || alone && !failed` on any updated-ref line in the call's output.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported that it did not read docs/conventions/core.md or testing.md, nor the new tests, despite the brief. Its two findings are prose-accuracy nits from the diff alone, and no convention-citing finding was raised."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.6229486,
+  "duration_ms": 214684,
+  "num_turns": 11,
+  "tokens": {
+    "input": 14,
+    "output": 14042,
+    "cache_read": 304448,
+    "cache_creation": 62295,
+    "total": 380799
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 28,
+      "output": 28018,
+      "cache_read": 365537,
+      "cache_creation": 104469,
+      "cost_usd": 1.3428093999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 10851,
+      "cache_read": 129372,
+      "cache_creation": 63456,
+      "cost_usd": 0.2801392
+    }
+  ],
+  "permission_denials": []
+}
