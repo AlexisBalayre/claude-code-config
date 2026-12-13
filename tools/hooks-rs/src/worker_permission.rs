@@ -1,5 +1,6 @@
 use crate::common::{agent_work, append_inbox, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
+use crate::unreviewed_script::unreviewed_script;
 use crate::worker_reads::{known_reads, own_repository, read_only, status_append};
 use regex_lite::Regex;
 use serde_json::{json, Value};
@@ -415,6 +416,9 @@ const RUN_NEXT: &[(&str, &[&str])] = &[
     ("command", &[]),
     ("setsid", &[]),
     ("coproc", &[]),
+    ("builtin", &[]),
+    ("noglob", &[]),
+    ("nocorrect", &[]),
     ("{", &[]),
     ("!", &[]),
     ("if", &[]),
@@ -433,7 +437,7 @@ fn secret_file(word: &str) -> bool {
 
 /// Whether the argument hands this interpreter its code inline, in a cluster too (`bash -lc`,
 /// `python3 -Ic`, `node -pe`); a shell's `-e` is errexit.
-fn inline_code(interpreter: &str, arg: &str) -> bool {
+pub(crate) fn inline_code(interpreter: &str, arg: &str) -> bool {
     let Some(flags) = arg.strip_prefix('-') else {
         return false;
     };
@@ -556,10 +560,9 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
     }
 }
 
-/// Whether the command's own word runs a secrets tool, past the words that only run the next
-/// one. A secret named in an argument, a heredoc or a string a shell runs is no match: file
-/// names and commit subjects name the word all the time.
-fn runs_secret(command: &[&str]) -> bool {
+/// Where the command's own word stands, past assignments and the words that only run the next
+/// one (the length when there is none), and whether a wrapper with options stood before it.
+pub(crate) fn command_word(command: &[&str]) -> (usize, bool) {
     let mut value_options: &[&str] = &[];
     let mut wrapped = false;
     let mut at = 0;
@@ -582,22 +585,34 @@ fn runs_secret(command: &[&str]) -> bool {
         } else if word.starts_with('-') || assignment || duration {
             at += 1;
         } else {
-            let rest = &command[at + 1..];
-            // The options a wrapper takes a value for are too many to list: a secrets tool
-            // named anywhere after a wrapper or a package runner counts.
-            let runner = wrapped
-                || matches!(name.as_str(), "npx" | "bunx")
-                || SCRIPT_RUNNERS.contains(&name.as_str());
-            return invokes_secret(name, rest)
-                || runner
-                    && rest.iter().enumerate().any(|(i, later)| {
-                        let tool = basename(later).to_ascii_lowercase();
-                        SECRET_TOOLS.iter().any(|(t, _)| *t == tool)
-                            && invokes_secret(&tool, &rest[i + 1..])
-                    });
+            break;
         }
     }
-    false
+    (at.min(command.len()), wrapped)
+}
+
+/// Whether the command's own word runs a secrets tool, past the words that only run the next
+/// one. A secret named in an argument, a heredoc or a string a shell runs is no match: file
+/// names and commit subjects name the word all the time.
+fn runs_secret(command: &[&str]) -> bool {
+    let (at, wrapped) = command_word(command);
+    let Some(word) = command.get(at) else {
+        return false;
+    };
+    let name = &basename(word).to_ascii_lowercase();
+    let rest = &command[at + 1..];
+    // The options a wrapper takes a value for are too many to list: a secrets tool
+    // named anywhere after a wrapper or a package runner counts.
+    let runner = wrapped
+        || matches!(name.as_str(), "npx" | "bunx")
+        || SCRIPT_RUNNERS.contains(&name.as_str());
+    invokes_secret(name, rest)
+        || runner
+            && rest.iter().enumerate().any(|(i, later)| {
+                let tool = basename(later).to_ascii_lowercase();
+                SECRET_TOOLS.iter().any(|(t, _)| *t == tool)
+                    && invokes_secret(&tool, &rest[i + 1..])
+            })
 }
 
 /// Whether `command` is, byte for byte, the command `worker-merge` printed for `worker`, which
@@ -626,7 +641,7 @@ fn is_sandboxed(input: &Value) -> bool {
 }
 
 /// The `PreToolUse` hook of a worker's launch settings: deny a Bash call that runs a secrets
-/// tool. A sandboxed call that auto-allow runs never reaches `run`, and a deny rule matches the
+/// tool, and ask on one that runs a script no reviewer saw. A sandboxed call that auto-allow runs never reaches `run`, and a deny rule matches the
 /// call's raw text, which misses another letter case and a package runner.
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
@@ -859,8 +874,15 @@ pub fn run_secrets() {
             seen.then(|| command.to_owned())
         }
     };
-    let Some(shown) = shown else { return };
-    secrets_deny(&named("a secrets tool", &shown), true);
+    if let Some(shown) = shown {
+        secrets_deny(&named("a secrets tool", &shown), true);
+        return;
+    }
+    // After every deny, which wins. The ask reaches `run`, which records it for the lead's grant.
+    let cwd = payload["cwd"].as_str().unwrap_or(".");
+    if let Some(segment) = unreviewed_script(command, cwd) {
+        pre_tool_use("ask", &named("a script no reviewer saw", &segment));
+    }
 }
 
 /// Whether `text` carries a review marker (`review-cut:` or `review-overrule:`), in any letter
@@ -883,12 +905,16 @@ fn secrets_deny(shown: &str, own: bool) {
     } else {
         ""
     };
+    pre_tool_use("deny", &format!("{shown}.{advice}"));
+}
+
+fn pre_tool_use(decision: &str, reason: &str) {
     println!(
         "{}",
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": format!("worker-secrets: {shown}.{advice}"),
+            "permissionDecision": decision,
+            "permissionDecisionReason": format!("worker-secrets: {reason}"),
         }})
     );
 }
