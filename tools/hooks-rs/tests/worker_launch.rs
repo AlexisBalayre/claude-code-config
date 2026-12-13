@@ -1910,6 +1910,44 @@ fn a_launch_gives_claude_a_first_message_naming_the_issue() {
 }
 
 #[test]
+fn a_set_tracker_tool_names_its_ticket_in_place_of_the_github_issue() {
+    let fixture = Fixture::new("tracker-ticket");
+    fixture.worktree("issue-123");
+    fixture.project_env(
+        "WORKER_TRACKER_TOOL=mcp__tracker__update_issue\nWORKER_TRACKER_ID_PREFIX=T-\n",
+    );
+    let out = fixture.launch(&["w5-123"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let args = fixture.claude_args();
+    assert!(
+        args.iter()
+            .any(|arg| arg.starts_with("Start on ticket T-123:")),
+        "{args:?}"
+    );
+    let prompt = fixture.record(&fixture.work.join("launch/w5-123.prompt.md"));
+    for filled in [
+        "Your issue is the tracker ticket `T-123`",
+        "as ticket T-123 quoted whole",
+        "only with `mcp__tracker__update_issue`, naming it `T-123`",
+    ] {
+        assert!(prompt.contains(filled), "no {filled:?} in {prompt}");
+    }
+    for gone in ["gh issue view 123", "gh issue comment 123"] {
+        assert!(!prompt.contains(gone), "{gone:?} in {prompt}");
+    }
+    let set = format!(
+        "-S {} set-option -w -t %7 @worker_title T-123",
+        fixture.socket()
+    );
+    assert!(
+        fixture.tmux_log().contains(&set),
+        "{:?}",
+        fixture.tmux_log()
+    );
+    assert_eq!(fixture.record(&fixture.root.join("gh.log")), "");
+}
+
+#[test]
 fn no_workers_session_refuses_with_the_users_attach_line() {
     let fixture = Fixture::new("no-session");
     fixture.worktree("issue-1");

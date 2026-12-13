@@ -155,10 +155,11 @@ fn literal_words(command: &str) -> Option<Vec<String>> {
 /// Whether the command is a tracker call a worker makes with no grant: a comment on its own
 /// issue of `repo`, a new body for it, or a read of any issue there. Only the listed options
 /// pass, so one that deletes a comment, or that posts a file (`--body-file` would publish any
-/// file the worker can read), takes the grant route.
+/// file the worker can read), takes the grant route. With `writes` false, the worker's ticket is
+/// in another tracker and its number names someone else's issue: only reads pass.
 // `gh` reads the repository from the remotes of the directory it runs in, which the worker
 // writes (`git remote set-url`, the gh-resolved key), so the call names it with `-R`.
-fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
+fn tracker_call(command: &str, issue: &str, repo: &str, writes: bool) -> bool {
     let Some(words) = literal_words(command.trim_matches([' ', '\t', '\n'])) else {
         return false;
     };
@@ -206,7 +207,7 @@ fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
     aimed
         && match numbers.as_slice() {
             [number] if *verb == "view" => number.bytes().all(|c| c.is_ascii_digit()),
-            [number] => *number == issue,
+            [number] => writes && *number == issue,
             _ => false,
         }
 }
@@ -1066,7 +1067,10 @@ pub fn run() {
     // The launcher names the repository in the session's environment, which no call of the
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
-    if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo) {
+    // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
+    let config = Config::load_main(project_dir());
+    let github = config.get("WORKER_TRACKER_TOOL").trim().is_empty();
+    if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo, github) {
         allow();
     }
     // A tool of an MCP server is no shell or file tool, so `users_own` below skips it, and the
@@ -1078,10 +1082,7 @@ pub fn run() {
         );
         deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
     }
-    // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
-    if sandboxed
-        && tool.starts_with("mcp__")
-        && own_ticket_call(tool, input, &Config::load_main(project_dir()), issue, &repo)
+    if sandboxed && tool.starts_with("mcp__") && own_ticket_call(tool, input, &config, issue, &repo)
     {
         allow();
     }
