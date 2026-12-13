@@ -609,6 +609,9 @@ fn a_call_that_runs_no_script_of_the_workers_gets_no_decision() {
         "none",
         &[
             "ls && cargo test",
+            ".claude/bin/claude-hooks verify",
+            "git push origin feature/issue-1",
+            "echo \"STATUS $(date -u +'%Y-%m-%d %H:%M'): #1 done; next: none\" >> handoff.md",
             "/bin/ls new.sh",
             "./tool --flag",
             "cat new.sh; echo 'bash new.sh'",

@@ -367,12 +367,13 @@ impl Checkout {
             let path = dir.join(&word.text);
             let real = path.canonicalize().unwrap_or(path);
             let writable = real.starts_with(&self.worktree)
-                && !real.starts_with(self.worktree.join(".claude"))
                 || ["/tmp", "/private/tmp"]
                     .iter()
                     .any(|tmp| real.starts_with(tmp))
                 || handoffs.as_ref().is_some_and(|dir| real.starts_with(dir));
-            writable && !(quiet && is_binary(&real))
+            // The sandbox refuses the worktree's `.claude`, wherever the worktree stands.
+            let refused = real.starts_with(self.worktree.join(".claude"));
+            writable && !refused && !(quiet && is_binary(&real))
         })
     }
 }
