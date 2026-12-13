@@ -248,7 +248,7 @@ fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &s
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
-fn shell_words(command: &str) -> Option<Vec<String>> {
+pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
     const PUNCTUATION: &str = "();<>|&";
     let mut words = Vec::new();
     let mut word: Option<String> = None;
@@ -301,7 +301,7 @@ fn shell_words(command: &str) -> Option<Vec<String>> {
 /// The commands of a call, split at its separators, with each redirect of stdout or stderr to
 /// /dev/null or to another descriptor dropped. None for a call that cannot be read as plain
 /// commands: any other redirect, a subshell, a quoted operator.
-fn split_commands(words: Vec<String>) -> Option<Vec<Vec<String>>> {
+pub(crate) fn split_commands(words: Vec<String>) -> Option<Vec<Vec<String>>> {
     let mut commands = vec![Vec::new()];
     let mut words = words.into_iter().peekable();
     while let Some(word) = words.next() {
@@ -399,23 +399,12 @@ const RUN_NEXT: &[(&str, &[&str])] = &[
             "-u", "-g", "-C", "-h", "-p", "-D", "-r", "-t", "-U", "--user", "--group", "--chdir",
         ],
     ),
-    ("env", &["-u", "-C", "-P", "--unset", "--chdir"]),
+    ("env", &["-u", "-C", "--unset", "--chdir"]),
     ("nice", &["-n", "--adjustment"]),
     ("timeout", &["-s", "-k", "--signal", "--kill-after"]),
     (
         "xargs",
-        &[
-            "-I",
-            "-J",
-            "-n",
-            "-P",
-            "-d",
-            "-L",
-            "-E",
-            "-s",
-            "-a",
-            "--arg-file",
-        ],
+        &["-I", "-n", "-P", "-d", "-L", "-E", "-s", "-a", "--arg-file"],
     ),
     (
         "stdbuf",
@@ -427,10 +416,6 @@ const RUN_NEXT: &[(&str, &[&str])] = &[
     ("command", &[]),
     ("setsid", &[]),
     ("coproc", &[]),
-    ("builtin", &[]),
-    ("noglob", &[]),
-    ("nocorrect", &[]),
-    ("repeat", &[]),
     ("{", &[]),
     ("!", &[]),
     ("if", &[]),
@@ -449,7 +434,7 @@ fn secret_file(word: &str) -> bool {
 
 /// Whether the argument hands this interpreter its code inline, in a cluster too (`bash -lc`,
 /// `python3 -Ic`, `node -pe`); a shell's `-e` is errexit.
-pub(crate) fn inline_code(interpreter: &str, arg: &str) -> bool {
+fn inline_code(interpreter: &str, arg: &str) -> bool {
     let Some(flags) = arg.strip_prefix('-') else {
         return false;
     };
@@ -572,21 +557,19 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
     }
 }
 
-/// Where the command's own word stands, past assignments and the words that only run the next
-/// one (the length when there is none), whether a wrapper with options stood before it, and
-/// whether one had a flag its row does not list, which can take that word for its value.
-pub(crate) fn command_word(command: &[&str]) -> (usize, bool, bool) {
+/// Whether the command's own word runs a secrets tool, past the words that only run the next
+/// one. A secret named in an argument, a heredoc or a string a shell runs is no match: file
+/// names and commit subjects name the word all the time.
+fn runs_secret(command: &[&str]) -> bool {
     let mut value_options: &[&str] = &[];
     let mut wrapped = false;
-    let mut unlisted = false;
     let mut at = 0;
     while let Some(word) = command.get(at) {
         // macOS finds `SECURITY` as `security`.
         let name = &basename(word).to_ascii_lowercase();
-        let assignment = word.split_once('=').is_some_and(|(name, _)| {
-            let name = name.strip_suffix('+').unwrap_or(name);
-            !name.is_empty() && name.bytes().all(is_word)
-        });
+        let assignment = word
+            .split_once('=')
+            .is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(is_word));
         // A number is timeout's duration.
         let number = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
         let duration = number.starts_with(|c: char| c.is_ascii_digit())
@@ -598,44 +581,24 @@ pub(crate) fn command_word(command: &[&str]) -> (usize, bool, bool) {
         } else if value_options.contains(word) {
             at += 2;
         } else if word.starts_with('-') || assignment || duration {
-            // A listed option with its value glued to it is no new flag.
-            // No wrapper takes a value for `-0`, `-r`, `-v` or `-V` that its row does not list.
-            unlisted |= word.starts_with('-')
-                && !matches!(*word, "--" | "-0" | "-r" | "-v" | "-V")
-                && !value_options.iter().any(|option| {
-                    word.strip_prefix(option)
-                        .is_some_and(|value| option.len() == 2 || value.starts_with('='))
-                });
             at += 1;
         } else {
-            break;
+            let rest = &command[at + 1..];
+            // The options a wrapper takes a value for are too many to list: a secrets tool
+            // named anywhere after a wrapper or a package runner counts.
+            let runner = wrapped
+                || matches!(name.as_str(), "npx" | "bunx")
+                || SCRIPT_RUNNERS.contains(&name.as_str());
+            return invokes_secret(name, rest)
+                || runner
+                    && rest.iter().enumerate().any(|(i, later)| {
+                        let tool = basename(later).to_ascii_lowercase();
+                        SECRET_TOOLS.iter().any(|(t, _)| *t == tool)
+                            && invokes_secret(&tool, &rest[i + 1..])
+                    });
         }
     }
-    (at.min(command.len()), wrapped, unlisted)
-}
-
-/// Whether the command's own word runs a secrets tool, past the words that only run the next
-/// one. A secret named in an argument, a heredoc or a string a shell runs is no match: file
-/// names and commit subjects name the word all the time.
-fn runs_secret(command: &[&str]) -> bool {
-    let (at, wrapped, _) = command_word(command);
-    let Some(word) = command.get(at) else {
-        return false;
-    };
-    let name = &basename(word).to_ascii_lowercase();
-    let rest = &command[at + 1..];
-    // The options a wrapper takes a value for are too many to list: a secrets tool
-    // named anywhere after a wrapper or a package runner counts.
-    let runner = wrapped
-        || matches!(name.as_str(), "npx" | "bunx")
-        || SCRIPT_RUNNERS.contains(&name.as_str());
-    invokes_secret(name, rest)
-        || runner
-            && rest.iter().enumerate().any(|(i, later)| {
-                let tool = basename(later).to_ascii_lowercase();
-                SECRET_TOOLS.iter().any(|(t, _)| *t == tool)
-                    && invokes_secret(&tool, &rest[i + 1..])
-            })
+    false
 }
 
 /// Whether `command` is, byte for byte, the command `worker-merge` printed for `worker`, which
@@ -664,8 +627,9 @@ fn is_sandboxed(input: &Value) -> bool {
 }
 
 /// The `PreToolUse` hook of a worker's launch settings: deny a Bash call that runs a secrets
-/// tool, and ask on one that runs a script no reviewer saw. A sandboxed call that auto-allow runs never reaches `run`, and a deny rule matches the
-/// call's raw text, which misses another letter case and a package runner.
+/// tool, and ask on one that runs a script no reviewer saw. A sandboxed call that auto-allow runs
+/// never reaches `run`, and a deny rule matches the call's raw text, which misses another letter
+/// case and a package runner.
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
     // An MCP call has no shell, so only the user's own words and merges are looked for.

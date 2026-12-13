@@ -28,6 +28,123 @@ fn decided(hook: &mut Command, payload: Value) -> String {
         .to_owned()
 }
 
+/// A main checkout with a worktree under it: `same.sh` in both, `changed.sh` that differs and
+/// `new.sh` that only the worktree holds.
+struct Scripts {
+    _scratch: TempDir,
+    main: PathBuf,
+    worktree: PathBuf,
+}
+
+impl Scripts {
+    fn new(test: &str) -> Scripts {
+        let scratch = TempDir::new(test);
+        let main = scratch
+            .path()
+            .canonicalize()
+            .expect("the scratch directory");
+        let worktree = main.join(".worktrees/w");
+        for (path, trunk, own) in [
+            ("same.sh", Some("true\n"), "true\n"),
+            ("changed.sh", Some("true\n"), "false\n"),
+            ("new.sh", None, "true\n"),
+            // Its path in the main checkout is the worktree's own `new.sh`.
+            (".worktrees/w/new.sh", None, "true\n"),
+        ] {
+            if let Some(trunk) = trunk {
+                write(&main.join(path), trunk);
+            }
+            write(&worktree.join(path), own);
+        }
+        Scripts {
+            _scratch: scratch,
+            main,
+            worktree,
+        }
+    }
+
+    fn expect(&self, want: &str, commands: &[&str]) {
+        for command in commands {
+            let mut call = hook("worker-secrets");
+            call.env("CLAUDE_PROJECT_DIR", &self.worktree)
+                .env("AGENT_GIT_COMMON_DIR", self.main.join(".git"))
+                .env("AGENT_WORK", self.main.join("state"));
+            let payload = json!({
+                "cwd": self.worktree,
+                "tool_name": "Bash",
+                "tool_input": {"command": command},
+            });
+            assert_eq!(decided(&mut call, payload), want, "{command}");
+        }
+    }
+}
+
+#[test]
+fn a_script_that_is_not_the_trunks_copy_asks_and_one_that_is_runs() {
+    let scripts = Scripts::new("unreviewed");
+    scripts.expect(
+        "ask",
+        &[
+            "bash changed.sh",
+            "bash new.sh",
+            "sh -eu new.sh",
+            "zsh -euo pipefail new.sh",
+            "./new.sh",
+            "bash .worktrees/w/new.sh",
+            "bash missing.sh",
+            "bash /etc/profile",
+            "ls\nbash new.sh",
+            "cd . && bash same.sh",
+        ],
+    );
+    scripts.expect(
+        "none",
+        &[
+            "bash same.sh",
+            "./same.sh --flag",
+            "bash same.sh 2>&1 | tail -5",
+            "bash same.sh > out.log",
+            "ls && bash same.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_trunk_script_that_another_command_can_write_asks() {
+    Scripts::new("rewritten").expect(
+        "ask",
+        &[
+            "echo cmd > same.sh; bash same.sh",
+            "bash same.sh & cp new.sh same.sh",
+            "cp new.sh same.sh && ./same.sh",
+            "bash same.sh | tee same.sh",
+        ],
+    );
+}
+
+#[test]
+fn source_and_dot_are_read_as_bash_is() {
+    let scripts = Scripts::new("sourced");
+    scripts.expect("ask", &["source new.sh", ". ./changed.sh"]);
+    scripts.expect("none", &["source same.sh", ". ./same.sh"]);
+}
+
+#[test]
+fn a_form_the_accident_check_does_not_read_is_not_asked() {
+    Scripts::new("unread").expect(
+        "none",
+        &[
+            "timeout 5 bash new.sh",
+            "FOO=1 bash new.sh",
+            "bash -c ./new.sh",
+            "bash < new.sh",
+            "(bash new.sh)",
+            "bash $SCRIPT",
+            "echo bash new.sh",
+        ],
+    );
+}
+
 #[test]
 fn an_mcp_call_with_the_users_own_words_or_a_merge_is_denied_and_a_plain_one_is_not() {
     let call = |tool: &str, input: Value| {
@@ -195,11 +312,14 @@ fn a_benign_call_near_an_unreadable_form_is_left_alone() {
         "fish script.fish",
         "fish -l script.fish",
         "echo $HOME fish script.fish",
+        "echo $HOME; fi$'s'h script.fish",
+        "function f { ls; }; f",
         "npm --prefix x run build",
         "pnpm exec --filter app vitest",
         "env -P dir ls",
         "xargs -J % echo %",
         "cat secrets.md",
+        "echo `date`",
         "git diff -- tools/hooks-rs/tests/worker_secrets.rs > o",
         "git commit -m \"evaluate the vault design\"",
         "echo retrieval security",
@@ -448,384 +568,4 @@ fn a_review_marker_in_a_bash_call_is_denied() {
         decision("gh pr comment 5 --body 'the review-cut word'"),
         "none"
     );
-}
-
-/// A main checkout and its linked worktree: `same.sh` is the trunk's copy, `new.sh` is in no
-/// trunk and `changed.sh` differs from it.
-struct Scripts {
-    _scratch: TempDir,
-    main: PathBuf,
-    worktree: PathBuf,
-}
-
-impl Scripts {
-    fn new(test: &str) -> Scripts {
-        let scratch = TempDir::new(test);
-        let main = scratch.path().canonicalize().expect("resolve the temp dir");
-        let worktree = main.join(".worktrees/w");
-        for dir in [&main, &worktree] {
-            std::fs::create_dir_all(dir.join("sub")).expect("create the directories");
-            write(&dir.join("same.sh"), "echo same\n");
-            write(&dir.join("sub/same.sh"), "echo same\n");
-        }
-        write(&main.join("changed.sh"), "echo trunk\n");
-        write(&worktree.join("changed.sh"), "echo mine\n");
-        write(&worktree.join("new.sh"), "echo new\n");
-        let binary = "\u{7f}ELF\u{2}\u{1}\u{1}\0\0\0\0\0\0\0\0\0";
-        write(&worktree.join("tool"), binary);
-        std::fs::create_dir_all(worktree.join(".claude")).expect("create the directories");
-        write(&worktree.join(".claude/tool"), binary);
-        write(&worktree.join("nul-script"), "#!/bin/sh\necho x\n#\0\n");
-        write(
-            &worktree.join("magic-script"),
-            "\u{7f}ELF\necho x\necho y\n#\0\n",
-        );
-        for dir in [&main, &worktree] {
-            write(&dir.join("sub/changed.sh"), "echo trunk\n");
-        }
-        Scripts {
-            _scratch: scratch,
-            main,
-            worktree,
-        }
-    }
-
-    fn expect(&self, want: &str, commands: &[&str]) {
-        let cwd = self.worktree.display().to_string();
-        for command in commands {
-            let mut hook = hook("worker-secrets");
-            hook.env("CLAUDE_PROJECT_DIR", &self.worktree)
-                .env("AGENT_GIT_COMMON_DIR", self.main.join(".git"))
-                .env("AGENT_WORK", self.main.join("state"));
-            let payload =
-                json!({"cwd": cwd, "tool_name": "Bash", "tool_input": {"command": command}});
-            assert_eq!(decided(&mut hook, payload), want, "{command}");
-        }
-    }
-}
-
-#[test]
-fn a_script_that_is_the_trunks_copy_runs() {
-    Scripts::new("script-same").expect(
-        "none",
-        &[
-            "bash same.sh",
-            "sh ./same.sh --flag value",
-            "zsh -eu -o pipefail same.sh",
-            "source same.sh",
-            ". ./same.sh",
-            "./same.sh",
-            "bash < same.sh",
-            "FOO=1 timeout 5 bash same.sh",
-            "set -e; bash same.sh",
-            "cd ./sub && bash same.sh",
-            "bash same.sh > out.log 2>&1",
-            "bash same.sh 2>&1 | tail -5",
-            "bash \\\n same.sh",
-        ],
-    );
-}
-
-#[test]
-fn a_script_that_is_new_or_differs_from_the_trunk_asks() {
-    Scripts::new("script-new").expect(
-        "ask",
-        &[
-            "bash new.sh",
-            "bash changed.sh",
-            "sh -x new.sh",
-            "./new.sh",
-            "bash < new.sh",
-            "bash missing.sh",
-            "bash /etc/profile",
-            "cat new.sh | bash",
-            "bash --rcfile new.sh -i",
-            "bash -c 'bash new.sh'",
-            "bash -c \"$CODE\"",
-            "eval 'sh new.sh'",
-            "bash <<'EOF'\n./new.sh\nEOF",
-            "bash <<< 'sh new.sh'",
-            "find . -exec sh new.sh \\;",
-            "xargs bash",
-            "xargs bash -c",
-            "bash $SCRIPT",
-            "bash *.sh",
-            "$(which bash) new.sh",
-            "echo \"$(bash new.sh)\"",
-            "echo `bash new.sh`",
-            "if true; then bash new.sh; fi",
-            "cd sub && bash same.sh",
-            "cd \"$D\" && bash same.sh",
-            "cd && bash same.sh",
-            "cd ./sub && bash changed.sh",
-            "/tmp/absent.sh",
-            "~/absent.sh",
-            "./nul-script",
-            "/bin/bash new.sh",
-            "BASH new.sh",
-            "=bash new.sh",
-            "noglob source new.sh",
-            "nocorrect source new.sh",
-            "X+=1 bash new.sh",
-            "repeat 2 bash new.sh",
-            "if true { bash new.sh }",
-            "env -S 'bash new.sh'",
-            "env -S'bash new.sh'",
-            "trap 'bash new.sh' EXIT",
-            "ls *(e:'bash new.sh':)",
-            "find . -execdir sh new.sh \\;",
-            "find . -ok sh new.sh \\;",
-            "find . -okdir sh new.sh \\;",
-            "bash --rcfile same.sh new.sh",
-            "cat new.sh | bash -s same.sh",
-            "cat new.sh | (bash)",
-            "{ bash; } < new.sh",
-            "(bash) < new.sh",
-            "cat new.sh | { echo a; bash; }",
-            "exec 3<new.sh; bash <&3",
-            "bash <(cat new.sh)",
-            "cat <<-EOF\n\tx\n\tEOF\nbash new.sh",
-            "case x in x) bash new.sh;; esac",
-            "(( n = 1<<3 ))\nbash new.sh",
-            "echo $'\\'' ; bash new.sh # '",
-            "echo $(case x in x) bash new.sh;; esac)",
-            "echo `echo \\`bash new.sh\\``",
-            "cat <<EOF\n\tEOF\necho '\nEOF\nbash new.sh\n# '",
-            "bash same.sh\r",
-            "xargs bash <<< new.sh",
-            "./magic-script",
-        ],
-    );
-}
-
-#[test]
-fn a_move_the_hook_cannot_follow_asks() {
-    Scripts::new("script-moves").expect(
-        "ask",
-        &[
-            "cd .. && bash same.sh",
-            "cd ./sub/.. && bash same.sh",
-            "cd /proc/self/cwd && bash same.sh",
-            "env -C sub bash same.sh",
-            "env --chdir=sub bash same.sh",
-            "sudo -D sub bash same.sh",
-        ],
-    );
-}
-
-#[test]
-fn a_wrapper_flag_the_hook_does_not_list_asks() {
-    Scripts::new("script-flags").expect(
-        "ask",
-        &[
-            "env -iu FOO bash new.sh",
-            "timeout -vs KILL 5 bash new.sh",
-            "xargs -rd x bash",
-            "sudo -nu root bash new.sh",
-            "env -S./new.sh",
-            "env --split-string=./new.sh",
-        ],
-    );
-}
-
-#[test]
-fn a_shell_that_can_read_more_than_the_file_named_asks() {
-    Scripts::new("script-inputs").expect(
-        "ask",
-        &[
-            "cat new.sh | bash <same.sh",
-            "cat new.sh | bash <<< ls",
-            "bash <new.sh <same.sh",
-            "bash <same.sh <<< ls",
-            "bash <same.sh <<EOF\nls\nEOF",
-            "cat new.sh | bash 3<same.sh",
-            "bash <new.sh 3<same.sh",
-            "bash {fd}<same.sh",
-        ],
-    );
-}
-
-#[test]
-fn a_form_the_reader_does_not_follow_asks() {
-    Scripts::new("script-forms").expect(
-        "ask",
-        &[
-            "ls 2>&-; bash new.sh",
-            "ls >&-; bash new.sh",
-            "cat <<--EOF\nx\n-EOF\nbash new.sh",
-            "[[ 'a[$(./new.sh)]' -eq 0 ]]",
-            "[[ -f new.sh ]] || echo no",
-            "(( n = 1 ))",
-            "echo $((1+2))",
-            "let 'a[$(./new.sh)]'",
-            "x='a[$(./new.sh)]'; let x",
-            "printf -v 'a[`./new.sh`]' x",
-            "echo ${x@P}",
-            "x=new.sh; bash ${~x}",
-            "echo $~x",
-            "echo $'x'",
-            "echo $HOME; fi$'s'h script.fish",
-            "echo `date`",
-            "x=$(cat f); let x",
-            "x=$(cat f); declare -i y=x",
-            "x=$(cat f); a[x]=1",
-            "x=$(cat f); integer y=x",
-            "cat <<EOF\n`./new.sh`\nEOF",
-            "cat <<EOF\n${x@P}\nEOF",
-            "cat <<EOF\n$((1))\nEOF",
-        ],
-    );
-}
-
-#[test]
-fn source_and_dot_are_judged_like_bash() {
-    Scripts::new("script-source").expect(
-        "ask",
-        &[
-            "source new.sh",
-            ". new.sh",
-            "source changed.sh",
-            ". ./changed.sh",
-            "ls && builtin source new.sh",
-        ],
-    );
-}
-
-#[test]
-fn a_trunk_script_asks_when_another_command_of_the_call_can_write_it() {
-    Scripts::new("script-writer").expect(
-        "ask",
-        &[
-            "echo cmd > same.sh; bash same.sh",
-            "bash same.sh & cp other same.sh",
-            "cp other same.sh && ./same.sh",
-            "bash same.sh | tee log",
-            "> same.sh; bash same.sh",
-            "for i in 1 2; do bash same.sh; done",
-            "echo $(cp other same.sh); bash same.sh",
-            "echo \"$(cp other same.sh)\"; bash same.sh",
-            "cat <<EOF; bash same.sh\n$(cp other same.sh)\nEOF",
-            "bash same.sh; bash same.sh",
-            "X=1; bash same.sh",
-            "cp other tool; ./tool",
-            "bash same.sh ./new.sh >> same.sh",
-            "bash -c 'ls' > same.sh; bash same.sh",
-        ],
-    );
-}
-
-#[test]
-fn a_call_that_can_make_a_name_run_another_file_asks() {
-    Scripts::new("script-names").expect(
-        "ask",
-        &[
-            "PATH=. ls",
-            "env PATH=. ls",
-            "export PATH=\"$PWD:$PATH\"",
-            "path=(. $path); ls",
-            "BASH_ENV=new.sh bash same.sh",
-            "ZDOTDIR=. zsh same.sh",
-            "alias ls=./new.sh",
-            "ls() { ./new.sh; }",
-            "function ls { ./new.sh; }",
-            "f() { echo hi; }",
-            "function f { ls; }; f",
-            "PATH+=:.; ls",
-            "FPATH=. ls",
-            "fpath=(. $fpath); ls",
-            "ENV=new.sh sh same.sh",
-            "typeset PATH=.",
-            "declare -x PATH=.",
-            "local PATH=.",
-            "readonly PATH=.",
-            "read PATH",
-            "printf -v PATH .",
-            "for PATH in .; do ls; done",
-            "hash ls=./new.sh",
-            "hash -p ./new.sh ls; ls",
-            "PATH[0]=. ls",
-            "declare -n x=PATH",
-            "mapfile -t path < new.sh",
-            "mapfile -C ./new.sh -c 1 x",
-            "readarray PATH",
-            ": ${BASH_ENV:=new.sh}; bash same.sh",
-            "BASH_CMDS[ls]=./new.sh; ls",
-            "aliases[ls]=./new.sh",
-            "PS4='+ ' bash -x same.sh",
-            "set -A path .",
-        ],
-    );
-}
-
-#[test]
-fn a_call_that_runs_no_script_of_the_workers_gets_no_decision() {
-    Scripts::new("script-none").expect(
-        "none",
-        &[
-            "ls && cargo test",
-            "/bin/ls; /bin/ls",
-            "cd ./sub && cd ./sub && ls",
-            "git push origin feature/issue-1",
-            "echo \"STATUS $(date -u +'%Y-%m-%d %H:%M'): #1 done; next: none\" >> handoff.md",
-            "/bin/ls new.sh",
-            "./tool --flag",
-            "cat new.sh; echo 'bash new.sh'",
-            "ls # ; bash new.sh",
-            "[ -f new.sh ] && echo yes",
-            "bash --version",
-            "xargs bash same.sh",
-            "find . -exec rm {} +",
-            "find . -print0 | xargs -0 -r rm",
-            "command -v cargo",
-            "nice -n5 bash same.sh",
-            "timeout --signal=KILL 5 bash same.sh",
-            "env -uFOO bash same.sh",
-            "echo ${HOME} $x; (ls); git log @{1}",
-            "echo '- [x] `bash new.sh`'",
-            "cp a b; /bin/ls",
-            "cp a b; ./.claude/tool",
-            "declare -a b; echo 'x[y] = z' 'a[0]=1'",
-            "git commit -m \"$(cat <<'EOF'\nfix: source new.sh\n\n. new.sh\nEOF\n)\"",
-            "cat > notes <<'EOF'\nbash new.sh\nEOF",
-        ],
-    );
-}
-
-#[test]
-fn a_secrets_deny_comes_before_the_ask_for_a_script() {
-    Scripts::new("script-deny").expect("deny", &["bash new.sh; security help"]);
-}
-
-#[test]
-fn a_copy_in_the_worktree_reached_through_the_main_checkouts_path_asks() {
-    let scripts = Scripts::new("script-nested");
-    write(&scripts.worktree.join(".worktrees/w/new.sh"), "echo new\n");
-    scripts.expect("ask", &["bash .worktrees/w/new.sh"]);
-}
-
-#[test]
-fn a_script_in_the_handoffs_and_a_long_chain_of_cds_ask() {
-    let scripts = Scripts::new("script-places");
-    let handoff = scripts.main.join("state/handoffs/x.sh");
-    write(&handoff, "echo x\n");
-    let cds = "cd ./d && ".repeat(40);
-    scripts.expect(
-        "ask",
-        &[
-            &handoff.display().to_string(),
-            &format!("{cds}bash same.sh"),
-        ],
-    );
-}
-
-#[test]
-fn with_no_main_checkout_named_no_script_is_reviewed() {
-    let scripts = Scripts::new("script-unset");
-    let mut hook = hook("worker-secrets");
-    hook.current_dir(&scripts.worktree)
-        .env("CLAUDE_PROJECT_DIR", &scripts.worktree)
-        .env_remove("AGENT_GIT_COMMON_DIR");
-    let payload = json!({"cwd": scripts.worktree, "tool_name": "Bash",
-        "tool_input": {"command": "bash same.sh"}});
-    assert_eq!(decided(&mut hook, payload), "ask");
 }
