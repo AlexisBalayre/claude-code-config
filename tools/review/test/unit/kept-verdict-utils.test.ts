@@ -2,13 +2,11 @@ import { readFileSync } from "node:fs";
 
 import {
   hasOwnVerdict,
-  headsAnotherPr,
   keepVerdict,
   keptDescription,
   minorOnlyPush,
   minorRanges,
   onlyMinorLines,
-  OPEN_PR_LIMIT,
   parseHeadReview,
 } from "@src/kept-verdict.utils";
 import type { PriorRecord } from "@src/preflight.utils";
@@ -167,30 +165,12 @@ describe("hasOwnVerdict", () => {
   });
 });
 
-describe("headsAnotherPr", () => {
-  const pr = (number: number, headRefOid: string) => ({ number, headRefOid });
-
-  it("ignores the PR's own head and other PRs' other heads", () => {
-    expect(headsAnotherPr([pr(1, "a"), pr(2, "c")], 1, ["a", "b"])).toBe(false);
-  });
-
-  it("is true when another PR heads any of the shas", () => {
-    expect(headsAnotherPr([pr(1, "b"), pr(2, "a")], 1, ["a", "b"])).toBe(true);
-    expect(headsAnotherPr([pr(2, "b")], 1, ["a", "b"])).toBe(true);
-  });
-
-  it("is true for a full list, which may be cut", () => {
-    const open = Array.from({ length: OPEN_PR_LIMIT }, (_, index) => pr(index + 2, "c"));
-    expect(headsAnotherPr(open, 1, ["a"])).toBe(true);
-    expect(headsAnotherPr(open.slice(1), 1, ["a"])).toBe(false);
-  });
-});
-
 describe("keepVerdict", () => {
   const HEAD = "fedcba9876543210fedcba9876543210fedcba98";
-  const BEFORE_STATUS = JSON.stringify({
-    statuses: [{ context: "claude-review", state: "success", description: "no blocking issues" }],
-  });
+  const beforeStatusFor = (description: string, target_url: string | null) =>
+    JSON.stringify({ statuses: [{ context: "claude-review", state: "success", description, target_url }] });
+  const LINK = "https://github.com/owner/repo/actions/runs/6";
+  const BEFORE_STATUS = beforeStatusFor("no blocking issues", `${LINK}?pr=1`);
   const NIT_DIFF = "diff --git a/a.ts b/a.ts\n@@ -4 +4 @@\n-old\n+new\n";
   const record = (): PriorRecord => ({
     path: "records/1.json",
@@ -223,7 +203,6 @@ describe("keepVerdict", () => {
       after?: string;
       before?: string;
       beforeStatus?: string;
-      sharedHead?: (shas: string[]) => boolean;
     } = {},
   ) => {
     const calls: string[][] = [];
@@ -233,6 +212,7 @@ describe("keepVerdict", () => {
       after: "after" in opts ? opts.after : HEAD,
       repository: "owner/repo",
       runId: "7",
+      pr: "1",
       gh: (...args) => {
         calls.push(args);
         return opts.beforeStatus ?? BEFORE_STATUS;
@@ -240,7 +220,6 @@ describe("keepVerdict", () => {
       headReview: () => ("headReview" in opts ? (opts.headReview ?? null) : null),
       fetchBefore: () => true,
       samePush,
-      sharedHead: opts.sharedHead ?? (() => false),
     });
     const posts = calls.filter((call) => call.includes("POST"));
     return { kept, posts };
@@ -253,6 +232,7 @@ describe("keepVerdict", () => {
       expect(posts).toHaveLength(1);
       expect(posts[0]).toContain(`repos/owner/repo/statuses/${HEAD}`);
       expect(posts[0]).toContain("description=Verdict kept from 0123456; no blocking issues");
+      expect(posts[0]).toContain("target_url=https://github.com/owner/repo/actions/runs/7?pr=1");
     });
 
     it("posts nothing over a head that has a verdict of its own", () => {
@@ -276,7 +256,7 @@ describe("keepVerdict", () => {
 
     it("names the reviewed head when the old head's verdict was kept too, and re-runs free", () => {
       const description = "Verdict kept from aaaaaaa; no blocking issues";
-      const beforeStatus = JSON.stringify({ statuses: [{ context: "claude-review", state: "success", description }] });
+      const beforeStatus = beforeStatusFor(description, `${LINK}?pr=1`);
       for (const headReview of [null, { state: "success", description }]) {
         const { kept, posts } = run(samePush, { beforeStatus, headReview });
         expect(kept).toBe(true);
@@ -284,16 +264,9 @@ describe("keepVerdict", () => {
       }
     });
 
-    it("posts nothing when the old or the new head also heads another PR, or the lookup fails", () => {
-      const lookups = [
-        (shas: string[]) => shas.includes(BEFORE),
-        (shas: string[]) => shas.includes(HEAD),
-        () => {
-          throw new Error("lookup failed");
-        },
-      ];
-      for (const sharedHead of lookups) {
-        const { kept, posts } = run(samePush, { sharedHead });
+    it("posts nothing from a verdict posted for another PR, or for none it names", () => {
+      for (const link of [`${LINK}?pr=2`, `${LINK}?pr=11`, LINK, null]) {
+        const { kept, posts } = run(samePush, { beforeStatus: beforeStatusFor("no blocking issues", link) });
         expect(kept).toBe(false);
         expect(posts).toEqual([]);
       }

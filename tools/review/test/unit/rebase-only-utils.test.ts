@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRebaseOnly, replayOnTrunk, successVerdict } from "@src/rebase-only.utils";
+import { isRebaseOnly, replayOnTrunk, successVerdict, verdictLink } from "@src/rebase-only.utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const LINES = "abcdefghijklmnop".split("").join("\n") + "\n";
@@ -169,29 +169,36 @@ describe("replayOnTrunk", () => {
 
 describe("successVerdict", () => {
   const status = (...statuses: unknown[]) => ({ state: "success", statuses });
+  const review = (state: string, description: string | null) => ({
+    context: "claude-review",
+    state,
+    description,
+    target_url: verdictLink("o/r", "1", 5),
+  });
 
-  it("reads the description of a success claude-review status", () => {
+  it("reads the description of a success claude-review status posted for the PR", () => {
     const payload = status(
       { context: "ci", state: "failure", description: "red" },
-      { context: "claude-review", state: "success", description: "2 important finding(s)" },
+      review("success", "2 important finding(s)"),
     );
-    expect(successVerdict(payload)).toBe("2 important finding(s)");
+    expect(successVerdict(payload, "5")).toBe("2 important finding(s)");
+    expect(successVerdict(payload, "6")).toBeNull();
   });
 
   it("yields nothing when the claude-review status is not success", () => {
-    expect(successVerdict(status({ context: "claude-review", state: "pending", description: "x" }))).toBeNull();
+    expect(successVerdict(status(review("pending", "x")), "5")).toBeNull();
   });
 
   it("yields nothing when the head has no claude-review status", () => {
-    expect(successVerdict(status({ context: "ci", state: "success", description: "x" }))).toBeNull();
+    expect(successVerdict(status({ context: "ci", state: "success", description: "x" }), "5")).toBeNull();
   });
 
   it("yields nothing when the status has no description", () => {
-    expect(successVerdict(status({ context: "claude-review", state: "success", description: null }))).toBeNull();
+    expect(successVerdict(status(review("success", null)), "5")).toBeNull();
   });
 
   it("yields nothing for a payload that is not a combined status", () => {
-    expect(successVerdict([])).toBeNull();
-    expect(successVerdict(null)).toBeNull();
+    expect(successVerdict([], "5")).toBeNull();
+    expect(successVerdict(null, "5")).toBeNull();
   });
 });

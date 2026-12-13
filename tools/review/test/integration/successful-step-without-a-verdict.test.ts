@@ -101,6 +101,7 @@ describe("a review step that succeeds without a verdict", () => {
   it("leaves a round with a verdict green in both scripts", () => {
     const posted = runScript("post-review.script.ts", VERDICT);
     expect(posted.ghCalls).toContain('"state":"success"');
+    expect(posted.ghCalls).toContain('"target_url":"https://github.com/owner/repo/actions/runs/1?pr=1"');
     expect(posted.status).toBe(0);
     const record = JSON.parse(runScript("review-metrics.script.ts", VERDICT).record);
     expect(record.is_error).toBe(false);

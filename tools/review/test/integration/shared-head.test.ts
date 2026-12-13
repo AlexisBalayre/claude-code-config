@@ -6,21 +6,11 @@ import { describe, expect, it } from "vitest";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
-interface Heads {
-  before: string;
-  head: string;
-}
-
 /**
- * The `gh` calls of the preflight on a push to PR 1 that only rebased it, where
- * `before` has a record and `open` lists the open PRs.
+ * The statuses the preflight posts on a push that only rebased PR 1, where the
+ * old head has a record and a verdict posted for `pr`.
  */
-function preflight(opts: {
-  open: (heads: Heads) => { number: number; headRefOid: string }[];
-  carry?: boolean;
-  headStatus?: string;
-  maxRounds?: string;
-}) {
+function postsOnRebase(pr: number): string[] {
   const dir = mkdtempSync(join(tmpdir(), "shared-head-"));
   const repo = mkdtempSync(join(tmpdir(), "shared-head-repo-"));
   const git = (...args: string[]) =>
@@ -60,19 +50,21 @@ function preflight(opts: {
   git("checkout", "-q", "pr");
 
   const log = join(dir, "log");
-  const verdict = JSON.stringify({
-    statuses: [{ context: "claude-review", state: "success", description: "no blocking issues" }],
-  });
+  const status = {
+    context: "claude-review",
+    state: "success",
+    description: "no blocking issues",
+    target_url: `https://github.com/o/r/actions/runs/1?pr=${pr}`,
+  };
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
 printf '%s\\n' "$*" >> '${log}'
 case "$*" in
-  "pr list"*) echo '${JSON.stringify(opts.open({ before, head }))}';;
   *headRefOid*) echo '{"headRefOid":"${head}"}';;
   *baseRefName*) echo '{"baseRefName":"main"}';;
-  *--jq*) printf '%s\\n' '${opts.headStatus ?? ""}';;
-  *commits/${before}/status*) echo '${verdict}';;
+  *--jq*) echo;;
+  *commits/${before}/status*) echo '${JSON.stringify({ statuses: [status] })}';;
 esac
 `,
   );
@@ -93,41 +85,24 @@ esac
       REVIEW_PR_NUMBER: "1",
       REVIEW_TRIGGER: "synchronize",
       REVIEW_COMMENT: "",
-      REVIEW_BEFORE_SHA: opts.carry === false ? "" : before,
+      REVIEW_BEFORE_SHA: before,
       REVIEW_AFTER_SHA: head,
-      REVIEW_MAX_ROUNDS: opts.maxRounds ?? "",
     },
   });
-  const calls = readFileSync(log, "utf8").split("\n");
-  return { calls, posts: calls.filter((call) => call.includes("--method POST")) };
+  return readFileSync(log, "utf8")
+    .split("\n")
+    .filter((call) => call.includes("--method POST"));
 }
 
-const own = ({ head }: Heads) => [{ number: 1, headRefOid: head }];
-
 describe("the preflight on a rebase push", () => {
-  it("keeps the verdict when only its own PR heads the commits", () => {
-    const { calls, posts } = preflight({ open: own });
-    expect(calls.some((call) => call.startsWith("pr list --state open "))).toBe(true);
+  it("keeps the verdict posted for its own PR", () => {
+    const posts = postsOnRebase(1);
     expect(posts).toHaveLength(1);
     expect(posts[0]).toContain("state=success");
+    expect(posts[0]).toContain("?pr=1");
   });
 
-  it.each(["before", "head"] as const)("keeps none when another PR heads the %s commit", (which) => {
-    const { posts } = preflight({ open: (heads) => [...own(heads), { number: 2, headRefOid: heads[which] }] });
-    expect(posts).toEqual([]);
-  });
-});
-
-describe("the preflight on a PR over its round budget", () => {
-  const spent = { carry: false, maxRounds: "1", headStatus: "success\tno blocking issues" };
-
-  it("keeps the verdict of a head of its own", () => {
-    expect(preflight({ ...spent, open: own }).posts).toEqual([]);
-  });
-
-  it("holds over the verdict of a head another PR shares", () => {
-    const { posts } = preflight({ ...spent, open: (heads) => [...own(heads), { number: 2, headRefOid: heads.head }] });
-    expect(posts).toHaveLength(1);
-    expect(posts[0]).toContain("state=pending");
+  it("keeps none of a verdict posted for another PR", () => {
+    expect(postsOnRebase(2)).toEqual([]);
   });
 });

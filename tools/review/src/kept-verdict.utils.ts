@@ -1,5 +1,5 @@
 import { ownMinors, type PriorRecord } from "./preflight.utils";
-import { successVerdict } from "./rebase-only.utils";
+import { successVerdict, verdictLink } from "./rebase-only.utils";
 
 /** The most lines one nit may span for its round to be a base for a kept verdict. */
 const MAX_MINOR_LINES = 20;
@@ -110,24 +110,12 @@ export function hasOwnVerdict(review: HeadReview | null, carried: string): boole
   return !(review.state === "success" && review.description === carried);
 }
 
-/** The most open PRs the shared-head check lists. */
-export const OPEN_PR_LIMIT = 1000;
-
-/**
- * True when an open PR other than `pr` has one of `shas` as its head, or the
- * list is full and so may be cut.
- */
-export function headsAnotherPr(open: { number: number; headRefOid: string }[], pr: number, shas: string[]): boolean {
-  return open.length >= OPEN_PR_LIMIT || open.some((other) => other.number !== pr && shas.includes(other.headRefOid));
-}
-
 /**
  * Copies `before`'s `success` verdict to `head` and returns true, or returns
  * false having posted nothing: the event must be this push (`before` a full sha
  * other than `head`, `after` the head), `head` must have no verdict of its own,
- * `before` must hold a `success` verdict, `samePush` must clear the push, and
- * neither sha may head another PR (`sharedHead`): a status belongs to the
- * commit, so it would be that PR's verdict, or show on that PR.
+ * `before` must hold a `success` verdict posted for `pr`, and `samePush` must
+ * clear the push.
  * Any failure along the way answers false, so the PR reviews as usual.
  */
 export function keepVerdict(args: {
@@ -136,23 +124,22 @@ export function keepVerdict(args: {
   after: string | undefined;
   repository: string;
   runId: string;
+  pr: string;
   gh: (...args: string[]) => string;
   headReview: (sha: string) => HeadReview | null;
   fetchBefore: (before: string) => boolean;
   samePush: (before: string) => boolean;
-  sharedHead: (shas: string[]) => boolean;
 }): boolean {
-  const { head, before, after, repository, runId, gh, headReview, fetchBefore, samePush, sharedHead } = args;
+  const { head, before, after, repository, runId, pr, gh, headReview, fetchBefore, samePush } = args;
   if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
   try {
-    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
+    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)), pr);
     if (verdict === null) return false;
     const carried = keptDescription(before, verdict);
     // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
     if (hasOwnVerdict(headReview(head), carried)) return false;
     if (!fetchBefore(before)) return false;
     if (!samePush(before)) return false;
-    if (sharedHead([before, head])) return false;
     gh(
       "api",
       "--method",
@@ -165,7 +152,7 @@ export function keepVerdict(args: {
       "-f",
       `description=${carried}`,
       "-f",
-      `target_url=https://github.com/${repository}/actions/runs/${runId}`,
+      `target_url=${verdictLink(repository, runId, pr)}`,
     );
     return true;
   } catch {
