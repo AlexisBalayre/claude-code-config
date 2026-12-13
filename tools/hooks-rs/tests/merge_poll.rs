@@ -233,12 +233,15 @@ fn a_reported_merge_drops_its_plan_line_from_the_state_directorys_file() {
     assert_eq!(read(&plans), own);
 }
 
+// The workers are named the state directory's file, whatever the lead's variable names.
 #[test]
-fn a_reported_merge_drops_its_plan_line_from_the_named_file() {
+fn a_reported_merge_drops_its_plan_line_from_both_files_when_another_is_named() {
     let fixture = LeadRepo::new("merge-poll-named-plans");
     let plans = fixture.tmp.path().join("plans");
+    let state = fixture.tmp.path().join("work/approved-plans");
     let [own, branch, _] = plan_lines(&fixture);
     write(&plans, &format!("{own}{branch}"));
+    write(&state, &format!("{own}{branch}"));
     serve(&fixture, &[merged(3, "feature/issue-3")]);
     let mut command = hook("merge-poll");
     command
@@ -249,6 +252,62 @@ fn a_reported_merge_drops_its_plan_line_from_the_named_file() {
     let out = run(&mut command, "");
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(read(&plans), branch);
+    assert_eq!(read(&state), branch);
+}
+
+#[test]
+fn each_merge_of_one_poll_drops_its_plan_line() {
+    let fixture = LeadRepo::new("merge-poll-two-plans");
+    let plans = fixture.tmp.path().join("work/approved-plans");
+    let [own, _, repository] = plan_lines(&fixture);
+    let second = own.replace("issue-3", "issue-4");
+    write(&plans, &format!("{own}{second}{repository}"));
+    serve(
+        &fixture,
+        &[merged(3, "feature/issue-3"), merged(4, "feature/issue-4")],
+    );
+    poll(&fixture);
+    assert_eq!(read(&plans), repository);
+}
+
+#[test]
+fn a_merge_with_no_plan_line_leaves_the_plans_file_as_it_is() {
+    let fixture = LeadRepo::new("merge-poll-plans-untouched");
+    let plans = fixture.tmp.path().join("work/approved-plans");
+    let [_, branch, _] = plan_lines(&fixture);
+    // No final newline: a rewrite would add one.
+    let text = branch.trim_end();
+    write(&plans, text);
+    serve(&fixture, &[merged(3, "feature/issue-3")]);
+    poll(&fixture);
+    assert_eq!(read(&plans), text);
+}
+
+#[test]
+fn the_dropped_plan_line_is_the_push_urls_not_the_fetch_urls() {
+    let fixture = LeadRepo::new("merge-poll-split-url");
+    let plans = fixture.tmp.path().join("work/approved-plans");
+    let [fetch, _, _] = plan_lines(&fixture);
+    let push = "git@github.com:o/repo.git";
+    git(
+        &fixture.repo,
+        &["remote", "set-url", "--push", "origin", push],
+    );
+    write(&plans, &format!("feature/issue-3 {push} issue-3\n{fetch}"));
+    serve(&fixture, &[merged(3, "feature/issue-3")]);
+    poll(&fixture);
+    assert_eq!(read(&plans), fetch);
+}
+
+#[test]
+fn a_merge_with_no_push_url_is_left_unreported() {
+    let fixture = LeadRepo::new("merge-poll-no-url");
+    git(&fixture.repo, &["remote", "remove", "origin"]);
+    serve(&fixture, &[merged(3, "feature/issue-3")]);
+    let out = poll_in(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("no push URL"), "{}", out.stderr);
+    assert!(!inbox(&fixture).exists());
 }
 
 #[test]

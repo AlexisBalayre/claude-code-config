@@ -1615,6 +1615,20 @@ fn the_mcp_config_file_and_what_it_links_to_are_read_denied() {
 }
 
 #[test]
+fn a_plain_mcp_config_file_is_read_denied_once() {
+    let fixture = Fixture::new("mcp-config-denied-once");
+    fixture.worktree("issue-1");
+    let source = fixture.repo.join("mcp.json");
+    write(&source, "{\"mcpServers\":{}}\n");
+    fixture.project_env("WORKER_MCP_CONFIG=\"mcp.json\"\n");
+    let settings = fixture.settings(&["w5-1"]);
+    let read = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
+    let path = source.display().to_string();
+    let listed = read.iter().filter(|entry| **entry == path).count();
+    assert_eq!(listed, 1, "{read:?}");
+}
+
+#[test]
 fn an_inline_mcp_config_is_copied_as_it_is() {
     let fixture = Fixture::new("mcp-config-inline");
     fixture.worktree("issue-1");

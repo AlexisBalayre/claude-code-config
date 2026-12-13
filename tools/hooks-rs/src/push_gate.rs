@@ -584,16 +584,15 @@ pub(crate) fn planned(branch: &str, url: &str) -> bool {
         })
 }
 
-/// The approved-plans file the lead's commands prune: the one `AGENT_APPROVED_PLANS` names, else
-/// the state directory's, which `worker-launch` names to each worker. The lead's own shell may
-/// name none.
-pub(crate) fn plans_file(config: &Config, work: &Path) -> PathBuf {
-    let named = config.get("AGENT_APPROVED_PLANS");
-    if named.is_empty() {
-        work.join("approved-plans")
-    } else {
-        named.into()
+/// The approved-plans files the lead's commands prune: the state directory's, which
+/// `worker-launch` names to each worker, and another one `AGENT_APPROVED_PLANS` names.
+pub(crate) fn plans_files(config: &Config, work: &Path) -> Vec<PathBuf> {
+    let mut files = vec![work.join("approved-plans")];
+    let named = PathBuf::from(config.get("AGENT_APPROVED_PLANS"));
+    if !named.as_os_str().is_empty() && named != files[0] {
+        files.push(named);
     }
+    files
 }
 
 /// Drop the lines of `file` that list `branch` for the push URL `url`, so a later branch of that

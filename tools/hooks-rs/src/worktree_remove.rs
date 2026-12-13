@@ -4,7 +4,7 @@ use crate::common::{
     Config,
 };
 use crate::pinned::{self, Pinned};
-use crate::push_gate::{plans_file, unlist_plan};
+use crate::push_gate::{plans_files, unlist_plan};
 use crate::worktree_create::valid_name;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -15,8 +15,8 @@ struct Repo {
     main: PathBuf,
     prefix: String,
     trunk: String,
-    /// The lead's approved-plans file, read by the push gate.
-    plans: PathBuf,
+    /// The approved-plans files, read by the push gate.
+    plans: Vec<PathBuf>,
     fetched: bool,
     merged_only: bool,
     pinned: Pinned,
@@ -87,9 +87,11 @@ impl Repo {
             eprintln!("Kept {branch}'s line in approved-plans: origin has no push URL here");
             return;
         };
-        if let Err(error) = unlist_plan(&self.plans, branch, &url) {
-            eprintln!("{}: {error}", self.plans.display());
-            exit(1)
+        for file in &self.plans {
+            if let Err(error) = unlist_plan(file, branch, &url) {
+                eprintln!("{}: {error}", file.display());
+                exit(1)
+            }
         }
     }
 
@@ -251,7 +253,7 @@ pub fn run(args: &[String]) {
     let (pinned, plans) = agent_work(".")
         .and_then(|work| {
             let pinned = Pinned::new(&main.join(".git"), &work)?;
-            Some((pinned, plans_file(&config, &work)))
+            Some((pinned, plans_files(&config, &work)))
         })
         .unwrap_or_else(|| {
             eprintln!("could not set up the lead's store: set AGENT_WORK");
