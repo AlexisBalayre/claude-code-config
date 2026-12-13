@@ -1827,6 +1827,24 @@ fn the_prompt_merges_the_trunk_only_through_a_worker_merge_command() {
 }
 
 #[test]
+fn the_prompt_checks_the_issue_against_the_trunk_and_shapes_the_plan() {
+    for kept in [
+        "look up each path, symbol and config key the issue names at the trunk's commit, without fetching",
+        "each name that moved, was renamed or is already fixed, with your recommendation",
+        "a goal line",
+        "at most five \"How\" bullets",
+        "a table of changed files with rough line counts",
+        "a table naming what proves each Done item",
+        "the options rejected",
+        "open questions",
+    ] {
+        assert!(PROMPT.contains(kept), "no {kept:?} in {PROMPT}");
+    }
+    // Every worker reads the whole prompt: growing it past this is a decision to take, not drift.
+    assert!(PROMPT.len() <= 10_900, "{} bytes", PROMPT.len());
+}
+
+#[test]
 fn the_prompt_names_no_handoff_path_built_by_a_command_substitution() {
     // Claude Code cannot resolve a redirect target built with $(...), so even in the sandbox it
     // asks, and the worker's append would wait on a grant.

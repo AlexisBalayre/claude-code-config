@@ -27,7 +27,7 @@ Start with one session. Add a lead only once relaying between sessions has becom
 
 1. **File it.** Give it a goal, why it matters and a "Done when" list. Search for a duplicate first, and scope it to one PR.
 2. **Launch.** The worker takes its first turn on its own. The lead then sends what the issue doesn't say: what you already decided and what is ruled out.
-3. **Plan.** The worker sends a plan before writing code. For a larger change, ask the plan to name what proves each Done-when item and which options it rejected. Your approval is recorded in `approved-plans`.
+3. **Plan.** The worker checks the issue against the trunk and sends a plan before writing code, in the format its [prompt](../../.claude/worker/worker-prompt.md) gives. Your approval is recorded in `approved-plans`.
 4. **Build** test-first in the worktree. Refused calls reach you as grant requests.
 5. **Verify and audit.** The lead runs `verify` for a branch the worker's sandbox cannot build. It runs `audit-round` before the first push, so no private name or path reaches a public repository.
 6. **Review.** The PR opens as a draft, and the lead marks it ready. CI reviews each push. The worker works the threads with `address-review-comments`. Rounds stop at the first full review with no open important finding ([`REVIEW.md`](../../plugins/review/skills/pr-ci-review/REVIEW.md)).
