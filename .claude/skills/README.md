@@ -4,7 +4,7 @@ Each skill is a `<name>/SKILL.md`. Claude sees only the one-line description at 
 and loads the full skill when it is relevant. This catalog says **when** each fires and **how**
 to invoke it.
 
-This template ships only the skills bound to its own machinery: the project profile, the hooks, the review pipeline and the agent docs. General engineering skills come from a plugin, see [Companion plugin](#companion-plugin).
+This template ships only the skills bound to its own machinery: the project profile, the hooks, the review pipeline and the agent docs. General engineering skills come from a plugin, see [The `pocock` plugin](#the-pocock-plugin).
 
 **Invoke legend**
 - **Auto or `/name`**: Claude triggers on the cue described; you can also run `/name` yourself.
@@ -45,15 +45,34 @@ These ship from [`plugins/core`](../../plugins/core/README.md); install it once,
 | `address-review-comments` | Triage, decide, challenge, and implement a PR's open review threads end to end, replying as you go, with a human in the loop. | Auto or `/address-review-comments` |
 | `resolve-merge-conflicts` | A merge, pull, rebase or cherry-pick stopped on a conflict, or a PR conflicts with its base. | Auto or `/resolve-merge-conflicts` |
 
-## Companion plugin
+## The `pocock` plugin
 
-Planning, TDD, debugging, grilling, domain modeling, research, prototyping and handoff skills are not vendored here. Install [mattpocock/skills](https://github.com/mattpocock/skills), which ships them as a self-updating plugin:
+Chosen skills from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT). They are not vendored here: the marketplace entry fetches them from that repository at one pinned commit.
 
 ```bash
-claude plugin install mattpocock-skills@claude-plugins-official
+claude plugin install pocock@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
 ```
 
-Two things differ from the plugin's defaults in a repo built from this template:
+| Skill | When to use | Invoke |
+| :---- | :---------- | :----- |
+| `diagnosing-bugs` | A hard bug or a performance regression: build a failing loop first, then find the cause. | Auto or `/diagnosing-bugs` |
+| `tdd` | Build a feature or fix a bug test-first. | Auto or `/tdd` |
+| `prototype` | Answer a design question with throwaway code. | Auto or `/prototype` |
+| `codebase-design` | Design a module's interface or place a seam: the shared vocabulary. | Auto or `/codebase-design` |
+| `domain-modeling` | Settle a term, write the glossary or record an ADR. | Auto or `/domain-modeling` |
+| `wizard` | Write a bash script that walks a human through steps only they can do. | Auto or `/wizard` |
+| `grilling` | Stress-test a plan or a decision by being questioned on it. | Auto or `/grilling` |
+| `grill-me` | Start a `grilling` session yourself. | Manual only (`/grill-me`) |
+| `improve-codebase-architecture` | Scan for modules to deepen, read the report, then work through one. | Manual only (`/improve-codebase-architecture`) |
+| `retro` | After a session, propose changes to the agent's environment. | Manual only (`/retro`) |
+| `handoff` | Write the document a fresh session continues from. | Manual only (`/handoff`) |
 
-- **Domain language.** The plugin's skills look for a `CONTEXT.md`. Here the vocabulary lives in `docs/glossary.md` and decisions in `docs/adr/`; tell the plugin's setup skill to use those paths.
-- **Tracker.** `pr-description` reads `TRACKER_ISSUE_PREFIX` from `.env`. The plugin keeps its own tracker setting; point both at the same project.
+**What it leaves out:** every other upstream skill, among them its setup skill, its ticket and spec flow, `pr`, `code-review`, `writing-for-agents` and `research`. A skill is in only if nothing here already does the job and it works without the upstream setup skill ([ADR 0002](../../docs/adr/0002-offer-third-party-skills-pinned-to-a-commit.md)).
+
+**Updates:** new upstream versions arrive only when the `sha` in the `pocock` entry of `.claude-plugin/marketplace.json` is moved.
+
+In a repo built from this template:
+
+- **Domain language.** These skills read and write a `GLOSSARY.md` at the root. Here the vocabulary lives in `docs/glossary.md` and decisions in `docs/adr/`: say so in `AGENTS.md`, or the skills start a second glossary.
+- **`retro` calls `writing-for-agents`**, which the template keeps in `.claude/skills/`. A repo that installs only the plugins has no copy of it.
+- **The full `mattpocock-skills` plugin** holds these skills too: uninstall it.
