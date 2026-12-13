@@ -447,6 +447,14 @@ pub fn claude_dir() -> PathBuf {
         .unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude"))
 }
 
+/// The name Claude Code gives the directory `dir`'s transcripts and memory under `projects/`.
+pub fn project_slug(dir: &Path) -> String {
+    dir.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
 /// 0 for a pid that can be signalled, else the errno of `kill -0`.
 #[allow(unsafe_code)]
 pub fn kill0(pid: &str) -> i32 {

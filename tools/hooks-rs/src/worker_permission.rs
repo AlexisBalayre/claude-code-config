@@ -247,7 +247,7 @@ fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &s
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
-fn shell_words(command: &str) -> Option<Vec<String>> {
+pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
     const PUNCTUATION: &str = "();<>|&";
     let mut words = Vec::new();
     let mut word: Option<String> = None;

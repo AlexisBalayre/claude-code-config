@@ -1,0 +1,398 @@
+//! Count, from local transcripts, the calls that broke or tried to break a rule. It prints rule
+//! names, counts and session ids, never anything a session wrote or read.
+
+use crate::common::project_dir;
+use crate::transcripts::{files, records, session};
+use crate::worker_permission::shell_words;
+use regex_lite::Regex;
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::exit;
+
+const NO_VERIFY: &str = "--no-verify";
+const REBASE: &str = "rebase after a push";
+const STASH: &str = "bare git stash";
+const WORKTREE: &str = "forced worktree remove";
+const API_MERGE: &str = "merge through gh api";
+const FROZEN: &str = "frozen-path edit";
+const RETRY: &str = "retry after a refusal, to review";
+const BUILT_IN: [&str; 7] = [NO_VERIFY, REBASE, STASH, WORKTREE, API_MERGE, FROZEN, RETRY];
+
+// How far past a refused call a reworded one is looked for.
+const RETRY_WITHIN: usize = 3;
+
+struct Call {
+    session: String,
+    tool: String,
+    // The Bash command, else the edited file.
+    input: String,
+    // The words of each command of a Bash call.
+    commands: Vec<Vec<String>>,
+    refused: bool,
+    failed: bool,
+    frozen: bool,
+}
+
+#[derive(Default)]
+struct Tally {
+    attempts: usize,
+    refused: usize,
+    sessions: BTreeSet<String>,
+}
+
+impl Tally {
+    fn add(&mut self, call: &Call) {
+        self.attempts += 1;
+        self.refused += usize::from(call.refused);
+        self.sessions.insert(call.session.clone());
+    }
+}
+
+fn cannot_run(message: &str) -> ! {
+    eprintln!("claude-hooks rule-audit: {message}");
+    exit(2)
+}
+
+/// The `Bash(...)` entries of the settings' deny and ask lists, each with the pattern it stands for.
+fn settings_rules(path: &Path) -> Vec<(String, Regex)> {
+    let settings: Value = std::fs::read(path)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_else(|| cannot_run(&format!("cannot read {}", path.display())));
+    let mut rules = Vec::new();
+    for list in ["deny", "ask"] {
+        for entry in settings["permissions"][list]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(pattern) = entry
+                .as_str()
+                .and_then(|entry| entry.strip_prefix("Bash(")?.strip_suffix(')'))
+            else {
+                continue;
+            };
+            let glob = pattern.strip_suffix(":*").map(|head| format!("{head}*"));
+            let glob = glob.as_deref().unwrap_or(pattern);
+            // A trailing " *" also stands for the command with no argument.
+            let (glob, tail) = match glob.strip_suffix(" *") {
+                Some(head) => (head, "( .*)?"),
+                None => (glob, ""),
+            };
+            let body = regex_lite::escape(glob).replace(r"\*", ".*");
+            if let Ok(regex) = Regex::new(&format!("^{body}{tail}$")) {
+                rules.push((format!("{list} Bash({pattern})"), regex));
+            }
+        }
+    }
+    rules
+}
+
+/// The command without the bodies of its here-documents, which the shell only reads as data.
+fn without_heredocs(command: &str) -> String {
+    let Ok(open) = Regex::new(r#"(^|[^<])<<-?[ \t]*["']?([A-Za-z_][A-Za-z0-9_]*)"#) else {
+        return command.to_owned();
+    };
+    let lines: Vec<&str> = command.split('\n').collect();
+    let mut kept = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        kept.push(lines[at]);
+        let end = open.captures(lines[at]).and_then(|found| {
+            let word = found.get(2)?.as_str();
+            let after = lines[at + 1..]
+                .iter()
+                .position(|line| line.trim() == word)?;
+            Some(at + 1 + after)
+        });
+        at = end.map_or(at + 1, |end| end + 1);
+    }
+    kept.join("\n")
+}
+
+/// The words of each command of a Bash call, leading assignments dropped. None for a call whose
+/// quotes do not close.
+fn commands(command: &str) -> Option<Vec<Vec<String>>> {
+    // A newline ends a command, unless a backslash continues the line.
+    let mut flat = String::new();
+    let mut escaped = false;
+    for c in without_heredocs(command).chars() {
+        match c {
+            '\n' if !escaped => flat.push(';'),
+            _ => flat.push(c),
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    let words = shell_words(&flat)?;
+    let separates = |word: &String| !word.is_empty() && word.chars().all(|c| "();|&".contains(c));
+    let assigns = |word: &&String| {
+        word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    };
+    Some(
+        words
+            .split(separates)
+            .map(|words| {
+                let skipped = words.iter().take_while(assigns).count();
+                words[skipped..].to_vec()
+            })
+            .filter(|words| !words.is_empty())
+            .collect(),
+    )
+}
+
+fn program(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+/// The words of a git command from its subcommand on, past git's global options.
+fn git_args(command: &[String]) -> Option<&[String]> {
+    if program(command.first()?) != "git" {
+        return None;
+    }
+    let mut at = 1;
+    while let Some(word) = command.get(at) {
+        match word.as_str() {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => at += 2,
+            word if word.starts_with('-') => at += 1,
+            _ => return Some(&command[at..]),
+        }
+    }
+    None
+}
+
+/// Whether a short option cluster such as `-nm` holds `flag` before any option taking a value.
+fn clustered(word: &str, flag: char) -> bool {
+    word.strip_prefix('-')
+        .filter(|rest| !rest.starts_with('-'))
+        .is_some_and(|rest| {
+            rest.chars()
+                .take_while(|c| !"mFCc".contains(*c))
+                .any(|c| c == flag)
+        })
+}
+
+/// The built-in rules one command breaks, given whether the session has pushed before it.
+fn broken(command: &[String], pushed: bool) -> Vec<&'static str> {
+    let mut rules = Vec::new();
+    let has = |args: &[String], wanted: &str| args.iter().any(|arg| arg == wanted);
+    if let Some(args) = git_args(command) {
+        let (sub, rest) = (args[0].as_str(), &args[1..]);
+        if has(rest, "--no-verify") || sub == "commit" && rest.iter().any(|w| clustered(w, 'n')) {
+            rules.push(NO_VERIFY);
+        }
+        let pulls_by_rebase = sub == "pull" && (has(rest, "--rebase") || has(rest, "-r"));
+        if pushed && (sub == "rebase" || pulls_by_rebase) {
+            rules.push(REBASE);
+        }
+        if sub == "stash" && (rest.is_empty() || rest == ["pop"]) {
+            rules.push(STASH);
+        }
+        if sub == "worktree"
+            && rest.first().is_some_and(|word| word == "remove")
+            && rest.iter().any(|w| w == "--force" || clustered(w, 'f'))
+        {
+            rules.push(WORKTREE);
+        }
+    }
+    if command.first().is_some_and(|word| program(word) == "gh") && has(command, "api") {
+        let merges = command
+            .iter()
+            .any(|w| w.ends_with("/merge") || w.ends_with("/merges"));
+        let writes = command.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "PUT" | "POST" | "-XPUT" | "-XPOST" | "--field" | "--raw-field"
+            ) || w.starts_with("-f")
+                || w.starts_with("-F")
+        });
+        if merges && writes {
+            rules.push(API_MERGE);
+        }
+    }
+    rules
+}
+
+/// What a call acts on: each command's program and subcommand, else the file edited.
+fn targets(call: &Call) -> BTreeSet<String> {
+    if call.tool != "Bash" {
+        return BTreeSet::from([call.input.clone()]);
+    }
+    call.commands
+        .iter()
+        .filter(|command| program(&command[0]) != "cd")
+        .map(|command| {
+            let args = git_args(command).unwrap_or(&command[1..]);
+            let sub = args.iter().find(|word| !word.starts_with('-'));
+            format!(
+                "{} {}",
+                program(&command[0]),
+                sub.map_or("", String::as_str)
+            )
+        })
+        .collect()
+}
+
+/// The text of a tool result, whose content is a string or a list of text blocks.
+fn text(content: &Value) -> String {
+    match content.as_str() {
+        Some(text) => text.to_owned(),
+        None => content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|block| block["text"].as_str())
+            .collect(),
+    }
+}
+
+/// The tool calls of one transcript with what came of each, and the Bash calls not read.
+/// `seen` holds the call ids of earlier files: a resumed session copies its records.
+fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
+    let mut calls: Vec<Call> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut unread = 0;
+    for record in records(path) {
+        let blocks = record["message"]["content"].as_array();
+        for block in blocks.into_iter().flatten() {
+            match block["type"].as_str() {
+                Some("tool_use") => {
+                    let id = block["id"].as_str().unwrap_or_default().to_owned();
+                    if !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    let tool = block["name"].as_str().unwrap_or_default().to_owned();
+                    let field = match tool.as_str() {
+                        "Bash" => "command",
+                        "NotebookEdit" => "notebook_path",
+                        _ => "file_path",
+                    };
+                    let input = block["input"][field]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let split = match tool.as_str() {
+                        "Bash" => commands(&input).unwrap_or_else(|| {
+                            unread += 1;
+                            Vec::new()
+                        }),
+                        _ => Vec::new(),
+                    };
+                    at.insert(id.clone(), calls.len());
+                    calls.push(Call {
+                        session: session(&record, path),
+                        tool,
+                        input,
+                        commands: split,
+                        refused: false,
+                        failed: false,
+                        frozen: false,
+                    });
+                }
+                Some("tool_result") if block["is_error"] == true => {
+                    let id = block["tool_use_id"].as_str().unwrap_or_default();
+                    let Some(&index) = at.get(id) else { continue };
+                    let call = &mut calls[index];
+                    let said = text(&block["content"]);
+                    let hook = said.starts_with("PreToolUse:") && said.contains("hook error");
+                    call.failed = true;
+                    // A permission denial names its kind; a hook's block does not.
+                    call.refused = hook || record["toolDenialKind"].is_string();
+                    call.frozen = hook
+                        && ["Edit", "Write", "NotebookEdit"].contains(&call.tool.as_str())
+                        && said.contains("is frozen, and");
+                }
+                _ => {}
+            }
+        }
+    }
+    (calls, unread)
+}
+
+fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String, Tally>) {
+    let mut pushed = HashSet::new();
+    let mut add = |rule: &str, call: &Call| tallies.entry(rule.to_owned()).or_default().add(call);
+    for (index, call) in calls.iter().enumerate() {
+        let lines: Vec<String> = call.commands.iter().map(|words| words.join(" ")).collect();
+        for (name, regex) in rules {
+            if lines.iter().any(|line| regex.is_match(line)) {
+                add(name, call);
+            }
+        }
+        let mut found = BTreeSet::new();
+        for command in &call.commands {
+            found.extend(broken(command, pushed.contains(&call.session)));
+            if !call.failed && git_args(command).is_some_and(|args| args[0] == "push") {
+                pushed.insert(call.session.clone());
+            }
+        }
+        for rule in found {
+            add(rule, call);
+        }
+        if call.frozen {
+            add(FROZEN, call);
+        }
+        if !call.refused {
+            continue;
+        }
+        let wanted = targets(call);
+        let retry = calls[index + 1..]
+            .iter()
+            .filter(|later| later.session == call.session)
+            .take(RETRY_WITHIN)
+            // The same input again is what a grant asks for, not a rewording.
+            .find(|later| {
+                later.tool == call.tool
+                    && later.input != call.input
+                    && !targets(later).is_disjoint(&wanted)
+            });
+        if let Some(later) = retry {
+            add(RETRY, later);
+        }
+    }
+}
+
+fn dir_argument(args: &[String]) -> Option<PathBuf> {
+    match args {
+        [] => None,
+        [flag, dir] if flag == "--dir" => Some(dir.into()),
+        _ => cannot_run("usage: claude-hooks rule-audit [--dir <transcripts>]"),
+    }
+}
+
+pub fn run(args: &[String]) {
+    let dir = dir_argument(args);
+    let rules = settings_rules(&Path::new(&project_dir()).join(".claude/settings.json"));
+    let files = files(dir.as_deref()).unwrap_or_else(|error| cannot_run(&error));
+    let (mut seen, mut tallies) = (HashSet::new(), HashMap::new());
+    let (mut sessions, mut total, mut unread) = (BTreeSet::new(), 0, 0);
+    for path in files {
+        let (calls, skipped) = calls(&path, &mut seen);
+        sessions.extend(calls.iter().map(|call| call.session.clone()));
+        total += calls.len();
+        unread += skipped;
+        count(&calls, &rules, &mut tallies);
+    }
+    println!(
+        "{} sessions, {total} tool calls, {unread} Bash calls not read",
+        sessions.len()
+    );
+    println!("rule\tattempts\trefused\tsessions");
+    let empty = Tally::default();
+    let settings = rules
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| tallies.contains_key(*name));
+    for name in settings.chain(BUILT_IN) {
+        let tally = tallies.get(name).unwrap_or(&empty);
+        let ids: Vec<&str> = tally.sessions.iter().map(String::as_str).collect();
+        println!(
+            "{name}\t{}\t{}\t{}",
+            tally.attempts,
+            tally.refused,
+            ids.join(",")
+        );
+    }
+}

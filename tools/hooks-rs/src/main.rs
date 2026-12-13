@@ -35,11 +35,13 @@ mod push_gate;
 mod quality_checks;
 mod ready_check;
 mod remove_path;
+mod rule_audit;
 mod session;
 mod source_check;
 mod stamp;
 mod statusline;
 mod tool_result_size;
+mod transcripts;
 mod validate_file_naming;
 mod verify;
 mod verify_queue;
@@ -82,6 +84,7 @@ fn main() {
         "added-lines" => added_lines::run(rest),
         "audit" => lead_store::audit(rest),
         "audit-round" => audit_round::run(rest),
+        "rule-audit" => rule_audit::run(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),
