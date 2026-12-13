@@ -25,7 +25,9 @@ on:
 # group, so a push burst collapses to a single follow-up, and the group is taken
 # before any job's `if`: a run the gate would skip gets a group of its own, or an
 # outsider's comment would displace the queued review. The condition is the
-# gate's `if`.
+# gate's `if`: change both together. Known limit: a push that arrives while an
+# `@claude review` run is queued cancels it with no status or reaction, so the
+# comment has to be posted again.
 concurrency:
   group: >-
     ${{ (

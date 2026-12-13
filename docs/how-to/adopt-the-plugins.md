@@ -62,7 +62,7 @@ Creates: `docs/conventions/<area>.md` (written), the `## Conventions` table in `
 `/review:pr-ci-review` needs three things around it: a deterministic preflight, a `--json-schema` for its record, and a poster that writes the result to the PR. The model has no write channel to the PR, and the preflight and poster are what make that safe.
 
 1. Copy `tools/review/` from this template into your project, whole. It holds the preflight, the schema and the poster.
-2. Copy `.github/workflows/claude-code-review.yml` and adapt it: the pinned action SHAs stay, the owner-only `if:` is yours to widen (see the README, "The CI review pipeline").
+2. Copy `.github/workflows/claude-code-review.yml` and adapt it: the pinned action SHAs stay, the owner-only `if:` is yours to widen, together with the same condition in `concurrency.group` (see the README, "The CI review pipeline").
 3. Set up the GitHub App, the `CLAUDE_CODE_OAUTH_TOKEN` secret and the metrics branch with the three commands in the same README section.
 
 What makes the plugin safe to run is a subset of that workflow, and it is the part that differs from running `review` in your own session. The review plugin comes from the default branch, never from the pull request, so a PR cannot change the reviewer that judges it:
