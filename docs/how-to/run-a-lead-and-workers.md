@@ -39,7 +39,7 @@ A new issue always gets a new worker session.
 ## Through the day
 
 - **The lead acts on inbox lines,** delivered by the `lead-board` mod or a Monitor on `board --inbox`. It doesn't sweep every PR on a timer. `board` shows what each open PR and worktree waits on.
-- **Questions reach you in batches,** each a short multiple-choice question with a recommended answer.
+- **Ask the lead to batch its questions,** each a short multiple-choice question with a recommended answer.
 - **Workers keep their state as files.** Each worker appends a `STATUS <time>: #<pr> <what happened>; next: <step>` line to its handoff file after each step. The lead and the next session trust `git` and `gh` over any line in it.
 - **A blocked command comes to you as it is.** Neither the lead nor a worker rewords it or routes around it.
 
