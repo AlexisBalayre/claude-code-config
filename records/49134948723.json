@@ -1,0 +1,172 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T16:43:05.322Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49134948723",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49134948723",
+  "actor": "AlexisBalayre",
+  "commit_sha": "020d4bf6622d0751cfdb47baf70ecbccd55c7ecc",
+  "source": "pr",
+  "pr_number": 409,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "56-64",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`writes()` uses `split_commands`, which drops a /dev/null or descriptor redirect only after an explicit `1`/`2` word. An implicit-fd form (`ls >/dev/null && bash same.sh`, `echo hi >&2; ./same.sh`, `&>/dev/null`) returns None and counts as a write. The call then asks, although worker-secrets.md says only a redirect to \"a file other than `/dev/null` or a descriptor\" counts. The false ask errs on the safe side; fix the doc, or treat a missing fd as 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "14",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The command split omits bash's `|&` pipe, which `shell_words` emits as one word. `bash same.sh |& tee same.sh` is not asked while the tested `| tee same.sh` is, and `cargo test |& ./new.sh` hides the script run. Adding `\"|&\"` to the separator list closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "12",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`call.replace(\"\\\\\\n\", \"\")` deletes a backslash-newline even when an earlier backslash escapes the backslash. `echo a\\\\` followed by a newline and `./x.sh` runs `./x.sh` in bash, but here it is glued into the echo word and missed. `shell_words` already drops a real continuation itself, and `run_secrets` has an escape-aware newline loop that could be reused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "82-110",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Several in-scope edges have no test: `||` as a separator (`bash same.sh || rm same.sh`), a newline before a writer (`bash same.sh\\ncp new.sh same.sh`), a relative path under a real `cd sub`, an absolute path under `cd`, an identical main-checkout script given by absolute path (must ask), a non-redirect writer such as `touch x; bash same.sh`, and the `2>/dev/null` exemption on another command.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "133-146",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The ask tests check only the decision, never the reason. A test asserting that the reason for `ls\\nbash new.sh` names the segment `bash new.sh` would pin the `named(\"a script no reviewer saw\", ...)` output.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "66-67",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `reviewed` doc comment (\"That is the trunk's copy: a working file, since the worker can move a ref.\") and the matching worker-secrets.md sentence are elliptical: \"That\" has no clear antecedent, and \"trunk's copy\" in the code does not match \"main checkout's file\" in the doc. Suggested wording: \"Read the main checkout's working file, not a ref: the worker could move a ref.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "87-88",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The nested `std::fs::read(&file).is_ok_and(|text| std::fs::read(trunk).is_ok_and(|trunk| trunk == text))` reads more simply as `matches!((std::fs::read(&file), std::fs::read(trunk)), (Ok(a), Ok(b)) if a == b)`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "112-123",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `reviewed()` in unreviewed_script.rs (L79-83) has an `own` worktree exclusion that no test covers. The fixture puts the worktree at `main/.worktrees/w`, so `main.starts_with(worktree.parent())` is always false and `own` is always `worktree.parent()`; the `starts_with(siblings)` fallback (a worktree not under main) is never taken, and no sibling layout where an identical script must run is pinned.",
+      "refutation": "The real launcher only ever places worktrees at `{root}/.worktrees/<key>` with AGENT_GIT_COMMON_DIR={root}/.git (worker_launch.rs L535, L799, L852, L902, L1148), which is exactly the fixture's layout. The untested fallback serves a layout no launched worker has, and dropping its filter fails closed (every script asks)."
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "82-110",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `AGENT_GIT_COMMON_DIR` guard in `reviewed()` (L69-71, `.filter(|main| main.is_absolute())`, and the `else { return false }` branch) is not tested; a mutant that returns `true` when the variable is unset passes the whole suite.",
+      "refutation": "The launcher sets AGENT_GIT_COMMON_DIR={root}/.git for every worker (worker_launch.rs L902, L1148), so the unset or relative state is not one a real worker reaches, and the guard as written fails closed. The gap is real but too minor to fix before merge on a feat PR."
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "82-110",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the rule \"a deny wins over the ask\" has no test (`run_secrets`, `if let Some(shown) { secrets_deny; return; }`); no test has a call that both names a secrets tool and runs an unreviewed script, such as `bash new.sh; security help`.",
+      "refutation": "The existing test at worker_secrets.rs L252 runs `./scripts/rotate-secrets.sh > o`, which both trips the secrets-script deny and matches `unreviewed_script` (`/`-containing `.sh` path, env unset so not reviewed). Its `decided()` parses stdout as one JSON value and asserts `deny`, so reordering the ask or dropping the `return` would fail it."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.2194884,
+  "duration_ms": 400595,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 19128,
+    "cache_read": 368748,
+    "cache_creation": 68597,
+    "total": 456487
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 110,
+      "output": 86805,
+      "cache_read": 2113677,
+      "cache_creation": 264343,
+      "cost_usd": 3.6867814
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 62,
+      "output": 18710,
+      "cache_read": 547955,
+      "cache_creation": 116275,
+      "cost_usd": 0.5327069999999999
+    }
+  ],
+  "permission_denials": []
+}
