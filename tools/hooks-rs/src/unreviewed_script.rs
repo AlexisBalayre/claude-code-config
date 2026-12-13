@@ -115,45 +115,26 @@ fn main_checkout() -> Option<PathBuf> {
     main.canonicalize().ok()
 }
 
-/// Whether a `Skill` call loads a skill as the trunk has it: one of the repository's own, every
-/// file the main checkout's, or one of the plugins a worker loads from the main checkout.
+/// Whether a `Skill` call loads one of the repository's own skills as the trunk has it: every
+/// file the main checkout's. A plugin's skill never counts: a nested `.claude` the worker writes
+/// can take its name and be gone by the call.
 pub(crate) fn reviewed_skill(name: &str) -> bool {
-    let (plugin, skill) = match name.split_once(':') {
-        Some((plugin, skill)) => (Some(plugin), skill),
-        None => (None, name),
-    };
-    // No `/` or `.`: a directory-scoped name and a path are neither.
-    let plain = !skill.is_empty()
-        && skill
+    // No `:`, `/` or `.`: a plugin's skill, a directory-scoped name and a path are none of them.
+    let plain = !name.is_empty()
+        && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
     let Some(main) = main_checkout().filter(|_| plain) else {
         return false;
     };
-    match plugin {
-        // The two `worker-launch` passes with `--plugin-dir`: what loads is the main checkout's
-        // copy, whatever the worktree's `plugins/` holds. A skill or command nested in a worktree
-        // directory of the plugin's name could take the same name, by its directory, file or
-        // frontmatter, so any `.claude` there keeps the grant route.
-        Some(plugin @ ("review" | "core")) => {
-            let nested = Path::new(&project_dir()).join(plugin).join(".claude");
-            let plugin = main.join("plugins").join(plugin);
-            nested.symlink_metadata().is_err()
-                && plugin.join(".claude-plugin/plugin.json").is_file()
-                && plugin.join("skills").join(skill).join("SKILL.md").is_file()
-        }
-        Some(_) => false,
-        None => {
-            let dir = Path::new(".claude/skills").join(skill);
-            let own = Path::new(&project_dir()).join(&dir);
-            // The names too: a file the branch dropped or added changes the skill as well.
-            tree(&own).is_some_and(|files| {
-                files.contains(Path::new("SKILL.md"))
-                    && tree(&main.join(&dir)).is_some_and(|trunk| trunk == files)
-                    && files.iter().all(|file| reviewed(&own.join(file)))
-            })
-        }
-    }
+    let dir = Path::new(".claude/skills").join(name);
+    let own = Path::new(&project_dir()).join(&dir);
+    // The names too: a file the branch dropped or added changes the skill as well.
+    tree(&own).is_some_and(|files| {
+        files.contains(Path::new("SKILL.md"))
+            && tree(&main.join(&dir)).is_some_and(|trunk| trunk == files)
+            && files.iter().all(|file| reviewed(&own.join(file)))
+    })
 }
 
 /// The files below `dir`, or `None` where it is no plain directory tree: it is or holds a link or

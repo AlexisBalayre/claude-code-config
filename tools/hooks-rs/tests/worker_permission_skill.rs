@@ -24,7 +24,7 @@ impl Skills {
         write(&main.join(".claude/skills/bare/notes.md"), "notes\n");
         write(&main.join("docs/copy/SKILL.md"), "other\n");
         write(&main.join("docs/copy/ref/NOTES.md"), "notes\n");
-        for plugin in ["core", "review", "other"] {
+        for plugin in ["core", "review"] {
             let dir = main.join("plugins").join(plugin);
             write(&dir.join(".claude-plugin/plugin.json"), "{}\n");
             write(&dir.join("skills/shared/SKILL.md"), "body\n");
@@ -145,58 +145,18 @@ fn a_skill_the_trunk_does_not_have_takes_the_grant_route() {
     skills.assert_grant_route("absent");
 }
 
+// A nested `.claude` the worker writes can take a plugin skill's name and be gone by the call.
 #[test]
-fn a_plugin_skill_the_launcher_loads_from_the_main_checkout_needs_no_grant() {
+fn a_plugin_skill_takes_the_grant_route() {
     let skills = Skills::new("wps-plugin");
-    // The branch's copy never loads, so what it holds changes nothing.
-    write(
-        &skills.tree.join("plugins/core/skills/shared/SKILL.md"),
-        "changed\n",
-    );
-    skills.assert_allowed("core:shared");
-    skills.assert_allowed("review:shared");
-    assert_eq!(skills.lead.requests(), 0);
-
-    write(
-        &skills.tree.join("plugins/core/skills/branch/SKILL.md"),
-        "body\n",
-    );
-    skills.assert_grant_route("core:branch");
-    skills.assert_grant_route("other:shared");
-    write(
-        &skills.tree.join("review/.claude/skills/shared/SKILL.md"),
-        "nested\n",
-    );
-    skills.assert_grant_route("review:shared");
-    skills.assert_allowed("core:shared");
-    // A nested skill takes its frontmatter name, and a command its file name.
-    for (plugin, file) in [
-        ("review", "review/.claude/skills/other/SKILL.md"),
-        ("core", "core/.claude/commands/shared.md"),
-    ] {
-        std::fs::remove_dir_all(skills.tree.join(plugin)).ok();
-        write(&skills.tree.join(file), "---\nname: shared\n---\n");
-        skills.assert_grant_route(&format!("{plugin}:shared"));
-        std::fs::remove_dir_all(skills.tree.join(plugin)).expect("remove the nested skill");
-    }
-    let manifest = skills.main.join("plugins/core/.claude-plugin/plugin.json");
-    std::fs::remove_file(manifest).expect("remove the manifest");
     skills.assert_grant_route("core:shared");
+    skills.assert_grant_route("review:shared");
 }
 
 #[test]
 fn a_skill_name_that_is_a_path_or_directory_scoped_takes_the_grant_route() {
     let skills = Skills::new("wps-name");
-    for name in [
-        "",
-        "../skills/own",
-        "own/",
-        "./own",
-        "apps/web:own",
-        "core:",
-        "core:../skills/shared",
-        "core:core:shared",
-    ] {
+    for name in ["", "../skills/own", "own/", "./own", "apps/web:own"] {
         skills.assert_grant_route(name);
     }
 }
