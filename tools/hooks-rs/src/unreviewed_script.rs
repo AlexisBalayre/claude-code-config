@@ -1,8 +1,8 @@
 //! The first script a worker's Bash call runs that no reviewer saw. Reviewed means byte for byte
-//! the file at the same path in the main checkout, which the worker's sandbox cannot write (a ref
-//! it can move), in a call whose other commands change nothing.
+//! the file at the same path in the main checkout (the file, not a ref: the worker can move a
+//! ref), in a call whose other commands change nothing. A call this module cannot read asks.
 
-use crate::common::{agent_work, project_dir};
+use crate::common::project_dir;
 use crate::worker_permission::{command_word, inline_code};
 use crate::worker_reads::read_only;
 use std::collections::VecDeque;
@@ -21,6 +21,20 @@ const KEYWORDS: [&str; 12] = [
     "{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until",
 ];
 
+/// Directories the worker's sandbox cannot write.
+const SYSTEM: [&str; 4] = ["/bin", "/sbin", "/usr", "/opt"];
+
+/// The first four bytes of an ELF or a Mach-O executable, in either byte order.
+const EXECUTABLES: [[u8; 4]; 7] = [
+    *b"\x7fELF",
+    [0xfe, 0xed, 0xfa, 0xce],
+    [0xfe, 0xed, 0xfa, 0xcf],
+    [0xce, 0xfa, 0xed, 0xfe],
+    [0xcf, 0xfa, 0xed, 0xfe],
+    [0xca, 0xfe, 0xba, 0xbe],
+    [0xbe, 0xba, 0xfe, 0xca],
+];
+
 #[derive(Clone, Default)]
 struct Word {
     text: String,
@@ -32,7 +46,6 @@ struct Word {
 #[derive(Clone, Default)]
 struct Simple {
     words: Vec<Word>,
-    piped: bool,
     /// Whether a redirect writes a file.
     writes: bool,
     input: Option<Word>,
@@ -43,7 +56,9 @@ struct Simple {
 #[derive(Default)]
 struct Parser {
     found: Vec<Simple>,
-    function: bool,
+    /// Whether the text holds a form that makes the whole call ask: a function, a brace or a
+    /// glob qualifier that can hide a command, or a heredoc that never ends.
+    asks: bool,
 }
 
 /// A heredoc whose body starts at the next newline.
@@ -74,10 +89,24 @@ impl Parser {
             {
                 word = None;
             }
+            // A `(` glued to a glob holds a zsh qualifier, which can run code.
+            self.asks |= next == Some('(')
+                && word
+                    .as_ref()
+                    .is_some_and(|w| w.expands && !w.text.ends_with('='));
             if ends {
                 if let Some(done) = word.take() {
                     match redirect.take().as_deref() {
-                        None => command.words.push(done),
+                        None => {
+                            // zsh opens a block after `if x`, where bash sees an argument.
+                            self.asks |= !done.quoted
+                                && matches!(done.text.as_str(), "{" | "}")
+                                && !command
+                                    .words
+                                    .iter()
+                                    .all(|w| KEYWORDS.contains(&w.text.as_str()));
+                            command.words.push(done);
+                        }
                         Some("<<<") => command.text = Some(done.text),
                         Some("<<" | "<<-") => heredocs.push(Heredoc {
                             command: None,
@@ -101,20 +130,14 @@ impl Parser {
                         break;
                     }
                     if c == '(' && chars.peek() == Some(&')') && !command.words.is_empty() {
-                        self.function |=
-                            !command.words.last().is_some_and(|w| w.text.ends_with('='));
+                        self.asks |= !command.words.last().is_some_and(|w| w.text.ends_with('='));
                     }
                     depth += i32::from(c == '(') - i32::from(c == ')');
-                    let pipe = c == '|' && chars.next_if_eq(&'|').is_none();
-                    chars.next_if_eq(&'&');
                     for heredoc in &mut heredocs {
                         heredoc.command.get_or_insert(self.found.len());
                     }
                     if !command.words.is_empty() || command.writes {
                         self.found.push(std::mem::take(&mut command));
-                        command.piped = pipe;
-                    } else {
-                        command.piped |= pipe;
                     }
                     if c == '\n' {
                         for heredoc in heredocs.drain(..) {
@@ -156,9 +179,14 @@ impl Parser {
                             self.expanding(chars, Some('"'), word);
                         }
                         '`' => self.backticks(chars, word),
-                        // `$'...'` with no escape is its own text: the quote arm reads it next.
-                        '$' if plain_quote(chars.clone()) => {}
+                        '$' if chars.next_if_eq(&'\'').is_some() => ansi_c(chars, word),
                         '$' => self.dollar(chars, word),
+                        '~' if !started && chars.peek() == Some(&'/') => {
+                            match std::env::var("HOME") {
+                                Ok(home) => word.text.push_str(&home),
+                                Err(_) => word.expands = true,
+                            }
+                        }
                         _ => {
                             word.expands |= "*?[{".contains(c) || c == '~' && !started;
                             word.text.push(c);
@@ -167,6 +195,7 @@ impl Parser {
                 }
             }
         }
+        self.asks |= !heredocs.is_empty();
         if !command.words.is_empty() || command.writes {
             self.found.push(command);
         }
@@ -204,14 +233,17 @@ impl Parser {
 
     fn heredoc(&mut self, chars: &mut Peekable<Chars>, heredoc: Heredoc) {
         let mut body = String::new();
-        while chars.peek().is_some() {
+        let mut ended = false;
+        while !ended && chars.peek().is_some() {
             let line: String = chars.by_ref().take_while(|c| *c != '\n').collect();
-            if line.trim_start_matches('\t') == heredoc.end.text {
-                break;
+            ended = line.trim_start_matches('\t') == heredoc.end.text;
+            if !ended {
+                body.push_str(&line);
+                body.push('\n');
             }
-            body.push_str(&line);
-            body.push('\n');
         }
+        // What the shell reads as arithmetic, `1<<3`, looks like a heredoc with no end.
+        self.asks |= !ended;
         if !heredoc.end.quoted {
             self.expanding(&mut body.chars().peekable(), None, &mut Word::default());
         }
@@ -222,9 +254,20 @@ impl Parser {
     }
 }
 
-/// Whether a quoted string with no backslash starts here.
-fn plain_quote(mut chars: Peekable<Chars>) -> bool {
-    chars.next() == Some('\'') && chars.take_while(|c| *c != '\'').all(|c| c != '\\')
+/// The rest of a `$'...'` string, where a backslash escapes the next character.
+fn ansi_c(chars: &mut Peekable<Chars>, word: &mut Word) {
+    word.quoted = true;
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => return,
+            // An escape can spell any character.
+            '\\' => {
+                word.expands = true;
+                word.text.extend(chars.next());
+            }
+            c => word.text.push(c),
+        }
+    }
 }
 
 /// What one command of the call runs.
@@ -251,6 +294,9 @@ fn shell(args: &[Word], command: &Simple) -> Runs {
             operand = args.next();
             break;
         }
+        if matches!(text, "--version" | "--help") {
+            return runs;
+        }
         if matches!(text, "--rcfile" | "--init-file") {
             runs.files.extend(args.next().cloned());
         } else if text.starts_with("--") {
@@ -266,15 +312,14 @@ fn shell(args: &[Word], command: &Simple) -> Runs {
         }
     }
     match operand {
-        Some(code) if inline => {
-            runs.unnamed = code.expands && code.text.starts_with('$');
-            runs.code = Some(code.text.clone());
-        }
+        Some(code) if inline => runs.code = Some(code.text.clone()),
         Some(file) if !stdin => runs.files.push(file.clone()),
         _ => {
+            // With no script operand it reads its input, which a group or an `exec` around it
+            // can have set.
             runs.code = command.text.clone();
             runs.files.extend(command.input.clone());
-            runs.unnamed = command.piped && command.input.is_none() && command.text.is_none();
+            runs.unnamed = command.input.is_none() && command.text.is_none();
         }
     }
     runs
@@ -291,7 +336,11 @@ fn renames(words: &[Word], at: usize, name: &str) -> bool {
     words[..at].iter().any(sets)
         || match name {
             "export" | "typeset" | "declare" | "local" | "readonly" => args.iter().any(sets),
-            "alias" | "hash" => args.iter().any(|arg| arg.text.contains('=')),
+            "read" | "for" | "select" | "printf" | "getopts" => args
+                .iter()
+                .any(|arg| RESOLVERS.contains(&arg.text.as_str())),
+            "alias" => args.iter().any(|arg| arg.text.contains('=')),
+            "hash" => !args.is_empty(),
             "function" => true,
             _ => false,
         }
@@ -299,7 +348,8 @@ fn renames(words: &[Word], at: usize, name: &str) -> bool {
 
 struct Checkout {
     worktree: PathBuf,
-    main: PathBuf,
+    /// The main checkout, when the launcher named it.
+    main: Option<PathBuf>,
     /// The directories the call may run in.
     dirs: Vec<PathBuf>,
     /// Whether a `cd` leads where the words do not say.
@@ -308,38 +358,55 @@ struct Checkout {
 
 impl Checkout {
     fn enter(&mut self, args: &[Word]) {
-        let target = match args {
-            [target] if !target.expands => Path::new(&target.text),
-            _ => {
-                self.lost = true;
-                return;
-            }
-        };
-        // A shell searches CDPATH for any other target.
-        let unsearched = target.is_absolute()
-            || matches!(
-                target.components().next(),
-                Some(Component::CurDir | Component::ParentDir)
-            );
-        if !unsearched {
-            self.lost = true;
+        if self.lost {
             return;
         }
-        let entered: Vec<PathBuf> = self.dirs.iter().map(|dir| dir.join(target)).collect();
-        self.dirs.extend(entered);
+        // A shell searches CDPATH for any other target.
+        let target = match args {
+            [word] if !word.expands => Some(Path::new(&word.text)).filter(|target| {
+                target.is_absolute()
+                    || matches!(
+                        target.components().next(),
+                        Some(Component::CurDir | Component::ParentDir)
+                    )
+            }),
+            _ => None,
+        };
+        if let Some(target) = target {
+            let entered: Vec<PathBuf> = self.dirs.iter().map(|dir| dir.join(target)).collect();
+            for dir in entered {
+                if !self.dirs.contains(&dir) {
+                    self.dirs.push(dir);
+                }
+            }
+        }
+        // Each `cd` can double the list, in a hook that runs on every call.
+        if target.is_none() || self.dirs.len() > 8 {
+            self.dirs.truncate(1);
+            self.lost = true;
+        }
+    }
+
+    /// The files the word may name.
+    fn named(&self, word: &Word) -> Vec<PathBuf> {
+        if word.expands || self.lost && Path::new(&word.text).is_relative() {
+            return Vec::new();
+        }
+        self.dirs
+            .iter()
+            .map(|dir| dir.join(&word.text))
+            .filter(|path| path.exists())
+            .collect()
     }
 
     /// Whether every file the word may name is the main checkout's own at that path.
     fn reviewed(&self, word: &Word) -> bool {
-        if word.expands || self.lost && Path::new(&word.text).is_relative() {
+        let Some(main) = &self.main else {
             return false;
-        }
-        let files: Vec<PathBuf> = self
-            .dirs
-            .iter()
-            .map(|dir| dir.join(&word.text))
-            .filter(|path| path.exists())
-            .collect();
+        };
+        // The worktrees can stand inside the main checkout, where a path reaches them again.
+        let siblings = self.worktree.parent().filter(|dir| !main.starts_with(dir));
+        let files = self.named(word);
         !files.is_empty()
             && files.iter().all(|file| {
                 let Ok(real) = file.canonicalize() else {
@@ -348,42 +415,38 @@ impl Checkout {
                 let Ok(path) = real.strip_prefix(&self.worktree) else {
                     return false;
                 };
-                std::fs::read(&real)
-                    .is_ok_and(|text| std::fs::read(self.main.join(path)).is_ok_and(|t| t == text))
+                let Ok(trunk) = main.join(path).canonicalize() else {
+                    return false;
+                };
+                !trunk.starts_with(&self.worktree)
+                    && !siblings.is_some_and(|dir| trunk.starts_with(dir))
+                    && !trunk.starts_with(main.join(".git"))
+                    && std::fs::read(&real)
+                        .is_ok_and(|text| std::fs::read(trunk).is_ok_and(|t| t == text))
             })
     }
 
-    /// Whether a program run by this path is one the worker can have written, and so whether it
-    /// needs a review: not a binary, unless another command of the call can rewrite it.
-    fn written_script(&self, word: &Word, quiet: bool) -> bool {
-        if word.text.starts_with("~/") {
-            return false;
-        }
-        if word.expands || self.lost && Path::new(&word.text).is_relative() {
-            return true;
-        }
-        let handoffs = agent_work(project_dir()).map(|work| work.join("handoffs"));
-        self.dirs.iter().any(|dir| {
-            let path = dir.join(&word.text);
-            let real = path.canonicalize().unwrap_or(path);
-            let writable = real.starts_with(&self.worktree)
-                || ["/tmp", "/private/tmp"]
-                    .iter()
-                    .any(|tmp| real.starts_with(tmp))
-                || handoffs.as_ref().is_some_and(|dir| real.starts_with(dir));
-            // The sandbox refuses the worktree's `.claude`, wherever the worktree stands.
-            let refused = real.starts_with(self.worktree.join(".claude"));
-            writable && !refused && !(quiet && is_binary(&real))
-        })
+    /// Whether running the word by its path needs no review: an executable binary which no other
+    /// command of the call can have rewritten (`quiet`, or a place the sandbox cannot write).
+    fn binary(&self, word: &Word, quiet: bool) -> bool {
+        let refused = self.worktree.join(".claude");
+        let files = self.named(word);
+        !files.is_empty()
+            && files.iter().all(|file| {
+                let fixed = file.canonicalize().is_ok_and(|real| {
+                    real.starts_with(&refused) || SYSTEM.iter().any(|dir| real.starts_with(dir))
+                });
+                (quiet || fixed) && is_executable(file)
+            })
     }
 }
 
-fn is_binary(path: &Path) -> bool {
-    let mut head = Vec::new();
+fn is_executable(path: &Path) -> bool {
+    let mut head = [0; 4];
     std::fs::File::open(path)
-        .and_then(|file| file.take(512).read_to_end(&mut head))
+        .and_then(|mut file| file.read_exact(&mut head))
         .is_ok()
-        && head.contains(&0)
+        && EXECUTABLES.contains(&head)
 }
 
 /// Whether the command leaves every file as it was.
@@ -404,7 +467,7 @@ fn parse(text: &str) -> (Vec<Simple>, bool) {
     while chars.peek().is_some() {
         parser.commands(&mut chars);
     }
-    (parser.found, parser.function)
+    (parser.found, parser.asks)
 }
 
 /// One command of the call, judged.
@@ -420,15 +483,15 @@ struct Judged {
 
 /// The part of the call that runs a script no reviewer saw, or that can make a name run one.
 pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
-    let (found, mut function) = parse(command);
+    let (found, mut asks) = parse(command);
     let root = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
     let mut checkout = Checkout {
         worktree: root(project_dir().into()),
         // Set by the launcher, so no `.git` file the call can reach chooses the trunk's copy.
-        // Unset, nothing is reviewed.
         main: std::env::var_os("AGENT_GIT_COMMON_DIR")
             .and_then(|common| Path::new(&common).parent().map(Path::to_owned))
-            .unwrap_or_default(),
+            .filter(|main| main.is_absolute())
+            .map(root),
         dirs: vec![cwd.into()],
         lost: false,
     };
@@ -443,30 +506,28 @@ pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
             name.rsplit('/').next().unwrap_or(name)
         });
         let name = name.to_ascii_lowercase();
-        let mut args = command.words.get(at + 1..).unwrap_or_default().to_vec();
-        // `xargs` appends arguments it reads, which no word here names.
-        if words[..at].iter().any(|word| word.ends_with("xargs")) {
-            args.push(Word {
-                text: "$".to_owned(),
-                expands: true,
-                quoted: false,
-            });
-        }
-        let args = args.as_slice();
-        if renames(&command.words, at, &name) {
+        let args = command.words.get(at + 1..).unwrap_or_default();
+        // An option that holds a command, as `env -S'...'` glues it.
+        let split = words[..at]
+            .iter()
+            .any(|word| word.starts_with('-') && word.contains(char::is_whitespace));
+        if split || renames(&command.words, at, &name) {
             return Some(words.join(" "));
         }
         let mut quiet = changes_nothing(&command);
         let mut runs = Runs::default();
         match name.as_str() {
+            // A command word with a blank in it is a string another command splits.
+            _ if name.contains(char::is_whitespace) => runs.code = Some(words[at..].join(" ")),
             "bash" | "sh" | "zsh" | "dash" | "ksh" => runs = shell(args, &command),
             "source" | "." => {
                 let file = args.iter().find(|arg| arg.text != "--");
                 runs.files.extend(file.cloned());
             }
-            "eval" => {
-                let code: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
-                runs.code = Some(code.join(" "));
+            "eval" => runs.code = Some(words[at + 1..].join(" ")),
+            "trap" => {
+                let code = args.iter().find(|arg| !arg.text.starts_with('-'));
+                runs.code = code.map(|arg| arg.text.clone());
             }
             "cd" => checkout.enter(args),
             "find" => {
@@ -485,13 +546,14 @@ pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
             .filter(|w| {
                 (w.text.contains('/') || w.expands) && !matches!(w.text.as_str(), "[" | "[[")
             })
+            .filter(|_| runs.code.is_none())
             .cloned();
         if runs.unnamed {
             return Some(words.join(" "));
         }
         if let Some(code) = runs.code {
-            let (inner, defines) = parse(&code);
-            function |= defines;
+            let (inner, more) = parse(&code);
+            asks |= more;
             queue.extend(inner);
             // The text it runs is judged command by command.
             quiet = !command.writes;
@@ -503,7 +565,7 @@ pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
             by_path,
         });
     }
-    if function {
+    if asks {
         return Some(command.to_owned());
     }
     let writers = commands.iter().filter(|command| !command.quiet).count();
@@ -514,9 +576,10 @@ pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
             let others = writers - usize::from(!command.quiet);
             let unreviewed = |file: &Word| others > 0 || !checkout.reviewed(file);
             command.scripts.iter().any(unreviewed)
-                || command.by_path.as_ref().is_some_and(|path| {
-                    checkout.written_script(path, others == 0) && unreviewed(path)
-                })
+                || command
+                    .by_path
+                    .as_ref()
+                    .is_some_and(|path| !checkout.binary(path, others == 0) && unreviewed(path))
         })
         .map(|command| command.text)
 }

@@ -419,6 +419,7 @@ const RUN_NEXT: &[(&str, &[&str])] = &[
     ("builtin", &[]),
     ("noglob", &[]),
     ("nocorrect", &[]),
+    ("repeat", &[]),
     ("{", &[]),
     ("!", &[]),
     ("if", &[]),
@@ -569,9 +570,10 @@ pub(crate) fn command_word(command: &[&str]) -> (usize, bool) {
     while let Some(word) = command.get(at) {
         // macOS finds `SECURITY` as `security`.
         let name = &basename(word).to_ascii_lowercase();
-        let assignment = word
-            .split_once('=')
-            .is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(is_word));
+        let assignment = word.split_once('=').is_some_and(|(name, _)| {
+            let name = name.strip_suffix('+').unwrap_or(name);
+            !name.is_empty() && name.bytes().all(is_word)
+        });
         // A number is timeout's duration.
         let number = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
         let duration = number.starts_with(|c: char| c.is_ascii_digit())

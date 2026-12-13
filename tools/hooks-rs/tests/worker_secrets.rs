@@ -473,7 +473,11 @@ impl Scripts {
         write(&main.join("changed.sh"), "echo trunk\n");
         write(&worktree.join("changed.sh"), "echo mine\n");
         write(&worktree.join("new.sh"), "echo new\n");
-        write(&worktree.join("tool"), "\0binary");
+        write(&worktree.join("tool"), "\u{7f}ELF\0");
+        write(&worktree.join("nul-script"), "#!/bin/sh\necho x\n#\0\n");
+        for dir in [&main, &worktree] {
+            write(&dir.join("sub/changed.sh"), "echo trunk\n");
+        }
         Scripts {
             _scratch: scratch,
             main,
@@ -546,6 +550,39 @@ fn a_script_that_is_new_or_differs_from_the_trunk_asks() {
             "echo `bash new.sh`",
             "if true; then bash new.sh; fi",
             "cd sub && bash same.sh",
+            "cd \"$D\" && bash same.sh",
+            "cd && bash same.sh",
+            "cd ./sub && bash changed.sh",
+            "/tmp/absent.sh",
+            "~/absent.sh",
+            "./nul-script",
+            "/bin/bash new.sh",
+            "BASH new.sh",
+            "=bash new.sh",
+            "noglob source new.sh",
+            "nocorrect source new.sh",
+            "X+=1 bash new.sh",
+            "repeat 2 bash new.sh",
+            "if true { bash new.sh }",
+            "env -S 'bash new.sh'",
+            "env -S'bash new.sh'",
+            "trap 'bash new.sh' EXIT",
+            "ls *(e:'bash new.sh':)",
+            "find . -execdir sh new.sh \\;",
+            "find . -ok sh new.sh \\;",
+            "find . -okdir sh new.sh \\;",
+            "bash --rcfile same.sh new.sh",
+            "cat new.sh | bash -s same.sh",
+            "cat new.sh | (bash)",
+            "{ bash; } < new.sh",
+            "(bash) < new.sh",
+            "cat new.sh | { echo a; bash; }",
+            "exec 3<new.sh; bash <&3",
+            "bash <(cat new.sh)",
+            "cat <<-EOF\n\tx\n\tEOF\nbash new.sh",
+            "case x in x) bash new.sh;; esac",
+            "(( n = 1<<3 ))\nbash new.sh",
+            "echo $'\\'' ; bash new.sh # '",
         ],
     );
 }
@@ -581,6 +618,7 @@ fn a_trunk_script_asks_when_another_command_of_the_call_can_write_it() {
             "bash same.sh; bash same.sh",
             "X=1; bash same.sh",
             "cp other tool; ./tool",
+            "bash -c 'ls' > same.sh; bash same.sh",
         ],
     );
 }
@@ -599,6 +637,21 @@ fn a_call_that_can_make_a_name_run_another_file_asks() {
             "alias ls=./new.sh",
             "ls() { ./new.sh; }",
             "function ls { ./new.sh; }",
+            "f() { echo hi; }",
+            "function f { ls; }; f",
+            "PATH+=:.; ls",
+            "FPATH=. ls",
+            "fpath=(. $fpath); ls",
+            "ENV=new.sh sh same.sh",
+            "typeset PATH=.",
+            "declare -x PATH=.",
+            "local PATH=.",
+            "readonly PATH=.",
+            "read PATH",
+            "printf -v PATH .",
+            "for PATH in .; do ls; done",
+            "hash ls=./new.sh",
+            "hash -p ./new.sh ls; ls",
         ],
     );
 }
@@ -609,7 +662,8 @@ fn a_call_that_runs_no_script_of_the_workers_gets_no_decision() {
         "none",
         &[
             "ls && cargo test",
-            ".claude/bin/claude-hooks verify",
+            "/bin/ls; /bin/ls",
+            "cd ./sub && cd ./sub && ls",
             "git push origin feature/issue-1",
             "echo \"STATUS $(date -u +'%Y-%m-%d %H:%M'): #1 done; next: none\" >> handoff.md",
             "/bin/ls new.sh",
@@ -632,6 +686,35 @@ fn a_secrets_deny_comes_before_the_ask_for_a_script() {
 }
 
 #[test]
+fn a_copy_in_the_worktree_reached_through_the_main_checkouts_path_asks() {
+    let scripts = Scripts::new("script-nested");
+    write(&scripts.worktree.join(".worktrees/w/new.sh"), "echo new\n");
+    scripts.expect("ask", &["bash .worktrees/w/new.sh"]);
+}
+
+#[test]
+fn a_script_in_the_handoffs_and_a_long_chain_of_cds_ask() {
+    let scripts = Scripts::new("script-places");
+    let handoff = scripts.main.join("state/handoffs/x.sh");
+    write(&handoff, "echo x\n");
+    let cds = "cd ./d && ".repeat(40);
+    scripts.expect(
+        "ask",
+        &[
+            &handoff.display().to_string(),
+            &format!("{cds}bash same.sh"),
+        ],
+    );
+}
+
+#[test]
 fn with_no_main_checkout_named_no_script_is_reviewed() {
-    assert_eq!(decision("bash setup.sh"), "ask");
+    let scripts = Scripts::new("script-unset");
+    let mut hook = hook("worker-secrets");
+    hook.current_dir(&scripts.worktree)
+        .env("CLAUDE_PROJECT_DIR", &scripts.worktree)
+        .env_remove("AGENT_GIT_COMMON_DIR");
+    let payload = json!({"cwd": scripts.worktree, "tool_name": "Bash",
+        "tool_input": {"command": "bash same.sh"}});
+    assert_eq!(decided(&mut hook, payload), "ask");
 }
