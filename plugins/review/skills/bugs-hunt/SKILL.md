@@ -30,6 +30,8 @@ Their manifests speak of a change, so each brief says:
 - The run is local: a spike is throwaway and leaves the tree as it was.
 - Return `{file, line, area, tag, description}`, each description readable on its own with the input that triggers it, and say apart what degraded the review.
 
+A spike can leave files behind: once they return, `git status --short -- <area>` still prints nothing, or remove what a run added.
+
 ## 3. Refute
 
 Merge findings with one root cause, then give every `important` to one `review:review-validator`, in one call, with the same scope lines. With no `important`, skip to the report.
