@@ -492,6 +492,7 @@ jobs:
             Pull request: #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }}
             ${{ needs.review-gate.outputs.mode_line }}
             Merge base: ${{ needs.review-gate.outputs.merge_base }}
+            Default branch: ${{ github.event.repository.default_branch }}
             Depth: ${{ needs.review-gate.outputs.depth }}
             Areas: ${{ needs.review-gate.outputs.areas }}
             ${{ needs.review-gate.outputs.changed_line }}

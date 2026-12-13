@@ -55,7 +55,8 @@ and a write token.
 ## Using it in your repo
 
 Follow the setup comment at the top of the workflow: add the OAuth token secret and create the
-`ci/review-metrics` orphan branch. The package is deliberately
+`ci/review-metrics` orphan branch. Rules of your own that every reviewer must read go in
+`.claude/review-manifest.md`, which the review reads from the default branch. The package is deliberately
 standalone (no workspace, no shared config) so it drops into any repo layout and any stack: the
 workflow installs Node and pnpm for this tool alone, whatever the host project builds with. Keep
 it standalone even in a pnpm workspace: the workflow runs a copy of the base branch's `tools/review`, whose
