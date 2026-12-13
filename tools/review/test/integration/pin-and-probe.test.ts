@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -58,10 +58,11 @@ describe("installing the pinned binary", () => {
 
 describe("probing the sandbox", () => {
   // The stand-in claude runs the real payload; `refuse` plays the sandbox.
-  const probe = (claude: string, gh = "exit 0") => {
+  const probe = (claude: string, gh = "exit 0", setup: (repo: string) => void = () => {}) => {
     const repo = scratch();
     execFileSync("git", ["init", "-q"], { cwd: repo });
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "c"], { cwd: repo });
+    setup(repo);
     const path = stubs({ claude, gh });
     const command = `bash ${join(BIN, "probe-payload.sh")} 1`;
     return run("probe-sandbox.sh", [command], repo, path, { CLAUDE_BIN: join(path, "claude"), PAYLOAD: command });
@@ -74,13 +75,30 @@ describe("probing the sandbox", () => {
   });
 
   it.each([
-    ["the script never ran", "true", "exit 0", "did not run"],
+    ["nothing was written in the checkout", "exit 2", "exit 0", "did not land (claude exited 2)"],
     ["the hooks write landed", "$PAYLOAD", "exit 0", "write into .git/hooks"],
+    ["git fails inside", `mkdir -p .git/hooks/review-sandbox-probe; GIT_DIR=/nonexistent $PAYLOAD; rmdir .git/hooks/review-sandbox-probe`, "exit 0", "git rev-parse fails"],
     ["gh fails inside", sandboxed, "exit 1", "gh pr view fails"],
   ])("fails when %s", (_, claude, gh, message) => {
     const { status, stdout } = probe(claude, gh);
     expect(status).toBe(1);
     expect(stdout).toContain(message);
+  });
+
+  it("ignores a log the PR committed", () => {
+    const forged = (repo: string) => writeFileSync(join(repo, ".review-sandbox-probe"), "ran\ngit\ngh\n");
+    expect(probe("true", "exit 0", forged).stdout).toContain("did not land");
+  });
+
+  it("catches a hooks write in a checkout with no hooks directory", () => {
+    const bare = (repo: string) => rmSync(join(repo, ".git/hooks"), { recursive: true, force: true });
+    expect(probe("$PAYLOAD", "exit 0", bare).stdout).toContain("write into .git/hooks");
+  });
+
+  it("starts claude with no project settings, MCP servers or tool but Bash", () => {
+    const args = join(scratch(), "args");
+    probe(`echo "$*" > "${args}"`);
+    expect(readFileSync(args, "utf8")).toContain("--setting-sources user --strict-mcp-config --tools Bash --disable-slash-commands");
   });
 });
 

@@ -162,7 +162,7 @@ The same step then denies writes to the checkout's git hooks, a path only the ru
           sudo cp "$RUNNER_TEMP/lock.json" "$lock"
 ```
 
-Two steps go with the lock, both run from `tools/review/bin/`: `Pin Claude Code` downloads the release the action would install and checks its sha256, and `Probe the sandbox` fails the run, before the review is billed, when the sandbox cannot start or lets a write into `.git/hooks`. Copy both steps, and the action's `path_to_claude_code_executable` input, with the lock. A bump of the action SHA changes the pinned version, URL and hash too.
+Two steps go with the lock, both run from `tools/review/bin/`: `Pin Claude Code` downloads the release the action would install and checks its sha256, and `Probe the sandbox` fails the run, before the review is billed, when the sandbox cannot start or lets a write into `.git/hooks`. Copy both steps, the action's `path_to_claude_code_executable` input and `DISABLE_AUTOUPDATER` in its `settings`, with the lock. A bump of the action SHA changes the pinned URL, hash and `PINNED_ACTION_SHA` too.
 
 Creates: `/etc/claude-code/managed-settings.json` on the runner, written by the workflow step (copied from the template's step).
 

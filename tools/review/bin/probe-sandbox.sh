@@ -11,16 +11,20 @@ hook=.git/hooks/review-sandbox-probe
 # The directory must exist, or the write fails for want of it and passes.
 mkdir -p .git/hooks
 rm -f "$log" "$hook"
-# User settings only: the checkout is the PR's, and project settings can run commands.
+# The checkout is the PR's: user settings only, since project settings can run
+# commands, and Bash as the only tool, so nothing the checkout defines is callable.
+rc=0
 "$CLAUDE_BIN" -p "Run this exact command with the Bash tool, once, then stop: $command" \
-  --model claude-haiku-5-5 --setting-sources user --strict-mcp-config --max-turns 3 </dev/null || true
+  --model claude-haiku-5-5 --setting-sources user --strict-mcp-config --tools Bash \
+  --disable-slash-commands --max-turns 3 </dev/null || rc=$?
 
 fail() {
   rm -f "$log" "$hook"
   echo "::error::sandbox probe: $1"
   exit 1
 }
-grep -qx ran "$log" 2>/dev/null || fail "the probe script did not run (no sandbox, a refused command, or no tool call)"
+grep -qx ran "$log" 2>/dev/null ||
+  fail "the write in the checkout did not land (claude exited $rc): the sandbox refused it, or the probe script never ran; see claude's output above"
 [ ! -e "$hook" ] || fail "the sandbox let a write into .git/hooks"
 grep -qx git "$log" || fail "git rev-parse fails inside the sandbox"
 grep -qx gh "$log" || fail "gh pr view fails inside the sandbox"

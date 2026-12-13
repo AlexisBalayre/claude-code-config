@@ -359,10 +359,10 @@ jobs:
         run: bash "$REVIEW_TOOLING/bin/strip-pr-context.sh"
 
       # AGENTS.md is startup-read config like CLAUDE.md (which imports it). The
-      # pinned action restores it too, so this step only does it earlier, as the
-      # action would: snapshot the head's copy for reviewers, then take the merge
-      # base's. Not under .claude-pr/: the action clears that directory before
-      # the model starts.
+      # pinned action restores it too, from the base tip, over the merge base's
+      # copy taken here. What only this step does is keep the head's copy for
+      # reviewers, in .claude-pr-agents/. Not under .claude-pr/: the action
+      # clears that directory before the model starts.
       # The snapshot is written from the object store into a directory made
       # fresh here, never copied through a path: the head can commit the
       # destination as a symlink, and a `cp` onto it writes through the link.
@@ -434,8 +434,9 @@ jobs:
       # and they would run outside the sandbox. The two `.claude-pr*` denies
       # keep the PR's copies of the restored config out of the session, and
       # strictKnownMarketplaces and --strict-mcp-config keep out any marketplace
-      # or MCP server a file names. The `/proc` and `/sys` denies keep the file
-      # tools, which run outside the sandbox, off process environments.
+      # or MCP server a file names. The `/proc` deny keeps the file tools, which
+      # run outside the sandbox, off process environments; `/sys` is kernel
+      # state the review has no use for.
       - name: Lock the review's permissions
         run: |
           sudo mkdir -p /etc/claude-code
