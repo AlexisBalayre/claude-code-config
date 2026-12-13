@@ -1670,6 +1670,24 @@ fn a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands() {
 }
 
 #[test]
+fn a_lowercase_name_and_a_digit_inside_a_name_are_hidden_too() {
+    let fixture = Fixture::new("mcp-env-chars");
+    fixture.worktree("issue-1");
+    // One name in an object inside an array, the other with an empty default.
+    let config =
+        r#"{"mcpServers":{"t":{"command":"x","args":[{"k":"${my_token}"},"${S3_KEY:-}"]}}}"#;
+    fixture.project_env(&format!("WORKER_MCP_CONFIG='{config}'\n"));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([
+            {"name": "S3_KEY", "mode": "deny"},
+            {"name": "my_token", "mode": "deny"},
+        ])
+    );
+}
+
+#[test]
 fn an_mcp_config_naming_no_hidden_variable_adds_no_credentials_setting() {
     let fixture = Fixture::new("mcp-env-none");
     fixture.worktree("issue-1");
