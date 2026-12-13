@@ -58,7 +58,7 @@ const RESERVED: [&str; 14] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 22] = [
+const LEAD_ONLY: [&str; 23] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -81,6 +81,7 @@ const LEAD_ONLY: [&str; 22] = [
     "watch.beat",
     "watch.lock",
     "private",
+    "user-actions.md",
 ];
 
 fn refuse(message: &str) -> ! {

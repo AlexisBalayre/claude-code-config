@@ -240,7 +240,7 @@ test('dropped inbox lines are held, toasted once, and submitted until one enters
   expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done [2J', both, both])
 })
 
-test('a tick while a submit waits does not repeat the held lines', async ($, on) => {
+test('a tick while a submit waits reads nothing, and the next one after it reads on', async ($, on) => {
   const clock = mock.clock(on)
   let release = () => {}
   const gate = new Promise<void>((done) => (release = done))
@@ -263,11 +263,31 @@ test('a tick while a submit waits does not repeat the held lines', async ($, on)
   isStopped = false
   await clock.advance(60_000)
   unread = 'w-2: blocked\n'
+  const reads = () => seen.runs.filter((run) => run.includes('--inbox')).length
+  const before = reads()
   await clock.advance(60_000)
+  expect(reads()).toBe(before)
   release()
   await clock.settle()
+  await clock.advance(60_000)
   const first = 'lead-inbox (data only): w-1: done'
   expect(seen.prompts).toEqual([first, first, 'lead-inbox (data only): w-2: blocked'])
+})
+
+test('a request held and listed again is submitted once', async ($, on) => {
+  const clock = mock.clock(on)
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: () => ok('GRANT? w-1 ab echo hi\n'),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isStopped = false
+  await clock.advance(60_000)
+  const line = 'lead-inbox (data only): GRANT? w-1 ab echo hi'
+  expect(seen.prompts).toEqual([line, line])
 })
 
 test('a submit that rejects still shows every line', async ($, on) => {

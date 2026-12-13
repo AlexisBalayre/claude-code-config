@@ -1,6 +1,6 @@
 mod common;
 
-use common::{write, LeadRepo};
+use common::{age, write, LeadRepo};
 
 const FIRST: &str = "GRANT? w-1 aaa first call\n";
 const SECOND: &str = "GRANT? w-2 bbb second call\n";
@@ -36,6 +36,21 @@ fn starts_over_on_an_inbox_that_was_cut_or_replaced() {
     assert_eq!(read_inbox(&fixture, SECOND), SECOND);
     let longer = "GRANT? w-3 ccc a third call that is longer\n";
     assert_eq!(read_inbox(&fixture, longer), longer);
+}
+
+#[test]
+fn hides_a_request_that_closed_and_repeats_of_an_open_one() {
+    let fixture = LeadRepo::new("inbox-closed");
+    let requests = fixture.tmp.path().join("work/requests");
+    let [open, stale, granted] = ["a", "b", "c"].map(|c| c.repeat(64));
+    for id in [&open, &stale] {
+        write(&requests.join(format!("{id}.json")), "{}\n");
+    }
+    age(&requests.join(format!("{stale}.json")), 31);
+    let line = |id: &str| format!("GRANT? w-1 {id} a call\n");
+    let merged = "MERGED 7 feature/issue-7 abc\n";
+    let text = [line(&open), line(&stale), line(&granted), line(&open)].concat() + merged;
+    assert_eq!(read_inbox(&fixture, &text), line(&open) + merged);
 }
 
 #[test]
