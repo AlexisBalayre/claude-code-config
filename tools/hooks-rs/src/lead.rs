@@ -1,5 +1,5 @@
 use crate::common::{agent_work, anchor_here, claude_dir, main_pin, pin, Config};
-use crate::worker_launch::bind;
+use crate::worker_launch::{bind, model_args, or_default, passed};
 use crate::worker_tmux::Tmux;
 use serde_json::Value;
 use std::os::unix::process::CommandExt;
@@ -115,27 +115,19 @@ pub fn lead(args: &[String]) {
                 "/lead".to_owned()
             };
             let config = Config::load(&main);
-            let key = |key: &str, default: &str| {
-                Some(config.get(key))
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or_else(|| default.into())
-            };
-            let passed = |flag: &str| {
-                let joined = format!("{flag}=");
-                args.iter()
-                    .any(|arg| arg == flag || arg.starts_with(&joined))
-            };
             // As for workers: the lead mostly relays, and its hard calls (an audit, a plan, a
-            // merge) go to the advisor. A model passed here gets no advisor, which may be weaker.
-            if !passed("--model") {
-                let (model, advisor) = (key("LEAD_MODEL", "sonnet"), key("LEAD_ADVISOR", "fable"));
-                if !passed("--advisor") && advisor != "off" && advisor != model {
-                    claude.args(["--advisor", &advisor]);
-                }
-                claude.args(["--model", &model]);
-            }
-            if !passed("--autocompact") {
-                claude.args(["--autocompact", &key("LEAD_AUTOCOMPACT", "200000")]);
+            // merge) go to the advisor.
+            claude.args(model_args(
+                &config,
+                args,
+                ("LEAD_MODEL", "sonnet"),
+                ("LEAD_ADVISOR", "fable"),
+            ));
+            if !passed(args, "--autocompact") {
+                claude.args([
+                    "--autocompact",
+                    &or_default(&config, "LEAD_AUTOCOMPACT", "200000"),
+                ]);
             }
             eprintln!("claude-hooks lead: session {name} (workers reach it as AGENT_LEAD={name})");
             // The prompt first: after a variadic option it would be one more of its values.

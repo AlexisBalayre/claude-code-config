@@ -288,6 +288,43 @@ fn lead_adds_no_flag_the_user_passed() {
 }
 
 #[test]
+fn lead_given_an_advisor_still_adds_its_model_and_window() {
+    let fixture = Fixture::new("lead-passed-advisor");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &["--advisor", "opus"]),
+        [
+            "--model",
+            "sonnet",
+            "--autocompact",
+            "200000",
+            "--name",
+            "lead-repo",
+            "/lead",
+            "--advisor",
+            "opus"
+        ]
+    );
+}
+
+#[test]
+fn lead_given_a_window_still_adds_its_advisor_and_model() {
+    let fixture = Fixture::new("lead-passed-window");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &["--autocompact=auto"]),
+        [
+            "--advisor",
+            "fable",
+            "--model",
+            "sonnet",
+            "--name",
+            "lead-repo",
+            "/lead",
+            "--autocompact=auto"
+        ]
+    );
+}
+
+#[test]
 fn lead_reads_no_handoff_from_an_empty_file_or_the_handoffs_directory() {
     let fixture = Fixture::new("lead-empty");
     write(&fixture.work.join("lead-handoff.md"), "");
