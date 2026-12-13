@@ -1,0 +1,92 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T16:40:54.673Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49135211471",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49135211471",
+  "actor": "AlexisBalayre",
+  "commit_sha": "aab55ed73ccc354247a58b7e46b814f322b6e949",
+  "source": "pr",
+  "pr_number": 407,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "a587e725de80b279045e0463aa7719ce6ddf0f66",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "48, 87-99",
+      "description": "The Scope comment tells adopters to put `if: steps.scope.outputs.docs_only != 'true'` on their own toolchain steps. Those steps go at the line 48 `TODO(adapt)` slot, which runs before Scope (line 92). At that point the output is still empty, so the `if:` always passes and the toolchain setup never skips on a docs-only PR.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "113-114, 117-128",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new TODO tells adopters to gate their toolchain steps, but the crate tests pin exactly 4 gated `if:` lines and require the literal `TODO(adapt): set up the toolchain` marker. An adopter who fills the slot as told, or runs /adapt-to-project, gets a red `cargo test`, which blocks both `claude-hooks verify` (pre-push) and the Hooks check.",
+      "body": "**Root cause:** the tests check the template as shipped, with the slot still empty, rather than the rule they exist to guard. This delta's TODO (`.github/workflows/quality.yml` L61-62) tells adopters what to do:\n\n```yaml\n# TODO(adapt): set up the toolchain your commands need beyond the runner's own. Give each\n# step `if: steps.scope.outputs.docs_only != 'true'` to skip it on a docs-only PR too.\n```\n\nFollowing it breaks two assertions:\n\n1. `a_docs_only_pr_skips_the_profile_commands_and_nothing_else` (L113-114):\n   ```rust\n   let conditions = workflow.lines().filter(|line| line.trim() == gated);\n   assert_eq!(conditions.count(), 4);\n   ```\n   A toolchain step gated as the TODO says adds one trimmed line equal to `gated`. One `actions/setup-node` step brings the count to 5, and the test fails. The count of 4 was already there in the prior round, as `matches(gated).count()`. This delta changed it to a whole-line count so the comment line is not counted, but the steps the comment asks for still are.\n2. `the_scope_is_known_before_the_toolchain_steps` (L117-128):\n   ```rust\n   assert!(at(\"- name: Scope\") < at(\"TODO(adapt): set up the toolchain\"));\n   ```\n   Filling a slot removes its marker. The adapt-to-project skill says so in §4.1 (\"delete its `TODO(adapt)` line\") and §8.1 (the grep returns only deferred slots). Once the marker is gone, `at()` panics with `no TODO(adapt): set up the toolchain in the workflow`.\n\n**Where it bites:**\n- `tools/hooks-rs/src/verify.rs` (~L154-166) lists `.github/workflows/quality.yml` in `outside`. An edit to the workflow therefore runs `cargo test --release --locked` in `claude-hooks verify`. The tree gets no green stamp, and `claude-hooks pre-push` refuses the push.\n- `.github/workflows/hooks-rs.yml` lists `quality.yml` under `paths:`, so the Hooks check goes red on that PR.\n- Copies keep `tools/hooks-rs`, because no adapt-to-project prune set removes it. So every adopter hits this on the exact edit the TODO asks for, and nothing tells them to update these tests. Compare `docs/how-to/adopt-the-plugins.md:184`, which documents the update rule for its own pinning test.\n\n**Fix:** pin the rule rather than the empty slot. Assert that no non-profile check (Build claude-hooks, Dashes, Agent config, Plugin versions, Plugin manifests) carries the gated `if:`, and that no gated line comes before the `- name: Scope` step. Both stay true once the slot is filled, and the second still catches the ordering regression this delta fixes.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/aab55ed73ccc354247a58b7e46b814f322b6e949/tools/hooks-rs/tests/quality_workflow.rs#L101-L128>\n<https://github.com/AlexisBalayre/claude-code-config/blob/aab55ed73ccc354247a58b7e46b814f322b6e949/.github/workflows/quality.yml#L61-L62>",
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer said it did not read docs/conventions/core.md or testing.md, though its brief named them. So it audited the delta's comments and test against the diff alone, not against the convention text."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1119504999999998,
+  "duration_ms": 133125,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 8186,
+    "cache_read": 258609,
+    "cache_creation": 41896,
+    "total": 308703
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 46,
+      "output": 17111,
+      "cache_read": 534697,
+      "cache_creation": 91863,
+      "cost_usd": 1.0343463999999998
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 2046,
+      "cache_read": 66861,
+      "cache_creation": 20172,
+      "cost_usd": 0.0776041
+    }
+  ],
+  "permission_denials": []
+}
