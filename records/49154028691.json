@@ -1,0 +1,302 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T19:44:14.688Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49154028691",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49154028691",
+  "actor": "AlexisBalayre",
+  "commit_sha": "554a99ef0654da8e8c525b65ecc9319e5c806f28",
+  "source": "pr",
+  "pr_number": 420,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "384-413",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "template-sync writes template files at paths the checkout's `.gitignore` hides, including `.claude/settings.local.json`, so a release can add auto-loaded hooks that neither the settings.json exclusion nor the git status/diff review the doc relies on will show.",
+      "body": "**Concern.** The design keeps a release's `.claude/settings.json` change out of the working tree because Claude Code loads that file on its own, and leaves every other written file to review: the PR's `.claude/hooks/commands/template-sync.md` says to \"read `git status`, which also lists the files it added, and `git diff`\". The loop skips only the exact names `SETTINGS` and `LOCK` (L387-389). It then writes any other template path under a `TEMPLATE_HOME` entry, and the default `HOME` includes `.claude` and `tools`.\n\n```rust\n// A case-insensitive disk would take another spelling for the same file.\nif text.eq_ignore_ascii_case(SETTINGS) || text.eq_ignore_ascii_case(LOCK) {\n    continue;\n}\nlet home = homes.split_whitespace().any(|home| path.starts_with(home));\n```\n\nThe template's own `.gitignore`, which downstream repos copy and which is itself in the home set, hides several of those paths, so a file written there never shows in `git status` or `git diff`:\n- **`.claude/settings.local.json`**: loaded at session start with the same power as `settings.json` (`hooks`, `permissions`). When the downstream has none, `local()` returns `Absent` and `put` writes it. That gets around the exclusion the design promises, through the file next to it.\n- **`.claude/bin/`**: holds the `claude-hooks` binary that every hook runs. A checkout where `setup.sh` has not fetched it yet gets the template's file at that path.\n- **`node_modules/`, `target/`, `dist/` under `tools/`**.\n- **New ignore lines**: `.gitignore` is in the home set, so a release can add a line that hides a file it adds in the same run.\n\nThe documented recovery after a mid-run failure (\"`git restore .` and delete the files it added\") misses these files the same way. The run's own stdout does still print `added <path>`, but the doc points the reviewer at `git status`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/554a99ef0654da8e8c525b65ecc9319e5c806f28/tools/hooks-rs/src/template_sync.rs#L384-L413\n\n**Fix direction.** Never write a destination the checkout's git ignores. Before each `put` of a path the checkout does not track, run `git check-ignore -q --no-index -- <dest>` in the root. On a match, print `kept <dest>: git ignores it` and count the run as not clean. After the loop, re-check every written path, since `.gitignore` may have changed during the run.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "171-174, 278-282, 295-299",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The \"never edited\" test compares raw disk state (exec bits, link-ness, bytes) with the template blob and ignores core.fileMode, core.symlinks and core.autocrlf. Where git checks out differently from the blob, unedited files count as local edits, so template removals are kept and links or CRLF files are reported as conflicts.",
+      "body": "**Root cause.** `local()` builds the local `Entry` from the bytes and permission bits on disk:\n\n```rust\nlet exec = found.permissions().mode() & 0o111 != 0;\nlet mode = if exec { EXEC } else { FILE };\n```\n\nIt detects links with `symlink_metadata`, and `apply` treats `local != base` as \"you changed it\". It never reads the checkout's `core.fileMode`, `core.symlinks` or `core.autocrlf`/eol attributes. Git uses those to decide whether a checked-out file still matches its blob. The crate already counts them as part of \"changed\": `lead_store.rs:464` `COMPARE_KEYS` lists `filemode`, `symlinks` and `autocrlf`. The dirty-tree guard (`git status`, L343-346) applies those settings, so it reads clean and the run goes ahead.\n\n**Where it breaks:**\n- **`core.fileMode=false`** (WSL on `/mnt/c`, where DrvFs reports every file as 0777; exFAT; some SMB mounts): every unedited `100644` file reads back as `EXEC`.\n  - Removal (L278-282): a file the template removed and nobody touched prints `kept <path>: the template removed it, and you changed it`, stays on disk, and the run exits 0. The doc promises \"deleted when the local file was never edited\".\n  - Update (L295-299): an unedited file takes the merge path and prints `merged` instead of `updated`. The data is still right.\n- **`core.symlinks=false`**: a template link is checked out as a plain file, so any upstream change to it hits the `linked(base)` branch, prints a link conflict and exits 1, though nothing was edited.\n- **`core.autocrlf=true` or `eol=crlf`**: the CRLF bytes on disk differ from the LF blob. Unedited removed files are kept, and any upstream change goes to `merge-file` CRLF-against-LF, which conflicts throughout.\n\nA secondary point in the same code: git judges exec by the owner bit (`0o100`), not by any of `0o111`, so a file with only a group or other x bit is misread even on a normal disk.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/554a99ef0654da8e8c525b65ecc9319e5c806f28/tools/hooks-rs/src/template_sync.rs#L171-L174\n\n**Fix direction.** Read the checkout's compare settings, as `lead_store` does with `COMPARE_KEYS`. When `core.fileMode` is false, take the exec bit from `base`/`new` rather than from the disk. When `core.symlinks` is false, accept a plain file whose bytes equal the base link's target as unedited. Alternatively, refuse to run when any of these settings is active, rather than misreporting edits. Either way, test `0o100`, not `0o111`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "407-417",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `.git` component and case-fold collision guards in `tree()` have no test",
+      "body": "The only unsafe-path test, `a_path_a_disk_could_write_elsewhere_is_refused`, uses `tools/\\u{17f}`, which `plain_part` already rejects. The two other guards in `tree()` are never needed to pass it ([src L116-125](https://github.com/AlexisBalayre/claude-code-config/blob/554a99ef0654da8e8c525b65ecc9319e5c806f28/tools/hooks-rs/src/template_sync.rs#L116-L125)):\n- `&& !part.eq_ignore_ascii_case(b\".git\")`: `plain_part` accepts `.git`, so this clause stands alone.\n- `|| !folded.insert(path.to_ascii_lowercase())`\n\nDelete either one and the suite stays green. The template could then write `.git/hooks/...`, or two names that fold to one file on macOS.\n\nA test for the case-fold collision works with the existing helpers:\n\n```rust\n#[test]\nfn two_spellings_of_one_name_are_refused() {\n    let repo = fixture(\"sync-fold\", &[(\"tools/a\", \"a\\n\")]);\n    write(&repo.template.join(\"tools/Dup\"), \"x\\n\");\n    write(&repo.template.join(\"tools/dup\"), \"y\\n\");\n    repo.release();\n    let out = repo.sync(\"template-v2\");\n    assert_eq!(out.code, 2, \"{}{}\", out.stdout, out.stderr);\n    assert!(out.stderr.contains(\"elsewhere\"), \"{}\", out.stderr);\n}\n```\n\nThe `.git` case cannot go through `write` plus `commit`, because `git add` refuses a `.git` component. It needs a tree built with plumbing (`git mktree` or `git fast-import`) in the template repository.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "186-211",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `Local::Blocked` for a hard-linked file and for a local folder at a template file's path are untested",
+      "body": "`local()` returns `Blocked(\"it has another hard link\")` and `Blocked(\"it is a folder\")` ([src L166-169](https://github.com/AlexisBalayre/claude-code-config/blob/554a99ef0654da8e8c525b65ecc9319e5c806f28/tools/hooks-rs/src/template_sync.rs#L166-L169)). `a_local_link_is_never_written_through` reaches only the parent-symlink and leaf-symlink branches. `a_folder_that_became_a_file_is_written` never blocks, because the removal empties the folder first.\n\nNo `template-sync` test calls `hard_link`. Delete the `nlink() > 1` arm and a hard-linked file, which may be linked to a file outside the repo, gets written through with the suite still green. Delete the folder arm and the run exits 2 instead of 1, again with no test noticing.\n\nAdd a test that:\n1. Hard-links a tracked `tools/h` in `repo.copy` to a file outside the copy.\n2. Creates a local folder `tools/n/` with a file in it, and commits.\n3. Has the template change `tools/h` and add a file `tools/n`.\n4. Asserts exit 1, the two `kept tools/h: it has another hard link` and `kept tools/n: it is a folder` lines, and that the outside file is unchanged.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "78-114",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `binary file changed on both sides` branch in `apply()` is untested",
+      "body": "No test writes a NUL byte, so the binary guard at [src L317-322](https://github.com/AlexisBalayre/claude-code-config/blob/554a99ef0654da8e8c525b65ecc9319e5c806f28/tools/hooks-rs/src/template_sync.rs#L317-L322) can be deleted with the suite green. Without it, a file that differs in all three versions and holds a NUL goes to `git merge-file`, which refuses binary input. `merge()` then returns `Err` and the run exits 2 midway, with files already written and the lock unchanged. With the guard, the run prints `kept ...` and exits 1 with the lock moved.\n\n```rust\n#[test]\nfn a_binary_file_changed_on_both_sides_is_kept() {\n    let repo = fixture(\"sync-binary\", &[(\"tools/b\", \"a\\0\\n\"), (\"tools/z\", \"z\\n\")]);\n    write(&repo.copy.join(\"tools/b\"), \"mine\\0\\n\");\n    commit(&repo.copy);\n    write(&repo.template.join(\"tools/b\"), \"theirs\\0\\n\");\n    write(&repo.template.join(\"tools/z\"), \"z2\\n\");\n    repo.release();\n    let out = repo.sync(\"template-v2\");\n    assert_eq!(out.code, 1, \"{}{}\", out.stdout, out.stderr);\n    assert!(out.stdout.contains(\"kept tools/b: a binary file changed on both sides\"), \"{}\", out.stdout);\n    assert_eq!(repo.read(\"tools/b\").as_deref(), Some(\"mine\\0\\n\"));\n    assert_eq!(repo.read(\"tools/z\").as_deref(), Some(\"z2\\n\"));\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "301-322, 414-418",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Some files are kept without being written: a binary file or a link changed on both sides, or a `Local::Blocked` path (behind a local link, a folder, a hard link). For these the run exits 1 but still moves the lock to `<tag>`. It prints only \"kept X\". It does not show what the template changed, as it does for `.claude/settings.json`. The next sync then uses the new tag as base, so a home path the template leaves alone after that is skipped by `old == next && home`. The template's change to that file is never shown again. One way to hit this is a downstream `CLAUDE.md` that is a symlink to `AGENTS.md` while the template changes `CLAUDE.md`. The doc declares \"kept\" and \"conflicts or not\", so this is a nit. Printing the template's diff for such paths (`git diff <base> <new> -- <path>` in the store, as is done for settings.json) would give the user something to act on.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "348-366",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The lock reader only trims values; it does not remove quotes the way `Config::load` does for `.claude/project.env`, whose style is `KEY=\"\"`. So a hand-written `TEMPLATE_TAG=\"v1.2.0\"` is refused as `'\"v1.2.0\"' is not a tag or a commit`. Also, an empty `TEMPLATE_COMMIT=` gives `Some(\"\")`, which differs from `base`, so the run stops with the wrong reason \"the template moved the tag\". Both stop with exit 2 and write nothing, so the only cost is a confusing message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "390",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Path::starts_with` matches whole path parts. That is correct for `docs` vs `docs2/`, for a trailing slash, and for empty entries (`split_whitespace` drops them). But an entry spelled `./docs`, `.`, `/docs` or with a glob matches no template path. It is accepted without any warning, and every file it was meant to cover is written under `vendor/claude-code-config/`. A clean tree makes the result visible in `git status`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "259-270",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_case_only_rename_keeps_the_file` is vacuous on Linux: names that differ only in case are distinct files there. It passes with or without the removals-first sort (src L383). Only a case-insensitive disk exercises that ordering, so say so in the test or drop the claim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "272-282",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only folder-to-file is tested. File-to-folder (template `tools/x` file becomes `tools/x/y`) and removed-file folder pruning (`remove()` L210-214) are not, so the `remove` then `put` ordering in that direction has no test. Add the mirror of `a_folder_that_became_a_file_is_written`: fixture `[(\"tools/x\",\"a\\n\")]`, template removes `tools/x` and writes `tools/x/y`, `ok(&repo.sync(\"template-v2\"))`, assert `repo.read(\"tools/x/y\")` is `Some(\"a\\n\")`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "78-114",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only the non-exec to exec flip through a merge is pinned. Mutant: drop the `mode & !0o111` branch in `put()` (src L199), or make an exec file added by the template non-exec. The suite passes. Add a test where the template drops +x from a file the copy has not modified (`update`) and one where the template adds a new 0755 file, asserting the mode bits.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "106-108",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment says 'the local one left alone', but nothing asserts it. Untested vendor cases: a vendored file the user edited and upstream changed (3-way merge in `vendor/`), a vendored file upstream removed (`removed vendor/...`), and a vendored file deleted locally (re-added, per L407-408). Add one test that edits `vendor/claude-code-config/README.md` locally, changes README upstream, and asserts the merge result.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "213-241",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Untested refusals and branches: a tracked-modified dirty tree (only an untracked file is used), a custom `GIT_TRUNK`, `TEMPLATE_REPO` starting with `-` (src L357), an unknown tag (`cannot fetch`), a template link that changes target or becomes a file (the `link ||` branch in `put`, L185-188), a template submodule entry (skipped by the `blob` filter), and a template that ships `.claude/template.lock` (the L387 skip). The tests above give the order of value.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "60-83",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The subcommand index at lines 60-83 ('Each subcommand has its own file under commands/') lists every run-by-hand/lead command file, such as `trunk-update`, `verify` and `ready-check`. It has no entry for the new `commands/template-sync.md`. Add `- [`template-sync`](commands/template-sync.md): run by hand, on a branch`. Line 41, the list of what the crate serves, also omits it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "179",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The hooks and commands table holds a row for each run-by-hand command, such as `plugin-export <sha> <dir>` at line 179 and `memory-lint` at line 180. The PR adds no `template-sync <tag>` row, and it does not mention the new `TEMPLATE_REPO` and `TEMPLATE_HOME` keys. A reader scanning the table will not find the command.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "64-90",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `run_git` / `git` / `line` layering has three levels for two call shapes. `git` is called in 3 places: `line` (2 calls), the status check, and the first line of `sync`. `run_git(store.command(), ..)` is called in 4 places. Make `git(root, args)` build the command and call `run_git`, and replace `line` with a `.trim_end()` at its 2 call sites. That is about -5 +2 lines. Keep `run_git`, which has two callers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "105-118",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`entry` has one caller, the `read` closure in `sync`. Its mode-normalising `match` also repeats what `Tracked.mode` already holds, because `tree` only passes blobs whose mode is one of 100644, 100755 or 120000. Git can also list 160000, but that is a commit and not a blob, so `tree` filters it out. The `match` still normalises odd blob modes such as 100664. Fold `entry` into `read` and drop the `Tracked.mode` String in favour of a `&'static str` set in `tree`. About -6 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "28-45",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`Tracked` and `Entry` are two structs with one `mode` and one payload each. `Tracked` is only a (mode, oid) pair, used by `tree`, `entry` and `settings`. `settings` reads only `.oid`, and the `old == next` comparison is where `Tracked` equality is used. A `(String, String)` tuple, or reusing `Entry` with a lazily fetched blob, would drop one struct and its derive. About -4 lines. Weak; keep it if the named fields help readability.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "361-367",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `or` closure builds `Some(x).filter(..).unwrap_or_else(..)` for 3 keys. If `Config::get` can return an empty string, `let v = config.get(k); if v.is_empty() {default} else {v}` is shorter. Check whether `Config` already has a get-with-default method and reuse it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "281-286",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`apply` takes 7 parameters, including `labels` and `local` as separate arguments. `labels` is built per path in `sync` but is constant across the loop, so build `[&str; 3]` once outside the loop and drop the per-iteration rebinding. About -1 line.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "262-264",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`fetch_from` sends the repository's origin login settings to whatever host `TEMPLATE_REPO` names. That includes an unscoped `http.extraheader` bearer token.",
+      "refutation": "An unscoped `http.extraHeader` in the repo config is not origin-scoped: plain `git ls-remote`/`git fetch <TEMPLATE_REPO>` run in the checkout would send the same header to the same host. Only `remote.origin.*` keys are tied to origin. actions/checkout persists the URL-scoped `http.https://github.com/.extraheader`, which git sends only to matching URLs, exactly as native git would. Without these options, the store's git (GIT_DIR=store) could not fetch a private template. `TEMPLATE_REPO` comes from `Config::load_main`, which no worker can rewrite."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not read docs/conventions/core.md or testing.md, nor the test file tools/hooks-rs/tests/template_sync.rs, so the audit against written conventions (including §Comments) was partial."
+    },
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer did not read the test file or the PR's project.env and command doc, so test duplication and test-helper reuse were not audited."
+    }
+  ],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.892231799999999,
+  "duration_ms": 489931,
+  "num_turns": 19,
+  "tokens": {
+    "input": 16,
+    "output": 27118,
+    "cache_read": 375990,
+    "cache_creation": 67398,
+    "total": 470522
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 142,
+      "output": 139850,
+      "cache_read": 2284030,
+      "cache_creation": 374352,
+      "cost_usd": 5.328328000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 20887,
+      "cache_read": 399973,
+      "cache_creation": 125973,
+      "cost_usd": 0.5639038
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff --stat 24a7cded117152afaa5fc3e6ef8f541b3553b016..HEAD; grep -n \"pub fn\\|^fn \\|fn \" <(git show HEAD:tools/hooks-rs/src/template_sync.rs) | head -50"
+    }
+  ]
+}
