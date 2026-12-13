@@ -72,16 +72,23 @@ impl Sum {
         }
     }
 
+    /// A sum over the priced requests, marked so an unpriced one never reads as free.
+    fn amount(&self, usd: f64) -> String {
+        match self.requests - self.priced {
+            0 => format!("{usd:.2}"),
+            _ if self.priced == 0 => "unpriced".to_owned(),
+            _ => format!("{usd:.2}+unpriced"),
+        }
+    }
+
     fn row(&self) -> String {
         let [input, write_5m, write_1h, read, output] = self.tokens;
-        let cost = match self.requests - self.priced {
-            0 => format!("{:.2}", self.usd),
-            _ if self.priced == 0 => "unpriced".to_owned(),
-            _ => format!("{:.2}+unpriced", self.usd),
-        };
         format!(
-            "{}\t{input}\t{output}\t{write_5m}\t{write_1h}\t{read}\t{cost}\t{:.2}\t{}",
-            self.requests, self.read_usd, self.compactions
+            "{}\t{input}\t{output}\t{write_5m}\t{write_1h}\t{read}\t{}\t{}\t{}",
+            self.requests,
+            self.amount(self.usd),
+            self.amount(self.read_usd),
+            self.compactions
         )
     }
 }

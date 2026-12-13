@@ -217,10 +217,10 @@ fn a_model_with_no_price_is_unpriced_never_free() {
     assert_eq!(
         table(&out, "month"),
         [
-            "2026-12\tall\tall\t3\t3000\t0\t0\t0\t0\t1.00+unpriced\t0.00\t0",
+            "2026-12\tall\tall\t3\t3000\t0\t0\t0\t0\t1.00+unpriced\t0.00+unpriced\t0",
             "2026-12\tother\tm-a-20260101\t1\t1000\t0\t0\t0\t0\t1.00\t0.00\t0",
-            "2026-12\tother\tm-b\t1\t1000\t0\t0\t0\t0\tunpriced\t0.00\t0",
-            "2026-12\tother\tm-new\t1\t1000\t0\t0\t0\t0\tunpriced\t0.00\t0",
+            "2026-12\tother\tm-b\t1\t1000\t0\t0\t0\t0\tunpriced\tunpriced\t0",
+            "2026-12\tother\tm-new\t1\t1000\t0\t0\t0\t0\tunpriced\tunpriced\t0",
         ]
     );
 }
@@ -250,6 +250,68 @@ fn a_long_prompt_fast_mode_and_us_inference_change_the_price() {
         rows("us", us),
         "2026-12\tall\tall\t1\t1000\t0\t0\t0\t0\t1.10\t0.00\t0"
     );
+}
+
+#[test]
+fn a_cache_write_with_no_split_counts_as_five_minutes() {
+    let session = Session::new("s", "main", "topic");
+    let mut unsplit = input(0);
+    unsplit.as_object_mut().unwrap().remove("cache_creation");
+    unsplit["cache_creation_input_tokens"] = json!(1000);
+    let record = session.answer("1", "2026-12-01", "m-a", unsplit);
+    let out = retro("unsplit", &[("a.jsonl", &[record])], Some(PRICES));
+
+    assert_eq!(
+        table(&out, "month")[0],
+        "2026-12\tall\tall\t1\t0\t0\t1000\t0\t0\t2.00\t0.00\t0"
+    );
+}
+
+#[test]
+fn fast_mode_leaves_the_advisor_at_its_standard_price() {
+    let session = Session::new("s", "main", "topic");
+    let mut part = input(1000);
+    part["type"] = json!("message");
+    let mut advisor = input(1000);
+    advisor["type"] = json!("advisor_message");
+    advisor["model"] = json!("m-a");
+    let mut fast = input(1000);
+    fast["speed"] = json!("fast");
+    fast["iterations"] = json!([part, advisor]);
+    let record = session.answer("1", "2026-12-01", "m-a", fast);
+    let out = retro("fast-advisor", &[("a.jsonl", &[record])], Some(PRICES));
+
+    assert_eq!(
+        table(&out, "month")[0],
+        "2026-12\tall\tall\t2\t2000\t0\t0\t0\t0\t3.00\t0.00\t0"
+    );
+}
+
+#[test]
+fn the_configured_trunks_work_stays_under_its_name() {
+    let tmp = TempDir::new("retro-trunk");
+    let session = Session::new("s", "main", "develop");
+    let lines: String = [
+        session.answer("1", "2026-12-01", "m-a", input(1000)),
+        session.link(7, "2026-12-02"),
+    ]
+    .iter()
+    .map(|r| r.to_string() + "\n")
+    .collect();
+    write(&tmp.path().join("logs/a.jsonl"), &lines);
+    write(
+        &tmp.path().join(".claude/project.env"),
+        "GIT_TRUNK=develop\n",
+    );
+    let out = run(
+        hook("cost-retro")
+            .args(["--dir", "logs"])
+            .current_dir(tmp.path()),
+        "",
+    );
+
+    let rows = table(&out, "PR or branch");
+    assert!(rows[0].starts_with("develop\tall\t"), "{}", out.text());
 }
 
 #[test]

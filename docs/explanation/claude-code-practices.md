@@ -55,7 +55,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | No acknowledgements between agents; batch questions. | Every message to an agent wakes it and re-reads its whole context. | |
 | Ask the user short multiple-choice questions with a recommended answer. | A question that can be answered with one choice takes one turn, not a thread. | |
 | Measure where the usage goes before cutting it. | Local transcripts show the split by session, model and cache reads. In a lead-and-workers setup, the main sessions far outweigh their subagents, and a lead held on the largest model near its context limit is often the biggest single item. | `claude-hooks cost-retro` |
-| Keep transcripts long enough to measure. | Claude Code deletes them after 30 days by default. Set `cleanupPeriodDays` higher in your user settings; 365 keeps a year. | `~/.claude/settings.json` |
+| Keep transcripts long enough to measure. | Claude Code deletes them after 30 days by default. Set `cleanupPeriodDays` higher in your user settings; 365 keeps a year. | |
 | Put a cost cap in the plan of every paid run. | Launch each run once, resume it rather than restart, and try it small before the full size. | |
 | Weigh cost, quality and latency together when picking a model or a route. | A pick on quality alone can cost several times as much for no gain. | |
 | Turn prompt suggestions off in agent sessions. | They cost tokens on every turn and nobody reads them. | |
