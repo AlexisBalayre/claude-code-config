@@ -1,0 +1,88 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T13:07:07.216Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49113072986",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49113072986",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d54f86e600f6cf3ef38d38afdd2f2a24f567a7e0",
+  "source": "pr",
+  "pr_number": 402,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "d5611edf1ce68d776e87da431d698a4aa6525228",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "273-288",
+      "description": "Test adequacy: the `--advisor` and `--autocompact` guards are never tested apart, so a swapped guard still passes.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "117-139",
+      "description": "The new `key` closure, `passed` closure and model/advisor block in lead.rs copy `or_default` (worker_launch.rs:703-707), `passed` (worker_launch.rs:1109-1114) and the advisor rule (worker_launch.rs:1115-1125) almost line for line.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer said it read only docs/conventions/core.md (§Comments, §Altitude). It did not read docs/conventions/testing.md or docs/adr/*, so the two new tests in tools/hooks-rs/tests/lead.rs were not checked against the testing conventions."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.9018148,
+  "duration_ms": 62486,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 5414,
+    "cache_read": 243477,
+    "cache_creation": 58574,
+    "total": 307477
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 7372,
+      "cache_read": 270957,
+      "cache_creation": 83742,
+      "cost_usd": 0.7961434000000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 8,
+      "output": 2624,
+      "cache_read": 28154,
+      "cache_creation": 30640,
+      "cost_usd": 0.10567140000000001
+    }
+  ],
+  "permission_denials": []
+}
