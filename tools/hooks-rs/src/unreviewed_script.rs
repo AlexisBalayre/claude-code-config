@@ -132,13 +132,11 @@ pub(crate) fn reviewed_skill(name: &str) -> bool {
     };
     match plugin {
         // The two `worker-launch` passes with `--plugin-dir`: what loads is the main checkout's
-        // copy, whatever the worktree's `plugins/` holds. A skill nested in a worktree directory
-        // of the plugin's name could take the same name, so it keeps the grant route.
+        // copy, whatever the worktree's `plugins/` holds. A skill or command nested in a worktree
+        // directory of the plugin's name could take the same name, by its directory, file or
+        // frontmatter, so any `.claude` there keeps the grant route.
         Some(plugin @ ("review" | "core")) => {
-            let nested = Path::new(&project_dir())
-                .join(plugin)
-                .join(".claude/skills")
-                .join(skill);
+            let nested = Path::new(&project_dir()).join(plugin).join(".claude");
             let plugin = main.join("plugins").join(plugin);
             nested.symlink_metadata().is_err()
                 && plugin.join(".claude-plugin/plugin.json").is_file()

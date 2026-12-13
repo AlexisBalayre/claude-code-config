@@ -169,6 +169,16 @@ fn a_plugin_skill_the_launcher_loads_from_the_main_checkout_needs_no_grant() {
     );
     skills.assert_grant_route("review:shared");
     skills.assert_allowed("core:shared");
+    // A nested skill takes its frontmatter name, and a command its file name.
+    for (plugin, file) in [
+        ("review", "review/.claude/skills/other/SKILL.md"),
+        ("core", "core/.claude/commands/shared.md"),
+    ] {
+        std::fs::remove_dir_all(skills.tree.join(plugin)).ok();
+        write(&skills.tree.join(file), "---\nname: shared\n---\n");
+        skills.assert_grant_route(&format!("{plugin}:shared"));
+        std::fs::remove_dir_all(skills.tree.join(plugin)).expect("remove the nested skill");
+    }
     let manifest = skills.main.join("plugins/core/.claude-plugin/plugin.json");
     std::fs::remove_file(manifest).expect("remove the manifest");
     skills.assert_grant_route("core:shared");
