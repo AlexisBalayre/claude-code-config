@@ -72,7 +72,10 @@ ASSET="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
 listed() {
   local sums why="" want
   want=$($HASH <"$BIN.part" | cut -d' ' -f1)
-  if sums=$(curl -fsSL "$1/SHA256SUMS" 2>&1); then
+  # An empty hash would equal the empty answer for an asset the file does not list.
+  if [[ ! $want =~ ^[0-9a-f]{64}$ ]]; then
+    why="could not hash $ASSET with $HASH"
+  elif sums=$(curl -fsSL "$1/SHA256SUMS" 2>&1); then
     [ "$(printf '%s\n' "$sums" | awk -v a="$ASSET" '$2 == a || $2 == "*" a { print $1 }')" = "$want" ] ||
       why="$ASSET does not match SHA256SUMS"
   else

@@ -240,6 +240,25 @@ fn refuses_a_binary_it_cannot_check_without_running_it() {
     }
 }
 
+// An empty hash would equal the empty answer for an asset SHA256SUMS does not list.
+#[test]
+fn a_hash_tool_that_prints_nothing_is_refused() {
+    let repo = latest("setup-no-hash", Some(1));
+    for tool in ["shasum", "sha256sum"] {
+        executable(
+            &repo.path(&format!("bin/{tool}")),
+            "#!/bin/sh\ncat >/dev/null\n",
+        );
+    }
+    let mut command = repo.command("0", "ok");
+    command.env("FAKE_SUMS", "elsewhere");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("could not hash"), "{}", out.text());
+    assert!(!repo.path("ran").exists(), "the download ran");
+    assert_eq!(repo.kept().as_deref(), Some("seeded"), "{}", out.text());
+}
+
 #[test]
 fn a_binary_mode_sha256sums_line_is_accepted() {
     let repo = latest("setup-sums-binary-mode", None);
