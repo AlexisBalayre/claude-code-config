@@ -137,6 +137,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      # For the attestations: the signing identity, and where they are stored.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,6 +150,17 @@ jobs:
         with:
           path: ${{ runner.temp }}/dist
           merge-multiple: true
+
+      # setup.sh and the guards plugin's setup refuse a binary this file does not list.
+      - name: Checksums
+        working-directory: ${{ runner.temp }}/dist
+        run: sha256sum claude-hooks-* >SHA256SUMS
+
+      # Ties each binary to this workflow, which the checksum file beside it cannot.
+      - name: Attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/dist/claude-hooks-*
 
       # The release appears with its binaries attached, so the README's
       # latest/download line never meets a release without them.
@@ -183,5 +197,5 @@ jobs:
           # The run's commit, not the branch: a later merge may already be the tip. --latest, or
           # a version below an older release would leave latest/download on that one's binaries.
           gh release create "$next" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --generate-notes "$RUNNER_TEMP"/dist/claude-hooks-*
+            --generate-notes "$RUNNER_TEMP"/dist/claude-hooks-* "$RUNNER_TEMP/dist/SHA256SUMS"
           echo "### Released \`$next\`" >>"$GITHUB_STEP_SUMMARY"
