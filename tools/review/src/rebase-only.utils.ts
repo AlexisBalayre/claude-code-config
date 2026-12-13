@@ -34,6 +34,31 @@ export function isRebaseOnly(args: {
   }
 }
 
+// Fixed identity and date, so the same inputs give the same SHA on any runner.
+// Through the environment, which outranks every git config.
+const REPLAY_IDENTITY = {
+  GIT_AUTHOR_NAME: "claude-review",
+  GIT_AUTHOR_EMAIL: "claude-review@localhost",
+  GIT_AUTHOR_DATE: "@0 +0000",
+  GIT_COMMITTER_NAME: "claude-review",
+  GIT_COMMITTER_EMAIL: "claude-review@localhost",
+  GIT_COMMITTER_DATE: "@0 +0000",
+};
+
+/**
+ * The commit holding `prior`'s patch replayed onto `mergeBase`. It is never
+ * pushed, so the gate and the model job each build it. Throws when the replay
+ * conflicts or git fails.
+ */
+export function replayCommit(args: { cwd?: string; prior: string; mergeBase: string }): string {
+  const { cwd, prior, mergeBase } = args;
+  const options = { encoding: "utf8", cwd, env: { ...process.env, ...REPLAY_IDENTITY } } as const;
+  const git = (...gitArgs: string[]) => execFileSync("git", gitArgs, options).trim();
+  const tree = git("merge-tree", "--write-tree", prior, mergeBase).split("\n")[0];
+  // Never signed: a signature would change the SHA, and a signing config must not stall the run.
+  return git("commit-tree", "--no-gpg-sign", tree, "-p", prior, "-p", mergeBase, "-m", "prior head replayed on the trunk");
+}
+
 /**
  * A commit holding `prior`'s patch replayed onto `mergeBase`, when every merge
  * in `prior..HEAD` brings in only `origin/<baseRef>`: the diff from it to
@@ -54,12 +79,7 @@ export function replayOnTrunk(args: {
     for (const line of git("rev-list", "--merges", "--parents", `${prior}..HEAD`).split("\n").filter(Boolean)) {
       for (const parent of line.split(" ").slice(2)) git("merge-base", "--is-ancestor", parent, `origin/${baseRef}`);
     }
-    const tree = git("merge-tree", "--write-tree", prior, mergeBase).split("\n")[0];
-    // Never pushed, so never signed: a signing config must not stall the run.
-    return git(
-      "-c", "user.name=claude-review", "-c", "user.email=claude-review@localhost",
-      "commit-tree", "--no-gpg-sign", tree, "-p", prior, "-p", mergeBase, "-m", "prior head replayed on the trunk",
-    );
+    return replayCommit({ cwd, prior, mergeBase });
   } catch {
     return null;
   }

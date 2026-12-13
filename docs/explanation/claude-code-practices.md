@@ -53,7 +53,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Don't change model, effort or MCP servers mid-session. | Each change breaks the prompt cache and the next turn pays a full rewrite. Set them at launch. | |
 | Pick the model by task size. | Small, well-specified changes run fine on a smaller model at high effort. Keep the largest model for design and hard debugging. | |
 | No acknowledgements between agents; batch questions. | Every message to an agent wakes it and re-reads its whole context. | |
-| Ask the user short multiple-choice questions with a recommended answer. | A question that can be answered with one choice takes one turn, not a thread. | `lead` skill |
+| Ask the user short multiple-choice questions with a recommended answer. | A question that can be answered with one choice takes one turn, not a thread. | |
 | Measure where the usage goes before cutting it. | Local transcripts show the split by session, model and cache reads. In a lead-and-workers setup, the main sessions far outweigh their subagents, and a lead held on the largest model near its context limit is often the biggest single item. | |
 | Put a cost cap in the plan of every paid run. | Launch each run once, resume it rather than restart, and try it small before the full size. | |
 | Weigh cost, quality and latency together when picking a model or a route. | A pick on quality alone can cost several times as much for no gain. | |
@@ -107,7 +107,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | A cap on heavy gates running at once across worktrees: `GATE_SLOTS`, one by default. | Parallel typechecks and test runs starve each other and fail in ways that look like flakes. | `claude-hooks gate-lock` |
 | A size cap on PRs. | Large diffs get weak reviews, from people and from models. | `claude-hooks added-lines` |
 | Name a proof before calling a PR ready. | A test that goes red without the fix, or a check run by hand. Checks that pass for the wrong reason are the common failure. | `pr-description` skill |
-| Write the test first, and show that it can fail. | Test adequacy is the most common important finding on a first review round. Break the code on purpose, then check that the change applied and that the run reported a test count. | `docs/how-to/test-the-hooks-crate.md` |
+| Write the test first, and show that it can fail. | A test that cannot fail proves nothing, and missing or weak tests are a frequent important finding. Break the code on purpose, then check that the change applied and that the run reported a test count. | `docs/how-to/test-the-hooks-crate.md` |
 | For larger work, plan before code: name what proves each Done-when item, and list the options rejected. | Approving the plan then approves the test seams, and a reviewer does not reopen a choice already made. | |
 | Verify the merged tree. | Two green PRs can break the trunk together. Merge the trunk last, then verify. | |
 | Never trust a piped exit code. | `cmd | tail` returns the status of `tail`. | |
