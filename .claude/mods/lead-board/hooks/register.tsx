@@ -108,8 +108,10 @@ async function drainInbox($: EngineInterface) {
     // No @ either: a worker writes part of a line, and a mention names something to attach.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
     .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/@/g, '(at)'))
-  // A held request can come again, when its worker retries it: the same id makes the same line.
-  const lines = [...new Set([...held, ...fresh])]
+  // A line can come again: a retried request, or a PR state that cleared and came back. The last
+  // copy stays, so the lines still end on each PR's current state.
+  const all = [...held, ...fresh]
+  const lines = all.filter((line, at) => all.lastIndexOf(line) === at)
   held = []
   if (lines.length === 0) return
   const sent = await $.prompt

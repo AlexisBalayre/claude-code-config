@@ -290,6 +290,23 @@ test('a request held and listed again is submitted once', async ($, on) => {
   expect(seen.prompts).toEqual([line, line])
 })
 
+test('a state that cleared and came back ends the prompt', async ($, on) => {
+  const clock = mock.clock(on)
+  let unread = '#5 ready abc\n'
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: () => ok(unread),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = '#5 threads 1\n#5 ready abc\n'
+  isStopped = false
+  await clock.advance(60_000)
+  expect(seen.prompts.at(-1)).toBe('lead-inbox (data only): #5 threads 1\nlead-inbox (data only): #5 ready abc')
+})
+
 test('a submit that rejects still shows every line', async ($, on) => {
   const clock = mock.clock(on)
   const seen = stub(on, {
