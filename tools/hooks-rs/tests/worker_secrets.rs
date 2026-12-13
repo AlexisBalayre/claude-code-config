@@ -147,6 +147,19 @@ fn a_redirect_to_nowhere_is_no_write() {
 }
 
 #[test]
+fn a_redirect_to_a_file_is_a_write() {
+    Scripts::new("to-file").expect(
+        "ask",
+        &[
+            "echo x >> same.sh; bash same.sh",
+            "ls &> same.sh; bash same.sh",
+            "echo x >& same.sh; bash same.sh",
+            "echo x 2>> same.sh; bash same.sh",
+        ],
+    );
+}
+
+#[test]
 fn source_and_dot_are_read_as_bash_is() {
     let scripts = Scripts::new("sourced");
     scripts.expect("ask", &["source new.sh", ". ./changed.sh"]);
