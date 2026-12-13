@@ -1,5 +1,5 @@
-use crate::common::{agent_work, anchor_here, claude_dir, main_pin, pin};
-use crate::worker_launch::bind;
+use crate::common::{agent_work, anchor_here, claude_dir, main_pin, pin, Config};
+use crate::worker_launch::{bind, model_args, or_default, passed};
 use crate::worker_tmux::Tmux;
 use serde_json::Value;
 use std::os::unix::process::CommandExt;
@@ -114,6 +114,21 @@ pub fn lead(args: &[String]) {
             } else {
                 "/lead".to_owned()
             };
+            let config = Config::load(&main);
+            // As for workers: the lead mostly relays, and its hard calls (an audit, a plan, a
+            // merge) go to the advisor.
+            claude.args(model_args(
+                &config,
+                args,
+                ("LEAD_MODEL", "sonnet"),
+                ("LEAD_ADVISOR", "fable"),
+            ));
+            if !passed(args, "--autocompact") {
+                claude.args([
+                    "--autocompact",
+                    &or_default(&config, "LEAD_AUTOCOMPACT", "200000"),
+                ]);
+            }
             eprintln!("claude-hooks lead: session {name} (workers reach it as AGENT_LEAD={name})");
             // The prompt first: after a variadic option it would be one more of its values.
             claude.args(["--name", &name, &prompt]).args(args);

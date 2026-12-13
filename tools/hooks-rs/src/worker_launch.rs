@@ -212,6 +212,45 @@ pub(crate) fn belongs_to(dir: &str, key: &str) -> bool {
     !dir.contains('/') && (dir == key || dir.starts_with(&format!("{key}-")))
 }
 
+/// `key`'s value in `config`, or `default` when it is unset or empty.
+pub(crate) fn or_default(config: &Config, key: &str, default: &str) -> String {
+    Some(config.get(key))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| default.into())
+}
+
+/// Whether `args` hold `flag`, alone or as `flag=<value>`.
+pub(crate) fn passed(args: &[String], flag: &str) -> bool {
+    let joined = format!("{flag}=");
+    args.iter()
+        .any(|arg| arg == flag || arg.starts_with(&joined))
+}
+
+/// The `--advisor` and `--model` arguments a launch adds from `config`'s `(key, default)` pairs:
+/// none when `args` pass `--model`, and no advisor when they pass one or it is `off` or the
+/// model itself.
+// An advisor must be at least as capable as the model it advises, so a model the caller picked
+// gets none.
+pub(crate) fn model_args(
+    config: &Config,
+    args: &[String],
+    model: (&str, &str),
+    advisor: (&str, &str),
+) -> Vec<String> {
+    let mut added = Vec::new();
+    if !passed(args, "--model") {
+        let (model, advisor) = (
+            or_default(config, model.0, model.1),
+            or_default(config, advisor.0, advisor.1),
+        );
+        if !passed(args, "--advisor") && advisor != "off" && advisor != model {
+            added.extend(["--advisor".to_owned(), advisor]);
+        }
+        added.extend(["--model".to_owned(), model]);
+    }
+    added
+}
+
 fn extend(settings: &mut Value, path: &[&str], items: Vec<String>) {
     let mut at = settings;
     for key in path {
@@ -700,11 +739,6 @@ pub fn run(args: &[String]) {
     if !servers.is_empty() {
         servers.extend(["ListMcpResourcesTool", "ReadMcpResourceTool"].map(str::to_owned));
     }
-    let or_default = |key: &str, default: &str| {
-        Some(config.get(key))
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| default.into())
-    };
     // The worker's permission hook passes a tracker call and a push for this repository only,
     // and a push only to a URL whose whole path is the repository.
     let url = git(&main, &["remote", "get-url", "--push", "origin"]).unwrap_or_default();
@@ -803,7 +837,7 @@ pub fn run(args: &[String]) {
     let own = siblings
         .iter()
         .position(|path| belongs_to(&path[trees.len()..], &key));
-    let prefix = or_default("WORKTREE_BRANCH_PREFIX", "feature");
+    let prefix = or_default(&config, "WORKTREE_BRANCH_PREFIX", "feature");
     let heads = format!("refs/heads/{prefix}/{key}");
     let globbed = format!("{heads}-*");
     let branch_exists = git(
@@ -1104,25 +1138,13 @@ pub fn run(args: &[String]) {
     );
 
     // The cheap tier with a stronger advisor for the hard calls, unless the lead names a model:
-    // most tickets need no more. An advisor must be at least as capable as the model it
-    // advises, so a model the lead picked gets none here.
-    let passed = |flag: &str| {
-        let joined = format!("{flag}=");
-        extra
-            .iter()
-            .any(|arg| arg == flag || arg.starts_with(&joined))
-    };
-    let mut model = Vec::new();
-    if !passed("--model") {
-        let (worker, advisor) = (
-            or_default("WORKER_MODEL", "sonnet"),
-            or_default("WORKER_ADVISOR", "opus"),
-        );
-        if !passed("--advisor") && advisor != "off" && advisor != worker {
-            model.extend(["--advisor".to_owned(), advisor]);
-        }
-        model.extend(["--model".to_owned(), worker]);
-    }
+    // most tickets need no more.
+    let model = model_args(
+        &config,
+        extra,
+        ("WORKER_MODEL", "sonnet"),
+        ("WORKER_ADVISOR", "opus"),
+    );
     // The local review's agents live in the review plugin and the worker's own skills
     // (address-review-comments, pr-description, resolve-merge-conflicts) in core. A worker loads
     // both from the main checkout; a bare agent name does not resolve from a plugin, so

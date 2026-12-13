@@ -43,7 +43,10 @@ jobs:
           # retarget, GitHub may not have rebuilt the merge commit yet. By its full
           # ref: the checkout fetches tags, and a tag named origin/<base> resolves first.
           base=$(git merge-base "refs/remotes/origin/$BASE_REF" HEAD^2)
-          counted=$(tools/hooks-rs/target/debug/claude-hooks added-lines "$base" HEAD^2)
+          # The skip keys and the diff attributes come from the base: a PR that edits them would
+          # count itself short. A base with no profile leaves it empty, never the PR's.
+          git show "refs/remotes/origin/$BASE_REF:.claude/project.env" >.claude/project.env || true
+          counted=$(GIT_ATTR_SOURCE="refs/remotes/origin/$BASE_REF" tools/hooks-rs/target/debug/claude-hooks added-lines "$base" HEAD^2)
           read -r level added fail_at <<<"$counted"
           echo "PR adds $added production lines over $BASE_REF: $level (warn at 400, fail at $fail_at)."
           if [ "$level" != pass ]; then
