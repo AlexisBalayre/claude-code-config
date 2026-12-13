@@ -1,0 +1,206 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T21:35:40.024Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49166213289",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49166213289",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4cbe6e355d1285cf0332f0aa8463c17ef126ae99",
+  "source": "pr",
+  "pr_number": 431,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "323-325",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The trunk is read from `project_dir()`, which is `CLAUDE_PROJECT_DIR` or else `\".\"`. Transcript discovery doesn't work that way: it finds the main checkout from any directory through `files(None)` → `anchor_here()`. So if a user runs the command by hand from anywhere except the checkout root, it never sees the configured `GIT_TRUNK` and falls back to `\"main\"`. On a repo whose trunk is not `main`, the lead's trunk work then gets spread over the PRs the lead linked.",
+      "body": "**A hand run from a subdirectory ignores the configured trunk**\n\n```rust\nlet trunk = Some(Config::load(project_dir()).get(\"GIT_TRUNK\"))\n    .filter(|trunk| !trunk.is_empty())\n    .unwrap_or_else(|| \"main\".into());\n```\n\n`cost-retro` is run by hand (\"Fires on: none\"). Outside a hook, `project_dir()` (`common.rs:127-132`) is `\".\"`, so `Config::load(\".\")` reads only `./.claude/project.env`. Transcript discovery does not depend on the current directory: `files(None)` → `repository_dirs()` → `anchor_here()` climbs up to the main checkout. From a subdirectory such as `tools/hooks-rs`, the transcripts are found but the trunk setting is not. Unless `GIT_TRUNK` is set in the environment, the trunk becomes `\"main\"`. A worktree root carries its own `.claude/project.env`, so the break is limited to subdirectories.\n\n**Example.** With `GIT_TRUNK=develop`, `History::pr` keeps an entry under its branch name only when `entry.branch != trunk`. Here that check no longer matches `develop`, so the lead's trunk work goes to whichever PRs the lead linked (#7, #9, …). That breaks the rule `cost-retro.md` documents: the trunk's entries stay under the branch name. The by-month table is unaffected.\n\nOther hand-run commands use `Config::load_main(project_dir())` (`common.rs:509`; for example `worker_permission.rs:1084`), which resolves the main checkout through `git rev-parse --git-common-dir`. Outside a repository it falls back to `Config::load`, so `the_configured_trunks_work_stays_under_its_name` still passes.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4cbe6e355d1285cf0332f0aa8463c17ef126ae99/tools/hooks-rs/src/cost_retro.rs#L323-L325",
+      "suggestion": "    let trunk = Some(Config::load_main(project_dir()).get(\"GIT_TRUNK\"))\n        .filter(|trunk| !trunk.is_empty())\n        .unwrap_or_else(|| \"main\".into());"
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "202-207",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A `pr-link` record is filed under whatever `branch` the file has seen so far. The fixture's `pr-link` has no `gitBranch`, so it relies on an earlier record. If a `pr-link` comes before any record with `gitBranch` (for example metadata written at the top of a resumed or `--from-pr` session file), it is stored under the empty branch `\"\"`. Every branchless entry from any session would then print as that PR instead of `no branch`, and the real branch never gets the link. Skipping the link when `branch.is_empty()` closes this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "196-200, 253-263",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A session counts as a lead when its agent name is `lead` or starts with `lead-`. A worker named by `claude-hooks worker-launch` is `<handle>-<N>`, and `worker_permission::issue_of` accepts any lowercase handle, so a worker launched as `lead-42` (handle `lead`) is reported as a `lead`. `kind()` checks for a lead before it checks for a worktree, so that worker's requests land in the `lead` row instead of `worker`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "185-187, 258-259",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`worker` means any record whose `cwd` contains `/.worktrees/`. AGENTS.md requires every change to be made in a `.worktrees/<name>` worktree, so a person's own interactive session there is reported as `worker`, the same as a session from `worker-launch`; the report cannot separate a lead's fleet from hand-driven worktree sessions. This matches the command doc, so it is a labelling choice; testing the agent name with `issue_of` would make `worker` mean a launched worker.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "12-13, 135-139",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`LONG_PROMPT` is one global 100,000-token cutoff for every `:long` row (`const LONG_PROMPT: u64 = 100_000;`), but the price table cannot say where a model's long-prompt pricing starts. If rows are added for a model whose long-context premium starts elsewhere (e.g. above 200,000 tokens), requests between the two cutoffs would be mispriced; putting the threshold in the table avoids that.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/cost_retro.rs",
+      "line": "344",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_price_line_short_of_a_price_stops_the_run` passes without the check it names: `retro(\"bad-prices\", &[], ...)` writes no transcripts, so the missing `logs` directory would also exit 2, and no stderr text is asserted. Replacing the `cannot_run` in `rates()` (cost_retro.rs:109-111) with `continue` still passes. Write one real transcript and assert `price line 1 needs five prices` in the output.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "137",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The long-prompt threshold boundary is untested: the test uses 101,000 prompt tokens, so changing `>` to `>=` passes, and with zero output and no cache writes in the long case, a mutant that sums output into the prompt or drops writes from it also passes. Add a 100,000-token case expecting the standard price and give the long case nonzero output and writes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "238-240",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `if !advisor { model = by }` guard is unpinned: its only visible effect is the model a compaction row carries, and in the grouping test a later response resets `model` before the compaction, so removing the guard still passes. Put a compaction directly after the advised response and assert it lands under the main model.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "253, 275, 330, 341",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Several `History` branches are unpinned: a lead session inside `/.worktrees/` (swapping the lead and worktree checks passes), a bare `agentName: \"lead\"`, links written out of order (removing `links.sort()` at :330 passes), a link tied with an entry's time (`>=` at :275), a timestamp-less record landing in `unknown` (:341), and the usage-error exits for `--dir` with no value or an unknown flag (rule_audit's `exits_2_on_a_wrong_argument_or_a_missing_directory` is the pattern to copy).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/cost-retro.md",
+      "line": "16-19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc says the figures are Claude API list prices and `prices.tsv`'s header says its rows are USD per million tokens, but the code multiplies cost by 1.1 when `usage.inference_geo == \"us\"`; neither mentions it, so amounts on US-routed requests read 10% above the table. Also, \"a total that holds one ends in `+unpriced`\" is slightly off: a row whose requests are all unpriced prints the bare word `unpriced`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "109-112",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`rates` destructures `prices[..]` into five names and rebuilds the same array on the next line; `let Ok(rate) = <Rate>::try_from(prices) else { cannot_run(...) };` does the same in one fewer line with unchanged behavior.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/cost_retro.rs",
+      "line": "215-224",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Dedup keeps the first record of a response. When the records of one streamed response carry different `usage`, the final `output_tokens` is dropped.",
+      "refutation": "The code keeps the first record per `message.id`, but the transcript-shape premise does not hold: in real Claude Code transcripts on this runner, every record of a multi-block response (thinking, text, tool_use) carries the same final `output_tokens` (e.g. 9 records all at 10417), which is what the fixture at tests/cost_retro.rs:130 assumes. First-wins therefore does not undercount, and the PR body already declares that a change in transcript shapes shifts the totals without an error."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "validator",
+      "description": "To refute the dedup finding, the correctness validator read this CI runner's own Claude Code transcripts under ~/.claude/projects instead of using only the PR's code. The evidence is sound, but it comes from outside the checkout and from the Claude Code version on this runner."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.8964993,
+  "duration_ms": 345386,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 17574,
+    "cache_read": 329549,
+    "cache_creation": 57471,
+    "total": 404608
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 138,
+      "output": 80325,
+      "cache_read": 2079988,
+      "cache_creation": 269923,
+      "cost_usd": 3.5450776
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 11779,
+      "cache_read": 296197,
+      "cache_creation": 81568,
+      "cost_usd": 0.3514217
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 431 -- docs/explanation/claude-code-practices.md | head -5; git diff c8580c8a74540903ede373221337de8292f91a7d..HEAD -- docs/explanation/claude-code-practices.md"
+    }
+  ]
+}
