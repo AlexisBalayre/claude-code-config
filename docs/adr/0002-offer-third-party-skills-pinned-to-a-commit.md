@@ -15,11 +15,11 @@ The marketplace offers `pocock`: a `git-subdir` entry for `mattpocock/skills` at
 
 A skill is in only if nothing here already does the job and it works without the upstream setup skill.
 
-`check-plugins` holds a remote entry to `strict: false`, a `git-subdir` source over `https` with a full `sha` and no `ref`, and `./` skill paths that name no never-ship skill.
+`check-plugins` holds a remote entry to a name no other entry has, `strict: false`, a `git-subdir` source over `https` with a full `sha` and no `ref`, and a source `path` and `./` skill paths made of plain folder names, none of them a never-ship name. Each skill path names one skill folder: the check reads only the names written, so a path to a folder of skills would bring in names it never sees.
 
 ## Consequences
 
-- New upstream versions arrive only when a commit here moves the `sha`. Whoever moves it reads the upstream change first: nothing here checks the files it fetches, and `wizard` and `diagnosing-bugs` ship shell scripts.
+- New upstream versions arrive only when a commit here moves the `sha`. Whoever moves it reads the whole upstream change under `path` first, not only the listed skills: nothing here checks the files it fetches, `wizard` and `diagnosing-bugs` ship shell scripts, and a `hooks/hooks.json` or `.mcp.json` at that root would load too and run outside the sandbox.
 - An install needs both this repository and the upstream one.
 - With no `version`, Claude Code takes the commit as the version (documentation), so a change to the skill list alone may not reach an install until the `sha` moves. Not tried.
 

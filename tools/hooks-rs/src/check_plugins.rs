@@ -3,7 +3,7 @@
 use crate::added_lines::git_loud;
 use crate::common::{git, pin_repository};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::exit;
 
@@ -295,6 +295,10 @@ fn remote_entry(entry: &Value, tree: &BTreeMap<&str, &str>, found: &mut Vec<Stri
         ),
         (!skills.is_empty(), "needs a list of skills"),
         (
+            plain_parts(text("path")).is_some(),
+            "needs a path of plain folder names",
+        ),
+        (
             !tree.keys().any(|path| path.starts_with(&folder)),
             &shadowed,
         ),
@@ -302,21 +306,32 @@ fn remote_entry(entry: &Value, tree: &BTreeMap<&str, &str>, found: &mut Vec<Stri
     for (_, problem) in rules.iter().filter(|(holds, _)| !holds) {
         found.push(format!("{MARKETPLACE}: {name} {problem}"));
     }
+    let mut written = plain_parts(text("path")).unwrap_or_default();
     for skill in skills {
-        let parts: Vec<&str> = skill
-            .as_str()
-            .and_then(|path| path.strip_prefix("./"))
-            .map_or_else(Vec::new, |path| path.split('/').collect());
-        if parts.is_empty() || parts.iter().any(|part| matches!(*part, "" | "." | "..")) {
-            found.push(format!(
+        let below = skill.as_str().and_then(|path| path.strip_prefix("./"));
+        match below.and_then(plain_parts) {
+            Some(parts) => written.extend(parts),
+            None => found.push(format!(
                 "{MARKETPLACE}: the skill {skill} of {name} must be a path below ./"
-            ));
-        } else if let Some(private) = parts.iter().find(|part| NEVER.contains(part)) {
-            found.push(format!(
-                "{MARKETPLACE}: {private} must never ship in a plugin"
-            ));
+            )),
         }
     }
+    for private in written.iter().filter(|part| NEVER.contains(part)) {
+        found.push(format!(
+            "{MARKETPLACE}: {private} must never ship in a plugin"
+        ));
+    }
+}
+
+/// The folder names of a relative path, or None when one of them could name another place.
+fn plain_parts(path: &str) -> Option<Vec<&str>> {
+    let plain = |part: &&str| {
+        !matches!(*part, "" | "." | "..")
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    };
+    Some(path.split('/').collect::<Vec<_>>()).filter(|parts| parts.iter().all(plain))
 }
 
 /// The plugin names the marketplace lists from this tree, each sourced from its own folder.
@@ -331,12 +346,18 @@ fn marketplace(head: &str, tree: &BTreeMap<&str, &str>, found: &mut Vec<String>)
         return Vec::new();
     };
     let mut names = Vec::new();
+    let mut seen = BTreeSet::new();
     for entry in entries {
+        let name = entry["name"].as_str().unwrap_or_default();
+        if name.is_empty() {
+            found.push(format!("{MARKETPLACE}: an entry needs a name"));
+        } else if !seen.insert(name) {
+            found.push(format!("{MARKETPLACE} lists {name} twice"));
+        }
         if entry["source"].is_object() {
             remote_entry(entry, tree, found);
             continue;
         }
-        let name = entry["name"].as_str().unwrap_or_default();
         unknown_keys(entry, &ENTRY_KEYS, MARKETPLACE, found);
         if entry["source"].as_str() != Some(&format!("./plugins/{name}")) {
             found.push(format!(

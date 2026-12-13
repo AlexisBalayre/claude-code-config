@@ -566,7 +566,7 @@ fn a_remote_entry_pinned_to_a_commit_needs_no_folder() {
 #[test]
 fn a_remote_entry_is_refused_unless_pinned_and_bounded() {
     type Change = fn(&mut Value);
-    let rows: [(Change, &str); 19] = [
+    let rows: [(Change, &str); 28] = [
         (
             |e| e["agents"] = json!("./x"),
             "the key agents is not allowed",
@@ -633,6 +633,40 @@ fn a_remote_entry_is_refused_unless_pinned_and_bounded() {
             |e| e["skills"] = json!(["./wiz/tdd"]),
             "wiz must never ship",
         ),
+        (
+            |e| e["skills"] = json!(["./x\\wiz"]),
+            "must be a path below ./",
+        ),
+        (
+            |e| {
+                e["source"].as_object_mut().expect("source").remove("path");
+            },
+            "needs a path of plain folder names",
+        ),
+        (
+            |e| e["source"]["path"] = json!(".."),
+            "needs a path of plain folder names",
+        ),
+        (
+            |e| e["source"]["path"] = json!("/abs"),
+            "needs a path of plain folder names",
+        ),
+        (
+            |e| e["source"]["path"] = json!("skills\\x"),
+            "needs a path of plain folder names",
+        ),
+        (
+            |e| e["source"]["path"] = json!("skills/wiz"),
+            "wiz must never ship",
+        ),
+        (
+            |e| {
+                e.as_object_mut().expect("entry").remove("name");
+            },
+            "an entry needs a name",
+        ),
+        (|e| e["name"] = json!(""), "an entry needs a name"),
+        (|e| e["name"] = json!("core"), "lists core twice"),
     ];
     for (number, (change, problem)) in rows.into_iter().enumerate() {
         with_remote_entry(&format!("plugins-remote-{number}"), change).fails_with(problem);
