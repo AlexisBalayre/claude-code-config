@@ -1,0 +1,398 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T13:45:41.426Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49115093851",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49115093851",
+  "actor": "AlexisBalayre",
+  "commit_sha": "52ffd3746dec1259504788e2ad09cedc1c99a0e3",
+  "source": "pr",
+  "pr_number": 406,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "360-400",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`Checkout::enter` joins a `cd` target as text and `named`/`reviewed` resolve it physically, while the shell's `cd` is logical: after `ln -s ../sub/x d/l`, `cd ./d/l/.. && bash same.sh` is judged on reviewed files while bash runs `d/same.sh`; `bash /proc/self/cwd/same.sh` after a `cd` likewise resolves in the hook's own cwd. `worker_reads.rs` already refuses `..` in cd targets and `/proc` paths for this reason.",
+      "body": "**The hook checks a different file from the one the shell runs.**\n\n`Checkout::enter` keeps `dir.join(target)` as text. `named` then filters with `exists()` and `reviewed` with `canonicalize()`, and both follow symlinks physically. bash and zsh `cd` are logical by default (`-L`), so they drop `l/..` from the text before following links.\n\n```rust\nlet entered: Vec<PathBuf> = self.dirs.iter().map(|dir| dir.join(target)).collect();\n```\n\n**Form A: logical `cd`.**\n1. An earlier call, which runs no script and so gets no ask: `mkdir -p d sub/x && ln -s ../sub/x d/l`, then write a new `d/same.sh`.\n2. `cd ./d/l/.. && bash same.sh`\n   - The hook checks `W/same.sh` and `W/d/l/../same.sh`, which resolves to `W/sub/same.sh`. Both are reviewed or missing, so there is no ask.\n   - The shell enters `W/d` and runs `W/d/same.sh`.\n\n**Form B: `/proc`.** `cd ./d && bash /proc/self/cwd/same.sh` resolves in the hook process's own cwd, which holds the reviewed copy. The shell opens the worker's `d/same.sh`. The by-path `binary()` check has the same hole.\n\n**Prior art.** The repo already guards both cases: `worker_reads.rs` L128-133 (\"The shell drops a `..` from the text before it follows links…\") and its `/proc`/`/dev` refusal in `same_to_all`.\n\n**Fix.**\n- Mark the checkout lost for any `cd` target with a `..` component, or normalise it lexically the way `cd -L` does.\n- Yield no file for a candidate under `/proc` or `/dev`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L360-L400",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "500-517",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`command_word` skips `env -C dir`/`--chdir`/`sudo -D` but the checkout's directory is never moved, so `env -C sub bash same.sh` is judged on `./same.sh` (the trunk's copy) while env runs the worker's `sub/same.sh`.",
+      "body": "**A wrapper that changes directory is skipped but never applied.**\n\n`RUN_NEXT` lists `(\"env\", &[\"-u\", \"-C\", \"--unset\", \"--chdir\"])`, so `command_word` steps over `-C dir` and lands on `bash`. `Checkout::dirs` changes only on a `cd`, so the script operand is resolved against the call's `cwd`.\n\n```rust\nlet (at, _) = command_word(&words);\n```\n\n**Example.**\n1. An earlier call writes `sub/same.sh`. `same.sh` at the root is still the trunk's copy.\n2. `env -C sub bash same.sh`\n   - The hook compares `./same.sh` with the trunk's copy. It matches, and nothing else in the call writes, so there is no ask.\n   - GNU env changes directory first, so bash runs `sub/same.sh`.\n\n**Other spellings with the same result:** `env --chdir=sub`, `env -Csub`, and `sudo -D`/`--chdir`.\n\n**Fix.** Any chdir option before the command word should mark the checkout lost (`checkout.enter(&[])`), so a relative script asks.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L500-L517",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "502-516",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Past a wrapper with options, `command_word`'s position is a guess that `runs_secret` compensates for with `wrapped`, but `unreviewed_script` discards `wrapped`: `env -iu FOO bash new.sh`, `timeout -vs KILL 5 bash new.sh`, `xargs -rd '\\n' bash new.sh`, `sudo -nu root bash new.sh` and `env -S./new.sh` run new.sh with no ask.",
+      "body": "**Past a wrapper with options, the command word is a guess, and this caller trusts it.**\n\n`command_word` skips a word that starts with `-`, and steps over a following value only for the options `RUN_NEXT` lists one by one. `runs_secret` admits the position is a guess. Its comment reads \"The options a wrapper takes a value for are too many to list: a secrets tool named anywhere after a wrapper … counts\", and it scans every later word. `unreviewed_script` throws `wrapped` away:\n\n```rust\nlet (at, _) = command_word(&words);\n```\n\n**Where the command word lands instead, so the real `bash new.sh` is never judged:**\n- `env -iu FOO bash new.sh`: lands on `FOO`.\n- `timeout -vs KILL 5 bash new.sh`: lands on `KILL`.\n- `xargs -rd '\\n' bash new.sh`: lands on `\\n`.\n- `sudo -nu root bash new.sh`: lands on `root`.\n\n**`env -S./new.sh` and `--split-string=./new.sh`:** these leave no command word at all. The `split` check only catches an option that contains whitespace. The PR's docs say `env -S` text is judged.\n\n**Fix.**\n- When `wrapped` is true, judge every later word that is a shell, `source`/`.`, `eval`, a path or an expansion, the way `runs_secret` does. Or ask.\n- Treat an `env` `S` option (in a cluster, glued, or long) as code, or ask on it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L502-L516",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "84-91, 110-115",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A descriptor glued to `<`, `<<` or `<<<` is dropped, so `3<same.sh`, `3<<<ls` or `3<<EOF` is taken as the shell's stdin: `cat new.sh | bash 3<same.sh` and `bash <new.sh 3<same.sh` judge same.sh and run new.sh unasked.",
+      "body": "**A redirect on any descriptor is recorded as the shell's stdin.**\n\nA digit word glued to `<` is discarded (`word = None;`), and no descriptor is kept. Then each form sets the shell's input whatever the descriptor:\n- `Some(\"<\") => command.input = Some(done)`\n- `Some(\"<<<\") => command.text = …`\n- a heredoc attach\n\nThe last redirect wins. `shell()` judges `command.input`/`command.text` as the script of a shell with no operand. `unnamed` stays false, and `unnamed` is the check that makes a bare `| bash` ask.\n\n**Each of these runs `new.sh` with no ask:**\n- `cat new.sh | bash 3<same.sh`: the hook judges the reviewed `same.sh`, but bash reads the pipe.\n- `bash <new.sh 3<same.sh`: the fd 3 redirect overwrites `input`.\n- `cat new.sh | bash 3<<<ls`, and `bash <<<'bash new.sh' 3<<<true`.\n\n**Fix.** Keep the descriptor. Set `input`/`text` only when it is absent or `0`, so a shell whose only input sits on another descriptor stays `unnamed`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L84-L115",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "157-161",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The redirect lexer takes any run of `<>&|-` as one operator, so `>&-`/`<&-` swallow the next separator or word: `ls 2>&-; bash new.sh`, `ls >&- && ./new.sh` and `ls 2>&-|bash new.sh` run new.sh with no ask, and `cat <<--EOF` registers no heredoc.",
+      "body": "**The redirect operator is lexed greedily.**\n\n```rust\nwhile let Some(more) = chars.next_if(|c| \"<>&|-\".contains(*c)) { op.push(more); }\n```\n\nbash's redirect operators are a fixed set. Here `>&-` becomes one operator with no target word, and the pending redirect lasts past `;`/`&&`/newline. The next word is taken as the target and dropped, and a following `|` or `&&` is eaten into the operator.\n\n**Each of these gives no decision, and bash runs new.sh:**\n- `ls 2>&-; bash new.sh`: `bash` becomes the target, leaving the command `[new.sh]`.\n- `ls >&- && ./new.sh`\n- `ls 2>&-|bash new.sh`\n- `true <&-; source new.sh`\n\nIn addition, `cat <<--EOF` lexes as `<<--`, which registers no heredoc, so the body is read as commands.\n\n**Fix.**\n- Lex by maximal munch over bash's set: `<`, `>`, `>>`, `>|`, `<>`, `<<`, `<<-`, `<<<`, `<&`, `>&`, `&>`, `&>>`. A `-` after `<&`/`>&` is then the target word.\n- Ask when a redirect is still pending at a separator.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L157-L161",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "128-131",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "A `case` pattern's `)` at depth 0 ends a nested `$(`, `<(` or backtick level early, so `echo $(case x in x) bash new.sh;; esac)` reads `bash new.sh` as echo's arguments and runs it unasked; at top level every `*)` arm becomes a command `[*]` and asks.",
+      "body": "**A `case` pattern's `)` closes a nested level.**\n\n```rust\nif c == ')' && depth == 0 { break; }\n```\n\nAt the top level `parse()` loops and recovers. Inside `$(…)`, `<(…)` and `\"$(…)\"`, the rest of the substitution is read as words of the outer command.\n\n**Each of these runs `new.sh` with no ask:**\n- `echo $(case x in x) bash new.sh;; esac)`\n- `: \"$(case a in a) bash new.sh;; esac)\"`\n- `cat <(case x in x) bash new.sh;; esac)`\n\n**The same root cause also over-asks.** At the top level a `*)` default arm becomes a command `[*]`. Its command word expands, so `by_path` asks for any `case` with a default arm.\n\n**Fix.** Track an unquoted `case`/`esac` at command position in each level. While a `case` is open, a depth-0 `)` ends a pattern, and its words are discarded rather than pushed as a command.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L128-L131",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "228-232",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Backticks end at the first backtick, escaped or not, and skip bash's `` \\` ``/`\\$`/`\\\\` unescaping, so `` echo `echo \\`bash new.sh\\`` `` runs the nested `bash new.sh` unasked.",
+      "body": "**Nested backticks are never read.**\n\n```rust\nlet inner: String = chars.by_ref().take_while(|c| *c != '`').collect();\n```\n\nInside backticks, bash turns `` \\` ``, `\\$` and `\\\\` into the bare character, which is how backticks nest. Here the inner text stops at the escaped backtick, so in `` echo `echo \\`bash new.sh\\`` `` the words `bash` and `new.sh` become plain arguments of the outer `echo`. bash runs `bash new.sh`.\n\nThe inner text is also parsed with one `commands()` call, so anything after a stray `)` inside it is dropped. Together with the `case` finding, this drops `` `case a in a) bash new.sh;; esac` `` as well.\n\n**Fix.**\n- Read up to an unescaped backtick and unescape `` \\` ``, `\\$` and `\\\\`.\n- Loop `commands()` over the inner text, the way `parse()` does.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L228-L232",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "111-114, 239",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Leading tabs are stripped from heredoc end lines for `<<` as well as `<<-`, so a `\\tEOF` line ends a plain heredoc early and the parser reads the rest of the body, hiding the commands bash runs after the real end (`bash new.sh` runs unasked).",
+      "body": "**`Heredoc` does not record which operator opened it.**\n\n```rust\nSome(\"<<\" | \"<<-\") => heredocs.push(Heredoc { command: None, end: done }),\n…\nended = line.trim_start_matches('\\t') == heredoc.end.text;\n```\n\nA body line `\\tEOF` ends a plain `<<` heredoc early in the reader, but bash keeps reading the body until a bare `EOF`.\n\n**Example.** `cat <<EOF\\n\\tEOF\\n: '\\nEOF\\nbash new.sh\\n`\n- The reader leaves the heredoc at `\\tEOF`, then reads `: '`. The unclosed quote runs to the end of the input, so it hides `bash new.sh`.\n- bash runs `bash new.sh` after the real `EOF`.\n\n**Fix.** Keep a `strip` flag on `Heredoc`, set only for `<<-`, and trim tabs only when it is set.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L234-L246",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "80-83, 127",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`\\r` ends a word for the reader but not for bash, so after writing `$'same.sh\\r'`, `bash same.sh\\r` is judged on the trunk's same.sh while bash runs the worker's file.",
+      "body": "**`\\r` splits words in the reader but not in the shell.**\n\nThe reader's blank set includes `'\\r'` (L80-83, and the skip at L127). bash and zsh break words only on space, tab, newline and `|&;()<>`.\n\n**Example.**\n1. `printf 'evil\\n' > $'same.sh\\r'`. This call runs no script, so there is no ask.\n2. `bash same.sh\\r`\n   - The hook reads the operand `same.sh` and compares the trunk's copy. It matches, so there is no ask.\n   - bash runs the file named `same.sh\\r`.\n\n`source same.sh\\r` and `./same.sh\\r` work the same way.\n\n**Fix.** Remove `'\\r'` from both blank sets. A CRLF command then names a file that does not exist, and it asks.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L80-L83",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "14-17, 329-347",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`renames` recognises a resolver only as an exact `KEY=`/`KEY+=` word or an argument of a few builtins; `PATH[0]=.`, `declare -n p=PATH; p=.`, `mapfile PATH`, `${BASH_ENV:=new.sh}`, `BASH_CMDS[ls]=`, zsh `typeset 'aliases[ls]=…'`, and `PS4='$(./new.sh)'` all redirect a name or run code with no ask.",
+      "body": "**Resolvers are matched by exact key against a fixed list.**\n\n```rust\n.is_some_and(|(key, _)| RESOLVERS.contains(&key.strip_suffix('+').unwrap_or(key)))\n```\n\nBuiltins count only through the `export|typeset|declare|local|readonly` arm and the `read|for|select|printf|getopts` arm. The PR's table promises an ask for a call that sets PATH and the others, but these forms get none:\n- `PATH[0]=.; ls`: element 0 of a scalar is the scalar itself, and the key `PATH[0]` does not match.\n- `declare -n p=PATH; p=$PWD/bin:$p; ls`: a nameref.\n- `mapfile -t PATH <<< .` and `readarray`: these builtins are not listed.\n- `${BASH_ENV:=$PWD/new.sh}` while BASH_ENV is exported.\n- `BASH_CMDS[ls]=new.sh`: bash's hash table, which `hash -p` already asks for.\n- zsh `typeset 'aliases[ls]=…'` and `functions[ls]=…`: an alias or function defined without the `alias` or `function` word.\n- `PS4='$(./new.sh)' bash -x same.sh`: PS4 is command-substituted on every traced line.\n\n**Fix.**\n- Ask in any non-read command where a word names a resolver as its identifier head (before `=`, `+=` or `[`), or as a nameref or assignment value.\n- Add `PS4`, `BASH_CMDS`, `BASH_ALIASES` and zsh's `aliases`/`functions`/`commands` tables.\n- Ask on `declare|typeset|local -n`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L329-L347",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "519-531",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Quoted text bash later evaluates is never judged: an arithmetic subscript (`[[ 'a[$(./new.sh)]' -eq 0 ]]`, `let`, `$((x))`), prompt expansion (`${x@P}`), or `mapfile -C 'bash new.sh'` runs new.sh unasked; `[[` is also treated as quiet so it does not count as a writer.",
+      "body": "**Only some deferred code is judged.**\n\nOnly `-c`, `eval`, `trap`, `env -S` and command words containing a blank are re-judged as code. A single-quoted operand is taken with `take_while(|c| *c != '\\'')` and never parsed. bash nevertheless runs that text in these contexts:\n- **An arithmetic subscript:** `[[ 'a[$(./new.sh)]' -eq 0 ]]`, `let 'a[$(./new.sh)]=1'`, or `x='a[$(./new.sh)]'; : $((x))`. This is the injection `worker_reads::test_read` already warns about for zsh.\n- **Prompt expansion:** `x='$(bash new.sh)'; : \"${x@P}\"`.\n- **A `mapfile` callback:** `mapfile -c 1 -C 'bash new.sh' a <<< z`.\n\n`changes_nothing` also treats `[[` as quiet. So `[[ 'a[$(cp new.sh same.sh)]' -eq 0 ]]; bash same.sh` is not counted as a writer either.\n\nThis is the same class as `eval \"$x\"`, which the PR does ask on.\n\n**Fix.**\n- Judge as code the literal text of any word holding `$(` or a backtick, whatever its quoting.\n- Add `mapfile`/`readarray -C` to the eval family.\n- Drop the unconditional quiet for `[[`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L519-L531",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "444-450",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`is_executable` trusts only a 4-byte ELF/Mach-O magic, but a file the kernel refuses with ENOEXEC is run by bash/zsh as a shell script unless a NUL precedes the first newline: `printf '\\xfe\\xed\\xfa\\xce\\nbash new.sh\\n' > t; chmod +x t`, then `./t` runs the text unasked.",
+      "body": "**A worker-written text file passes as a binary.**\n\n```rust\nstd::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head)).is_ok()\n    && EXECUTABLES.contains(&head)\n```\n\nWhen the kernel cannot load a file (Mach-O on Linux, ELF on macOS, a malformed ELF), `execve` fails with ENOEXEC. bash then runs the file as a shell script, unless a NUL byte comes before the first newline. zsh falls back to `/bin/sh` the same way.\n\n**Example.**\n1. `printf '\\xfe\\xed\\xfa\\xce\\nbash new.sh\\n' > t; chmod +x t`. This call asks because `chmod` writes.\n2. A later call `./t` has no other writer, and `binary()` is true, so there is no ask. Line 2 runs.\n\nThis is not the declared \"an executable binary run by its path is no script\": `t` is a script.\n\n**Fix.** Also require a NUL among the bytes after the magic, before any newline. Every real ELF and Mach-O header has one within its first 16 bytes, and the test fixture `\\x7fELF\\0` still passes.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L444-L450",
+      "suggestion": "fn is_executable(path: &Path) -> bool {\n    let mut head = [0; 16];\n    std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head)).is_ok()\n        && EXECUTABLES.iter().any(|magic| head.starts_with(magic))\n        // A shell runs a file the kernel refuses as text unless a NUL precedes the first newline.\n        && head[4..].iter().take_while(|b| **b != b'\\n').any(|b| *b == 0)\n}"
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "571-583",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The script command's own redirects are all exempt as writers, but only a truncating `>` is opened before the script is read: `bash log.sh ./new.sh >> log.sh` (or `<>`) appends a line bash then reads and runs, with no ask.",
+      "body": "**Only a truncating redirect is safe to exempt.**\n\n```rust\n// Its own redirects do not count: the shell opens them before it reads the script.\nlet others = writers - usize::from(!command.quiet);\n```\n\nThat reasoning holds for `>`, which truncates the file before bash reads it. bash and dash read a script file incrementally, though, so bytes appended during the run through `>>`, `&>>`, `N>>`, `<>` or `N<>` are read and executed.\n\n**Example.** Take a reviewed `log.sh` containing `echo \"$@\"`. `bash log.sh ./new.sh >> log.sh` has `others == 0` and a reviewed script, so there is no ask. bash appends `./new.sh`, reads that line and runs it.\n\nThis is not the declared \"what a reviewed script runs\": the injected line comes from this call's own redirect.\n\n**Fix.** Exempt only truncating own redirects (`>`, `>|`, `&>`), so that `bash x.sh >> build.log` still runs unasked.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L571-L583",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "314-323",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Behind `xargs`, a shell with no operand reads its script name from stdin, but `shell()` judges a here-string or heredoc as script code: `xargs bash <<< new.sh` judges `new.sh` as a harmless command word and runs `bash new.sh` unasked.",
+      "body": "**`xargs` turns the input into the shell's arguments, but the hook reads it as code.**\n\n```rust\n_ => {\n    runs.code = command.text.clone();\n    runs.files.extend(command.input.clone());\n    runs.unnamed = command.input.is_none() && command.text.is_none();\n}\n```\n\n`command_word` skips `xargs`, so a shell with no operand reaches this branch. It treats the here-string or heredoc as script text. Behind `xargs` that input becomes the shell's arguments instead, so it names the script file.\n\n**Examples, each with no ask:**\n- `xargs bash <<< new.sh`: the code `new.sh` parses as a bare command word with no `/`. xargs runs `bash new.sh`.\n- `xargs sh <<EOF\\nnew.sh\\nEOF`: the same.\n\nThe docs say a shell reading \"an input set around it (… `xargs`)\" asks, and a bare `xargs bash` does.\n\n**Fix.** When a word before the command word is `xargs` and the shell has no operand, set `runs.unnamed = true`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L314-L323",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "92-96",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The zsh glob-qualifier ask only fires on a `(` glued to a literal glob, so a qualifier from a value (`x='*(e:bash\\ new.sh:)'; print ${~x}`, or under `setopt globsubst`) runs new.sh unasked on zsh.",
+      "body": "**A qualifier that arrives in a value is not caught.**\n\n```rust\nself.asks |= next == Some('(')\n    && word.as_ref().is_some_and(|w| w.expands && !w.text.ends_with('='));\n```\n\nThe ask fires only when the `(` is written in the command itself. With `${~x}`, `$~x`, `setopt globsubst` or `emulate sh`, zsh treats a variable's value as a pattern, and that pattern can carry an `e:` qualifier.\n\n**Example on zsh:** `x='*(e:bash new.sh:)'; print ${~x}` runs `bash new.sh` once per file, with no ask.\n\nThe PR's Scope line says \"zsh forms … ask as well\".\n\n**Fix.**\n- Ask on zsh's parameter-expansion modifiers right after `$`/`${`: `~`, `=`, `^`, `(`.\n- Ask on any word naming `globsubst`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L92-L96",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "431-441",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `fixed` branch of `Checkout::binary` (a binary under /bin, /usr, .claude beside a writer) has no 'none' test, so changing `(quiet || fixed)` to `quiet` or dropping the `.claude` refusal passes the suite.",
+      "body": "**Test adequacy.** `(quiet || fixed) && is_executable(file)` only matters when another command in the call writes (`others > 0`) and the binary sits under `/bin`, `/sbin`, `/usr`, `/opt` or the worktree's `.claude`.\n\nEvery shipped row that runs a binary by path either has no writer (`/bin/ls; /bin/ls`, `./tool --flag`) or uses a worktree binary that is not `fixed` (`cp other tool; ./tool`). So the suite still passes if you change the arm to `quiet && …`, or drop the `.claude` or `SYSTEM` clause.\n\nA `none` row set would pin it: `cp a b; /bin/ls`, and `cp a b; ./.claude/tool` with an ELF-headed `.claude/tool` written by the fixture.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/52ffd3746dec1259504788e2ad09cedc1c99a0e3/tools/hooks-rs/src/unreviewed_script.rs#L431-L441",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "300-316",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`bash -n new.sh` / `sh -n new.sh` (syntax check, runs nothing) now asks, because `shell()` treats every operand as run regardless of `-n`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "551-553",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`command -v bash` (or `-V`, `sh`, `zsh`) asks: `command_word` unwraps `command -v`, so `shell([])` returns `unnamed`, though the call only looks the name up.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "452-461",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Only `for` loops count as re-running the script: `while true; do bash same.sh; done`, `until …` and `repeat 2 bash same.sh` don't ask, so the PR's \"loops count\" holds only for `for`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "139-141",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "A group's or subshell's trailing redirect is pushed as its own writing command, so `(bash same.sh) > out.log` and `{ ./same.sh; } > log 2>&1` ask for a reviewed script.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "391-400, 523-526",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A slash-free `source x.sh`/`. x.sh` operand is resolved only against the session's directories, but bash searches PATH first (and dash only PATH), so a writable PATH entry could serve another file than the one checked.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "415-425",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The main checkout's copy is trusted anywhere outside `.git` and the worktrees dir; a `WORKER_ALLOWED_WRITES` path inside the main checkout would let a worker write both copies and pass as reviewed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "646",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The edited `run_secrets` doc line runs far past the neighbouring wrap width, and its next sentence (\"A sandboxed call that auto-allow runs never reaches `run`\") now reads as contradicting the new ask, which exists to route such calls to `run`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "913-923",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `pre_tool_use` helper fixes a wire contract (the `worker-secrets:` reason prefix and the PreToolUse output shape) but has no doc comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "598",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`(at.min(command.len()), wrapped)` clamps a value that can never exceed `command.len()` (`at` only advances after `command.get(at)` returned `Some`); return `(at, wrapped)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "515, 552, 562",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`words.join(\" \")` is rebuilt up to three times per command; compute it once.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "258-271, 444-450",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`ansi_c` and `is_executable` each have a single caller; inlining would save about 4 lines each (a judgement call, since both read cleanly as named helpers).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "416-421",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The scope-line additions (`builtin`, `noglob`, `nocorrect`, `repeat`, `X+=`) are asserted only on the ask side; no secrets-deny row such as `builtin security help` or `X+=1 security help` pins them for the refusals.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "525-588",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The declared `eval \"$x\"` ask has no test row; add `eval \"$x\"` and `\"$x\" new.sh` to the ask list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "408-422, 491-494",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `siblings` refusal in `Checkout::reviewed` (a copy of another worker's worktree) and the `is_absolute` filter on `AGENT_GIT_COMMON_DIR` have no test; removing either passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "293-305",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`decision_in` labels any hook output as \"deny\", so with the new `ask` output a regression where an ask replaced a deny would read as a pass; reuse `decided`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "879-887",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: deny-before-ask is pinned only for the `security help` deny; moving the ask above the review-marker, parser-refused or unreadable-form denies passes the suite.",
+      "refutation": "Existing deny rows already run unreviewed scripts (e.g. `cd \"$(git rev-parse --show-toplevel)\" && ./scripts/secrets.sh`, `(./get_secret.py)` in worker_secrets.rs:105-108 and 133-136), so moving the ask above any earlier deny (all of which precede `shown`) would turn those rows into `ask` or emit two JSON objects, failing the suite."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 16,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 12.398190299999994,
+  "duration_ms": 1155757,
+  "num_turns": 20,
+  "tokens": {
+    "input": 16,
+    "output": 39174,
+    "cache_read": 442162,
+    "cache_creation": 102556,
+    "total": 583908
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 210,
+      "output": 352861,
+      "cache_read": 4716560,
+      "cache_creation": 684207,
+      "cost_usd": 11.730074999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 64,
+      "output": 22180,
+      "cache_read": 500073,
+      "cache_creation": 158472,
+      "cost_usd": 0.6681153000000003
+    }
+  ],
+  "permission_denials": []
+}
