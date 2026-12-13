@@ -15,6 +15,7 @@ describe("the review manifest", () => {
   });
 
   it("changes nothing when unset", () => {
+    expect(skill).toContain("git saying the path does not exist in that ref");
     expect(skill).toContain("means there is no manifest: brief without it");
     // The shipped skeleton is a heading and comments, which the skill reads as unset.
     const skeleton = read(".claude/review-manifest.md").replace(/<!--[\s\S]*?-->/g, "");
