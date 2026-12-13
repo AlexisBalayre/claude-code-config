@@ -159,7 +159,7 @@ function carry(headSha: string, samePush: (before: string) => boolean): boolean 
   });
 }
 
-async function main(): Promise<void> {
+function main(): void {
   const prNumber = process.env.REVIEW_PR_NUMBER ?? "";
   if (!/^\d+$/.test(prNumber)) fail("REVIEW_PR_NUMBER missing or not a number");
   const trigger = process.env.REVIEW_TRIGGER ?? "";
@@ -231,14 +231,7 @@ async function main(): Promise<void> {
   // means no prior record, which resolves to a full review, never a halt.
   gitOk(...GH_CREDENTIAL, "fetch", "origin", "ci/review-metrics") ||
     warn("could not fetch ci/review-metrics; resolving mode as full");
-  let records = priorRecords(prNumber);
-  if (records.length === 0 && trigger === "synchronize") {
-    // A queued synchronize run can start while the prior run's persist-metrics
-    // job is still writing its record; one short retry covers the race.
-    await new Promise((resolve) => setTimeout(resolve, 30_000));
-    gitOk(...GH_CREDENTIAL, "fetch", "origin", "ci/review-metrics");
-    records = priorRecords(prNumber);
-  }
+  const records = priorRecords(prNumber);
 
   if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, records)) {
     process.stdout.write(`::notice::${headSha} changes only the lines of the previous head's minors; its claude-review verdict was kept\n`);
@@ -334,5 +327,5 @@ async function main(): Promise<void> {
 
 // ESM-native `require.main === module`; keeps unit-test imports side-effect free.
 if (import.meta.url === `file://${process.argv[1]}`) {
-  await main();
+  main();
 }

@@ -19,6 +19,24 @@ on:
   issue_comment:
     types: [created]
 
+# One queue per PR, held for the whole run: the preflight reads the record the
+# previous run appends in its last job. Queue, never cancel: cancel-in-progress
+# discards a fully billed in-flight review. GitHub keeps one pending run per
+# group, so a push burst collapses to a single follow-up, and the group is taken
+# before any job's `if`: a run the gate would skip gets a group of its own, or an
+# outsider's comment would displace the queued review. The condition is the
+# gate's `if`.
+concurrency:
+  group: >-
+    ${{ (
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && (
+        (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude review'))
+      )
+    ) && format('claude-review-{0}', github.event.pull_request.number || github.event.issue.number)
+      || format('claude-review-skipped-{0}', github.run_id) }}
+
 env:
   NODE_VERSION: "22"
 
@@ -48,18 +66,6 @@ jobs:
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Queue, never cancel: with cancel-in-progress a second trigger discards a
-    # fully billed in-flight review, and without `synchronize` as a trigger a PR
-    # can merge green having never been reviewed. GitHub keeps one pending run
-    # per group, so a push burst collapses to a single queued follow-up on
-    # whatever the head is by then. This group holds the gate; the model job has
-    # its own, so the next gate waits for a running model. Job-level, not
-    # workflow-level: a comment without
-    # "@claude review" is skipped by the `if` above before it can enter this
-    # group; workflow-level concurrency is acquired before the `if`, which makes
-    # every review's own summary comment queue a phantom run.
-    concurrency:
-      group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
     permissions:
       contents: read
       pull-requests: read
@@ -214,12 +220,6 @@ jobs:
       needs.review-gate.outputs.skip != 'true' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner
-    # Its own group, so a later run's gate waits for the running model instead
-    # of overlapping it: the preflight reads the records an earlier run writes
-    # at its end. A model job still waiting when a newer one queues is dropped,
-    # and its poster reports "not reviewed" for that older head.
-    concurrency:
-      group: claude-review-model-${{ github.event.pull_request.number || github.event.issue.number }}
     # Pinned: on the ubuntu-26.04 image the Bash sandbox cannot create its nested
     # user namespace, so every Bash call fails and no reviewer is spawned.
     runs-on: ubuntu-24.04
