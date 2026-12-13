@@ -53,9 +53,14 @@ permissions: {}
 jobs:
   reconcile:
     name: Reconcile PR state labels
-    # Every PR comment starts a Claude Code Review run; one that is no review
-    # request skips every job, so it carries no verdict worth a sweep.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped'
+    # A draft carries no label, so only the event that makes a PR a draft has
+    # anything to do on one. Every PR comment starts a Claude Code Review run;
+    # one that is no review request skips every job, so it carries no verdict
+    # worth a sweep. A job skipped here enters no concurrency group, so it
+    # cancels no run.
+    if: >-
+      (!github.event.pull_request.draft || github.event.action == 'converted_to_draft') &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -112,7 +112,7 @@ After a merge lands, run `.claude/bin/claude-hooks trunk-update` from the main c
 
 ## The quality check
 
-`.github/workflows/quality.yml` runs on every PR, on its head merged into the base, so a green result no longer rests on the local stamp alone. It runs `claude-hooks check-dashes` and `check-agent-config` against the PR's base, `check-plugins` against the base's tip, `claude plugin validate --strict` on the marketplace and each plugin, then, from `.claude/project.env`, `INSTALL_CMD`, `LINT_CMD` on the source files the PR changes, `TYPECHECK_CMD` and `TEST_CMD`; an empty one logs that it was skipped. Add your toolchain's setup steps where the workflow marks them, then require the `Quality` check in the trunk's ruleset or branch protection: until then a red run does not block a merge. This repository's trunk does not require branches to be up to date, so two PRs can raise one plugin to the same version and both pass: choose distinct versions by hand (ADR 0001). Like any `pull_request` workflow it runs the PR's own copy, so review a diff to it or to `project.env`.
+`.github/workflows/quality.yml` runs on every PR, on its head merged into the base, so a green result no longer rests on the local stamp alone. It runs `claude-hooks check-dashes` and `check-agent-config` against the PR's base, `check-plugins` against the base's tip, `claude plugin validate --strict` on the marketplace and each plugin, then, from `.claude/project.env`, `INSTALL_CMD`, `LINT_CMD` on the source files the PR changes, `TYPECHECK_CMD` and `TEST_CMD`; an empty one logs that it was skipped. A PR that changes only `docs/**/*.md` and `README.md` skips those four commands and keeps the other checks, and the job still reports, so a required check never stays pending; narrow that list, in the `Scope` step, if your tests read a file in it. Add your toolchain's setup steps where the workflow marks them, then require the `Quality` check in the trunk's ruleset or branch protection: until then a red run does not block a merge. This repository's trunk does not require branches to be up to date, so two PRs can raise one plugin to the same version and both pass: choose distinct versions by hand (ADR 0001). Like any `pull_request` workflow it runs the PR's own copy, so review a diff to it or to `project.env`.
 
 ## The review pipeline
 
@@ -133,6 +133,8 @@ After 5 completed rounds on a PR (`REVIEW_MAX_ROUNDS`) a push skips the paid rev
 | `Changes Requested` | a reviewer requested changes, or the review found an `important` |
 | `Approved` | an approval and no changes requested |
 | `Needs Conflict Resolution` | merge conflicts with the base |
+
+A draft starts no job, except when a PR becomes one, which strips its labels. To start fewer runs still, delete the workflow's `schedule` trigger, `edited` from its `pull_request` types, or both. Without the schedule, a PR that its own push conflicts keeps its old labels until the next push to the trunk. Without `edited`, a PR retargeted to another base keeps them until its next event or sweep.
 
 The workflow never creates a label and fails while one is missing, so create the four once per repository:
 
