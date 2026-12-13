@@ -1,0 +1,174 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T22:17:51.174Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49170853920",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49170853920",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7197727f1b24eccffd69d7ce4e11bc759b37b4e5",
+  "source": "pr",
+  "pr_number": 434,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "270-294",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "On a head another open PR shares, an over-budget push now posts `pending` with \"Not reviewed: this PR used its N review rounds\" to the commit. Before this change the keep path wrote nothing. That status is the other PR's status too, so its real verdict is replaced by a message that is false for it.",
+      "body": "**The over-budget hold now overwrites the other PR's verdict on a shared head.**\n\nBefore this change, `spend === \"keep\"` returned without writing anything. Now a keep on a shared head falls through to the `spend !== \"review\"` branch. That branch POSTs `state=pending` with `Not reviewed: this PR used its ${budget} review rounds…` to `statuses/${headSha}`. A `claude-review` status belongs to the commit, so this write also replaces the verdict of the other PR (B) that shares the head. The keep branch only runs when `budgetDecision` found a `success`/`failure` on the head (`preflight.utils.ts` L101-108), so a real verdict is always overwritten.\n\n```ts\nif (spend === \"keep\" && !sharedHead([headSha])) {\n...\nif (spend !== \"review\") {\n  gh(\"api\", \"--method\", \"POST\", `repos/${process.env.GITHUB_REPOSITORY}/statuses/${headSha}`, \"-f\", \"state=pending\", ...\n```\n\nWhat this reaches:\n- **B's verdict is lost, and the message is false for B.** B may be under budget, and the message also drops any importants count a `failure` carried. B cannot recover for free: B already has a record at that SHA, so B's next non-comment event at H hits `skip-duplicate` in `decideMode` (`preflight.utils.ts` L155-156) and the pending stays. Clearing it takes a new push or a paid `@claude review`.\n- **How it triggers.** PR A is over budget and gets a `synchronize`, `ready_for_review` or queued run at a head H where B already posted. The carry is refused, because B's status counts as H's own verdict. `decideMode` does not skip, `budgetDecision` returns `keep`, `sharedHead` is true, and the pending POST goes out.\n- **A full list makes it worse.** `headsAnotherPr` is true whenever `open.length >= OPEN_PR_LIMIT`. In a repo with 1000 or more open PRs, every over-budget keep posts pending over the PR's own verdict.\n\nA possible fix: on a shared head, never write the status. Skip without posting and leave the status alone, or give each PR its own status context. If a hold must still post, its description should give the real reason (the head is shared with another open PR), not the round budget.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7197727f1b24eccffd69d7ce4e11bc759b37b4e5/tools/review/src/review-preflight.script.ts#L270-L294\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7197727f1b24eccffd69d7ce4e11bc759b37b4e5/tools/review/src/preflight.utils.ts#L101-L108",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "116-122, 155",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The guard only checks which PRs have the commit as their head right now. It never checks which PR posted the `success` it carries or keeps. Two orderings get past it: 1. The other PR moved on. PR B is reviewed at H0 after PR A, so B's verdict is the latest status on H0. B then pushes on to H2. A's next rebase-only push has `before` = H0. `gh pr list` shows B at H2, so `headsAnotherPr` is false and B's verdict, judged against B's base, is copied to A's new head. 2. The other PR closed. Same sequence, but B is closed instead (it can be reopened later). `--state open` drops it, and the carry goes through.",
+      "body": "**Checking who heads the commit now does not tell you whose verdict it holds.**\n\n```ts\nreturn open.length >= OPEN_PR_LIMIT || open.some((other) => other.number !== pr && shas.includes(other.headRefOid));\n```\n\n`headsAnotherPr` asks which open PR has `before` or `head` as its head *at this moment*. It does not ask which PR posted the `success` that `keepVerdict` reads from `commits/${before}/status`, which holds only the latest `claude-review` state.\n\n1. **The other PR moved on.** A is reviewed at H0. B is opened at H0, gets a full review, and B's poster makes B's verdict the latest status on H0. B pushes on to H2. A then pushes a rebase-only H1 with `before = H0`. `sharedHead([H0, H1])` is false because B now heads H2, so B's verdict, judged against B's base, is posted to A's H1 as `Verdict kept from H0; <B's count text>`. `ready-check` then reads B's importants count as A's.\n2. **The other PR closed.** Same sequence, but B is closed. `--state open` drops it, so the carry goes through.\n\nThe rebase-only carry does not require A to have its own record at `before`: `carryOverVerdict` runs before records are fetched (L217 vs L228). The minor-only path checks A's own record at `before`, but it still copies whoever's status is on `before`. The over-budget keep (`review-preflight.script.ts` L271) has the same gap.\n\nThis breaks the PR's stated Goal: \"A kept review verdict never crosses from one PR to another that shares a head commit.\" A and B shared H0, and B's verdict crosses to A.\n\nA rule that holds ties the verdict to this PR rather than to the commit's current heads. Records on `ci/review-metrics` carry `pr_number` and `commit_sha`, so the carry or keep could be refused when a record for `before` (or `head`) names another PR. The rebase-only carry would then need the records fetch to move earlier.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7197727f1b24eccffd69d7ce4e11bc759b37b4e5/tools/review/src/kept-verdict.utils.ts#L116-L122\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7197727f1b24eccffd69d7ce4e11bc759b37b4e5/tools/review/src/kept-verdict.utils.ts#L148-L155\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7197727f1b24eccffd69d7ce4e11bc759b37b4e5/tools/review/src/review-preflight.script.ts#L136-L139",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "136-139, 271",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "On the over-budget keep path, `sharedHead` runs outside any try. If `gh pr list` fails or returns bad JSON, the preflight crashes and the `always()` poster posts \"not reviewed\" over a verdict the keep path exists to keep. This fails closed, but the case is untested, and before this change the path made no API call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/shared-head.test.ts",
+      "line": "80-104",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `spawnSync` result is thrown away, so a crashing preflight goes unnoticed. The three tests that assert only `posts == []` (both 'keeps none when another PR heads the %s commit' cases and the budget 'keeps the verdict of a head of its own') would pass if the script died. Assert `status === 0` and check the `skip=` output.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/shared-head.test.ts",
+      "line": "24-25",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The two `mkdtempSync` dirs per test are never removed. The sibling tests (`rebase-only-utils.test.ts`, `pin-and-probe.test.ts`) clean up with `rmSync`/`afterAll`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "287-300",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test pins that unparseable or non-array `gh pr list` output refuses the carry. Only an injected throwing stub covers that path. A garbage-output case in the integration helper would close the gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "288-289",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In the keepVerdict shared-head test, the `shas.includes(BEFORE)` and `shas.includes(HEAD)` stubs re-check matching that the `headsAnotherPr` tests and the integration `%s` cases already pin. `[() => true, () => { throw ... }]` covers the same keepVerdict gate (about -2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/shared-head.test.ts",
+      "line": "21-102",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "About 50 lines of harness (git/commit closures, the orphan metrics branch, the tsx spawn with a fake `gh`) copy `full-round-names-the-prior.test.ts`. A shared integration helper would cut about 45 lines here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/README.md",
+      "line": "31",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The preflight row says a verdict is kept \"unless another open PR has the old or the new head as its head\". It does not say that a full 1000-PR list, or a failed lookup, also counts as shared. The PR body and the `headsAnotherPr` docstring both state this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "270-294",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The poster still writes a PR's verdict to a commit status other PRs share. When B's review lands after A's preflight on a shared head, A's required check shows B's verdict from another base. A preflight-only guard cannot close this; it needs a per-PR status context or a poster that refuses a shared head.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.1000814,
+  "duration_ms": 285987,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 16789,
+    "cache_read": 351542,
+    "cache_creation": 62283,
+    "total": 430628
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 80,
+      "output": 58112,
+      "cache_read": 1112887,
+      "cache_creation": 240715,
+      "cost_usd": 2.7755614
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 9205,
+      "cache_read": 273000,
+      "cache_creation": 82036,
+      "cost_usd": 0.32452000000000003
+    }
+  ],
+  "permission_denials": []
+}
