@@ -17,6 +17,30 @@
       "name": "guards",
       "source": "./plugins/guards",
       "description": "The session hooks: git and push guards, frozen and generated paths, quality checks and the comment pruner. Runs the claude-hooks binary."
+    },
+    {
+      "name": "pocock",
+      "description": "Chosen engineering skills from mattpocock/skills (MIT), fetched at one pinned commit.",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/mattpocock/skills.git",
+        "path": "skills",
+        "sha": "7dd7987c1ed67ba8703b93955830fc755546ec21"
+      },
+      "strict": false,
+      "skills": [
+        "./engineering/diagnosing-bugs",
+        "./engineering/tdd",
+        "./engineering/prototype",
+        "./engineering/codebase-design",
+        "./engineering/improve-codebase-architecture",
+        "./engineering/domain-modeling",
+        "./engineering/retro",
+        "./engineering/wizard",
+        "./productivity/grilling",
+        "./productivity/grill-me",
+        "./productivity/handoff"
+      ]
     }
   ]
 }

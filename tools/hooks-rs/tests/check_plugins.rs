@@ -1,6 +1,7 @@
 mod common;
 
 use common::{git, hook, run, write, Output, TempDir};
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -367,6 +368,11 @@ fn refuses_what_may_not_ship() {
         ),
         (
             MARKETPLACE,
+            r#"{"plugins": [{"name": "core", "source": "./plugins/core", "skills": ["./x"]}]}"#,
+            "the key skills is not allowed",
+        ),
+        (
+            MARKETPLACE,
             r#"{"metadata": {"pluginRoot": "./elsewhere"}, "plugins": [{"name": "core", "source": "./plugins/core"}]}"#,
             "the key metadata is not allowed",
         ),
@@ -529,6 +535,96 @@ fn wrong_argument_count_is_a_usage_error() {
     let out = run(hook("check-plugins").current_dir(repo.dir()), "");
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+}
+
+/// A repository whose marketplace also lists a plugin fetched from another repository.
+fn with_remote_entry(name: &str, change: impl FnOnce(&mut Value)) -> Repo {
+    let repo = Repo::new(name);
+    let mut entry = json!({
+        "name": "far",
+        "description": "d",
+        "source": {
+            "source": "git-subdir",
+            "url": "https://example.com/skills.git",
+            "path": "skills",
+            "sha": "0123456789abcdef0123456789abcdef01234567",
+        },
+        "strict": false,
+        "skills": ["./engineering/tdd"],
+    });
+    change(&mut entry);
+    let local = json!({"name": "core", "source": "./plugins/core"});
+    repo.write(MARKETPLACE, &json!({"plugins": [local, entry]}).to_string());
+    repo
+}
+
+#[test]
+fn a_remote_entry_pinned_to_a_commit_needs_no_folder() {
+    with_remote_entry("plugins-remote", |_| {}).passes("a pinned remote entry");
+}
+
+#[test]
+fn a_remote_entry_is_refused_unless_pinned_and_bounded() {
+    type Change = fn(&mut Value);
+    let rows: [(Change, &str); 14] = [
+        (
+            |e| e["agents"] = json!("./x"),
+            "the key agents is not allowed",
+        ),
+        (
+            |e| e["source"]["ref"] = json!("main"),
+            "the key ref is not allowed",
+        ),
+        (|e| e["strict"] = json!(true), "needs \"strict\": false"),
+        (
+            |e| e["source"]["source"] = json!("url"),
+            "needs a git-subdir source",
+        ),
+        (
+            |e| e["source"]["url"] = json!("git@example.com:a/b"),
+            "needs an https url",
+        ),
+        (
+            |e| e["source"]["sha"] = json!("0123456"),
+            "needs a sha of 40 hex digits",
+        ),
+        (
+            |e| e["source"]["sha"] = json!("g".repeat(40)),
+            "needs a sha of 40 hex digits",
+        ),
+        (
+            |e| e["source"]["sha"] = Value::Null,
+            "needs a sha of 40 hex digits",
+        ),
+        (|e| e["skills"] = json!([]), "needs a list of skills"),
+        (
+            |e| e["skills"] = json!("./engineering"),
+            "needs a list of skills",
+        ),
+        (
+            |e| e["skills"] = json!(["engineering/tdd"]),
+            "must be a path below ./",
+        ),
+        (
+            |e| e["skills"] = json!(["./a/../b"]),
+            "must be a path below ./",
+        ),
+        (|e| e["skills"] = json!([1]), "must be a path below ./"),
+        (
+            |e| e["skills"] = json!(["./engineering/wiz"]),
+            "wiz must never ship",
+        ),
+    ];
+    for (number, (change, problem)) in rows.into_iter().enumerate() {
+        with_remote_entry(&format!("plugins-remote-{number}"), change).fails_with(problem);
+    }
+}
+
+#[test]
+fn a_remote_entry_may_not_shadow_a_local_folder() {
+    let repo = with_remote_entry("plugins-remote-folder", |_| {});
+    repo.write("plugins/far/README.md", "text\n");
+    repo.fails_with("far is remote, so plugins/far/ must not exist");
 }
 
 #[test]

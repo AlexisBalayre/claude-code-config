@@ -41,6 +41,10 @@ const MANIFEST_KEYS: [&str; 8] = [
 ];
 const ENTRY_KEYS: [&str; 3] = ["description", "name", "source"];
 const MARKETPLACE_KEYS: [&str; 4] = ["description", "name", "owner", "plugins"];
+/// A remote entry names what it takes, so it alone may carry `skills` and `strict`.
+const REMOTE_ENTRY_KEYS: [&str; 5] = ["description", "name", "skills", "source", "strict"];
+/// No `ref`: only the `sha` says which commit installs.
+const REMOTE_SOURCE_KEYS: [&str; 4] = ["path", "sha", "source", "url"];
 
 pub fn run(args: &[String]) {
     pin_repository("check-plugins");
@@ -269,7 +273,53 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
     Ok(found)
 }
 
-/// The plugin names the marketplace lists, each sourced from its own folder.
+/// A plugin fetched from another repository. Its files are not in this tree, so its entry is all
+/// the check can hold: one commit, and the skills taken from it.
+fn remote_entry(entry: &Value, tree: &BTreeMap<&str, &str>, found: &mut Vec<String>) {
+    let name = entry["name"].as_str().unwrap_or_default();
+    let source = &entry["source"];
+    unknown_keys(entry, &REMOTE_ENTRY_KEYS, MARKETPLACE, found);
+    unknown_keys(source, &REMOTE_SOURCE_KEYS, MARKETPLACE, found);
+    let text = |key: &str| source[key].as_str().unwrap_or_default();
+    let sha = text("sha");
+    let skills = entry["skills"].as_array().map_or(&[][..], Vec::as_slice);
+    let folder = format!("plugins/{name}/");
+    let shadowed = format!("is remote, so {folder} must not exist");
+    let rules = [
+        (entry["strict"] == false, "needs \"strict\": false"),
+        (text("source") == "git-subdir", "needs a git-subdir source"),
+        (text("url").starts_with("https://"), "needs an https url"),
+        (
+            sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "needs a sha of 40 hex digits",
+        ),
+        (!skills.is_empty(), "needs a list of skills"),
+        (
+            !tree.keys().any(|path| path.starts_with(&folder)),
+            &shadowed,
+        ),
+    ];
+    for (_, problem) in rules.iter().filter(|(holds, _)| !holds) {
+        found.push(format!("{MARKETPLACE}: {name} {problem}"));
+    }
+    for skill in skills {
+        let parts: Vec<&str> = skill
+            .as_str()
+            .and_then(|path| path.strip_prefix("./"))
+            .map_or_else(Vec::new, |path| path.split('/').collect());
+        if parts.is_empty() || parts.iter().any(|part| matches!(*part, "" | "." | "..")) {
+            found.push(format!(
+                "{MARKETPLACE}: the skill {skill} of {name} must be a path below ./"
+            ));
+        } else if let Some(private) = parts.iter().find(|part| NEVER.contains(part)) {
+            found.push(format!(
+                "{MARKETPLACE}: {private} must never ship in a plugin"
+            ));
+        }
+    }
+}
+
+/// The plugin names the marketplace lists from this tree, each sourced from its own folder.
 fn marketplace(head: &str, tree: &BTreeMap<&str, &str>, found: &mut Vec<String>) -> Vec<String> {
     if !tree.contains_key(MARKETPLACE) {
         return Vec::new();
@@ -282,6 +332,10 @@ fn marketplace(head: &str, tree: &BTreeMap<&str, &str>, found: &mut Vec<String>)
     };
     let mut names = Vec::new();
     for entry in entries {
+        if entry["source"].is_object() {
+            remote_entry(entry, tree, found);
+            continue;
+        }
         let name = entry["name"].as_str().unwrap_or_default();
         unknown_keys(entry, &ENTRY_KEYS, MARKETPLACE, found);
         if entry["source"].as_str() != Some(&format!("./plugins/{name}")) {

@@ -47,7 +47,7 @@ around one stack. This one is built on three different bets:
 | **`project.env`** | 1 | The project profile: format/lint/typecheck/test/install commands, generated paths, file-naming pattern, trunk. Every hook and script reads it; an empty key turns its check off. |
 | **`rules/`** | 2+ | Path-scoped symlinks (core, testing, plus one per project area once adapted) that load `docs/conventions/*.md` only when you touch files matching the doc's `paths:`. |
 | **`plugins/core/`** | 7 | The [`core` plugin](plugins/core/README.md): `pr-description`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
-| **`skills/`** | 5 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), CI review tuning (`review-retro`; the review itself is the `review` plugin), worker sessions (`lead`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (planning, TDD, debugging, grilling, domain modeling) come from the [mattpocock/skills](https://github.com/mattpocock/skills) plugin: `claude plugin install mattpocock-skills@claude-plugins-official`. |
+| **`skills/`** | 5 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), CI review tuning (`review-retro`; the review itself is the `review` plugin), worker sessions (`lead`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (TDD, debugging, grilling, domain modeling, prototyping) come from the curated `pocock` plugin, installed in step 2 of the [Quickstart](#quickstart). |
 | **`agents/`** | 1 | `comment-pruner`, dispatched by its Stop hook. The 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review` ship in the `review` plugin. |
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
 
@@ -167,7 +167,9 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    claude plugin install review@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install pocock@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    ```
+   - `pocock`: eleven skills from [mattpocock/skills](https://github.com/mattpocock/skills), fetched from that repository at one pinned commit: `diagnosing-bugs`, `tdd`, `prototype`, `codebase-design`, `improve-codebase-architecture`, `domain-modeling`, `retro`, `wizard`, `grilling`, `grill-me` and `handoff`. It leaves out the rest, including that repository's setup skill, its ticket and spec flow, `pr`, `code-review`, `writing-for-agents` and `research`. New upstream versions arrive only when the `sha` in this marketplace's `pocock` entry is moved. If you have the full `mattpocock-skills` plugin, uninstall it, or these skills load twice.
    - `core`: the PR skills and the proactive review agents.
    - `review`: the `pr-ci-review` skill, seven reviewers and a validator. Your own CI workflow and sandbox setup run it: the plugin carries neither.
    - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; install it with the plugin's setup script, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Step 1 already copied the same hooks into `.claude/settings.json`, so enable `guards` only in a project that drops that hooks block, or each hook runs twice.
@@ -264,7 +266,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 
 This config stands on ideas and patterns from:
 
-- **[mattpocock/skills](https://github.com/mattpocock/skills)**: Matt Pocock's library of Claude Code skills and the progressive-disclosure approach to skill design. This template no longer vendors copies: install the plugin for the engineering skills.
+- **[mattpocock/skills](https://github.com/mattpocock/skills)**: Matt Pocock's library of Claude Code skills and the progressive-disclosure approach to skill design. This template vendors no copy: the `pocock` plugin fetches the chosen skills from that repository.
 - **[shanraisshan/claude-code-best-practice](https://github.com/shanraisshan/claude-code-best-practice)** — a practical catalog of Claude Code best practices.
 - **[Claude Code documentation](https://code.claude.com/docs)** — the official reference for settings, hooks, skills, subagents, and slash commands.
 
