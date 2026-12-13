@@ -39,6 +39,15 @@ Present in one message: the detected stack, the proposed `.claude/project.env` v
 4. `GIT_TRUNK` from `git symbolic-ref --short refs/remotes/origin/HEAD` (strip `origin/`).
 5. Add the project's safe commands to `permissions.allow` in `.claude/settings.json` (e.g. `Bash(<test command>*)`).
 6. `.github/CODEOWNERS`: the owners the user named.
+7. `WORKER_TRACKER_*`, only when tickets live in a tracker reached by an MCP server (`WORKER_MCP_CONFIG`) and the user wants a worker to read and update its own with no grant. Take the tool names and argument keys from that server's tool list, never from memory. A tracker with ids such as `T-123` and tools `get_issue(id, fields)` and `update_issue(id, body)` on a server named `tracker`:
+   ```sh
+   WORKER_TRACKER_TOOL="mcp__tracker__update_issue"
+   WORKER_TRACKER_ID_PREFIX="T-"
+   WORKER_TRACKER_OWN_KEYS="id body"
+   WORKER_TRACKER_READ_TOOLS="mcp__tracker__get_issue"
+   WORKER_TRACKER_READ_KEYS="fields"
+   ```
+   Worker `<handle>-123` then owns ticket `T-123`. List no write key the user would not let a worker set unasked (a status, an assignee), and no read key that names another ticket or a project. The lead passes the ticket's title with `worker-launch <handle>-123 --title '<title>'`.
 
 ## 5. Conventions
 
