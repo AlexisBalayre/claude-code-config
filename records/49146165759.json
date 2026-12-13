@@ -1,0 +1,128 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T18:23:11.827Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49146165759",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49146165759",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bc41923480e86ef6753c05b6276c74eb8c6dd07c",
+  "source": "pr",
+  "pr_number": 416,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "qa",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "qa",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1829-1845",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new test pins the prose \"look up each path, symbol and config key…\" but not the `git grep <name> origin/<trunk>` / `git show origin/<trunk>:<path>` commands, and it checks each plan section with an independent `contains`, so deleting the commands, dropping \"that commit's sha\" or reordering the sections (the prompt says \"in order\") all still pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1843-1844",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The 10,900-byte cap measures the raw `include_str!` template with `@WORKER@`/`@REPO@`/`@AGENT_WORK@` unexpanded, while the comment says \"Every worker reads the whole prompt\" (the rendered text, which is longer). Either say \"the template\" in the comment or cap the rendered prompt.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1830-1839",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Six of the eight pinned fragments (\"a goal line\", \"the options rejected\", \"open questions\"…) are plain wording, not commands or formats that a hook consumes the way the neighbouring `the_prompt_*` tests pin them. Rewording breaks the test while behaviour stays the same, so consider keeping only the byte cap and the command phrase (about -12 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "9",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The plan-format sentence that every worker reads could be about 60 bytes shorter and less ambiguous. \"that commit's sha\" has no close antecedent because a \"Send the lead…\" clause sits between it and \"the trunk's commit\". Wording such as \"the trunk sha and each name that moved, was renamed or is fixed, with a recommendation; … tables of changed files (rough line counts) and of what proves each Done item\" fixes both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/worker/worker-prompt.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"a table naming what proves each Done item\" doesn't match the issue's section name, \"Done when\" (how-to step 1). Saying \"each Done-when item\" lets the worker map it to the issue. The test pins the phrase, so change both together.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "Every `gh` call failed: the sandbox denied network-outbound to api.github.com:443 (\"resolved to a loopback address\"). So the PR title, body, conversation, linked issue (#400 per the commit's Agent-Session trailer) and the head SHA for the second freshness check could not be read. Intent came from the commit message alone, and the checkout head bc41923480e86ef6753c05b6276c74eb8c6dd07c was not compared against the PR head."
+    },
+    {
+      "component": "requirements",
+      "description": "requirements was not spawned: no ticket could be read because gh had no network access, although the branch (feature/issue-400) and the commit trailer point at issue #400."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6160561999999998,
+  "duration_ms": 69063,
+  "num_turns": 9,
+  "tokens": {
+    "input": 12,
+    "output": 6600,
+    "cache_read": 219294,
+    "cache_creation": 33220,
+    "total": 259126
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 12,
+      "output": 6600,
+      "cache_read": 219294,
+      "cache_creation": 33220,
+      "cost_usd": 0.4416668
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 5079,
+      "cache_read": 134519,
+      "cache_creation": 44043,
+      "cost_usd": 0.17438939999999997
+    }
+  ],
+  "permission_denials": []
+}
