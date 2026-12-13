@@ -189,7 +189,7 @@ fn fails_a_review_that_is_not_on_the_head() {
 #[test]
 fn passes_the_review_of_a_head_whose_verdict_ci_kept() {
     // The line the preflight's own test writes, so the two sides cannot drift apart.
-    let written = include_str!("fixtures/kept-verdict.txt").trim();
+    let written = include_str!("../../review/test/fixtures/kept-verdict.txt").trim();
     let mut fixture = ReadyCheck::new("rc-kept-review").with_status("SUCCESS", written);
     fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
     assert_eq!(
