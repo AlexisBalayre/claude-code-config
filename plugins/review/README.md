@@ -9,6 +9,7 @@ Install: `claude plugin install review@claude-code-config --marketplace AlexisBa
 | `pr-ci-review` | The orchestrator a CI workflow runs: sizes the review, spawns the reviewers, validates and consolidates |
 | `review-correctness`, `review-perf`, `review-qa`, `review-quality`, `review-requirements`, `review-security`, `review-simplicity` | The reviewers |
 | `review-validator` | Refutes findings that do not hold against the code |
+| `bugs-hunt` | Run by hand: points four reviewers and the validator at one area of trunk code and files what holds, through `core:file-ticket` (install `core` too) |
 
 The reviewers read the project's own `.claude/project.env` and `docs/`: that is where a project changes what they enforce.
 
