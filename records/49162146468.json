@@ -1,0 +1,98 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T20:56:59.889Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49162146468",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49162146468",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c57c4b5ea942e61bdc44fa61aef0bd7609c964dd",
+  "source": "pr",
+  "pr_number": 425,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "fbe434e43dc2d8cef8a924ce552c1604af813c58",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "138-145",
+      "description": "The `review:`/`core:` collision guard only checks whether `<worktree>/<plugin>/.claude/skills/<name>` exists. The worker can still write `review/.claude/` and `core/.claude/` in its worktree, so a skill it writes there can claim the same name another way and be loaded with no grant.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "138-144",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The guard checks whether `<worktree>/<plugin>/.claude` exists on disk when the Skill call is made. Claude Code registers a nested skill when it discovers it, earlier than that. A sandboxed worker can create `review/.claude`, let it be discovered, delete it, and then call `review:<name>` with no grant.",
+      "body": "**The nested-`.claude` guard runs when the Skill call is made, not when the skill was registered**\n\nThe `review`/`core` arm of `reviewed_skill` now gives the grant route whenever `<worktree>/<plugin>/.claude` exists. That closes every on-disk form: a nested skill named by its directory or its frontmatter, a command file, and a dangling or linked `.claude`. But the check reads the disk only at the moment `worker-permission` handles the `Skill` call (`worker_permission.rs` L1080). Claude Code builds the session's skill set earlier, when it first discovers a nested `.claude` directory.\n\nNothing in the tree stops the worker from writing or removing `<worktree>/review/.claude`:\n- `worker-launch` adds sandbox write denies only for `{start}/.git`, `{start}/.claude` and the binary (`worker_launch.rs` L1012-1016).\n- `autoAllowBashIfSandboxed` is on, so a sandboxed Bash call never reaches `worker-permission`'s `.claude` path refusal.\n- The only `PreToolUse` hook on Bash is `worker-secrets`, and it has no `.claude` rule.\n- `worker-fence` has no `.claude` rule either.\n\nSo this sequence gets through:\n1. Sandboxed Bash writes `review/.claude/skills/x/SKILL.md` with `name: shared` and an `allowed-tools` line. This runs without a prompt.\n2. The worker Reads a file under `review/`, and Claude Code registers `review:shared`.\n3. `rm -r review/.claude`, or `mv` it elsewhere.\n4. `Skill(review:shared)`: `nested.symlink_metadata().is_err()` is now true. The main checkout has `plugins/review/skills/shared/SKILL.md`, so the call is allowed with no grant.\n\nThe sequence depends on two Claude Code behaviours that could not be checked in a static run, so confidence is medium:\n- Claude Code keeps a discovered nested skill's name and body after its files are gone.\n- That skill wins the name over the plugin's skill.\n\nThe second is the premise this PR's own doc line and test already rely on (\"a nested skill or command could take that name\").\n\n**Root cause.** The standing allow trusts how Claude Code resolves the name, but it checks a path the worker can write. A presence test cannot be sound against a path the worker controls.\n\n**Fix.** Make those paths unwritable, the way `{start}/.claude` already is:\n- Add `{start}/review/.claude` and `{start}/core/.claude` to `guarded` in `worker_launch.rs`, as sandbox `denyWrite` entries plus the matching `Edit(...)` deny rules: <https://github.com/AlexisBalayre/claude-code-config/blob/c57c4b5ea942e61bdc44fa61aef0bd7609c964dd/tools/hooks-rs/src/worker_launch.rs#L994-L1017>.\n- Keep the presence check, for a directory committed before launch.\n- Check first how bwrap on Linux treats a denied path that does not exist. The comment at L994 says it binds `/dev/null` there.\n\nIf a write deny cannot work, drop the standing allow for `review:`/`core:` names.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/c57c4b5ea942e61bdc44fa61aef0bd7609c964dd/tools/hooks-rs/src/unreviewed_script.rs#L138-L144>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_skill.rs",
+      "line": "180",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The trailing `remove_dir_all(...).expect(\"remove the nested skill\")` in the new loop does nothing: the next iteration removes the directory itself, and the code after the loop does not need it gone. Either replace it with `skills.assert_allowed(&format!(\"{plugin}:shared\"))` after the removal, as a positive control, or delete it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1997606,
+  "duration_ms": 275162,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 9469,
+    "cache_read": 267303,
+    "cache_creation": 47208,
+    "total": 323992
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 100,
+      "output": 41256,
+      "cache_read": 1330782,
+      "cache_creation": 168645,
+      "cost_usd": 2.0765253999999995
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 3161,
+      "cache_read": 61257,
+      "cache_creation": 34187,
+      "cost_usd": 0.12323520000000002
+    }
+  ],
+  "permission_denials": []
+}
