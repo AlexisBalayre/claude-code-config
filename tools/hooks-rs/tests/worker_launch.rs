@@ -300,16 +300,15 @@ fn credentials(fixture: &Fixture) -> Vec<String> {
     list
 }
 
-/// The hidden names under the main checkout and under every worktree of it.
+/// The hidden names at the top of the main checkout and of every worktree of it. No `**` under
+/// the checkout: it would reach into `.git/`, where `worker-merge` reads refs.
 fn in_every_checkout(fixture: &Fixture) -> Vec<String> {
     let repo = fixture.repo.display();
     let mut list = Vec::new();
     for name in &CREDENTIALS[..HIDDEN] {
+        let name = name.strip_prefix("**/").unwrap_or(name);
         list.push(format!("{repo}/{name}"));
-        // A `**/` name under the main checkout reaches into its worktrees already.
-        if !name.starts_with("**/") {
-            list.push(format!("{repo}/.worktrees/*/{name}"));
-        }
+        list.push(format!("{repo}/.worktrees/*/{name}"));
     }
     list
 }

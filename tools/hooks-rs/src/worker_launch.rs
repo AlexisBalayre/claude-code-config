@@ -136,8 +136,9 @@ const DENIED_READS: [&str; 25] = [
 ];
 
 /// The paths a worker's sandbox hides from reads, as `Read` deny patterns: a deny added to
-/// `.claude/settings.json` must be added here too. The launch denies them in the worktree, the
-/// main checkout and every other worktree, and `worker-merge` leaves such a path to the lead.
+/// `.claude/settings.json` must be added here too. The launch denies them in the worktree and at
+/// the top of the main checkout and of every other worktree, and `worker-merge` leaves such a path
+/// to the lead.
 /// A nested env file is named whole: a glob would hide a tracked `.env.example`.
 pub(crate) const HIDDEN_NAMES: [&str; 8] = [
     ".env*",
@@ -759,12 +760,12 @@ pub fn run(args: &[String]) {
     denied_reads.extend([format!("{work}/private"), format!("{work}/launch")]);
     denied_reads.extend(mcp_files);
     // The relative names above reach the worker's own worktree alone. `.worktrees/*` covers a
-    // worktree made after this launch too.
+    // worktree made after this launch too. No `**` under the root: it would reach into `.git/`,
+    // where a ref named `credentials-x` must stay readable.
     for name in HIDDEN_NAMES {
+        let name = name.strip_prefix("**/").unwrap_or(name);
         denied_reads.push(format!("{root}/{name}"));
-        if !name.starts_with("**/") {
-            denied_reads.push(format!("{root}/.worktrees/*/{name}"));
-        }
+        denied_reads.push(format!("{root}/.worktrees/*/{name}"));
     }
     let tmux = || {
         let mut command = Command::new("tmux");
