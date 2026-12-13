@@ -147,7 +147,7 @@ pub fn shown(bytes: &[u8]) -> String {
 }
 
 /// Write `text` to `out` a line at a time, each as `shown` prints it.
-fn print_lines(out: &mut impl Write, text: &[u8]) -> std::io::Result<()> {
+pub fn print_lines(out: &mut impl Write, text: &[u8]) -> std::io::Result<()> {
     for line in text.split_inclusive(|&byte| byte == b'\n') {
         let line = line.strip_suffix(b"\n").unwrap_or(line);
         // Not println!, which panics once a pipe's reader has quit.

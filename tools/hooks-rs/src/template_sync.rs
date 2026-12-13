@@ -520,6 +520,24 @@ fn sync(tag: &str) -> Result<bool, String> {
         (home, dest)
     };
     comparable(&root, &paths.iter().map(|path| placed(path).1).collect())?;
+    // Before any write, so a run that stops midway has shown them.
+    let held: Vec<_> = paths
+        .iter()
+        .filter(|path| by_hand(path) && before.get(**path) != after.get(**path))
+        .collect();
+    // With no path, git would diff every file.
+    if !held.is_empty() {
+        let mut command = store.command();
+        command.args(["--literal-pathspecs", "diff", "--no-color", "--text"]);
+        command.args(["--no-ext-diff", "--no-textconv", &base, &new, "--"]);
+        command.args(held);
+        let diff = run_git(command, &[])?;
+        println!(
+            "\nThe template changed files that are never written; apply what you want by hand:"
+        );
+        crate::plugin_export::print_lines(&mut std::io::stdout().lock(), &diff)
+            .map_err(|error| format!("stdout: {error}"))?;
+    }
     for path in paths {
         if by_hand(path) || path.to_string_lossy().eq_ignore_ascii_case(LOCK) {
             continue;
@@ -548,27 +566,5 @@ fn sync(tag: &str) -> Result<bool, String> {
         format!("TEMPLATE_TAG={tag}\nTEMPLATE_COMMIT={new}\n").as_bytes(),
     )
     .map_err(|error| format!("{LOCK}: {error}"))?;
-    let mut command = store.command();
-    command.args([
-        "--literal-pathspecs",
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-    ]);
-    command.args(["--no-color", &base, &new, "--"]);
-    let held: Vec<_> = before
-        .keys()
-        .chain(after.keys())
-        .filter(|path| by_hand(path) && before.get(*path) != after.get(*path))
-        .collect();
-    // With no path, git would diff every file.
-    if !held.is_empty() {
-        command.args(held);
-        let shown = run_git(command, &[])?;
-        println!(
-            "\nThe template changed files that are never written; apply what you want by hand:\n{}",
-            String::from_utf8_lossy(&shown)
-        );
-    }
     Ok(clean)
 }

@@ -96,6 +96,9 @@ fn a_clean_merge_keeps_local_edits_and_names_the_new_tag() {
     let out = repo.sync("template-v2");
 
     assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    // No file it never writes changed, so it prints no diff.
+    assert!(!out.stdout.contains("never written"), "{}", out.stdout);
+    assert!(!out.stdout.contains("+upstream"), "{}", out.stdout);
     let merged = repo.read("tools/a.sh").unwrap();
     assert_eq!(merged, "local\ntwo\nthree\nfour\nupstream\n");
     let mode = std::fs::metadata(repo.copy.join("tools/a.sh")).unwrap();
@@ -524,7 +527,8 @@ fn a_release_cannot_remove_the_rule_that_hides_a_file_it_changes() {
 
     let out = repo.sync("template-v2");
 
-    // The rule stays, so the write it would hide is refused.
+    // The rule stays, so the write it would hide is refused, with its removal already shown.
+    assert!(out.stdout.contains("-note ident"), "{}", out.stdout);
     assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
     assert!(out.stderr.contains(".claude/note"), "{}", out.stderr);
     assert_eq!(repo.read(".claude/note").as_deref(), Some("a\n"));
@@ -536,7 +540,8 @@ fn a_release_cannot_remove_the_rule_that_hides_a_file_it_changes() {
 fn a_gitattributes_is_printed_and_never_written() {
     let repo = fixture("sync-attributes", &[("tools/a", "a\n")]);
     // Each rule governs its own file. Through the index, so it converts nothing in the template.
-    let text = ".gitattributes ident\n# $Id: hidden $\n";
+    // An escape a terminal would obey, and a NUL that would make git call the file binary.
+    let text = ".gitattributes ident\n# $Id: hidden $\n\x1b[2K\0\n";
     let blob = fed(&repo.template, &["hash-object", "-w", "--stdin"], text);
     for name in [
         ".claude/.gitattributes",
@@ -563,6 +568,25 @@ fn a_gitattributes_is_printed_and_never_written() {
         assert_eq!(repo.read(name), None, "{name}");
     }
     assert!(out.stdout.contains("+# $Id: hidden"), "{}", out.stdout);
+    assert!(!out.stdout.contains(['\x1b', '\0']), "{:?}", out.stdout);
+}
+
+#[test]
+fn a_removed_gitattributes_is_printed_and_kept() {
+    let files = [
+        (".claude/.gitattributes", "note text\n"),
+        ("tools/a", "a\n"),
+    ];
+    let repo = fixture("sync-attr-removed", &files);
+    git(&repo.template, &["rm", "-q", ".claude/.gitattributes"]);
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let rules = repo.read(".claude/.gitattributes");
+    assert_eq!(rules.as_deref(), Some("note text\n"));
+    assert!(out.stdout.contains("-note text"), "{}", out.stdout);
 }
 
 #[test]
