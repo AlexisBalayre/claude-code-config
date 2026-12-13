@@ -223,7 +223,25 @@ Shared project configuration. Contains:
 - **`permissions.ask`**: operations that need the user each time (merge, rebase, branch deletion, git flags that run a command or write a file)
 - **`hooks`**: wires `claude-hooks` subcommands to lifecycle events
 
-**`settings.local.json`** (gitignored) extends this with personal preferences — additional MCP servers, machine-specific permissions, etc. Copy `settings.local.json.example` to `settings.local.json` to start; it is merged on top of `settings.json`, never replacing it.
+A rule matches the command's text and `*` matches any text, so these rules back up the hooks and miss some spellings. They also catch a command that only quotes one of these words, such as a commit message.
+
+- `git -C * rebase*` asks: the `git -C` form of `git rebase`.
+- `git -C * stash drop*` asks: the `git -C` form of `git stash drop`.
+- `git -C * stash clear*` asks: the `git -C` form of `git stash clear`.
+- `git -C * worktree remove*` asks: the `git -C` form of `git worktree remove`.
+- `gh pr close*` asks.
+- `gh api*-X DELETE*` asks.
+- `gh api*-XDELETE*` asks: the same flag with no space.
+- `gh api*--method DELETE*` asks.
+- `gh api*--method=DELETE*` asks: the same flag with `=`.
+- `cp * *.claude/settings*` asks before a copy onto a settings file, which the `Edit` deny does not cover.
+- `mv *.claude/settings*` asks before a move onto or away from a settings file.
+- `git worktree remove*--force*` is denied.
+- `git worktree remove* -f*` is denied: the short form of `--force`.
+- `git -C * worktree remove*--force*` is denied.
+- `git -C * worktree remove* -f*` is denied.
+
+**`settings.local.json`** (gitignored) extends this with personal preferences: additional MCP servers, machine-specific permissions, etc. Copy `settings.local.json.example` to `settings.local.json` to start; it is merged on top of `settings.json`, never replacing it. The example asks before an issue tracker's MCP write tools, matched by verb (`save_*`, `update_*`, `delete_*`, `create_*`).
 
 ---
 
