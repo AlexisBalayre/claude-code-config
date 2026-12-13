@@ -1,0 +1,168 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T22:34:22.540Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49172517383",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49172517383",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2d451a3a2ca8bf3638d0f496f4cc55567ea106a7",
+  "source": "pr",
+  "pr_number": 420,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "e9c16687cdd264a890c55179fa234b9540f125cf",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "278-291",
+      "description": "The guard runs `git hash-object --stdin --path=<p>` before each write. That process never loads the index, and it sees only the rule files already on disk. `git diff` and `git status` use a different view: when a `.gitattributes` is missing from the worktree, they read it from the index. So any `.gitattributes` the sync deletes still applies to what the user reviews, but the guard never sees it. The same gap covers a rule file whose own lines govern itself.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "523-572",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The held-file diffs (`.gitattributes`, settings.json) are printed only after the write loop. When `put()` refuses a write, the run stops with exit 2 before printing them. That is the case where the template removed the rule hiding a file it changes, and the user never sees that removal.",
+      "body": "**Concern.** This delta makes the printed template diff the only place the user learns what changed in the files the run never writes (every `.gitattributes`, `.claude/settings.json`). That diff is printed only after the write loop and after the lock write:\n\n```rust\n        clean &= apply(&store, &root, &dest, base, read(next)?, found, labels)?;\n    }\n    write_nofollow(&root.join(LOCK), ...)?;\n    let mut command = store.command();\n    ...\n    if !held.is_empty() {\n        command.args(held);\n        let shown = run_git(command, &[])?;\n        println!(\"\\nThe template changed files that are never written; ...\");\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2d451a3a2ca8bf3638d0f496f4cc55567ea106a7/tools/hooks-rs/src/template_sync.rs#L523-L572\n\nAn `Err` from `apply()`, `put()` or `read()` in the loop leaves through `?` at L544 and skips the print block. The case this delta is built around takes exactly that path:\n\n1. A release deletes or edits `.claude/.gitattributes` to drop `note ident`, and changes `.claude/note`.\n2. `by_hand` keeps the rule in the checkout.\n3. `put()` refuses `.claude/note` (L286-291), and `run` exits 2.\n\nThe new test `a_release_cannot_remove_the_rule_that_hides_a_file_it_changes` runs this path and gets exit 2. Its output names `.claude/note` and \"a .gitattributes rule or a filter\". It never shows that the template removed the rule. A re-run fails the same way until the user changes the rule by hand, and the run never shows them that change. A changed settings.json diff is lost the same way on any other stop in the loop. `template-sync.md` says these diffs \"are printed for you to apply\", and on a stop they are not.\n\n**Fix direction.** The held diff depends only on `base`, `new`, `before` and `after`, and all of them exist before the loop. Build and print it before `for path in paths {`. A failing `git diff` then also stops the run before anything is written.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "551-572",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The printed diff of the held files (each .gitattributes and .claude/settings.json) is raw template bytes without --text, so a release can hide or misdraw what the user is told to apply by hand. This skips the repo's own control for exactly this kind of diff.",
+      "body": "**Concern.** This delta makes the printed diff the user's only view of every `.gitattributes` change in a release. Before, those files were written and showed up in the checkout's `git diff`. The template is semi-trusted, but its bytes reach the terminal unescaped and without `--text`:\n\n```rust\n    command.args([\"--no-color\", &base, &new, \"--\"]);\n    ...\n        let shown = run_git(command, &[])?;\n        println!(\n            \"\\nThe template changed files that are never written; apply what you want by hand:\\n{}\",\n            String::from_utf8_lossy(&shown)\n        );\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2d451a3a2ca8bf3638d0f496f4cc55567ea106a7/tools/hooks-rs/src/template_sync.rs#L551-L572\n\nThere are two ways in:\n\n1. **Terminal escapes.** git does not quote diff content lines, and `from_utf8_lossy` keeps every valid control byte. A release can add `* ident` (or `setup.sh -diff`, or a `filter=`) and follow it with a line such as `\\x1b[1A\\x1b[2K# docs`. The terminal erases the rule and draws a harmless comment over it. A user who takes the upstream file whole then gets a rule they never saw.\n2. **Binary detection.** Without `--text`, one NUL byte placed after the real rules makes git print only `Binary files a/.gitattributes and b/.gitattributes differ`. git still applies the attribute lines before it.\n\n**The repo's own control.** `docs/explanation/security-model.md` says the `plugin-export` diff is shown \"as text whatever attributes or config say, with each backslash doubled and each character outside printable ASCII ... escaped\". `plugin_export::show_diff` (`tools/hooks-rs/src/plugin_export.rs` L167-180) passes `--text` and prints through `print_lines`/`shown` (L138-157). `template_sync.rs` already uses `plugin_export::shown` for paths (L122) but not for this diff. The settings.json print had the same gap before this delta. The delta extends it to the attribute rules that decide what `git diff` shows.\n\n**Fix direction.** Add `--text` to the diff args. Print through `plugin_export::print_lines` (made `pub(crate)`) instead of `from_utf8_lossy`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "565",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `!held.is_empty()` guard has no test that fails without it. Remove the guard and a release that changes no held file runs `git diff <base> <new> --` with no pathspec, which prints the whole template diff and the 'never written' header. No test checks stdout when `held` is empty. Every other sync test checks only the exit code or the files on disk.",
+      "body": "**Mutant the suite passes:** delete `if !held.is_empty() {` and its closing brace, so the diff always runs. With no pathspec, `git diff <base> <new> --` prints the whole release under the \"never written\" header.\n\nThe stdout assertions in `tools/hooks-rs/tests/template_sync.rs` all run where `held` is non-empty or does not matter. `a_clean_merge_keeps_local_edits_and_names_the_new_tag` (L79-114) changes no held file but checks only the exit code, the files on disk and the lock.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2d451a3a2ca8bf3638d0f496f4cc55567ea106a7/tools/hooks-rs/src/template_sync.rs#L559-L572\n\n**Closing test.** In `a_clean_merge_keeps_local_edits_and_names_the_new_tag`, after the exit-code assert:\n\n```rust\nassert!(!out.stdout.contains(\"never written\"), \"{}\", out.stdout);\nassert!(!out.stdout.contains(\"+upstream\"), \"{}\", out.stdout);\n```\n\nThe merged `tools/a.sh` contains `upstream`, so the second assert fails when the unfiltered diff prints.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "515-566",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test shows the diff of a removed `.gitattributes` being printed. The `held` filter builds from `before.keys().chain(after.keys())`, so removals are covered. Replace that with `after.keys()` and every test still passes. The new removal test exits 2 before the print, and the print test only adds files. The new doc line promises that removed files are printed too.",
+      "body": "**Mutant the suite passes:** build `held` from `after.keys()` alone, dropping `before.keys()` from the chain at `template_sync.rs` L559-563. A release that deletes a `.gitattributes` would then print nothing, and the user would never learn that a rule was dropped.\n\n- `a_release_cannot_remove_the_rule_that_hides_a_file_it_changes` removes a rule but exits 2 before the print.\n- `a_gitattributes_is_printed_and_never_written` only adds files.\n- `settings_json_is_printed_and_never_written` modifies settings.json, which stays in both trees.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/2d451a3a2ca8bf3638d0f496f4cc55567ea106a7/tools/hooks-rs/tests/template_sync.rs#L515-L566\n\n**Closing test:**\n\n```rust\n#[test]\nfn a_removed_gitattributes_is_printed_and_kept() {\n    let repo = fixture(\"sync-attr-removed\", &[(\".claude/.gitattributes\", \"note text\\n\"), (\"tools/a\", \"a\\n\")]);\n    git(&repo.template, &[\"rm\", \"-q\", \".claude/.gitattributes\"]);\n    repo.release();\n\n    let out = repo.sync(\"template-v2\");\n\n    assert_eq!(out.code, 0, \"{}{}\", out.stdout, out.stderr);\n    assert_eq!(repo.read(\".claude/.gitattributes\").as_deref(), Some(\"note text\\n\"));\n    assert!(out.stdout.contains(\"-note text\"), \"{}\", out.stdout);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "281-282",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The new `put()` comment says \"The run changes no rule file\", but the run still writes each `.gitignore`, which the sort comment at L507-508 calls \"the rule that hides it\". The guard holds only because ignore rules play no part in attributes. Say \"The run never writes a `.gitattributes`\" instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/template-sync.md",
+      "line": "31",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"`.claude/settings.json` and every `.gitattributes`, which says what `git diff` shows, are never written...\": the singular \"which says\" after a plural subject reads as if settings.json says what `git diff` shows. Split it: \"Every `.gitattributes` says what `git diff` shows, so it and `.claude/settings.json` are never written or removed...\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "551",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`--literal-pathspecs` is untested: no fixture path has glob characters. Add `a[b]/.gitattributes` to the loop in `a_gitattributes_is_printed_and_never_written` and assert stdout contains it. Without the flag, `[b]` is read as a character class and the diff for that folder comes out empty.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "565",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `a_gitattributes_is_printed_and_never_written` the three files share one blob, so `+# $Id: hidden` passes when any one path is printed. Dropping `tools/.GitAttributes` or the root file from `held` would still pass. Give each file distinct text and assert each is printed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "532",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_release_cannot_remove_the_rule_that_hides_a_file_it_changes` does not check the lock after exit 2. Assert that `.claude/template.lock` still starts with `TEMPLATE_TAG=template-v1`, so a change that writes the lock before the refusal fails.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.402213,
+  "duration_ms": 318429,
+  "num_turns": 14,
+  "tokens": {
+    "input": 12,
+    "output": 15652,
+    "cache_read": 324315,
+    "cache_creation": 65229,
+    "total": 405208
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 52,
+      "output": 48126,
+      "cache_read": 696179,
+      "cache_creation": 169537,
+      "cost_usd": 2.1453358000000007
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 7628,
+      "cache_read": 87972,
+      "cache_creation": 68704,
+      "cost_usd": 0.2568772
+    }
+  ],
+  "permission_denials": []
+}
