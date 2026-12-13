@@ -1,0 +1,122 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T19:59:49.011Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49156154844",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49156154844",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d443fd0e4a475b6fb6b96f5537c7da6cfb0072fb",
+  "source": "pr",
+  "pr_number": 421,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "b9bb920ce2ca6959d77be45d51a786a3a2de9bbd",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "12, 22-25, 48-54, 91-95",
+      "description": "The poster reopens every entry the model closed unless `namedBy` matches it, but `namedBy` and `MARKER` only recognise one `file:N` or `file:N-M` on each side. Cuts on entries with no line, on multi-range lines, or written with a comma-list location get reopened every round.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "79-95",
+      "description": "`carryOwnerCuts` decides whether a returned entry is the model's copy of a held cut by its exact `file:line` string. When the cut's line has moved, the model's copy is either reopened or kept beside the held entry, so a standing owner cut counts as an open important again.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "89-92",
+      "description": "A model entry that claims a cut or overrule at a held cut's exact `file:line` is removed even when its description differs. Nothing replaces it, so a second finding cut on that line drops out of the ledger and is never checked against its marker again.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "14",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the optional `[.,]?` after the location in MARKER is pinned by no test. Revert: `const MARKER = /^review-(cut|overrule):[ \\t]*`?([^\\s`]+):(\\d+(?:[ \\t]*-[ \\t]*\\d+)?(?:[ \\t]*,[ \\t]*\\d+(?:[ \\t]*-[ \\t]*\\d+)?)*)`?([ \\t]+#\\d+)?/gm;`. Every marker body in owner-cut-utils.test.ts and in comment-requested-review.test.ts ends the location in a space or the end of the line. With `[.,]?` dropped, `review-cut: a.ts:10. #400` no longer reaches `#400`. The cut is then skipped as having no issue, and the held cut is silently released. The suite passes either way.",
+      "body": "**Test adequacy: no test pins the trailing-punctuation branch of `MARKER`.**\n\nThe new grammar keeps one older tolerance explicitly, in `[.,]?`:\n\n```ts\n/^review-(cut|overrule):[ \\t]*`?([^\\s`]+):(\\d+(?:…)*)`?[.,]?([ \\t]+#\\d+)?/gm\n```\n\nThe old grammar had the same tolerance implicitly, and its comment said \"whatever follows (a comma, a full stop) is not part of the lines\". If someone drops `[.,]?`, here is what happens to `review-cut: a.ts:10. #400` (or `a.ts:10, #400`):\n\n1. The issue group fails to match.\n2. `if (verb === \"cut\" && !issue) continue;` skips the marker.\n3. `carryOwnerCuts` reopens the owner's cut and drops it from the held set.\n\nThe suite still passes. Every marker body in `test/unit/owner-cut-utils.test.ts` and in `test/integration/comment-requested-review.test.ts` (L174) ends the location with a space or the end of the line.\n\n**Suggested tests** (in the `reads every range of a location list %s` `it.each`, which reuses its expected value):\n\n```ts\n[\"with a trailing full stop\", marker(\"cut\", \"`a.ts:12, 40-42`. #400\")],\n[\"with a trailing comma\", marker(\"cut\", \"a.ts:12, 40-42, #400\")],\n```\n\nAlso add one test for the overrule:\n\n```ts\nexpect(standingMarkers(conversation(marker(\"overrule\", \"a.ts:10.\")))).toEqual([\n  { file: \"a.ts\", from: 10, to: 10, resolution: \"overruled\" },\n]);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/d443fd0e4a475b6fb6b96f5537c7da6cfb0072fb/tools/review/src/owner-cut.utils.ts#L13-L14",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "50-55, 92-95",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A marker names lines, not a finding. So if the model calls an open finding \"cut\" and its lines overlap a marker the owner wrote for a different finding in the same file, that cut stands with no marker of its own, and once recorded it is held while the other marker stands. This is the design limit of a `file:line` marker, which the test \"keeps the first cut of another finding on a held cut's line\" builds in.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/review/src/owner-cut.utils.ts",
+      "line": "64-66, 83-97",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "A held cut now matches by file and description only, so a different open important in the same file with the same description is dropped as a \"copy\" and never counted again. It never comes back.",
+      "refutation": "The filter only runs on the round's `prior_importants`, never on new `findings`. To collide, two distinct prior importants in one file would need byte-identical descriptions, but the protocol merges same-description findings by root cause within a round and forbids re-raising a prior important across rounds. In this protocol a byte-identical description in one file is the same finding, and the prior round asked for exactly this file+description key so a cut survives a moved line."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9108215,
+  "duration_ms": 231620,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 10703,
+    "cache_read": 340666,
+    "cache_creation": 54565,
+    "total": 405950
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 66,
+      "output": 32802,
+      "cache_read": 754232,
+      "cache_creation": 140507,
+      "cost_usd": 1.6733804
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 7595,
+      "cache_read": 208891,
+      "cache_creation": 56212,
+      "cost_usd": 0.2374411
+    }
+  ],
+  "permission_denials": []
+}
