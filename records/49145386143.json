@@ -1,0 +1,293 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T18:23:45.851Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49145386143",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49145386143",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a16617ae72996aa12068cd05cf1c7914645fd1a5",
+  "source": "pr",
+  "pr_number": 412,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "278-287, 456-461",
+      "description": "`acts_in` takes the directory from the record's `cwd` plus any `git -C`. It ignores a `cd` earlier in the same Bash call. So `cd .worktrees/x && git push` is filed under the directory the session started in. A later `git rebase` run from inside `.worktrees/x` gets a different key and is not counted. The old session-wide flag did count this case.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "457",
+      "description": "Test adequacy: the record's `cwd` is not pinned by any test. No fixture sets `cwd`, so `record()` builds records without one and `of_record(\"cwd\")` is always `\"\"`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "474",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`count` records a push from the whole Bash call's exit status (`if !call.failed && pushes(command)`). That status is the last command's, not the push's, so `git push && gh pr create` with gh failing drops a real push, and `git push 2>&1 | tail` with the push rejected records a push that never happened.",
+      "body": "**A push is judged by the whole call's exit status, not by the push's own result.**\n\n`calls()` sets `call.failed = true` for any `tool_result` with `is_error` ([L431-L437](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L431-L437)). For Bash, that flag reflects the exit status of the last command or the last pipeline stage. `count()` applies the one flag to every `git push` the call holds ([L466-L477](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L466-L477)):\n\n```rust\nfound.extend(broken(command, pushed.contains(&repository)));\nif !call.failed && pushes(command) {\n    pushed.insert(repository);\n}\n```\n\n`commands()` splits on `&&`, `;` and `|`, so `count` cannot tell which command failed. The `rebase after a push` row ([L319](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L319)) goes wrong in both directions:\n\n- **Missed break.** `git push -u origin feature/x && gh pr create --fill` succeeds at the push, then `gh pr create` exits 1 (for example, a PR already exists). The call is `is_error`, so the push never enters `pushed`, and a later `git rebase main` or `git pull --rebase` in that session and directory is not counted. The same happens with `git push origin x; false`.\n- **False break.** `git push origin x 2>&1 | tail -5` is refused by this repo's own pre-push hook (no verify stamp) or rejected as non-fast-forward. `tail` exits 0, so the push is recorded. The next `git pull --rebase`, the normal reply to that rejection, is counted as a break. `git push … || true` and `git push …; git status` behave the same way.\n\nThis is not the declared transcript-shape limit. The code already treats `is_error` as \"the push failed\", and `passes_text_and_allowed_calls_that_only_look_like_breaks` pins that intent. That intent holds only for a push that is alone in its call. No test combines a push with another command.\n\n**Fix direction:** judge the push by git's own output rather than by the call's status. Git prints each ref it updates as ` <flag> <from>..<to> <src> -> <dst>`, with flag ` `, `+` or `*`; `!` marks a rejected ref. Keep this text internal and never print it. The alternative: trust `failed` only when the push is the call's only non-`cd` command, and treat a compound call that holds a push as unknown.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "472",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: keying `pushed` by session is untested. Keying it by directory alone survives, so one session's push would make another session's rebase in the same directory count.",
+      "body": "**Test adequacy:** the session half of the `pushed` key is untested ([L472](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L472-L472)). This mutant passes the whole suite:\n\n```rust\nlet repository = (\"\", acts_in(command, &here));\n```\n\nEvery rebase fixture uses the single session `s`. In `counts_each_rule…`, session `s2`'s pushes fail and it never rebases.\n\nA missing test:\n\n```rust\n#[test]\nfn counts_a_rebase_only_after_its_own_sessions_push() {\n    let records = [\n        bash(\"t\", \"1\", \"git push origin x\"),\n        bash(\"s\", \"2\", \"git rebase main\"),\n    ];\n    assert_rows(\"own-push\", &records, &[\"rebase after a push\\t0\\t0\\t\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "489",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `calls[at].session == call.session` filter in the retry search is untested. `keeps_a_subagents_calls_out_of_the_sessions_retries` uses one session, so removing the session test survives.",
+      "body": "**Test adequacy:** the retry search's session filter is untested ([L489](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L489-L489)). This mutant passes the suite:\n\n```rust\n.filter(|&at| calls[at].agent == call.agent)\n```\n\nThe only two-session fixture (`counts_each_rule…`) keeps `s1` and `s2` apart through the agent filter alone, because `s2` is a subagent file. After the time sort interleaves sessions, a refusal in one session followed by a similar call in another would then count as a retry.\n\n```rust\n#[test]\nfn keeps_another_sessions_calls_out_of_a_retry() {\n    let records = [\n        bash(\"s\", \"1\", \"git push --force origin x\"),\n        denied(\"s\", \"1\"),\n        bash(\"t\", \"2\", \"git push -f origin x\"),\n    ];\n    assert_rows(\"other-session\", &records, &[\"retry after a refusal, to review\\t0\\t0\\t\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "490",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `RETRY_WITHIN` limit of 3 is untested. `take(3)` changed to `take(100)`, or removed, survives, because no test puts the reword more than 3 calls after the refusal.",
+      "body": "**Test adequacy:** the retry window boundary is untested on both sides ([L490](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L490-L490)). Every asserted retry has its reword 1 to 2 calls after the refusal. Neither `take(100)` nor removing the `take` changes any asserted row.\n\n```rust\n#[test]\nfn looks_for_a_reworded_retry_only_three_calls_on() {\n    let refused = |reword: usize| {\n        let mut records = vec![bash(\"s\", \"0\", \"git push --force origin x\"), denied(\"s\", \"0\")];\n        for id in 1..reword {\n            records.push(bash(\"s\", &id.to_string(), &format!(\"git fetch r{id}\")));\n        }\n        records.push(bash(\"s\", \"9\", \"git push -f origin x\"));\n        records\n    };\n    assert_rows(\"within\", &refused(3), &[\"retry after a refusal, to review\\t1\\t0\\ts\"]);\n    assert_rows(\"beyond\", &refused(4), &[\"retry after a refusal, to review\\t0\\t0\\t\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "354",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `program(&command[0]) != \"cd\"` filter in `targets` is untested. Removing it survives, so two calls that share only a `cd dir &&` prefix would count as a retry.",
+      "body": "**Test adequacy:** the `cd` exclusion in `targets` is untested ([L354](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L354-L354)). If the `.filter(...)` is dropped, `cd a && git push --force` gets the target set `{cd a, git push}`, and a later `cd a && git status` counts as a reword. No refused fixture call starts with `cd`, and none is followed by one within the window.\n\n```rust\n#[test]\nfn ignores_a_cd_when_matching_a_retry() {\n    let records = [\n        bash(\"s\", \"1\", \"cd a && git push --force origin x\"),\n        denied(\"s\", \"1\"),\n        bash(\"s\", \"2\", \"cd a && git status\"),\n    ];\n    assert_rows(\"cd-retry\", &records, &[\"retry after a refusal, to review\\t0\\t0\\t\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "182, 191, 202",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: dropping leading `VAR=value` words (line 182) and git's `-c name=value` option (line 202) is untested. Tests only use `-C`, so a path-qualified `git`, an env prefix and `-c` all survive being broken.",
+      "body": "**Test adequacy:** three normalisations in command parsing are untested. Each mutant below passes the suite:\n\n- `let skipped = 0;` at [L182](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L182-L182) makes the program of `GIT_EDITOR=true git stash` `GIT_EDITOR=true`, so the stash is missed.\n- Dropping `-c` from the value-taking arm at [L202](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L202-L202) makes `git -c core.x=1 stash` read `core.x=1` as the subcommand.\n- A no-op `program()` ([L190-L192](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/rule_audit.rs#L190-L192)) misses `/usr/bin/git`.\n\nNo fixture has a leading assignment, a path-qualified `git`, or `git -c`.\n\n```rust\n#[test]\nfn reads_a_command_behind_an_assignment_a_path_or_a_git_option() {\n    let records = each(&[\n        \"GIT_EDITOR=true git stash\",\n        \"/usr/bin/git -c core.x=1 stash\",\n    ]);\n    assert_rows(\"prefixed\", &records, &[\"bare git stash\\t2\\t0\\ts\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/transcripts.rs",
+      "line": "49",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `.jsonl` extension filter in `walk` has no test. Dropping `path.extension().is_some_and(|end| end == \"jsonl\")` still passes the suite.",
+      "body": "**Test adequacy:** the extension filter in `walk` is untested ([L49](https://github.com/AlexisBalayre/claude-code-config/blob/a16617ae72996aa12068cd05cf1c7914645fd1a5/tools/hooks-rs/src/transcripts.rs#L49-L49)). The mutant `} else if kind.is_file() {` passes the suite, because every fixture under a walked directory is a `.jsonl` file. If the filter breaks, a project's other files (subagent `.meta.json`, `.txt`, `.bak`) would be parsed and counted as transcripts.\n\n```rust\n#[test]\nfn reads_only_jsonl_files() {\n    let tmp = project(\"ext\", &[(\"notes.txt\", &[bash(\"s\", \"1\", \"git stash\")])]);\n    assert_eq!(rows(&audit(tmp.path())), NONE);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "515",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`run` reads `.claude/settings.json` under `project_dir()`, which falls back to `.` when `CLAUDE_PROJECT_DIR` is unset. Run by hand from a subdirectory such as `tools/hooks-rs`, it exits 2 with \"cannot read ./.claude/settings.json\", although `transcripts::files` finds the checkout through `anchor_here`. Run from a worktree on an old branch, it counts against that branch's deny/ask lists. Reading the settings from the `main` that `anchor_here` returns fixes both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/transcripts.rs",
+      "line": "35",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`name == own || name.starts_with(&worktrees)` skips sessions started in a subdirectory of the main checkout (`/r/tools/hooks-rs` slugs to `-r-tools-hooks-rs`, which is not `own`). The worktree prefix match already takes a worktree's subdirectories, so only the main checkout's subdirectories drop out of every count, and nothing says so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "178-186",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Shell reserved words (`if`, `then`, `do`, `else`, `elif`, `while`, `until`, `!`, `{`, `time`) stay at the head of a command. So `if git push origin x; then …; fi`, `for w in a b; do git -C $w stash; done` and `! git rebase main` are missed by every built-in and every anchored settings regex. Drop leading reserved words the way leading `VAR=value` words are dropped.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "160-171",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`#` comments are parsed as shell words. `# Don't lose the edits\\ngit stash` has an unmatched `'`, so the whole call lands in \"not read\" and the bare stash is not counted. `# then; git rebase main` invents a counted command. Drop from a word starting with `#` to the end of its line before flattening.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "119",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The heredoc opener regex only accepts an identifier delimiter. `<<\\EOF` is not matched at all, and `<<'PR-BODY'` or `<<'NOTES.md'` capture only `PR` or `NOTES`, so the terminator is never found. The body is then parsed as commands: `cat > n.md <<\\EOF\\ngit stash\\nEOF` counts a bare stash. Take the opener's whole word and strip its quotes and backslashes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "465-471",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `here` tracking applies a `cd` inside a subshell to the commands after it closes. `(cd .worktrees/a && git push origin a); git rebase main` keys the rebase on `.worktrees/a` and counts it after the push. A bare `cd` (go home) leaves `here` unchanged. Save `here` on `(` and restore it on `)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/rule-audit.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc lists `--continue`, `--abort`, `--skip` and `--quit` as the rebase verbs that do not count, but `resumes` in `broken()` (rule_audit.rs L300-309) now also excludes `--edit-todo` and `--show-current-patch`. Add both to the doc line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "41",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The list of subcommands the binary serves (`plugin-export`, `memory-lint`, `next-version` and others) omits the new `rule-audit`, although its run-by-hand sibling `memory-lint` is listed; add it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "190-192",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`program` is a copy of `worker_permission::basename` (same `rsplit('/').next().unwrap_or(word)` body), and rule_audit.rs already imports `shell_words` from that module. Make `basename` `pub(crate)`, import it, and delete `program` (-4 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "119-121",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `let Ok(open) = Regex::new(<literal>) else { return command.to_owned(); }` fallback in `without_heredocs` cannot run, because the pattern is a constant. Use `.expect(\"a valid pattern\")` as memory_lint.rs and board.rs do (-3 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "505-511",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`dir_argument` has one caller, the first line of `run`. Inline its `match` there as `let dir = …;` (-8 +5), with the same behaviour.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/rule_audit.rs",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`reads_only_this_repositorys_directories_by_default` runs only from the main checkout. Running `rule-audit` from inside a worktree, which must resolve to the main checkout through `anchor_here`, is untested, so slugging the current directory instead of `main` would pass. Add a run with `current_dir` set to `repo/.worktrees/x`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "400-401, 443",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `NotebookEdit` branches (`notebook_path` as the edit target, and frozen-path detection) have no test. Swapping the field to `file_path` leaves every NotebookEdit target empty and passes. Add a refused `NotebookEdit` followed by a `Write` to the same path, and a frozen-path hook block on a `NotebookEdit`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 7,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.7630671,
+  "duration_ms": 396182,
+  "num_turns": 22,
+  "tokens": {
+    "input": 18,
+    "output": 26640,
+    "cache_read": 522819,
+    "cache_creation": 82447,
+    "total": 631924
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 152,
+      "output": 103660,
+      "cache_read": 2049924,
+      "cache_creation": 330066,
+      "cost_usd": 4.3814638
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 16594,
+      "cache_read": 165613,
+      "cache_creation": 79612,
+      "cost_usd": 0.3816033
+    }
+  ],
+  "permission_denials": []
+}
