@@ -1,0 +1,169 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T21:37:26.676Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49166525443",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49166525443",
+  "actor": "AlexisBalayre",
+  "commit_sha": "26101d8fa50b207c33e7a6032cfdcf9bc724ce19",
+  "source": "pr",
+  "pr_number": 432,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "170",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the name-character filter `c.is_ascii_alphanumeric() || c == '_'` in `named_variables` is only exercised with names that are all upper-case letters and underscores. Mutant: replace it with `c.is_ascii_uppercase() || c == '_'`, or with `c.is_ascii_alphabetic() || c == '_'`. A lowercase name such as `${my_token}` would then stay readable in the sandbox, as would a name with a digit after its first character such as `${S3_KEY}`. Both new tests still pass. `a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands` and `an_mcp_config_naming_no_hidden_variable_adds_no_credentials_setting` in `tools/hooks-rs/tests/worker_launch.rs` use only `[A-Z_]+` names. The one digit is the leading one in `${1ST}`, which is meant to be skipped. This character class decides which secrets get hidden, so it is a filter.",
+      "body": "**Test adequacy: the tests never try a lowercase name or a name with a digit inside it.**\n\nThe filter at [`src/worker_launch.rs#L168-L186`](https://github.com/AlexisBalayre/claude-code-config/blob/26101d8fa50b207c33e7a6032cfdcf9bc724ce19/tools/hooks-rs/src/worker_launch.rs#L168-L186) accepts any ASCII alphanumeric or `_`:\n\n```rust\n.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))\n```\n\nThe two new tests ([`tests/worker_launch.rs#L1640-L1684`](https://github.com/AlexisBalayre/claude-code-config/blob/26101d8fa50b207c33e7a6032cfdcf9bc724ce19/tools/hooks-rs/tests/worker_launch.rs#L1640-L1684)) only use `[A-Z_]+` names. The one digit is the leading `1` in `${1ST}`, which gets skipped under either filter. So narrowing the filter to `is_ascii_uppercase` or `is_ascii_alphabetic` passes both tests, yet it would leave `${my_token}` or `${S3_KEY}` readable to the worker's sandboxed commands. This character class decides which secrets get hidden.\n\n`docs/conventions/testing.md` says: \"One reason to fail per test; name tests by the behaviour they pin down.\" So this belongs in a new test rather than in the existing config. Here is one that passes on this head and catches both mutants. `BTreeSet` order puts `S3_KEY` before `my_token`. `${a-b}` is a negative case, and the object inside an array exercises the nested walk.\n\n```rust\n#[test]\nfn a_lowercase_name_and_a_digit_inside_a_name_are_hidden_too() {\n    let fixture = Fixture::new(\"mcp-env-chars\");\n    fixture.worktree(\"issue-1\");\n    let config = r#\"{\"mcpServers\":{\"t\":{\"command\":\"x\",\"args\":[{\"k\":\"${my_token}\"},\"${S3_KEY:-}\",\"${a-b}\"]}}}\"#;\n    fixture.project_env(&format!(\"WORKER_MCP_CONFIG='{config}'\\n\"));\n    let settings = fixture.settings(&[\"w5-1\"]);\n    assert_eq!(\n        settings[\"sandbox\"][\"credentials\"][\"envVars\"],\n        json!([\n            {\"name\": \"S3_KEY\", \"mode\": \"deny\"},\n            {\"name\": \"my_token\", \"mode\": \"deny\"},\n        ])\n    );\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1113-1121",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `XDG_` and `AGENT_` prefix exemptions also leave readable any config secret that happens to share the prefix (e.g. `${AGENT_API_KEY}`, `${XDG_SECRET}`); the launch sets only seven `AGENT_*` names (AGENT_WORKER, AGENT_LEAD, AGENT_WORK, AGENT_WORKTREE, AGENT_GH_REPO, AGENT_APPROVED_PLANS, AGENT_GIT_COMMON_DIR), so listing those and the standard XDG base-directory names exactly would keep the intent. worker-launch.md already declares `XDG_*` and `AGENT_*` as never unset, so this is a further case of a declared limit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "165-185",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`named_variables` stops a name at the first non-`[A-Za-z0-9_]` character and drops digit-led names. Claude Code's MCP expander is understood to take everything up to `}` (split at `:-`), so `${MY-TOKEN}`, `${svc.key}`, `${TÖKEN}` or `${1ST}` would still be expanded for the server but get no deny entry and stay readable to sandboxed commands (fail-open, unusual names only; rests on Claude Code internals). Refusing the launch on such a `${...}` body would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "163-164",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The doc comment on `named_variables` says the two forms are expanded \"a default's own names included\", but Claude Code's expander is understood to stop at the first `}`, so in `${A:-${B}}` it does not expand `B`; the parser hiding `B` only over-hides (harmless), but the comment and the `FALLBACK_TOKEN` test case describe a nested expansion Claude Code does not perform (rests on Claude Code internals).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "26",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The residual-readable list omits that claude itself holds every hidden variable in its own environment (it expands them), and its Read/Grep tools run outside the sandbox; on Linux `/proc/self/environ` would expose them, and neither `DENIED_READS` nor `worker-settings.json` denies `Read(//proc/**)` (reads outside the worktree do go through `worker-permission` to the lead). Add `//proc` to the worker's Read denies, or name this path in the doc.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1640",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A few config shapes reach `named_variables` without a test: an object inside an array (`args: [{\"k\":\"${X}\"}]`), an empty default `${VAR:-}`, and non-expansion forms such as `${NAME-x}` / `${NAME:+x}`; the test proposed on the line-170 finding covers all three.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1640-1668",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands` pins five behaviours (expanded fields, nested default, dedupe, never-hidden names, non-expansions) across two config sources in one test, against `docs/conventions/testing.md`'s \"One reason to fail per test; name tests by the behaviour they pin down\"; defensible given the single fixture.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "117-119",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment says variables are unset \"ordinary shell ones aside\", but the code also exempts every `XDG_*` and `AGENT_*` name, which are not ordinary shell variables; the pointer to worker-launch.md covers it, so this is wording looseness only.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1122-1128",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `if !hidden.is_empty()` guard could go (the sibling `allowedDomains`/`allowRead` calls already write empty arrays), saving ~2 lines plus the no-variable test, at the cost of writing `sandbox.credentials.envVars: []`; keep it if Claude Code rejects an empty `credentials` or the PR's \"same settings as before\" claim matters.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "Quality reviewer could not read `docs/workflow.md` via `git show HEAD:` (bwrap error on `.git/config.worktree.lock`) and did not read the `ci-and-agent-config` skill checklist, so a stale MCP-credential claim in docs/workflow.md lines 78/108 was not fully ruled out."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8952123000000003,
+  "duration_ms": 276174,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 18619,
+    "cache_read": 370644,
+    "cache_creation": 61403,
+    "total": 450680
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 86,
+      "output": 53888,
+      "cache_read": 1305738,
+      "cache_creation": 171307,
+      "cost_usd": 2.3799956
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 15047,
+      "cache_read": 402432,
+      "cache_creation": 129763,
+      "cost_usd": 0.5152167000000001
+    }
+  ],
+  "permission_denials": []
+}
