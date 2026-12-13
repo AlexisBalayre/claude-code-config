@@ -3008,6 +3008,54 @@ fn a_tick_counts_only_the_live_panes_the_launcher_recorded() {
 }
 
 #[test]
+fn a_given_title_lands_on_the_window_with_no_tracker_read_and_is_no_claude_argument() {
+    let fixture = Fixture::new("title-given");
+    fixture.capped(2, 0);
+    // A title that opens like a command is the launcher's, not claude's.
+    let out = fixture.launch(&["--queue", "w5-1", "--title", "/tmp is full;"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let set = format!(
+        "-S {} set-option -w -t %7 @worker_title /tmp is full",
+        fixture.socket()
+    );
+    assert!(
+        fixture.tmux_log().contains(&set),
+        "{:?}",
+        fixture.tmux_log()
+    );
+    assert_eq!(fixture.record(&fixture.root.join("gh.log")), "");
+    let args = fixture.claude_args();
+    assert!(
+        !args
+            .iter()
+            .any(|arg| arg == "--title" || arg == "/tmp is full;"),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn a_queued_launch_keeps_its_title_for_the_tick() {
+    let fixture = Fixture::new("title-queued");
+    fixture.capped(1, 1);
+    let out = fixture.launch(&["--queue", "w5-1", "--title", "Fix T-1"]);
+    assert_eq!(
+        (out.code, fixture.queue().as_str()),
+        (0, "[\"w5-1\",\"--title\",\"Fix T-1\"]\n"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_title_with_no_text_refuses_before_any_worktree() {
+    let fixture = Fixture::new("title-bare");
+    let out = fixture.launch(&["w5-1", "--title"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("--title"), "{}", out.stderr);
+    assert!(!Path::new(&fixture.tree("issue-1")).exists());
+}
+
+#[test]
 fn a_tick_with_nothing_queued_does_nothing() {
     let fixture = Fixture::new("tick-empty");
     let out = fixture.tick();
