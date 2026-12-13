@@ -40,7 +40,7 @@ behaving: claude-code-action restores startup-read config (`.claude/`, `CLAUDE.m
 `.mcp.json`, …) from the base branch before the model starts (the workflow extends this to
 `AGENTS.md`), preserving the PR's copies unexecuted under `.claude-pr/` (`AGENTS.md`'s under
 `.claude-pr-agents/`), both of which the model may not read; `bin/strip-pr-context.sh` removes
-the PR's symlinks, nested `CLAUDE.md` and `.claude/`, and local `origin/*` refs, and takes
+the PR's symlinks, nested `CLAUDE.md`, `AGENTS.md` and `.claude/`, and local `origin/*` refs, and takes
 `docs/conventions/` from the merge base; reviewers read the PR's versions with `git show HEAD:<path>`;
 the model's permissions come from managed settings written before it starts, which discard
 every repo and skill grant and allow only read verbs, with no `git checkout`/`git fetch`
