@@ -1,0 +1,212 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T17:36:22.643Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49140984571",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49140984571",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f6ee81d33147141a4adbf249f617df66060626d9",
+  "source": "pr",
+  "pr_number": 412,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "c64c55a1b02701cbecc78c26ca3d65ee9dc85b37",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "393-434, 448-456",
+      "description": "Per-session state (`pushed`, and the retry lookahead) starts fresh for every transcript file. Copied records are credited to whichever file sorts first by path. So a rebase after a push and a retry after a refusal are missed whenever the session's history is split across two files. Which case is hit depends on the random order of the files' UUID names.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "416-432",
+      "description": "One later call is counted once as a retry for each refused call whose window reaches it. A refused call repeated word for word and refused again, followed by a reworded call, puts 2 attempts for that one call in the `retry after a refusal, to review` row.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "267-269, 404-408",
+      "description": "The \"rebase after a push\" row counts calls that rewrite no pushed commit. Any later rebase in the session counts, even on a branch that was never pushed. `git rebase --continue/--abort/--skip` each count as another attempt. Pulls using `--rebase=<mode>` are missed.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "317-327",
+      "description": "Test adequacy: the list-of-text-blocks branch of `text()` is never run. Every fixture builds `content` as a plain string (`errored()` in the tests).",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "95-101",
+      "description": "Test adequacy: `SETTINGS` has only `Bash(x*)` and `Bash(x *)` forms.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "276",
+      "description": "Test adequacy: only `--force` is tested as a forced worktree remove. `git worktree remove -f ../x` and `-ff` are untested.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "278-287, 456-461",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`acts_in` takes the directory from the record's `cwd` plus any `git -C`. It ignores a `cd` earlier in the same Bash call. So `cd .worktrees/x && git push` is filed under the directory the session started in. A later `git rebase` run from inside `.worktrees/x` gets a different key and is not counted. The old session-wide flag did count this case.",
+      "body": "**The push/rebase key ignores a `cd` earlier in the same call.**\n\nThe key is `(session, acts_in(command, &call.cwd))` ([L456-L461](https://github.com/AlexisBalayre/claude-code-config/blob/f6ee81d33147141a4adbf249f617df66060626d9/tools/hooks-rs/src/rule_audit.rs#L456-L461)). `call.cwd` comes from the `tool_use` record, so it is where the session stood *before* the call ran. `acts_in` ([L278-L287](https://github.com/AlexisBalayre/claude-code-config/blob/f6ee81d33147141a4adbf249f617df66060626d9/tools/hooks-rs/src/rule_audit.rs#L278-L287)) adds only a `-C` path:\n\n```rust\nfor command in &call.commands {\n    let repository = (call.session.as_str(), acts_in(command, &call.cwd));\n```\n\n`commands()` splits `cd .worktrees/x && git push` into two commands, and nothing carries the `cd` forward to the next one.\n\n- **Missed count (a regression from the session-wide flag).** A main session runs `cd /repo/.worktrees/x && git push origin feature/x`, and the `cd` carries over. The push is filed under `/repo`. The next call, `git rebase origin/main`, records `cwd` = `/repo/.worktrees/x`, so the keys differ and the rebase is not counted. Before this delta it was. `cd <worktree> && git …` is a form this repo's docs use (`docs/workflow.md`, `docs/explanation/claude-code-practices.md`: \"Chain with `&&` or use `git -C`\").\n- **False count.** `cd a && git push && cd ../b && git rebase main` in one call files both commands under the record's `cwd`, so the rebase in `b` counts as after a push.\n\nThis is not the PR's declared transcript-shape limit: the miss happens even when `cwd` is exactly right. The new test `counts_a_rebase_only_where_commits_were_pushed_from` covers only the `-C` form.\n\n**Fix direction:** carry a running directory through `call.commands`. Start it at `call.cwd`, set `here = here.join(arg)` on each `cd <arg>` (`Path::join` already lets an absolute path replace it), and pass `here` to `acts_in`. A subdirectory of the same repository still gets its own key; if that stays, the doc line (\"pushed from the same directory\") should say so.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "457",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the record's `cwd` is not pinned by any test. No fixture sets `cwd`, so `record()` builds records without one and `of_record(\"cwd\")` is always `\"\"`.",
+      "body": "**Test adequacy:** half of the new `pushed` key is untested. No fixture in `tools/hooks-rs/tests/rule_audit.rs` sets `cwd`: `record()` ([tests L15-L17](https://github.com/AlexisBalayre/claude-code-config/blob/f6ee81d33147141a4adbf249f617df66060626d9/tools/hooks-rs/tests/rule_audit.rs#L15-L17)) builds `{type, sessionId, message}`, and every helper goes through it. So `of_record(\"cwd\")` is always `\"\"`, and the key reduces to the `-C` path alone.\n\nThe mutant below passes the whole suite ([L457](https://github.com/AlexisBalayre/claude-code-config/blob/f6ee81d33147141a4adbf249f617df66060626d9/tools/hooks-rs/src/rule_audit.rs#L457)):\n\n```rust\nlet repository = (call.session.as_str(), acts_in(command, \"\"));\n```\n\nIn that mutant a push from one session directory and a rebase from another count as one repository: the case the commit claims to fix (\"count a rebase only where commits were pushed from\").\n\nA missing test, in the file's style next to `at`:\n\n```rust\nfn in_dir(mut record: Value, cwd: &str) -> Value {\n    record[\"cwd\"] = json!(cwd);\n    record\n}\n\n#[test]\nfn counts_a_rebase_only_from_the_directory_pushed_from() {\n    let records = [\n        in_dir(bash(\"s\", \"1\", \"git push origin x\"), \"/work/a\"),\n        in_dir(bash(\"s\", \"2\", \"git rebase main\"), \"/work/b\"),\n        in_dir(bash(\"s\", \"3\", \"git rebase main\"), \"/work/a\"),\n    ];\n    assert_rows(\"cwd\", &records, &[\"rebase after a push\\t1\\t0\\ts\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "300-302",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`resumes` skips `--continue`, `--abort`, `--skip` and `--quit`, but `git rebase --edit-todo` and `--show-current-patch` also act on a rebase already running. An agent fixing a conflict after a push that runs `git rebase --show-current-patch` is counted as a second rebase after the push. Add both to the list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "279-287",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `pushed` key is a raw joined `Path`, so one repository under two spellings gets two keys and a rebase after the push is missed: `git -C . push` then `git rebase` (keys `<cwd>/.` vs `<cwd>`), or `git -C /abs/x push` then `git rebase` from cwd `/abs/x` with a trailing-slash or `..` difference. Normalise the path (or pin the intended behaviour with a test).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/rule_audit.rs",
+      "line": "498-507",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `--quit` in the `resumes` list (rule_audit.rs L300-302) is pinned by no test; the `there` list covers only `--continue`, `--abort` and `--skip`, so dropping `\"--quit\"` passes the suite. Add `\"git -C ../other rebase --quit\"` to `there`; the expected count stays 2.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "510",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A call with no `timestamp` has `time == \"\"` and sorts before every stamped call, so a session whose files mix stamped and unstamped records has the unstamped calls hoisted to the front, flipping push/rebase and refusal/retry order. No test covers a mix; this sits within the PR's declared limit on unverified `timestamp` shapes, so pin whichever order is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/rule-audit.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new line says a rebase counts \"when the same session had pushed from the same directory\", but the code also excludes dry-run and delete pushes (`pushes()`: `--dry-run`, `-n`, `--delete`, `-d`, `:ref`) and takes the directory as the session cwd joined with any `-C` path. Suggested wording: \"pushed commits from the same directory (a `-C` path counts; a dry-run or delete push does not)\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "47-49",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new comment on `Call.cwd`, `// The directory the session stood in.`, restates the field name; `docs/conventions/core.md` §Comments: \"A comment whose removal wouldn't confuse a future reader should not exist.\" Delete it (the `agent` and `time` comments carry a real WHY and stay).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "264-287",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new `pushes` and `acts_in` helpers each have one caller, in `count`. `docs/conventions/core.md` §Altitude allows a single-caller helper only with a second caller or a prescribing convention; both carry real logic, so this is a keep-or-inline call for the author rather than a clear cut.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/rule_audit.rs",
+      "line": "487-508",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`counts_a_rebase_only_where_commits_were_pushed_from` asserts two scenarios (\"elsewhere\" and \"there\") in one test, and `counts_across_a_sessions_files_in_time_order` asserts two rows; `docs/conventions/testing.md`: \"One reason to fail per test; name tests by the behaviour they pin down.\" Split each into two tests.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.5862151000000002,
+  "duration_ms": 190780,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 12461,
+    "cache_read": 313019,
+    "cache_creation": 59735,
+    "total": 385227
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 36,
+      "output": 24330,
+      "cache_read": 474498,
+      "cache_creation": 109231,
+      "cost_usd": 1.3070036000000003
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 10928,
+      "cache_read": 115535,
+      "cache_creation": 63332,
+      "cost_usd": 0.2792115
+    }
+  ],
+  "permission_denials": []
+}
