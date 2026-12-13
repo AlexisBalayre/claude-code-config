@@ -223,6 +223,25 @@ fn with_no_plans_file_named_the_state_directorys_line_goes() {
     );
 }
 
+#[test]
+fn a_plans_file_it_cannot_rewrite_stops_the_removal_with_its_path() {
+    let fixture = Fixture::new("plans-stuck");
+    fixture.worktree("w");
+    fixture.merged_pr_ships_every_branch();
+    let plans = fixture
+        .tmp
+        .path()
+        .join("home/.agent-work/clone/approved-plans");
+    std::fs::create_dir_all(&plans).expect("put a directory in the way");
+    let out = fixture.remove(&["w"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.text().contains(&plans.display().to_string()),
+        "{}",
+        out.text()
+    );
+}
+
 /// Run `--merged` over three directories git lists as no worktree, as a merged worker's
 /// open session leaves them: one empty, one holding a file, one holding an empty file.
 fn sweep_leftovers(test: &str) -> (Fixture, Output) {
