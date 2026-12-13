@@ -36,3 +36,7 @@ It asks when any of these holds:
 - another command of the call can write: it is neither a `cd` nor a known read, or it redirects a file other than `/dev/null` or a descriptor. Another script run counts as one. The script run's own redirect does not.
 
 The check promises nothing for any other form, and a way past through one is by design: a wrapper or assignment before the command (`timeout`, `env`, `FOO=1`), `bash -c`, any other flag, `eval`, a script fed on stdin (`bash < x.sh`, a pipe, a heredoc), `$(...)`, a subshell, a group, a loop or an `if`, a variable or glob in the path, another shell, a path not ending `.sh` run directly, an alias, a function or `PATH`, a link, a second call that rewrites the file, whatever a reviewed script runs itself, and a call the splitter cannot read. A script a package manager runs is not this check's either. The other way, a heredoc body line that reads as a script run can ask though nothing runs.
+
+## A GitHub issue write under another tracker
+
+With `WORKER_TRACKER_TOOL` set in the main checkout's `.claude/project.env`, the worker's ticket is not the GitHub issue of the same number, so after every deny a Bash call that holds `gh issue comment` or `gh issue edit`, with options anywhere before the verb, gets `ask`, which `worker-permission` turns into a request for the lead's grant. Without it, auto-allow would run a sandboxed call with no dialog. A view gets no decision. It catches accidents: `gh api` and code a wrapper is handed in quotes (`bash -c '...'`) go unread.
