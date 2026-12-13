@@ -1,0 +1,104 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T18:27:03.620Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49146251075",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49146251075",
+  "actor": "AlexisBalayre",
+  "commit_sha": "20bde191fce3804b6383c39d94a829a08c08c797",
+  "source": "pr",
+  "pr_number": 417,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "111-112",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`[...new Set([...held, ...fresh])]` de-duplicates every inbox line, not only `GRANT?` lines. It keeps the first copy. So a PR state line that comes back after a change is folded into its earlier position, and the lead's last view of that PR ends on the wrong state.",
+      "body": "The new de-duplication is meant for a retried `GRANT?` request, which writes the same line again. But it runs over **every** inbox line, and a `Set` keeps the **first** occurrence:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/20bde191fce3804b6383c39d94a829a08c08c797/.claude/mods/lead-board/hooks/register.tsx#L111-L112\n\n`board --changes` writes the same line again whenever a state comes back. `changed()` compares only against `board-seen.txt`, and each cycle overwrites that file with the current keys (its doc says \"an action that clears and returns shows again\"):\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/20bde191fce3804b6383c39d94a829a08c08c797/tools/hooks-rs/src/board.rs#L542-L571\n\nSo `#5 ready X`, then `#5 threads ...`, then `#5 ready X` is a real sequence on one head: a thread opens on a ready PR and is resolved with no new commit. A flaky `#5 red X failed: 1` that clears and comes back does the same. When those lines reach one `drainInbox` call, the prompt becomes `#5 ready X`, `#5 threads ...`. The lead acts on lines in order (SKILL §7: \"Act on each line it prints\"). It ends believing #5 has open threads, and no later `ready` line will come, because `board-seen.txt` already holds that key.\n\nThis PR adds two ways for such lines to share one batch:\n- **Held lines.** While a submit is dropped (`a Stop stands`), `held` keeps every line across ticks, and each tick merges it with the new read through the `Set`.\n- **The `draining` guard.** No `board --inbox` runs while a submit waits, so the next read spans several watch cycles.\n\nBefore this PR, `[...held, ...fresh]` delivered `ready X, threads, ready X`, which ends on the true state. The Rust `board --inbox` path is not affected, because `still_open` de-duplicates only `GRANT?` ids.\n\nKeeping the **last** copy fixes the order and still sends a retried `GRANT?` line once, so the test `a request held and listed again is submitted once` keeps passing.",
+      "suggestion": "  // A line can come again: a retried request, or a PR state that changed and came back. The\n  // last copy stays, so the lines still end on each PR's current state.\n  const all = [...held, ...fresh]\n  const lines = all.filter((line, at) => all.lastIndexOf(line) === at)"
+    },
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "111-120",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "description": "The toast loop still runs over every line in `fresh`, including one already held. A held GRANT? line whose worker retries while a Stop stands is toasted a second time, while lead.md says lines that do not enter are each toasted once. This behaviour predates the PR. Toasting only `fresh` lines not already in the held list captured before `held = []` would match the doc.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/hooks/register.tsx",
+      "line": "147-154",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test checks that `draining` is reset after a tick throws. 'a submit that rejects still shows every line' runs only one tick, so removing the try/finally would still pass. A test where the first tick's inbox read throws and the next tick still delivers would cover it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.1707563000000003,
+  "duration_ms": 271240,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 14778,
+    "cache_read": 265218,
+    "cache_creation": 55903,
+    "total": 335911
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 138,
+      "output": 56685,
+      "cache_read": 1990126,
+      "cache_creation": 232459,
+      "cost_usd": 2.8622812000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 7528,
+      "cache_read": 299431,
+      "cache_creation": 81272,
+      "cost_usd": 0.3084751
+    }
+  ],
+  "permission_denials": []
+}
