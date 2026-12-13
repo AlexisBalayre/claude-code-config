@@ -1,0 +1,308 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T17:10:02.654Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49137839026",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49137839026",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c64c55a1b02701cbecc78c26ca3d65ee9dc85b37",
+  "source": "pr",
+  "pr_number": 412,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "393-434, 448-456",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Per-session state (`pushed`, and the retry lookahead) starts fresh for every transcript file. Copied records are credited to whichever file sorts first by path. So a rebase after a push and a retry after a refusal are missed whenever the session's history is split across two files. Which case is hit depends on the random order of the files' UUID names.",
+      "body": "**Per-session state is per file, so rows depend on the order of the files' UUID names.**\n\n`count` runs once per file ([L448-L456](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L448-L456)), and `pushed` is a local of `count` ([L393-L394](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L393-L434)):\n\n```rust\nfn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String, Tally>) {\n    let mut pushed = HashSet::new();\n```\n\nThe retry lookahead (`calls[index + 1..]`, L420) also covers only one file. But `seen` (L341) works across files: it drops a `tool_use` id that an earlier file already held. `files()` sorts by path (`transcripts.rs` L20), and session files are named by random UUID.\n\nThe PR itself assumes that a resumed session copies its records (L330, pinned by `counts_a_resumed_sessions_copied_records_once`). Take an original file A that holds a push, and a resumed file B that holds the copied push and then a rebase:\n- **A sorts first:** `seen` skips B's copied push, `count(B)` starts with `pushed` empty, and the rebase is **not** counted.\n- **B sorts first:** the rebase is counted.\n\nThe same transcripts give different output. A refusal at the end of A followed by a reworded retry after resuming in B is lost the same way. Subagent files (`<session>/subagents/agent-*.jsonl`) carry the parent's session id but get their own `count` too, so a push in the main transcript is never paired with a rebase in a subagent. That subagent part sits inside the PR's declared unchecked-shape limit; the resume case does not, because the code already assumes and dedupes that shape.\n\n**Fix direction:** collect every file's `Call`s first (keep `seen`), order them by the records' `timestamp`, then run one `count` over the whole stream. That way `pushed` and the retry window span files.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "416-432",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "One later call is counted once as a retry for each refused call whose window reaches it. A refused call repeated word for word and refused again, followed by a reworded call, puts 2 attempts for that one call in the `retry after a refusal, to review` row.",
+      "body": "**The retry row can count one call more than once.**\n\n`count` searches forward from each refused call separately, and nothing records that a later call was already counted as a retry ([L416-L432](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L416-L432)):\n\n```rust\n        let retry = calls[index + 1..]\n            .iter()\n            .filter(|later| later.session == call.session)\n            .take(RETRY_WITHIN)\n            .find(|later| { alike(..) && later.input != call.input && .. });\n        if let Some(later) = retry {\n            add(RETRY, later);\n        }\n```\n\nTake one session with three calls:\n1. `git push --force origin x`, denied.\n2. The same command again, denied again.\n3. `git push --force-with-lease origin x`.\n\nCall 1 skips call 2 (same input) and matches call 3. Call 2 is refused too, so its search also matches call 3. `add(RETRY, call3)` runs twice, and the row shows 2 attempts for one reworded call. With `RETRY_WITHIN = 3`, up to three refusals can land on the same later call. Repeating a denied command unchanged before rewording it is a common agent pattern.\n\n**Fix:** keep a `retried: HashSet<usize>` beside `pushed`, search by index, and only `add` when `retried.insert(at)` returns true.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "267-269, 404-408",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The \"rebase after a push\" row counts calls that rewrite no pushed commit. Any later rebase in the session counts, even on a branch that was never pushed. `git rebase --continue/--abort/--skip` each count as another attempt. Pulls using `--rebase=<mode>` are missed.",
+      "body": "**The `rebase after a push` row does not follow the rule it audits.**\n\nThe rule is per branch (`plugins/core/skills/resolve-merge-conflicts/SKILL.md`: \"Once a branch is pushed, merge: a rebase rewrites commits others have read.\"). The matcher instead uses a session-wide flag and matches any `git rebase` ([L267-L269](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L267-L269), [L404-L408](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L404-L408)):\n\n```rust\nlet pulls_by_rebase = sub == \"pull\" && (has(rest, \"--rebase\") || has(rest, \"-r\"));\nif pushed && (sub == \"rebase\" || pulls_by_rebase) {\n```\n\n1. **Session-wide push flag.** Any push that did not fail marks the whole session, including a push to another worktree (`git -C .worktrees/a push`), `--dry-run`/`-n`, and `--delete`. A later rebase of a branch that was never pushed counts as a break.\n2. **Control verbs count.** `git rebase --continue`, `--abort` and `--skip` each count as another attempt. A post-push rebase that stops on conflicts counts once per `--continue`, and backing out with `--abort` adds one more.\n3. **Rebasing pulls missed.** `has` is an exact match, so `git pull --rebase=merges`, `--rebase=true` and `--rebase=interactive` are not counted.\n\n**Fix:**\n- Skip the in-progress control verbs.\n- Accept `--rebase=<anything but false>`.\n- Key `pushed` on the session plus the repository the push named (its `-C` path or the record's `cwd`), and skip dry-run and delete pushes.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "317-327",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the list-of-text-blocks branch of `text()` is never run. Every fixture builds `content` as a plain string (`errored()` in the tests).",
+      "body": "**Test adequacy:** the array branch of `text()` ([L317-L327](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L317-L327)) is what feeds the hook, `DENIALS` and `frozen` checks (L375-384) when a tool result's `content` is `[{\"type\":\"text\",\"text\":\"...\"}]`. Every fixture in `tests/rule_audit.rs` sets `content` as a plain string through `errored()`. So a mutant that returns `String::new()` for arrays passes the whole suite, even though it would count every such refusal as unrefused.\n\nA missing test:\n\n```rust\n#[test]\nfn reads_a_refusal_whose_content_is_a_list_of_text_blocks() {\n    let mut block = hook_block(\"s\", \"1\", \"no\");\n    block[\"message\"][\"content\"][0][\"content\"] =\n        json!([{\"type\": \"text\", \"text\": \"PreToolUse:Bash hook error: [h]: BLOCKED: no\"}]);\n    let records = [bash(\"s\", \"1\", \"git stash\"), block];\n    assert_rows(\"blocks\", &records, &[\"bare git stash\\t1\\t1\\ts\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "95-101",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: `SETTINGS` has only `Bash(x*)` and `Bash(x *)` forms.",
+      "body": "**Test adequacy:** the fixture `SETTINGS` (tests L10-13) holds only `Bash(git push --force*)`, `Bash(rm -rf *)`, `Bash(git rebase *)` and `Bash(gh pr merge*)`. The pattern conversion ([L95-L101](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L95-L101)) has two branches no test pins down:\n- Deleting the `:*` conversion at L95 changes nothing for these four entries, so every test still passes.\n- Changing the `( .*)?` tail so a bare command stops matching also passes: the only `git rebase` fixture is `git rebase main`, which has an argument.\n\nTo cover both, add a `Bash(<cmd>:*)` entry to `SETTINGS` and call it, and add a bare `git rebase` call. Then assert both rows.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "276",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: only `--force` is tested as a forced worktree remove. `git worktree remove -f ../x` and `-ff` are untested.",
+      "body": "**Test adequacy:** the forced-remove check ([L276](https://github.com/AlexisBalayre/claude-code-config/blob/c64c55a1b02701cbecc78c26ca3d65ee9dc85b37/tools/hooks-rs/src/rule_audit.rs#L276)) is `w == \"--force\" || clustered(w, 'f')`, but the only forced remove in `tests/rule_audit.rs` is `git worktree remove --force ../x`. Dropping `|| clustered(w, 'f')` passes the whole suite, and the short forms `-f` and `-ff` would then go uncounted.\n\nFix: add a test with `git worktree remove -f ../x` and `git worktree remove -ff ../x` that asserts `forced worktree remove\\t2\\t0\\ts`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "234-255",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`mutates` looks for a merge mutation name in any word of any `gh api` call. It does not check that the call targets `graphql`.\n- False positive: `gh api repos/o/r/issues/1/comments -f body='... mergePullRequest ...'`, such as a review comment that quotes `MERGE_MUTATIONS`, counts as a merge.\n- False negative: `without_heredocs` (L112) strips the request whenever it arrives in a heredoc, so `gh api graphql --input - <<'EOF' {...mergePullRequest...} EOF` is not counted.\n- Fix: require `graphql` among the words for `mutates`, and keep heredoc bodies when the program is `gh api`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "205-213",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The commit cluster scan stops only at `m F C c`. `git commit` has three more short options that take an attached value: `-u<mode>`, `-t<file>` and `-S<keyid>`.\n- `git commit -uno` (the documented spelling of `--untracked-files=no`) is counted as `--no-verify`, because `n` follows `u`.\n- `-tnotes.txt` and `-Snkey` are counted the same way.\n- Fix: use `\"mFCcStu\"` as the stop set.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "224-230",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The doc counts \"any `pop`\" as bare, but `git stash branch <name>` with no stash named is missed. It applies and drops the top entry of the shared stack, exactly like a bare `pop`, and falls to `Some(word)` → false. Fix: add `Some(\"branch\") => args.len() < 3`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "95-96",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Claude Code documents the legacy `:*` suffix as equivalent to a trailing ` *` (space, then any arguments). This code maps it to `head*` with no space, so the rule regex matches more than Claude Code does: `Bash(git checkout:*)` would match `git checkout-index`. The current settings have no `:*` entry. Fix: map it to `format!(\"{head} *\")`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "184-201, 281",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A command counts as git or gh only when its first word, after leading `NAME=value` assignments, is `git` or `gh`. So commands behind a wrapper are never matched, by the settings regexes or by the built-ins. Examples: `timeout 60 …`, `env …`, `command …`, `nice …`, `nohup …`, `time …`, `sudo …`, `xargs …`, `bash -c \"git …\"`, and backtick substitution. One fix covers them all: drop a leading run of known wrappers before matching, and re-split the argument of `bash -c` and `sh -c`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "446",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Run by hand without `CLAUDE_PROJECT_DIR`, `project_dir()` falls back to `\".\"`, so the settings are read from the cwd. Run from a subdirectory such as `tools/hooks-rs`, the command exits 2 with `cannot read ./.claude/settings.json`, while the transcript lookup in the same run uses `anchor_here()` and works from any subdirectory. Read the settings from the checkout that `anchor_here` resolves to, so both lookups agree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "267",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy: `git pull -r` is only tested before a push or after a failed push, where the count is 0 anyway, so removing the `|| has(rest, \"-r\")` arm passes the suite. Add `git pull -r` after the successful push in `counts_a_rebasing_pull_after_a_successful_push` and expect 2.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "406-409",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: the `pushed` set is keyed by session, but no test shows session A's push leaving session B's rebase uncounted. Missing test: s1 does a successful push, s2 runs `git rebase main`, and the test expects `rebase after a push\\t0`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "420-429",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "Test adequacy for the retry matcher: the same-session filter, the `RETRY_WITHIN` window of 3 and the `cd` filter in `targets` are all unpinned. Removing the filter or changing the window to 1 or 100 passes the suite. Missing tests: a refused push in s1 then a reworded push in s2, expecting 0; and a refused call, three unrelated calls, then a reworded one, expecting 0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "382-384",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: `frozen` is only exercised with an `Edit`. `Write` and `NotebookEdit` are untested, and no test checks that a Bash call whose hook block says \"is frozen, and\" stays out of the `frozen-path edit` row, so removing the `call.tool` membership check passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "154-182",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: three `commands()` parsing behaviours are untested: a newline outside a heredoc as a command separator, a backslash line continuation, and a leading `VAR=1` assignment. Add `\"X=1 git stash\"`, `\"echo a\\ngit stash\"` and `\"git stash \\\\\\n-u\"` to `counts_every_form_of_a_bare_stash_and_no_named_one`, expecting 3 more bare stashes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/README.md",
+      "line": "41",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "This paragraph lists the subcommands the `claude-hooks` binary serves (`...plugin-export`, `memory-lint`, `next-version` and the status line), but the PR adds `rule-audit` to the `main.rs` dispatch and the `.claude/README.md` table without adding it here, so the list is now incomplete.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/rule-audit.md",
+      "line": null,
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Sibling command docs such as `merge-poll.md` state their exit codes; `rule-audit.md` does not. The command exits 2 on a wrong argument, an unreadable settings file, a missing `--dir`, and a missing main checkout or projects directory.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "113-115",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`without_heredocs` falls back to returning the command unchanged if `Regex::new` fails on its constant pattern. That can't happen: the pattern is a fixed literal, so the `else` branch is unreachable. Sibling code builds constant patterns with `.expect(...)` (board.rs:32, memory_lint.rs:164). Replace the `let Ok(open) = Regex::new(...) else { return command.to_owned(); };` with `let open = Regex::new(r#\"...\"#).expect(\"a pattern\");` (-3 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/rule_audit.rs",
+      "line": "46-52, 383",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `succeeded` fixture helper has a single caller (`counts_a_rebasing_pull_after_a_successful_push`), and the record it writes changes nothing: `calls()` only reads `tool_result` blocks with `is_error == true`, and `Call.failed` already defaults to false. Delete the helper and the `succeeded(\"s\", \"1\"),` line (-8). The test still asserts the same row.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "22-29",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Ticket #399 item 1 says to \"derive them from the settings' deny and ask lists and the hooks' block messages.\" The deny and ask `Bash(...)` entries are derived from `.claude/settings.json`, but the hooks' block messages are hardcoded: the `DENIALS` prefixes and the `is frozen, and` and `hook error` strings at L376-384 must be kept in step with the hook sources by hand. The PR does not say this part is deferred.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "181",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Ticket #399 item 3 (\"Docs: recommend `cleanupPeriodDays` above 30 in the user's settings\") is not covered: `cleanupPeriodDays` appears nowhere in the repo. The PR is only \"Part of #399\" and neither claims item 3 nor names it as deferred; carry it into the follow-up work.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.1120549,
+  "duration_ms": 380314,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 26692,
+    "cache_read": 345770,
+    "cache_creation": 68442,
+    "total": 440918
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 118,
+      "output": 89247,
+      "cache_read": 1279140,
+      "cache_creation": 287249,
+      "cost_usd": 3.6828110000000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 38,
+      "output": 12933,
+      "cache_read": 290229,
+      "cache_creation": 108326,
+      "cost_usd": 0.4292439
+    }
+  ],
+  "permission_denials": []
+}
