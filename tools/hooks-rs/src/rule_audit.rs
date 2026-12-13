@@ -275,15 +275,15 @@ fn pushes(command: &[String]) -> bool {
     })
 }
 
-/// The directory a git command acts in: its `-C` path, else where the session stood.
-fn acts_in(command: &[String], cwd: &str) -> PathBuf {
+/// The directory a git command acts in: its `-C` path, from where the shell stands.
+fn acts_in(command: &[String], here: &Path) -> PathBuf {
     let subcommand_on = git_args(command).map_or(0, <[String]>::len);
     let options = &command[..command.len() - subcommand_on];
     let named = options
         .iter()
         .position(|word| word == "-C")
         .and_then(|at| options.get(at + 1));
-    Path::new(cwd).join(named.map_or("", String::as_str))
+    here.join(named.map_or("", String::as_str))
 }
 
 /// The built-in rules one command breaks, given whether the session has pushed from its
@@ -297,9 +297,17 @@ fn broken(command: &[String], pushed: bool) -> Vec<&'static str> {
             rules.push(NO_VERIFY);
         }
         // These carry on or drop a rebase already counted.
-        let resumes = rest
-            .iter()
-            .any(|word| ["--continue", "--abort", "--skip", "--quit"].contains(&word.as_str()));
+        let resumes = rest.iter().any(|word| {
+            [
+                "--continue",
+                "--abort",
+                "--skip",
+                "--quit",
+                "--edit-todo",
+                "--show-current-patch",
+            ]
+            .contains(&word.as_str())
+        });
         let pulls_by_rebase = sub == "pull"
             && rest.iter().any(|word| {
                 word == "--rebase"
@@ -453,8 +461,15 @@ fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String
             }
         }
         let mut found = BTreeSet::new();
+        // The record's `cwd` is from before the call: a `cd` in it moves the commands after.
+        let mut here = PathBuf::from(&call.cwd);
         for command in &call.commands {
-            let repository = (call.session.as_str(), acts_in(command, &call.cwd));
+            if command[0] == "cd" {
+                if let Some(to) = command[1..].iter().find(|word| !word.starts_with('-')) {
+                    here.push(to);
+                }
+            }
+            let repository = (call.session.as_str(), acts_in(command, &here));
             found.extend(broken(command, pushed.contains(&repository)));
             if !call.failed && pushes(command) {
                 pushed.insert(repository);

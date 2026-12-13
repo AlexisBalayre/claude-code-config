@@ -483,6 +483,39 @@ fn counts_one_retry_for_a_call_that_rewords_several_refusals() {
     );
 }
 
+fn in_dir(mut record: Value, cwd: &str) -> Value {
+    record["cwd"] = json!(cwd);
+    record
+}
+
+#[test]
+fn counts_a_rebase_only_from_the_directory_pushed_from() {
+    let records = [
+        in_dir(bash("s", "1", "git push origin x"), "/work/a"),
+        in_dir(bash("s", "2", "git rebase main"), "/work/b"),
+        in_dir(bash("s", "3", "git rebase main"), "/work/a"),
+    ];
+    assert_rows("cwd", &records, &["rebase after a push\t1\t0\ts"]);
+}
+
+#[test]
+fn follows_a_cd_earlier_in_the_same_call() {
+    let into = [
+        in_dir(
+            bash("s", "1", "cd /work/x && git push origin x"),
+            "/work/main",
+        ),
+        in_dir(bash("s", "2", "git rebase main"), "/work/x"),
+    ];
+    assert_rows("cd-into", &into, &["rebase after a push\t1\t0\ts"]);
+    let away = [bash(
+        "s",
+        "1",
+        "cd a && git push && cd ../b && git rebase main",
+    )];
+    assert_rows("cd-away", &away, &["rebase after a push\t0\t0\t"]);
+}
+
 #[test]
 fn counts_a_rebase_only_where_commits_were_pushed_from() {
     let elsewhere = each(&[
@@ -501,6 +534,9 @@ fn counts_a_rebase_only_where_commits_were_pushed_from() {
         "git -C ../other rebase --continue",
         "git -C ../other rebase --abort",
         "git -C ../other rebase --skip",
+        "git -C ../other rebase --quit",
+        "git -C ../other rebase --edit-todo",
+        "git -C ../other rebase --show-current-patch",
         "git -C ../other pull --rebase=merges",
         "git -C ../other pull --rebase=false",
     ]);
