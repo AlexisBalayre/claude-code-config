@@ -1,4 +1,4 @@
-use crate::common::anchor_here;
+use crate::common::{anchor_here, project_slug};
 use regex_lite::Regex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,12 +23,10 @@ fn default_dir() -> Result<PathBuf, String> {
         Some(dir) => PathBuf::from(dir),
         None => PathBuf::from(var("HOME").ok_or("HOME is unset")?).join(".claude"),
     };
-    let project: String = main
-        .to_string_lossy()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    Ok(config.join("projects").join(project).join("memory"))
+    Ok(config
+        .join("projects")
+        .join(project_slug(&main))
+        .join("memory"))
 }
 
 fn read(path: &Path) -> Vec<u8> {
