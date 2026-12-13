@@ -538,8 +538,22 @@ fn counts_a_rebase_only_where_commits_were_pushed_from() {
         "git -C ../other rebase --show-current-patch",
         "git -C ../other pull --rebase=merges",
         "git -C ../other pull --rebase=false",
+        "git -C ../other pull -r",
     ]);
-    assert_rows("there", &there, &["rebase after a push\t2\t0\ts"]);
+    assert_rows("there", &there, &["rebase after a push\t3\t0\ts"]);
+}
+
+#[test]
+fn counts_a_frozen_block_only_on_an_edit_tool() {
+    let records = [
+        bash("s", "1", "echo"),
+        hook_block("s", "1", "x is frozen, and no line"),
+        used("s", "2", "Write", json!({"file_path": "a"})),
+        hook_block("s", "2", "a is frozen, and no line"),
+        used("s", "3", "NotebookEdit", json!({"notebook_path": "n"})),
+        hook_block("s", "3", "n is frozen, and no line"),
+    ];
+    assert_rows("frozen-tools", &records, &["frozen-path edit\t2\t2\ts"]);
 }
 
 #[test]
