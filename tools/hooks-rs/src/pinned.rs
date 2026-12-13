@@ -257,6 +257,39 @@ impl Pinned {
             && self.fetch(&self.origin_options(), &["origin"], id)
     }
 
+    /// Copy into the store the commit that `wanted`, a full commit id or a tag, names in the
+    /// repository `source`, a URL or a path from the main checkout, and return its id.
+    pub fn fetch_from(&self, source: &str, wanted: &str) -> Option<String> {
+        crate::common::refuse_worktree_config(&self.common).ok()?;
+        let options = self.origin_options();
+        let commit = wanted.len() == 40 && wanted.bytes().all(|b| b.is_ascii_hexdigit());
+        let id = if commit {
+            wanted.to_owned()
+        } else {
+            let tag = format!("refs/tags/{wanted}");
+            // An annotated tag is listed twice, and the `^{}` line names its commit.
+            let peeled = format!("{tag}^{{}}");
+            let listed = self
+                .command()
+                .arg("-C")
+                .arg(&self.main)
+                .args(&options)
+                .args(["ls-remote", "--", source, &tag, &peeled])
+                .output()
+                .ok()
+                .filter(|out| out.status.success())?;
+            let listed = String::from_utf8_lossy(&listed.stdout);
+            let named = |name: &str| {
+                listed.lines().find_map(|line| {
+                    let (id, found) = line.split_once('\t')?;
+                    (found == name).then(|| id.to_owned())
+                })
+            };
+            named(&peeled).or_else(|| named(&tag))?
+        };
+        self.fetch(&options, &["--", source], &id).then_some(id)
+    }
+
     /// Copy the commit `id` from origin, or from the repository when origin does not give it.
     pub fn obtain(&self, id: &str) -> bool {
         self.fetch_origin(id) || self.fetch_local(id)

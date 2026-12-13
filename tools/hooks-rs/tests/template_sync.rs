@@ -7,7 +7,7 @@ const LINES: &str = "one\ntwo\nthree\nfour\nfive\n";
 
 /// A template tagged `template-v1`, and a copy of it on a branch with its lock committed.
 struct Fixture {
-    _dir: TempDir,
+    dir: TempDir,
     template: PathBuf,
     copy: PathBuf,
 }
@@ -45,7 +45,7 @@ fn fixture(name: &str, files: &[(&str, &str)]) -> Fixture {
     commit(&copy);
     git(&copy, &["checkout", "-q", "-b", "sync"]);
     Fixture {
-        _dir: dir,
+        dir,
         template,
         copy,
     }
@@ -57,8 +57,17 @@ impl Fixture {
         git(&self.template, &["tag", "template-v2"]);
     }
 
+    fn command(&self, tag: &str) -> std::process::Command {
+        let mut command = hook("template-sync");
+        // The store the template is read in goes under the state folder.
+        command
+            .arg(tag)
+            .env("AGENT_WORK", self.dir.path().join("work"));
+        command
+    }
+
     fn sync(&self, tag: &str) -> Output {
-        run(hook("template-sync").arg(tag).current_dir(&self.copy), "")
+        run(self.command(tag).current_dir(&self.copy), "")
     }
 
     fn read(&self, path: &str) -> Option<String> {
@@ -192,6 +201,13 @@ fn a_local_link_is_never_written_through() {
 
     assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
     assert_eq!(std::fs::read_to_string(outside.join("a")).unwrap(), "a\n");
+    let kept = std::fs::read_link(repo.copy.join("tools/b")).unwrap();
+    assert_eq!(kept, outside.join("a"));
+    assert!(
+        out.stdout.contains("kept tools/b: a link"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[test]
@@ -222,4 +238,210 @@ fn it_refuses_what_would_lose_work_or_trust_a_moved_tag() {
     std::fs::remove_file(repo.copy.join(".claude/template.lock")).unwrap();
     commit(&repo.copy);
     refused("template-v2", "TEMPLATE_TAG=");
+}
+
+fn ok(out: &Output) {
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+}
+
+/// The stdout of a git call that may fail.
+fn said(repo: &Path, args: &[&str]) -> String {
+    let out = common::isolated("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_case_only_rename_keeps_the_file() {
+    let repo = fixture("sync-case", &[("tools/readme", "a\n")]);
+    git(
+        &repo.template,
+        &["mv", "-f", "tools/readme", "tools/README"],
+    );
+    repo.release();
+
+    ok(&repo.sync("template-v2"));
+
+    assert_eq!(repo.read("tools/README").as_deref(), Some("a\n"));
+}
+
+#[test]
+fn a_folder_that_became_a_file_is_written() {
+    let repo = fixture("sync-dir-file", &[("tools/x/y", "a\n")]);
+    std::fs::remove_dir_all(repo.template.join("tools/x")).unwrap();
+    write(&repo.template.join("tools/x"), "file\n");
+    repo.release();
+
+    ok(&repo.sync("template-v2"));
+
+    assert_eq!(repo.read("tools/x").as_deref(), Some("file\n"));
+}
+
+#[test]
+fn a_second_sync_reads_the_lock_the_first_wrote() {
+    let repo = fixture("sync-twice", &[("tools/a", "a\n")]);
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+    ok(&repo.sync("template-v2"));
+    commit(&repo.copy);
+    write(&repo.template.join("tools/a"), "c\n");
+    commit(&repo.template);
+    git(&repo.template, &["tag", "-a", "-m", "v3", "template-v3"]);
+
+    ok(&repo.sync("template-v3"));
+
+    assert_eq!(repo.read("tools/a").as_deref(), Some("c\n"));
+    let id = said(&repo.template, &["rev-parse", "template-v3^{commit}"]);
+    let lock = format!("TEMPLATE_TAG=template-v3\nTEMPLATE_COMMIT={id}\n");
+    assert_eq!(repo.read(".claude/template.lock"), Some(lock));
+    // Read in the lead's store: nothing of the template entered the repository a worker writes.
+    assert_eq!(said(&repo.copy, &["cat-file", "-t", &id]), "");
+}
+
+#[test]
+fn a_commit_id_works_as_the_lock_and_the_target() {
+    let repo = fixture("sync-ids", &[("tools/a", "a\n")]);
+    let old = said(&repo.template, &["rev-parse", "HEAD"]);
+    let lock = format!("TEMPLATE_TAG={old}\n");
+    write(&repo.copy.join(".claude/template.lock"), &lock);
+    commit(&repo.copy);
+    write(&repo.template.join("tools/a"), "b\n");
+    commit(&repo.template);
+    let new = said(&repo.template, &["rev-parse", "HEAD"]);
+    write(&repo.template.join("tools/a"), "later\n");
+    commit(&repo.template);
+
+    ok(&repo.sync(&new));
+
+    assert_eq!(repo.read("tools/a").as_deref(), Some("b\n"));
+}
+
+#[test]
+fn an_added_file_never_overwrites_a_local_one() {
+    let repo = fixture("sync-added", &[("tools/a", "a\n")]);
+    write(&repo.copy.join("tools/n"), "mine\n");
+    commit(&repo.copy);
+    write(&repo.template.join("tools/n"), "theirs\n");
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    let merged = repo.read("tools/n").unwrap();
+    assert!(merged.contains("mine\n") && merged.contains("theirs\n"));
+}
+
+#[test]
+fn two_files_merge_in_one_run() {
+    let repo = fixture("sync-two", &[("tools/a", LINES), ("tools/b", LINES)]);
+    for path in ["tools/a", "tools/b"] {
+        write(&repo.copy.join(path), &LINES.replace("one", "local"));
+        write(
+            &repo.template.join(path),
+            &LINES.replace("five", "upstream"),
+        );
+    }
+    commit(&repo.copy);
+    repo.release();
+
+    ok(&repo.sync("template-v2"));
+
+    let merged = "local\ntwo\nthree\nfour\nupstream\n";
+    assert_eq!(repo.read("tools/b").as_deref(), Some(merged));
+}
+
+#[test]
+fn template_home_picks_what_keeps_its_path() {
+    let repo = fixture("sync-home", &[("README.md", "a\n"), ("tools/a", "a\n")]);
+    let template = repo.template.display();
+    let env = format!("TEMPLATE_REPO={template}\nTEMPLATE_HOME=README.md\n");
+    write(&repo.copy.join(".claude/project.env"), &env);
+    commit(&repo.copy);
+    write(&repo.template.join("README.md"), "b\n");
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+
+    ok(&repo.sync("template-v2"));
+
+    assert_eq!(repo.read("README.md").as_deref(), Some("b\n"));
+    assert_eq!(repo.read("tools/a").as_deref(), Some("a\n"));
+    let vendored = repo.read("vendor/claude-code-config/tools/a");
+    assert_eq!(vendored.as_deref(), Some("b\n"));
+}
+
+#[test]
+fn a_worktree_cannot_choose_the_template_repository() {
+    let repo = fixture("sync-config", &[("tools/a", "a\n")]);
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+    let tree = repo.dir.path().join("tree");
+    let at = tree.to_str().unwrap();
+    git(&repo.copy, &["worktree", "add", "-q", "-b", "wt", at]);
+    write(
+        &tree.join(".claude/project.env"),
+        "TEMPLATE_REPO=/nowhere\n",
+    );
+    commit(&tree);
+
+    ok(&run(repo.command("template-v2").current_dir(&tree), ""));
+
+    let synced = std::fs::read_to_string(tree.join("tools/a")).unwrap();
+    assert_eq!(synced, "b\n");
+}
+
+#[test]
+fn other_spellings_of_settings_are_not_written() {
+    let repo = fixture("sync-spelling", &[("tools/a", "a\n")]);
+    write(&repo.template.join(".claude/Settings.json"), "{}\n");
+    repo.release();
+
+    ok(&repo.sync("template-v2"));
+
+    assert!(!repo.copy.join(".claude/Settings.json").exists());
+}
+
+#[test]
+fn a_path_a_disk_could_write_elsewhere_is_refused() {
+    let repo = fixture("sync-unicode", &[("tools/a", "a\n")]);
+    write(&repo.template.join("tools/\u{17f}"), "b\n");
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("elsewhere"), "{}", out.stderr);
+}
+
+#[test]
+fn a_linked_lock_is_not_written_through() {
+    let repo = fixture("sync-lock", &[("tools/a", "a\n")]);
+    repo.release();
+    let outside = repo.dir.path().join("outside");
+    write(&outside, "TEMPLATE_TAG=template-v1\n");
+    let lock = repo.copy.join(".claude/template.lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::os::unix::fs::symlink(&outside, &lock).unwrap();
+    commit(&repo.copy);
+
+    assert_eq!(repo.sync("template-v2").code, 2);
+
+    let kept = std::fs::read_to_string(outside).unwrap();
+    assert_eq!(kept, "TEMPLATE_TAG=template-v1\n");
+}
+
+#[test]
+fn a_repository_that_cannot_be_pinned_is_not_synced() {
+    let repo = fixture("sync-pin", &[("tools/a", "a\n")]);
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+    git(&repo.copy, &["config", "extensions.worktreeConfig", "true"]);
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert_eq!(repo.read("tools/a").as_deref(), Some("a\n"));
 }

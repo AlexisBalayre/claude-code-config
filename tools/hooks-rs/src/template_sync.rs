@@ -1,14 +1,16 @@
 //! `template-sync <tag>`: merge what the template changed between the locked release and `<tag>`
-//! into this checkout. It commits nothing.
+//! into this checkout. It commits nothing. The template is read in the lead's own store, since a
+//! worker can write this repository's objects.
 
-use crate::common::{pin_repository, write_nofollow, Config};
+use crate::common::{agent_work, pin_repository, write_nofollow, Config};
+use crate::pinned::Pinned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
-use std::process::{exit, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command, Stdio};
 
 const REPO: &str = "https://github.com/AlexisBalayre/claude-code-config";
 /// Where `TEMPLATE_HOME` is empty: what something runs or reads at its template path.
@@ -42,7 +44,7 @@ enum Local {
     Blocked(&'static str),
 }
 
-/// Exit 1 when a file is left for the user to resolve, 2 when nothing could be synced.
+/// Exit 1 on a conflict, or on a file it cannot merge or write; 2 when it stops.
 pub fn run(args: &[String]) {
     let [tag] = args else {
         eprintln!("usage: claude-hooks template-sync <tag>");
@@ -59,10 +61,8 @@ pub fn run(args: &[String]) {
     }
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = crate::pinned::git()
-        .arg("-C")
-        .arg(root)
+fn run_git(mut command: Command, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = command
         .args(args)
         .stderr(Stdio::piped())
         .output()
@@ -74,45 +74,37 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
+/// git in the checkout being synced.
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut command = crate::pinned::git();
+    command.arg("-C").arg(root);
+    run_git(command, args)
+}
+
 fn line(root: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&git(root, args)?)
         .trim_end()
         .to_owned())
 }
 
-/// Fetch `reference`, a tag or a full commit id, and return its commit.
-fn fetch(root: &Path, repo: &str, reference: &str) -> Result<String, String> {
+/// Fetch `reference`, a tag or a full commit id, into the store and return its commit.
+fn fetch(store: &Pinned, repo: &str, reference: &str) -> Result<String, String> {
     // A colon or a leading dash would make a refspec or an option of it.
     let plain = |c: char| c.is_ascii_alphanumeric() || "._/-".contains(c);
     if reference.is_empty() || reference.starts_with('-') || !reference.chars().all(plain) {
         return Err(format!("'{reference}' is not a tag or a commit"));
     }
-    let commit = reference.len() == 40 && reference.bytes().all(|b| b.is_ascii_hexdigit());
-    let wanted = if commit {
-        reference.to_owned()
-    } else {
-        format!("refs/tags/{reference}")
-    };
-    let fsck = "fetch.fsckObjects=true";
-    git(
-        root,
-        &[
-            "-c",
-            fsck,
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--",
-            repo,
-            &wanted,
-        ],
-    )?;
-    line(root, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
+    store
+        .fetch_from(repo, reference)
+        .ok_or_else(|| format!("cannot fetch '{reference}' from {repo}"))
 }
 
-fn tree(root: &Path, commit: &str) -> Result<BTreeMap<PathBuf, Tracked>, String> {
-    let listed = git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+/// The files of `commit`, under names a disk writes as they are.
+fn tree(store: &Pinned, commit: &str) -> Result<BTreeMap<PathBuf, Tracked>, String> {
+    let args = ["ls-tree", "-r", "-z", "--full-tree", commit];
+    let listed = run_git(store.command(), &args)?;
     let mut files = BTreeMap::new();
+    let mut folded = BTreeSet::new();
     for record in listed.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let tab = record.iter().position(|b| *b == b'\t');
         let (meta, path) = record.split_at(tab.ok_or("git ls-tree: no path")?);
@@ -120,13 +112,18 @@ fn tree(root: &Path, commit: &str) -> Result<BTreeMap<PathBuf, Tracked>, String>
         let mut fields = meta.split(' ');
         if let (Some(mode), Some("blob"), Some(oid)) = (fields.next(), fields.next(), fields.next())
         {
-            let path = PathBuf::from(std::ffi::OsString::from_vec(path[1..].to_vec()));
-            if path
-                .components()
-                .any(|c| !matches!(c, Component::Normal(_)))
-            {
-                return Err(format!("the template holds the path {}", path.display()));
+            let path = &path[1..];
+            let plain = path.split(|b| *b == b'/').all(|part| {
+                crate::plugin_export::plain_part(part) && !part.eq_ignore_ascii_case(b".git")
+            });
+            // macOS takes two names that differ only in case for one.
+            if !plain || !folded.insert(path.to_ascii_lowercase()) {
+                let shown = crate::plugin_export::shown(path);
+                return Err(format!(
+                    "the template holds the path {shown}, which a disk could write elsewhere"
+                ));
             }
+            let path = PathBuf::from(std::ffi::OsString::from_vec(path.to_vec()));
             let mode = mode.to_owned();
             let oid = oid.to_owned();
             files.insert(path, Tracked { mode, oid });
@@ -135,13 +132,13 @@ fn tree(root: &Path, commit: &str) -> Result<BTreeMap<PathBuf, Tracked>, String>
     Ok(files)
 }
 
-fn entry(root: &Path, tracked: &Tracked) -> Result<Entry, String> {
+fn entry(store: &Pinned, tracked: &Tracked) -> Result<Entry, String> {
     let mode = match tracked.mode.as_str() {
         LINK => LINK,
         EXEC => EXEC,
         _ => FILE,
     };
-    let data = git(root, &["cat-file", "blob", &tracked.oid])?;
+    let data = run_git(store.command(), &["cat-file", "blob", &tracked.oid])?;
     Ok(Entry { mode, data })
 }
 
@@ -206,19 +203,33 @@ fn put(root: &Path, path: &Path, entry: &Entry) -> Result<(), String> {
     write().map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// Delete the file at `path`, and each folder that leaves empty: the new release may have a
+/// file where one stood.
+fn remove(root: &Path, path: &Path) -> Result<(), String> {
+    fs::remove_file(root.join(path)).map_err(|error| format!("{}: {error}", path.display()))?;
+    for folder in path.ancestors().skip(1) {
+        if folder.as_os_str().is_empty() || fs::remove_dir(root.join(folder)).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// `git merge-file` of the three texts, and whether it left no conflict markers.
-fn merge(root: &Path, texts: [&[u8]; 3], labels: [&str; 3]) -> Result<(Vec<u8>, bool), String> {
-    // Under the git directory, which only this user writes and git never lists.
-    let name = format!("template-sync-{}", std::process::id());
-    let args = ["rev-parse", "--path-format=absolute", "--git-path", &name];
-    let dir = PathBuf::from(line(root, &args)?);
+fn merge(store: &Pinned, texts: [&[u8]; 3], labels: [&str; 3]) -> Result<(Vec<u8>, bool), String> {
+    // In the lead's store, where no worker can swap a text or plant a link.
+    let dir = store
+        .store()
+        .join(format!("template-sync-{}", std::process::id()));
+    // A killed run of the same pid can leave one.
+    let _ = fs::remove_dir_all(&dir);
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&dir)
         .map_err(|error| format!("{}: {error}", dir.display()))?;
     let merged = (|| {
-        let mut command = crate::pinned::git();
-        command.args(["merge-file", "-p"]);
+        let mut command = store.command();
+        command.args(["merge-file", "-p"]).stderr(Stdio::piped());
         for label in labels {
             command.args(["-L", label]);
         }
@@ -240,9 +251,10 @@ fn merge(root: &Path, texts: [&[u8]; 3], labels: [&str; 3]) -> Result<(Vec<u8>, 
     }
 }
 
-/// Bring the file at `path` from `base` to `new`, keeping local changes. False when the user has
-/// something to resolve.
+/// Bring the file at `path` from `base` to `new`, keeping local changes. False on a conflict, or
+/// a file it cannot merge or write.
 fn apply(
+    store: &Pinned,
     root: &Path,
     path: &Path,
     base: Option<Entry>,
@@ -264,7 +276,7 @@ fn apply(
     }
     let Some(new) = new else {
         if local == base {
-            fs::remove_file(root.join(path)).map_err(|error| format!("{shown}: {error}"))?;
+            remove(root, path)?;
             println!("removed {shown}");
         } else if local.is_some() {
             println!("kept {shown}: the template removed it, and you changed it");
@@ -309,7 +321,7 @@ fn apply(
         println!("kept {shown}: a binary file changed on both sides");
         return Ok(false);
     } else {
-        merge(root, [&local.data, old, &new.data], labels)?
+        merge(store, [&local.data, old, &new.data], labels)?
     };
     put(root, path, &Entry { mode, data })?;
     println!("{} {shown}", if clean { "merged" } else { "CONFLICT" });
@@ -328,7 +340,8 @@ fn sync(tag: &str) -> Result<bool, String> {
     if line(&root, &["branch", "--show-current"])? == trunk {
         return Err(format!("run it on a branch, not on {trunk}"));
     }
-    if !git(&root, &["status", "--porcelain"])?.is_empty() {
+    let status = ["status", "--porcelain", "--untracked-files=normal"];
+    if !git(&root, &status)?.is_empty() {
         return Err("commit or remove your changes first, so the diff is the sync alone".into());
     }
     let lock = fs::read_to_string(root.join(LOCK)).unwrap_or_default();
@@ -344,14 +357,18 @@ fn sync(tag: &str) -> Result<bool, String> {
     if repo.starts_with('-') {
         return Err(format!("TEMPLATE_REPO '{repo}' is not a URL or a path"));
     }
-    let base = fetch(&root, &repo, from)?;
+    let common = PathBuf::from(crate::pinned::common_dir(".")?);
+    let work = agent_work(&root).ok_or("no state folder for the store: set HOME")?;
+    let store = Pinned::new(&common, &work)
+        .ok_or_else(|| format!("could not set up a git store under {}", work.display()))?;
+    let base = fetch(&store, &repo, from)?;
     if locked("TEMPLATE_COMMIT").is_some_and(|commit| commit != base) {
         return Err(format!(
             "{from} no longer names the commit {LOCK} holds: the template moved the tag"
         ));
     }
-    let new = fetch(&root, &repo, tag)?;
-    let (before, after) = (tree(&root, &base)?, tree(&root, &new)?);
+    let new = fetch(&store, &repo, tag)?;
+    let (before, after) = (tree(&store, &base)?, tree(&store, &new)?);
     let homes = or("TEMPLATE_HOME", HOME);
     let labels = [
         "local".to_owned(),
@@ -359,7 +376,12 @@ fn sync(tag: &str) -> Result<bool, String> {
         format!("template {tag}"),
     ];
     let mut clean = true;
-    for path in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+    let all: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    let mut paths: Vec<_> = all.into_iter().collect();
+    // Removals first: a new name can differ from a gone one only in case, or take the place of
+    // its folder.
+    paths.sort_by_key(|path| after.contains_key(*path));
+    for path in paths {
         let text = path.to_string_lossy();
         // A case-insensitive disk would take another spelling for the same file.
         if text.eq_ignore_ascii_case(SETTINGS) || text.eq_ignore_ascii_case(LOCK) {
@@ -380,14 +402,14 @@ fn sync(tag: &str) -> Result<bool, String> {
         if old == next && !matches!(found, Local::Absent) {
             continue;
         }
-        let read = |tracked: Option<&Tracked>| tracked.map(|t| entry(&root, t)).transpose();
+        let read = |tracked: Option<&Tracked>| tracked.map(|t| entry(&store, t)).transpose();
         // A vendored file that is missing has no local change to keep.
         let base = match found {
             Local::Absent if !home => None,
             _ => read(old)?,
         };
         let labels = [&labels[0][..], &labels[1], &labels[2]];
-        clean &= apply(&root, &dest, base, read(next)?, found, labels)?;
+        clean &= apply(&store, &root, &dest, base, read(next)?, found, labels)?;
     }
     write_nofollow(
         &root.join(LOCK),
@@ -398,7 +420,10 @@ fn sync(tag: &str) -> Result<bool, String> {
         |files: &BTreeMap<PathBuf, Tracked>| files.get(Path::new(SETTINGS)).map(|t| t.oid.clone());
     if settings(&before) != settings(&after) {
         let diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
-        let shown = git(&root, &[&diff[..], &[&base, &new, "--", SETTINGS]].concat())?;
+        let shown = run_git(
+            store.command(),
+            &[&diff[..], &[&base, &new, "--", SETTINGS]].concat(),
+        )?;
         println!(
             "\n{SETTINGS} changed in the template and was not written; apply what you want by hand:\n{}",
             String::from_utf8_lossy(&shown)
