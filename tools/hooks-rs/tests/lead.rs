@@ -7,6 +7,25 @@ use std::process::Command;
 
 const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
 
+/// What a new lead runs on when `project.env` names nothing.
+const DEFAULTS: [&str; 6] = [
+    "--advisor",
+    "fable",
+    "--model",
+    "sonnet",
+    "--autocompact",
+    "200000",
+];
+
+/// `DEFAULTS`, then `rest`.
+fn with_defaults(rest: &[&str]) -> Vec<String> {
+    [&DEFAULTS[..], rest]
+        .concat()
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect()
+}
+
 const CLAUDE: &str = r#"#!/bin/sh
 { pwd -P; printf '%s\n' "$PWD"; } > "$FAKE/cwd"
 printf '%s\n' "$@" > "$FAKE/claude.args"
@@ -128,7 +147,10 @@ impl Fixture {
 fn lead_starts_claude_in_the_main_checkout_from_anywhere_in_it() {
     let fixture = Fixture::new("lead-start");
     for dir in fixture.starts() {
-        assert_eq!(fixture.lead(&dir, &[]), ["--name", "lead-repo", "/lead"]);
+        assert_eq!(
+            fixture.lead(&dir, &[]),
+            with_defaults(&["--name", "lead-repo", "/lead"])
+        );
     }
 }
 
@@ -139,7 +161,7 @@ fn lead_is_named_for_the_checkout_folder_and_prints_the_name() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(
         fixture.record("claude.args"),
-        ["--name", "lead-my-repo-x", "/lead"]
+        with_defaults(&["--name", "lead-my-repo-x", "/lead"])
     );
     assert!(
         out.text().contains("AGENT_LEAD=lead-my-repo-x"),
@@ -153,7 +175,7 @@ fn lead_keeps_dots_underscores_and_dashes_of_the_folder_name() {
     let fixture = Fixture::in_folder("lead-name-keep", "my.repo_x-1");
     assert_eq!(
         fixture.lead(&fixture.repo, &[]),
-        ["--name", "lead-my.repo_x-1", "/lead"]
+        with_defaults(&["--name", "lead-my.repo_x-1", "/lead"])
     );
 }
 
@@ -185,9 +207,121 @@ fn lead_starts_from_the_handoff_of_the_state_directory() {
     for dir in fixture.starts() {
         assert_eq!(
             fixture.lead(&dir, &["--model", "opus"]),
-            ["--name", "lead-repo", &prompt, "--model", "opus"]
+            [
+                "--autocompact",
+                "200000",
+                "--name",
+                "lead-repo",
+                &prompt,
+                "--model",
+                "opus"
+            ]
         );
     }
+}
+
+#[test]
+fn lead_takes_its_models_and_window_from_the_main_checkouts_project_env() {
+    let fixture = Fixture::new("lead-models");
+    write(
+        &fixture.repo.join(".claude/project.env"),
+        "LEAD_MODEL=opus\nLEAD_ADVISOR=fable\nLEAD_AUTOCOMPACT=150000\n",
+    );
+    for dir in fixture.starts() {
+        assert_eq!(
+            fixture.lead(&dir, &[]),
+            [
+                "--advisor",
+                "fable",
+                "--model",
+                "opus",
+                "--autocompact",
+                "150000",
+                "--name",
+                "lead-repo",
+                "/lead"
+            ]
+        );
+    }
+}
+
+#[test]
+fn lead_runs_with_no_advisor_when_it_is_off_or_the_lead_model_itself() {
+    for advisor in ["off", "sonnet"] {
+        let fixture = Fixture::new("lead-no-advisor");
+        write(
+            &fixture.repo.join(".claude/project.env"),
+            &format!("LEAD_ADVISOR={advisor}\n"),
+        );
+        assert_eq!(
+            fixture.lead(&fixture.repo, &[]),
+            [
+                "--model",
+                "sonnet",
+                "--autocompact",
+                "200000",
+                "--name",
+                "lead-repo",
+                "/lead"
+            ],
+            "{advisor}"
+        );
+    }
+}
+
+#[test]
+fn lead_adds_no_flag_the_user_passed() {
+    let fixture = Fixture::new("lead-passed");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &["--advisor=opus", "--autocompact", "auto"]),
+        [
+            "--model",
+            "sonnet",
+            "--name",
+            "lead-repo",
+            "/lead",
+            "--advisor=opus",
+            "--autocompact",
+            "auto"
+        ]
+    );
+}
+
+#[test]
+fn lead_given_an_advisor_still_adds_its_model_and_window() {
+    let fixture = Fixture::new("lead-passed-advisor");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &["--advisor", "opus"]),
+        [
+            "--model",
+            "sonnet",
+            "--autocompact",
+            "200000",
+            "--name",
+            "lead-repo",
+            "/lead",
+            "--advisor",
+            "opus"
+        ]
+    );
+}
+
+#[test]
+fn lead_given_a_window_still_adds_its_advisor_and_model() {
+    let fixture = Fixture::new("lead-passed-window");
+    assert_eq!(
+        fixture.lead(&fixture.repo, &["--autocompact=auto"]),
+        [
+            "--advisor",
+            "fable",
+            "--model",
+            "sonnet",
+            "--name",
+            "lead-repo",
+            "/lead",
+            "--autocompact=auto"
+        ]
+    );
 }
 
 #[test]
@@ -197,7 +331,7 @@ fn lead_reads_no_handoff_from_an_empty_file_or_the_handoffs_directory() {
     write(&fixture.work.join("handoffs/lead-handoff.md"), "planted\n");
     assert_eq!(
         fixture.lead(&fixture.repo, &[]),
-        ["--name", "lead-repo", "/lead"]
+        with_defaults(&["--name", "lead-repo", "/lead"])
     );
 }
 
@@ -217,7 +351,11 @@ fn with_no_agent_work_the_handoff_sits_under_home_named_for_the_main_checkout() 
             let out = run(&mut command, "");
             assert_eq!(out.code, 0, "{}", out.text());
             let args = fixture.record("claude.args");
-            assert!(args[2].contains(&handoff.display().to_string()), "{args:?}");
+            assert!(
+                args.last()
+                    .is_some_and(|prompt| prompt.contains(&handoff.display().to_string())),
+                "{args:?}"
+            );
         }
     }
 }
@@ -245,11 +383,7 @@ fn lead_loads_the_main_checkouts_board_mod() {
     for dir in fixture.starts() {
         assert_eq!(
             fixture.lead(&dir, &[]),
-            [
-                &flag[..],
-                &["--name", "lead-repo", "/lead"].map(str::to_owned)
-            ]
-            .concat()
+            [&flag[..], &with_defaults(&["--name", "lead-repo", "/lead"])].concat()
         );
         assert_eq!(
             fixture.lead(&dir, &["--continue"]),
@@ -288,7 +422,7 @@ fn lead_continue_refuses_a_sessions_own_copy_of_the_board_mod() {
     assert!(fixture.record("claude.args").is_empty());
     assert_eq!(
         fixture.lead(&fixture.repo, &[]),
-        ["--name", "lead-repo", "/lead"]
+        with_defaults(&["--name", "lead-repo", "/lead"])
     );
 }
 
@@ -334,7 +468,11 @@ fn a_worktrees_git_files_do_not_move_where_lead_starts() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.record("cwd")[0], fixture.repo.display().to_string());
     let args = fixture.record("claude.args");
-    assert!(args[2].contains(&handoff.display().to_string()), "{args:?}");
+    assert!(
+        args.last()
+            .is_some_and(|prompt| prompt.contains(&handoff.display().to_string())),
+        "{args:?}"
+    );
 }
 
 #[test]
