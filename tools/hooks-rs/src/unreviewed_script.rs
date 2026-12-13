@@ -301,12 +301,17 @@ impl Parser {
     }
 }
 
-/// Whether the text holds a subscript a builtin can run as arithmetic, as `a[$(cmd)]`.
+/// Whether the text holds a subscript that can run code as arithmetic: `a[$(cmd)]`, or an
+/// assignment as `a[x]=1`, where the value of `x` is evaluated.
 fn subscripts_code(text: &str) -> bool {
+    let named = |c: char| c.is_ascii_alphanumeric() || c == '_';
     text.match_indices('[').any(|(at, _)| {
-        let named = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
-        let inner = text[at + 1..].split(']').next().unwrap_or_default();
-        named && (inner.contains("$(") || inner.contains('`'))
+        let (name, rest) = (&text[..at], &text[at + 1..]);
+        let (inner, after) = rest.split_once(']').unwrap_or((rest, ""));
+        let assigns = name.chars().all(named)
+            && (after.starts_with('=') || after.starts_with("+="))
+            && !inner.bytes().all(|b| b.is_ascii_digit());
+        name.ends_with(named) && (assigns || inner.contains("$(") || inner.contains('`'))
     })
 }
 
@@ -377,16 +382,16 @@ fn renames(words: &[Word], at: usize, name: &str) -> bool {
     words.iter().take(at + 1).any(sets)
         || match name {
             "export" | "readonly" => args.iter().any(sets),
-            // `-n` makes a name stand for another.
+            // `-n` makes a name stand for another, and `-i` runs a value as arithmetic.
             "typeset" | "declare" | "local" => args
                 .iter()
-                .any(|arg| sets(arg) || arg.text.starts_with('-') && arg.text.contains('n')),
+                .any(|arg| sets(arg) || arg.text.starts_with('-') && arg.text.contains(['n', 'i'])),
             "read" | "for" | "select" | "printf" | "getopts" | "set" => args
                 .iter()
                 .any(|arg| RESOLVERS.contains(&arg.text.as_str())),
             "alias" => args.iter().any(|arg| arg.text.contains('=')),
             "hash" => !args.is_empty(),
-            "function" | "mapfile" | "readarray" => true,
+            "function" | "mapfile" | "readarray" | "let" | "integer" => true,
             _ => false,
         }
 }

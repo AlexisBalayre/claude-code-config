@@ -666,6 +666,13 @@ fn a_form_the_reader_does_not_follow_asks() {
             "echo $'x'",
             "echo $HOME; fi$'s'h script.fish",
             "echo `date`",
+            "x=$(cat f); let x",
+            "x=$(cat f); declare -i y=x",
+            "x=$(cat f); a[x]=1",
+            "x=$(cat f); integer y=x",
+            "cat <<EOF\n`./new.sh`\nEOF",
+            "cat <<EOF\n${x@P}\nEOF",
+            "cat <<EOF\n$((1))\nEOF",
         ],
     );
 }
@@ -777,6 +784,7 @@ fn a_call_that_runs_no_script_of_the_workers_gets_no_decision() {
             "echo '- [x] `bash new.sh`'",
             "cp a b; /bin/ls",
             "cp a b; ./.claude/tool",
+            "declare -a b; echo 'x[y] = z' 'a[0]=1'",
             "git commit -m \"$(cat <<'EOF'\nfix: source new.sh\n\n. new.sh\nEOF\n)\"",
             "cat > notes <<'EOF'\nbash new.sh\nEOF",
         ],
