@@ -195,13 +195,11 @@ fn a_benign_call_near_an_unreadable_form_is_left_alone() {
         "fish script.fish",
         "fish -l script.fish",
         "echo $HOME fish script.fish",
-        "echo $HOME; fi$'s'h script.fish",
         "npm --prefix x run build",
         "pnpm exec --filter app vitest",
         "env -P dir ls",
         "xargs -J % echo %",
         "cat secrets.md",
-        "echo `date`",
         "git diff -- tools/hooks-rs/tests/worker_secrets.rs > o",
         "git commit -m \"evaluate the vault design\"",
         "echo retrieval security",
@@ -473,8 +471,15 @@ impl Scripts {
         write(&main.join("changed.sh"), "echo trunk\n");
         write(&worktree.join("changed.sh"), "echo mine\n");
         write(&worktree.join("new.sh"), "echo new\n");
-        write(&worktree.join("tool"), "\u{7f}ELF\0");
+        let binary = "\u{7f}ELF\u{2}\u{1}\u{1}\0\0\0\0\0\0\0\0\0";
+        write(&worktree.join("tool"), binary);
+        std::fs::create_dir_all(worktree.join(".claude")).expect("create the directories");
+        write(&worktree.join(".claude/tool"), binary);
         write(&worktree.join("nul-script"), "#!/bin/sh\necho x\n#\0\n");
+        write(
+            &worktree.join("magic-script"),
+            "\u{7f}ELF\necho x\necho y\n#\0\n",
+        );
         for dir in [&main, &worktree] {
             write(&dir.join("sub/changed.sh"), "echo trunk\n");
         }
@@ -583,6 +588,84 @@ fn a_script_that_is_new_or_differs_from_the_trunk_asks() {
             "case x in x) bash new.sh;; esac",
             "(( n = 1<<3 ))\nbash new.sh",
             "echo $'\\'' ; bash new.sh # '",
+            "echo $(case x in x) bash new.sh;; esac)",
+            "echo `echo \\`bash new.sh\\``",
+            "cat <<EOF\n\tEOF\necho '\nEOF\nbash new.sh\n# '",
+            "bash same.sh\r",
+            "xargs bash <<< new.sh",
+            "./magic-script",
+        ],
+    );
+}
+
+#[test]
+fn a_move_the_hook_cannot_follow_asks() {
+    Scripts::new("script-moves").expect(
+        "ask",
+        &[
+            "cd .. && bash same.sh",
+            "cd ./sub/.. && bash same.sh",
+            "cd /proc/self/cwd && bash same.sh",
+            "env -C sub bash same.sh",
+            "env --chdir=sub bash same.sh",
+            "sudo -D sub bash same.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_wrapper_flag_the_hook_does_not_list_asks() {
+    Scripts::new("script-flags").expect(
+        "ask",
+        &[
+            "env -iu FOO bash new.sh",
+            "timeout -vs KILL 5 bash new.sh",
+            "xargs -rd x bash",
+            "sudo -nu root bash new.sh",
+            "env -S./new.sh",
+            "env --split-string=./new.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_shell_that_can_read_more_than_the_file_named_asks() {
+    Scripts::new("script-inputs").expect(
+        "ask",
+        &[
+            "cat new.sh | bash <same.sh",
+            "cat new.sh | bash <<< ls",
+            "bash <new.sh <same.sh",
+            "bash <same.sh <<< ls",
+            "bash <same.sh <<EOF\nls\nEOF",
+            "cat new.sh | bash 3<same.sh",
+            "bash <new.sh 3<same.sh",
+            "bash {fd}<same.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_form_the_reader_does_not_follow_asks() {
+    Scripts::new("script-forms").expect(
+        "ask",
+        &[
+            "ls 2>&-; bash new.sh",
+            "ls >&-; bash new.sh",
+            "cat <<--EOF\nx\n-EOF\nbash new.sh",
+            "[[ 'a[$(./new.sh)]' -eq 0 ]]",
+            "[[ -f new.sh ]] || echo no",
+            "(( n = 1 ))",
+            "echo $((1+2))",
+            "let 'a[$(./new.sh)]'",
+            "x='a[$(./new.sh)]'; let x",
+            "printf -v 'a[`./new.sh`]' x",
+            "echo ${x@P}",
+            "x=new.sh; bash ${~x}",
+            "echo $~x",
+            "echo $'x'",
+            "echo $HOME; fi$'s'h script.fish",
+            "echo `date`",
         ],
     );
 }
@@ -618,6 +701,7 @@ fn a_trunk_script_asks_when_another_command_of_the_call_can_write_it() {
             "bash same.sh; bash same.sh",
             "X=1; bash same.sh",
             "cp other tool; ./tool",
+            "bash same.sh ./new.sh >> same.sh",
             "bash -c 'ls' > same.sh; bash same.sh",
         ],
     );
@@ -652,6 +736,16 @@ fn a_call_that_can_make_a_name_run_another_file_asks() {
             "for PATH in .; do ls; done",
             "hash ls=./new.sh",
             "hash -p ./new.sh ls; ls",
+            "PATH[0]=. ls",
+            "declare -n x=PATH",
+            "mapfile -t path < new.sh",
+            "mapfile -C ./new.sh -c 1 x",
+            "readarray PATH",
+            ": ${BASH_ENV:=new.sh}; bash same.sh",
+            "BASH_CMDS[ls]=./new.sh; ls",
+            "aliases[ls]=./new.sh",
+            "PS4='+ ' bash -x same.sh",
+            "set -A path .",
         ],
     );
 }
@@ -671,11 +765,18 @@ fn a_call_that_runs_no_script_of_the_workers_gets_no_decision() {
             "cat new.sh; echo 'bash new.sh'",
             "ls # ; bash new.sh",
             "[ -f new.sh ] && echo yes",
-            "[[ -f new.sh ]] || echo no",
             "bash --version",
             "xargs bash same.sh",
             "find . -exec rm {} +",
-            "echo $((1+2)); (ls); git log @{1}",
+            "find . -print0 | xargs -0 -r rm",
+            "command -v cargo",
+            "nice -n5 bash same.sh",
+            "timeout --signal=KILL 5 bash same.sh",
+            "env -uFOO bash same.sh",
+            "echo ${HOME} $x; (ls); git log @{1}",
+            "echo '- [x] `bash new.sh`'",
+            "cp a b; /bin/ls",
+            "cp a b; ./.claude/tool",
             "git commit -m \"$(cat <<'EOF'\nfix: source new.sh\n\n. new.sh\nEOF\n)\"",
             "cat > notes <<'EOF'\nbash new.sh\nEOF",
         ],

@@ -1,6 +1,7 @@
 //! The first script a worker's Bash call runs that no reviewer saw. Reviewed means byte for byte
 //! the file at the same path in the main checkout (the file, not a ref: the worker can move a
-//! ref), in a call whose other commands change nothing. A call this module cannot read asks.
+//! ref), in a call whose other commands change nothing. A form this module does not read asks.
+//! It is a checkpoint for the lead, not a sandbox: it is not the shell.
 
 use crate::common::project_dir;
 use crate::worker_permission::{command_word, inline_code};
@@ -12,9 +13,24 @@ use std::path::{Component, Path, PathBuf};
 use std::str::Chars;
 
 /// Variables through which a name can come to run another file.
-const RESOLVERS: [&str; 7] = [
-    "PATH", "path", "FPATH", "fpath", "BASH_ENV", "ENV", "ZDOTDIR",
+const RESOLVERS: [&str; 13] = [
+    "PATH",
+    "path",
+    "FPATH",
+    "fpath",
+    "BASH_ENV",
+    "ENV",
+    "ZDOTDIR",
+    "PS4",
+    "BASH_CMDS",
+    "BASH_ALIASES",
+    "aliases",
+    "functions",
+    "commands",
 ];
+
+/// The redirect operators the reader knows.
+const OPERATORS: [&str; 10] = ["<", "<<", "<<-", "<<<", ">", ">>", ">|", ">&", "&>", "&>>"];
 
 /// Words that open or close a compound command and run nothing themselves.
 const KEYWORDS: [&str; 12] = [
@@ -46,8 +62,9 @@ struct Word {
 #[derive(Clone, Default)]
 struct Simple {
     words: Vec<Word>,
-    /// Whether a redirect writes a file.
+    /// Whether a redirect writes a file, and whether one appends to it.
     writes: bool,
+    appends: bool,
     input: Option<Word>,
     /// The text of a heredoc or here-string.
     text: Option<String>,
@@ -56,8 +73,7 @@ struct Simple {
 #[derive(Default)]
 struct Parser {
     found: Vec<Simple>,
-    /// Whether the text holds a form that makes the whole call ask: a function, a brace or a
-    /// glob qualifier that can hide a command, or a heredoc that never ends.
+    /// Whether the text holds a form the reader does not follow, which makes the whole call ask.
     asks: bool,
 }
 
@@ -65,6 +81,8 @@ struct Parser {
 struct Heredoc {
     command: Option<usize>,
     end: Word,
+    /// Whether `<<-` opened it, which drops the tabs before the end line.
+    strip: bool,
 }
 
 impl Parser {
@@ -79,15 +97,23 @@ impl Parser {
             let next = chars.next();
             let ends = matches!(
                 next,
-                None | Some(' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>')
+                None | Some(' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>')
             );
-            // A number glued to a redirect is its descriptor, no argument.
-            if matches!(next, Some('<' | '>'))
-                && word
-                    .as_ref()
-                    .is_some_and(|w| !w.quoted && w.text.bytes().all(|c| c.is_ascii_digit()))
-            {
-                word = None;
+            // A number glued to a redirect is its descriptor, no argument. A shell can read
+            // another one than the reader would take for its input.
+            if let (Some(redirect @ ('<' | '>')), Some(glued)) = (next, &word) {
+                if !glued.quoted && glued.text.bytes().all(|c| c.is_ascii_digit()) {
+                    let read: &[&str] = if redirect == '<' {
+                        &["0"]
+                    } else {
+                        &["0", "1", "2"]
+                    };
+                    self.asks |= !read.contains(&glued.text.as_str());
+                    word = None;
+                } else {
+                    // `{name}<file` opens a descriptor too.
+                    self.asks |= glued.text.starts_with('{') && glued.text.ends_with('}');
+                }
             }
             // A `(` glued to a glob holds a zsh qualifier, which can run code.
             self.asks |= next == Some('(')
@@ -96,39 +122,56 @@ impl Parser {
                     .is_some_and(|w| w.expands && !w.text.ends_with('='));
             if ends {
                 if let Some(done) = word.take() {
-                    match redirect.take().as_deref() {
+                    self.asks |= subscripts_code(&done.text);
+                    let operator = redirect.take();
+                    // zsh reads every input a command has, one after the other.
+                    self.asks |= operator.as_deref().is_some_and(|o| o.starts_with('<'))
+                        && (command.input.is_some()
+                            || command.text.is_some()
+                            || heredocs.iter().any(|h| h.command.is_none()));
+                    match operator.as_deref() {
                         None => {
+                            let first = command
+                                .words
+                                .iter()
+                                .all(|w| KEYWORDS.contains(&w.text.as_str()));
                             // zsh opens a block after `if x`, where bash sees an argument.
                             self.asks |= !done.quoted
-                                && matches!(done.text.as_str(), "{" | "}")
-                                && !command
-                                    .words
-                                    .iter()
-                                    .all(|w| KEYWORDS.contains(&w.text.as_str()));
+                                && match done.text.as_str() {
+                                    "{" | "}" => !first,
+                                    "case" => first,
+                                    "[[" => true,
+                                    _ => false,
+                                };
                             command.words.push(done);
                         }
                         Some("<<<") => command.text = Some(done.text),
-                        Some("<<" | "<<-") => heredocs.push(Heredoc {
+                        Some(heredoc @ ("<<" | "<<-")) => heredocs.push(Heredoc {
                             command: None,
                             end: done,
+                            strip: heredoc == "<<-",
                         }),
                         Some("<") => command.input = Some(done),
-                        Some(op) => {
-                            let descriptor = op.ends_with('&')
+                        Some(other) => {
+                            let descriptor = other.ends_with('&')
                                 && done.text.bytes().all(|c| c.is_ascii_digit() || c == b'-');
-                            command.writes |=
-                                op.contains('>') && !descriptor && done.text != "/dev/null";
+                            let writes =
+                                other.contains('>') && !descriptor && done.text != "/dev/null";
+                            command.writes |= writes;
+                            command.appends |= writes && other.contains(">>");
                         }
                     }
                 }
             }
             let Some(c) = next else { break };
             match c {
-                ' ' | '\t' | '\r' => {}
+                ' ' | '\t' => {}
                 '\n' | ';' | '|' | '(' | ')' | '&' if !(c == '&' && chars.peek() == Some(&'>')) => {
                     if c == ')' && depth == 0 {
                         break;
                     }
+                    // Arithmetic runs the code its values hold.
+                    self.asks |= c == '(' && chars.peek() == Some(&'(');
                     if c == '(' && chars.peek() == Some(&')') && !command.words.is_empty() {
                         self.asks |= !command.words.last().is_some_and(|w| w.text.ends_with('='));
                     }
@@ -158,6 +201,7 @@ impl Parser {
                     while let Some(more) = chars.next_if(|c| "<>&|-".contains(*c)) {
                         op.push(more);
                     }
+                    self.asks |= !OPERATORS.contains(&op.as_str());
                     redirect = Some(op);
                 }
                 '\\' if chars.next_if_eq(&'\n').is_some() => {}
@@ -178,8 +222,8 @@ impl Parser {
                             word.quoted = true;
                             self.expanding(chars, Some('"'), word);
                         }
-                        '`' => self.backticks(chars, word),
-                        '$' if chars.next_if_eq(&'\'').is_some() => ansi_c(chars, word),
+                        '`' => self.asks = true,
+                        '$' if chars.peek() == Some(&'\'') => self.asks = true,
                         '$' => self.dollar(chars, word),
                         '~' if !started && chars.peek() == Some(&'/') => {
                             match std::env::var("HOME") {
@@ -210,7 +254,7 @@ impl Parser {
                     Some('\n') | None => {}
                     Some(c) => word.text.push(c),
                 },
-                '`' => self.backticks(chars, word),
+                '`' => self.asks = true,
                 '$' => self.dollar(chars, word),
                 c => word.text.push(c),
             }
@@ -220,15 +264,17 @@ impl Parser {
     fn dollar(&mut self, chars: &mut Peekable<Chars>, word: &mut Word) {
         word.expands = true;
         word.text.push('$');
+        // Past a plain name, `${...}` and `$~x` can run what a value holds.
+        let mut ahead = chars.clone();
+        self.asks |= match ahead.next() {
+            Some('~' | '[') => true,
+            Some('{') => ahead.find(|c| !(c.is_ascii_alphanumeric() || *c == '_')) != Some('}'),
+            _ => false,
+        };
         if chars.next_if_eq(&'(').is_some() {
+            self.asks |= chars.peek() == Some(&'(');
             self.commands(chars);
         }
-    }
-
-    fn backticks(&mut self, chars: &mut Peekable<Chars>, word: &mut Word) {
-        word.expands = true;
-        let inner: String = chars.by_ref().take_while(|c| *c != '`').collect();
-        self.commands(&mut inner.chars().peekable());
     }
 
     fn heredoc(&mut self, chars: &mut Peekable<Chars>, heredoc: Heredoc) {
@@ -236,7 +282,8 @@ impl Parser {
         let mut ended = false;
         while !ended && chars.peek().is_some() {
             let line: String = chars.by_ref().take_while(|c| *c != '\n').collect();
-            ended = line.trim_start_matches('\t') == heredoc.end.text;
+            let tabs = if heredoc.strip { "\t" } else { "" };
+            ended = line.trim_start_matches(|c| tabs.contains(c)) == heredoc.end.text;
             if !ended {
                 body.push_str(&line);
                 body.push('\n');
@@ -254,20 +301,13 @@ impl Parser {
     }
 }
 
-/// The rest of a `$'...'` string, where a backslash escapes the next character.
-fn ansi_c(chars: &mut Peekable<Chars>, word: &mut Word) {
-    word.quoted = true;
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' => return,
-            // An escape can spell any character.
-            '\\' => {
-                word.expands = true;
-                word.text.extend(chars.next());
-            }
-            c => word.text.push(c),
-        }
-    }
+/// Whether the text holds a subscript a builtin can run as arithmetic, as `a[$(cmd)]`.
+fn subscripts_code(text: &str) -> bool {
+    text.match_indices('[').any(|(at, _)| {
+        let named = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let inner = text[at + 1..].split(']').next().unwrap_or_default();
+        named && (inner.contains("$(") || inner.contains('`'))
+    })
 }
 
 /// What one command of the call runs.
@@ -282,7 +322,7 @@ struct Runs {
 }
 
 /// What a shell called with `args` runs.
-fn shell(args: &[Word], command: &Simple) -> Runs {
+fn shell(args: &[Word], command: &Simple, merged: bool) -> Runs {
     let mut runs = Runs::default();
     let mut inline = false;
     let mut stdin = false;
@@ -319,7 +359,8 @@ fn shell(args: &[Word], command: &Simple) -> Runs {
             // can have set.
             runs.code = command.text.clone();
             runs.files.extend(command.input.clone());
-            runs.unnamed = command.input.is_none() && command.text.is_none();
+            // A pipe adds to a redirected input in zsh, and `xargs` makes it arguments.
+            runs.unnamed = merged || command.input.is_none() && command.text.is_none();
         }
     }
     runs
@@ -329,19 +370,23 @@ fn shell(args: &[Word], command: &Simple) -> Runs {
 fn renames(words: &[Word], at: usize, name: &str) -> bool {
     let sets = |word: &Word| {
         word.text
-            .split_once('=')
+            .split_once(['=', '['])
             .is_some_and(|(key, _)| RESOLVERS.contains(&key.strip_suffix('+').unwrap_or(key)))
     };
     let args = words.get(at + 1..).unwrap_or_default();
-    words[..at].iter().any(sets)
+    words.iter().take(at + 1).any(sets)
         || match name {
-            "export" | "typeset" | "declare" | "local" | "readonly" => args.iter().any(sets),
-            "read" | "for" | "select" | "printf" | "getopts" => args
+            "export" | "readonly" => args.iter().any(sets),
+            // `-n` makes a name stand for another.
+            "typeset" | "declare" | "local" => args
+                .iter()
+                .any(|arg| sets(arg) || arg.text.starts_with('-') && arg.text.contains('n')),
+            "read" | "for" | "select" | "printf" | "getopts" | "set" => args
                 .iter()
                 .any(|arg| RESOLVERS.contains(&arg.text.as_str())),
             "alias" => args.iter().any(|arg| arg.text.contains('=')),
             "hash" => !args.is_empty(),
-            "function" => true,
+            "function" | "mapfile" | "readarray" => true,
             _ => false,
         }
 }
@@ -363,12 +408,10 @@ impl Checkout {
         }
         // A shell searches CDPATH for any other target.
         let target = match args {
+            // A shell drops a `..` from the text before it follows links.
             [word] if !word.expands => Some(Path::new(&word.text)).filter(|target| {
-                target.is_absolute()
-                    || matches!(
-                        target.components().next(),
-                        Some(Component::CurDir | Component::ParentDir)
-                    )
+                (target.is_absolute() || target.starts_with("."))
+                    && !target.components().any(|part| part == Component::ParentDir)
             }),
             _ => None,
         };
@@ -392,11 +435,15 @@ impl Checkout {
         if word.expands || self.lost && Path::new(&word.text).is_relative() {
             return Vec::new();
         }
-        self.dirs
+        let files: Vec<PathBuf> = self.dirs.iter().map(|dir| dir.join(&word.text)).collect();
+        // Each process has its own file under these.
+        if files
             .iter()
-            .map(|dir| dir.join(&word.text))
-            .filter(|path| path.exists())
-            .collect()
+            .any(|path| path.starts_with("/proc") || path.starts_with("/dev"))
+        {
+            return Vec::new();
+        }
+        files.into_iter().filter(|path| path.exists()).collect()
     }
 
     /// Whether every file the word may name is the main checkout's own at that path.
@@ -442,11 +489,13 @@ impl Checkout {
 }
 
 fn is_executable(path: &Path) -> bool {
-    let mut head = [0; 4];
+    let mut head = [0; 16];
     std::fs::File::open(path)
         .and_then(|mut file| file.read_exact(&mut head))
         .is_ok()
-        && EXECUTABLES.contains(&head)
+        && EXECUTABLES.iter().any(|magic| head.starts_with(magic))
+        // A shell runs a file the kernel refuses as text unless a NUL precedes the first newline.
+        && head[4..].iter().take_while(|b| **b != b'\n').any(|b| *b == 0)
 }
 
 /// Whether the command leaves every file as it was.
@@ -457,7 +506,7 @@ fn changes_nothing(command: &Simple) -> bool {
         .map(|word| word.text.as_str())
         .skip_while(|word| KEYWORDS.contains(word))
         .collect();
-    !command.writes && (matches!(words.first(), None | Some(&"cd" | &"[[")) || read_only(&words))
+    !command.writes && (matches!(words.first(), None | Some(&"cd")) || read_only(&words))
 }
 
 fn parse(text: &str) -> (Vec<Simple>, bool) {
@@ -475,6 +524,7 @@ struct Judged {
     text: String,
     /// Whether it leaves every file as it was.
     quiet: bool,
+    appends: bool,
     /// The files it runs as shell scripts.
     scripts: Vec<Word>,
     /// Its command word, when that is a path or an expansion.
@@ -482,8 +532,11 @@ struct Judged {
 }
 
 /// The part of the call that runs a script no reviewer saw, or that can make a name run one.
-pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
-    let (found, mut asks) = parse(command);
+pub(crate) fn unreviewed_script(call: &str, cwd: &str) -> Option<String> {
+    let (found, mut asks) = parse(call);
+    asks |= call
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n'));
     let root = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
     let mut checkout = Checkout {
         worktree: root(project_dir().into()),
@@ -499,7 +552,7 @@ pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
     let mut commands = Vec::new();
     while let Some(command) = queue.pop_front() {
         let words: Vec<&str> = command.words.iter().map(|w| w.text.as_str()).collect();
-        let (at, _) = command_word(&words);
+        let (at, _, unlisted) = command_word(&words);
         let word = command.words.get(at);
         let name = word.map_or("", |word| {
             let name = word.text.trim_start_matches('=');
@@ -507,19 +560,23 @@ pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
         });
         let name = name.to_ascii_lowercase();
         let args = command.words.get(at + 1..).unwrap_or_default();
-        // An option that holds a command, as `env -S'...'` glues it.
-        let split = words[..at]
-            .iter()
-            .any(|word| word.starts_with('-') && word.contains(char::is_whitespace));
-        if split || renames(&command.words, at, &name) {
+        if unlisted || renames(&command.words, at, &name) {
             return Some(words.join(" "));
+        }
+        // `env -C` and `sudo -D` run the command somewhere else.
+        if words[..at]
+            .iter()
+            .any(|word| ["-C", "-D", "--chdir"].iter().any(|o| word.starts_with(o)))
+        {
+            checkout.enter(&[]);
         }
         let mut quiet = changes_nothing(&command);
         let mut runs = Runs::default();
         match name.as_str() {
-            // A command word with a blank in it is a string another command splits.
-            _ if name.contains(char::is_whitespace) => runs.code = Some(words[at..].join(" ")),
-            "bash" | "sh" | "zsh" | "dash" | "ksh" => runs = shell(args, &command),
+            "bash" | "sh" | "zsh" | "dash" | "ksh" => {
+                let xargs = words[..at].iter().any(|word| word.ends_with("xargs"));
+                runs = shell(args, &command, xargs || call.contains('|'));
+            }
             "source" | "." => {
                 let file = args.iter().find(|arg| arg.text != "--");
                 runs.files.extend(file.cloned());
@@ -561,19 +618,21 @@ pub(crate) fn unreviewed_script(command: &str, cwd: &str) -> Option<String> {
         commands.push(Judged {
             text: words.join(" "),
             quiet,
+            appends: command.appends,
             scripts: runs.files,
             by_path,
         });
     }
     if asks {
-        return Some(command.to_owned());
+        return Some(call.to_owned());
     }
     let writers = commands.iter().filter(|command| !command.quiet).count();
     commands
         .into_iter()
         .find(|command| {
-            // Its own redirects do not count: the shell opens them before it reads the script.
-            let others = writers - usize::from(!command.quiet);
+            // Its own redirects do not count, as the shell opens them before it reads the
+            // script, save one that appends to what it may still be reading.
+            let others = writers - usize::from(!command.quiet && !command.appends);
             let unreviewed = |file: &Word| others > 0 || !checkout.reviewed(file);
             command.scripts.iter().any(unreviewed)
                 || command

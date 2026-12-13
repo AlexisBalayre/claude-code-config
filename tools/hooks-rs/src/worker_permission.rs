@@ -399,12 +399,23 @@ const RUN_NEXT: &[(&str, &[&str])] = &[
             "-u", "-g", "-C", "-h", "-p", "-D", "-r", "-t", "-U", "--user", "--group", "--chdir",
         ],
     ),
-    ("env", &["-u", "-C", "--unset", "--chdir"]),
+    ("env", &["-u", "-C", "-P", "--unset", "--chdir"]),
     ("nice", &["-n", "--adjustment"]),
     ("timeout", &["-s", "-k", "--signal", "--kill-after"]),
     (
         "xargs",
-        &["-I", "-n", "-P", "-d", "-L", "-E", "-s", "-a", "--arg-file"],
+        &[
+            "-I",
+            "-J",
+            "-n",
+            "-P",
+            "-d",
+            "-L",
+            "-E",
+            "-s",
+            "-a",
+            "--arg-file",
+        ],
     ),
     (
         "stdbuf",
@@ -562,10 +573,12 @@ fn invokes_secret(program: &str, args: &[&str]) -> bool {
 }
 
 /// Where the command's own word stands, past assignments and the words that only run the next
-/// one (the length when there is none), and whether a wrapper with options stood before it.
-pub(crate) fn command_word(command: &[&str]) -> (usize, bool) {
+/// one (the length when there is none), whether a wrapper with options stood before it, and
+/// whether one had a flag its row does not list, which can take that word for its value.
+pub(crate) fn command_word(command: &[&str]) -> (usize, bool, bool) {
     let mut value_options: &[&str] = &[];
     let mut wrapped = false;
+    let mut unlisted = false;
     let mut at = 0;
     while let Some(word) = command.get(at) {
         // macOS finds `SECURITY` as `security`.
@@ -585,19 +598,27 @@ pub(crate) fn command_word(command: &[&str]) -> (usize, bool) {
         } else if value_options.contains(word) {
             at += 2;
         } else if word.starts_with('-') || assignment || duration {
+            // A listed option with its value glued to it is no new flag.
+            // No wrapper takes a value for `-0`, `-r`, `-v` or `-V` that its row does not list.
+            unlisted |= word.starts_with('-')
+                && !matches!(*word, "--" | "-0" | "-r" | "-v" | "-V")
+                && !value_options.iter().any(|option| {
+                    word.strip_prefix(option)
+                        .is_some_and(|value| option.len() == 2 || value.starts_with('='))
+                });
             at += 1;
         } else {
             break;
         }
     }
-    (at.min(command.len()), wrapped)
+    (at.min(command.len()), wrapped, unlisted)
 }
 
 /// Whether the command's own word runs a secrets tool, past the words that only run the next
 /// one. A secret named in an argument, a heredoc or a string a shell runs is no match: file
 /// names and commit subjects name the word all the time.
 fn runs_secret(command: &[&str]) -> bool {
-    let (at, wrapped) = command_word(command);
+    let (at, wrapped, _) = command_word(command);
     let Some(word) = command.get(at) else {
         return false;
     };
