@@ -1,6 +1,6 @@
 mod common;
 
-use common::{hook, run, write, Output, TempDir};
+use common::{git, hook, run, write, Output, TempDir};
 use serde_json::{json, Value};
 
 // In every message, path and name of the fixtures: the report must never hold it.
@@ -303,10 +303,13 @@ fn the_configured_trunks_work_stays_under_its_name() {
         &tmp.path().join(".claude/project.env"),
         "GIT_TRUNK=develop\n",
     );
+    git(tmp.path(), &["init", "-q"]);
+    let below = tmp.path().join("tools");
+    std::fs::create_dir(&below).unwrap();
     let out = run(
         hook("cost-retro")
-            .args(["--dir", "logs"])
-            .current_dir(tmp.path()),
+            .args(["--dir", "../logs"])
+            .current_dir(&below),
         "",
     );
 
@@ -341,7 +344,31 @@ fn the_checked_in_prices_cover_the_current_models() {
 }
 
 #[test]
+fn a_link_before_any_branch_claims_no_entry() {
+    let session = Session::new("s", "main", "");
+    let records = [
+        session.link(7, "2026-12-02"),
+        session.answer("1", "2026-12-01", "m-a", input(1000)),
+    ];
+    let out = retro("early-link", &[("a.jsonl", &records)], Some(PRICES));
+
+    let rows = table(&out, "PR or branch");
+    assert!(rows[0].starts_with("no branch\tall\t"), "{}", out.text());
+}
+
+#[test]
 fn a_price_line_short_of_a_price_stops_the_run() {
-    let out = retro("bad-prices", &[], Some("m-a 1 2 3 4\n"));
+    let session = Session::new("s", "main", "topic");
+    let record = session.answer("1", "2026-12-01", "m-a", input(1000));
+    let out = retro(
+        "bad-prices",
+        &[("a.jsonl", &[record])],
+        Some("m-a 1 2 3 4\n"),
+    );
     assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.text().contains("price line 1 needs five prices"),
+        "{}",
+        out.text()
+    );
 }

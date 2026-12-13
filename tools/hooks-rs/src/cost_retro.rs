@@ -199,7 +199,8 @@ fn read(path: &Path, rates: &HashMap<String, Rate>, history: &mut History) {
                     history.leads.insert(session(&record, path));
                 }
             }
-            Some("pr-link") => {
+            // A link with no branch before it would claim every entry that has none.
+            Some("pr-link") if !branch.is_empty() => {
                 if let Some(number) = record["prNumber"].as_u64() {
                     let links = history.links.entry(branch.clone()).or_default();
                     links.push((time.to_owned(), number));
@@ -320,7 +321,7 @@ pub fn run(args: &[String]) {
         })),
         None => rates(PRICES),
     };
-    let trunk = Some(Config::load(project_dir()).get("GIT_TRUNK"))
+    let trunk = Some(Config::load_main(project_dir()).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
     let mut history = History::default();
