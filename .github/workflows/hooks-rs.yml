@@ -5,7 +5,7 @@ name: Hooks
 # hosted macOS runners queue for capacity. The paths outside the crate are what
 # the tests read: they run setup.sh, read the settings, the guards plugin, this
 # workflow, the review, PR size and Quality workflows and the adopter guide, and
-# compile in files of .claude/worker/.
+# compile in files of .claude/worker/ and the review package's kept-verdict line.
 # claude-hooks verify lists the same.
 on:
   pull_request:
@@ -22,6 +22,7 @@ on:
       - .github/workflows/pr-size.yml
       - .github/workflows/quality.yml
       - docs/how-to/adopt-the-plugins.md
+      - tools/review/test/fixtures/kept-verdict.txt
 
 permissions:
   contents: read

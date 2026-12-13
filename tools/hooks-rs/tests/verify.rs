@@ -325,7 +325,8 @@ fn assert_crate_input(test: &str, path: &str) {
 
 // The crate's tests run setup.sh, read the settings, the shipped list, the move-to-the-plugins
 // page, the adopter guide and the Hooks, review, PR size and Quality workflows as they run, and
-// compile in files of .claude/worker/, so a change to one of these alone can turn them red.
+// compile in files of .claude/worker/ and the review package's kept-verdict line, so a change to
+// one of these alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
