@@ -278,7 +278,8 @@ fn oid(root: &Path, options: &[&std::ffi::OsStr], data: &[u8]) -> Result<Vec<u8>
 fn put(root: &Path, path: &Path, entry: &Entry) -> Result<(), String> {
     let at = root.join(path);
     if entry.mode != LINK {
-        // An attribute such as `ident` makes `git diff` show other bytes than those that run.
+        // An attribute the checkout holds, such as `ident`, makes `git diff` show other bytes
+        // than those that run. The run changes no rule file, so this view stays git diff's.
         let mut here = std::ffi::OsString::from("--path=");
         here.push(path);
         let raw = oid(root, &["--no-filters".as_ref()], &entry.data)?;
@@ -442,6 +443,16 @@ fn apply(
     Ok(clean)
 }
 
+/// What a run never writes or removes, only prints the diff of: your settings, and the
+/// attributes that say what `git diff` shows.
+fn by_hand(path: &Path) -> bool {
+    // A case-insensitive disk would take another spelling for the same file.
+    path.to_string_lossy().eq_ignore_ascii_case(SETTINGS)
+        || path
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(".gitattributes"))
+}
+
 fn sync(tag: &str) -> Result<bool, String> {
     let root = PathBuf::from(line(Path::new("."), &["rev-parse", "--show-toplevel"])?);
     let config = Config::load_main(&root);
@@ -493,12 +504,10 @@ fn sync(tag: &str) -> Result<bool, String> {
     let all: BTreeSet<_> = before.keys().chain(after.keys()).collect();
     let mut paths: Vec<_> = all.into_iter().collect();
     // Removals first: a new name can differ from a gone one only in case, or take the place of
-    // its folder. Then git's rule files, outermost first, so no file is written before the rule
-    // that hides or converts it.
+    // its folder. Then each `.gitignore`, outermost first, so no file is written before the
+    // rule that hides it.
     paths.sort_by_key(|path| {
-        let rules = [".gitignore", ".gitattributes"]
-            .iter()
-            .any(|name| path.file_name() == Some(name.as_ref()));
+        let rules = path.file_name() == Some(".gitignore".as_ref());
         (after.contains_key(*path), !rules, path.components().count())
     });
     let placed = |path: &Path| {
@@ -512,9 +521,7 @@ fn sync(tag: &str) -> Result<bool, String> {
     };
     comparable(&root, &paths.iter().map(|path| placed(path).1).collect())?;
     for path in paths {
-        let text = path.to_string_lossy();
-        // A case-insensitive disk would take another spelling for the same file.
-        if text.eq_ignore_ascii_case(SETTINGS) || text.eq_ignore_ascii_case(LOCK) {
+        if by_hand(path) || path.to_string_lossy().eq_ignore_ascii_case(LOCK) {
             continue;
         }
         let (home, dest) = placed(path);
@@ -541,16 +548,25 @@ fn sync(tag: &str) -> Result<bool, String> {
         format!("TEMPLATE_TAG={tag}\nTEMPLATE_COMMIT={new}\n").as_bytes(),
     )
     .map_err(|error| format!("{LOCK}: {error}"))?;
-    let settings =
-        |files: &BTreeMap<PathBuf, Tracked>| files.get(Path::new(SETTINGS)).map(|t| t.oid.clone());
-    if settings(&before) != settings(&after) {
-        let diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
-        let shown = run_git(
-            store.command(),
-            &[&diff[..], &[&base, &new, "--", SETTINGS]].concat(),
-        )?;
+    let mut command = store.command();
+    command.args([
+        "--literal-pathspecs",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+    ]);
+    command.args(["--no-color", &base, &new, "--"]);
+    let held: Vec<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| by_hand(path) && before.get(*path) != after.get(*path))
+        .collect();
+    // With no path, git would diff every file.
+    if !held.is_empty() {
+        command.args(held);
+        let shown = run_git(command, &[])?;
         println!(
-            "\n{SETTINGS} changed in the template and was not written; apply what you want by hand:\n{}",
+            "\nThe template changed files that are never written; apply what you want by hand:\n{}",
             String::from_utf8_lossy(&shown)
         );
     }

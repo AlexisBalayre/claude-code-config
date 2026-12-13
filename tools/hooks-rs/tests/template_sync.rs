@@ -512,30 +512,57 @@ fn a_converted_file_outside_the_template_is_tolerated() {
 }
 
 #[test]
-fn a_file_the_diff_would_not_show_as_written_is_not_written() {
-    let repo = fixture("sync-hidden", &[("tools/a", "a\n")]);
-    // Its name sorts ahead of the rule file's.
-    write(&repo.template.join(".claude/-note"), "$Id: hidden $\n");
-    commit(&repo.template);
-    // Through the index, so the rule converts nothing in the template itself.
-    let rules = fed(
-        &repo.template,
-        &["hash-object", "-w", "--stdin"],
-        "-note ident\n",
-    );
-    let added = format!("100644,{rules},.claude/.gitattributes");
-    git(
-        &repo.template,
-        &["update-index", "--add", "--cacheinfo", &added],
-    );
+fn a_release_cannot_remove_the_rule_that_hides_a_file_it_changes() {
+    let files = [
+        (".claude/.gitattributes", "note ident\n"),
+        (".claude/note", "a\n"),
+    ];
+    let repo = fixture("sync-unrule", &files);
+    git(&repo.template, &["rm", "-q", ".claude/.gitattributes"]);
+    write(&repo.template.join(".claude/note"), "$Id: hidden $\n");
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    // The rule stays, so the write it would hide is refused.
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains(".claude/note"), "{}", out.stderr);
+    assert_eq!(repo.read(".claude/note").as_deref(), Some("a\n"));
+    let rules = repo.read(".claude/.gitattributes");
+    assert_eq!(rules.as_deref(), Some("note ident\n"));
+}
+
+#[test]
+fn a_gitattributes_is_printed_and_never_written() {
+    let repo = fixture("sync-attributes", &[("tools/a", "a\n")]);
+    // Each rule governs its own file. Through the index, so it converts nothing in the template.
+    let text = ".gitattributes ident\n# $Id: hidden $\n";
+    let blob = fed(&repo.template, &["hash-object", "-w", "--stdin"], text);
+    for name in [
+        ".claude/.gitattributes",
+        "tools/.GitAttributes",
+        ".gitattributes",
+    ] {
+        let added = format!("100644,{blob},{name}");
+        git(
+            &repo.template,
+            &["update-index", "--add", "--cacheinfo", &added],
+        );
+    }
     git(&repo.template, &["commit", "-q", "-m", "c"]);
     git(&repo.template, &["tag", "template-v2"]);
 
     let out = repo.sync("template-v2");
 
-    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
-    assert!(out.stderr.contains(".claude/-note"), "{}", out.stderr);
-    assert_eq!(repo.read(".claude/-note"), None);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    for name in [
+        ".claude/.gitattributes",
+        "tools/.GitAttributes",
+        "vendor/claude-code-config/.gitattributes",
+    ] {
+        assert_eq!(repo.read(name), None, "{name}");
+    }
+    assert!(out.stdout.contains("+# $Id: hidden"), "{}", out.stdout);
 }
 
 #[test]
