@@ -66,7 +66,7 @@ function runScript(script: string, structuredOutput: string, stepOutcome = "succ
       return "";
     }
   };
-  return { status: result.status, ghCalls: read("gh.log"), record: read("review-metrics.json") };
+  return { status: result.status, ghCalls: read("gh.log"), posted: read("posted.json"), record: read("review-metrics.json") };
 }
 
 describe("a review step that succeeds without a verdict", () => {
@@ -89,6 +89,13 @@ describe("a review step that succeeds without a verdict", () => {
     const record = JSON.parse(runScript("review-metrics.script.ts", VERDICT, "failure").record);
     expect(record.is_error).toBe(true);
     expect(record.incomplete_reason).toBe("Not reviewed: the review step's outcome was failure; re-run");
+  });
+
+  it("keeps the model's cut when the comments cannot be read", () => {
+    const cut = { file: "src/a.ts", line: "10", description: "d", status: "resolved", resolution: "cut" };
+    const posted = runScript("post-review.script.ts", JSON.stringify({ ...JSON.parse(VERDICT), prior_importants: [cut] }));
+    expect(posted.ghCalls).toContain('"state":"success"');
+    expect(JSON.parse(posted.posted).prior_importants).toEqual([cut]);
   });
 
   it("leaves a round with a verdict green in both scripts", () => {

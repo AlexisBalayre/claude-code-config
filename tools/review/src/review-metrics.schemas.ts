@@ -211,6 +211,8 @@ export const metricsRecordSchema = z.object({
 /** The poster's hand-off to the metrics step, written as `posted.json`. */
 export const postedRecordSchema = z.object({
   comments_posted: z.number().int(),
+  // With the owner's cuts carried: the record takes it over the model's list.
+  prior_importants: z.array(priorImportantSchema).optional(),
 });
 
 export type ReviewerArea = z.infer<typeof reviewerAreaSchema>;
