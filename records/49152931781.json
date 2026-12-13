@@ -1,0 +1,270 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T19:31:30.697Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49152931781",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49152931781",
+  "actor": "AlexisBalayre",
+  "commit_sha": "87dc53df9bcee869572b898b8b0e3a5c64a44ad0",
+  "source": "pr",
+  "pr_number": 412,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "388-391, 443-445, 490",
+      "description": "`sent` is set by any ref-update line in the call's output whose destination does not start with `origin/`. Some fetch lines pass that filter: new tags, other remotes, and lines in a pull's output. If such a line shares a call with a push that git rejected or the pre-push hook refused, the push is still recorded. The next `git pull --rebase` or `git rebase` then counts as \"rebase after a push\". This false positive is new in this delta: before it, a failed call never recorded a push. Cut by the owner to #419.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "390, 445",
+      "description": "Test adequacy: the hex-range alternative `[0-9a-f]+\\.{2,3}[0-9a-f]+` of the `updated` regex is unpinned. Mutant: delete it, leaving only `\\[new [a-z]+\\]`. The suite still passes. `follows_a_cd_earlier_in_the_same_call` (cd-away) feeds a range line, but its rebase runs in another directory and expects 0 whether or not the push is recorded. `counts_no_push_that_shares_its_status…` expects 0 with a range line, which `origin/` also excludes. So no test shows a push that moved an existing ref is recorded in a call that has other commands, which is the common `git push && gh pr create` case. Cut by the owner to #419.",
+      "status": "resolved",
+      "resolution": "cut"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "455-457",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: dropping the `[\"Edit\",\"Write\",\"NotebookEdit\"].contains(&call.tool)` guard on `call.frozen` leaves every test passing, so a Bash hook block that quotes 'is frozen, and' would count as a frozen-path edit and no test would fail.",
+      "body": "**Test adequacy:** the edit-tool guard on `call.frozen` is not covered by any test.\n\n```rust\ncall.frozen = hook\n    && [\"Edit\", \"Write\", \"NotebookEdit\"].contains(&call.tool.as_str())\n    && said.contains(\"is frozen, and\");\n```\n([L455-L457](https://github.com/AlexisBalayre/claude-code-config/blob/87dc53df9bcee869572b898b8b0e3a5c64a44ad0/tools/hooks-rs/src/rule_audit.rs#L455-L457))\n\nMutant: delete the tool check. Every test still passes, for these reasons:\n- `counts_each_rule_and_prints_no_transcript_text` freezes only an `Edit` call, which passes the check either way.\n- `passes_text_and_allowed_calls_that_only_look_like_breaks` (id 11) and `counts_a_failed_call_as_no_refusal` both contain \"is frozen, and\". Neither result has the `PreToolUse:` prefix, so `hook` is false and the tool check never runs.\n- No test blocks a Bash call by hook with text that contains the phrase.\n\nTests also do not cover frozen blocks on `Write` or `NotebookEdit`.\n\nMissing test:\n\n```rust\n#[test]\nfn counts_a_frozen_block_only_on_an_edit_tool() {\n    let records = [\n        bash(\"s\", \"1\", \"echo\"),\n        hook_block(\"s\", \"1\", \"x is frozen, and no line\"),\n        used(\"s\", \"2\", \"Write\", json!({\"file_path\": \"a\"})),\n        hook_block(\"s\", \"2\", \"a is frozen, and no line\"),\n        used(\"s\", \"3\", \"NotebookEdit\", json!({\"notebook_path\": \"n\"})),\n        hook_block(\"s\", \"3\", \"n is frozen, and no line\"),\n    ];\n    assert_rows(\"frozen-tools\", &records, &[\"frozen-path edit\\t2\\t2\\ts\"]);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "316",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: removing the `word == \"-r\"` alternative of `pulls_by_rebase` (L316) leaves the suite green, because `git pull -r` is only run before any push, where the rule cannot fire.",
+      "body": "**Test adequacy:** the `-r` spelling of a rebasing pull is not covered by any test.\n\n```rust\nlet pulls_by_rebase = sub == \"pull\"\n    && rest.iter().any(|word| {\n        word == \"--rebase\"\n            || word == \"-r\"\n```\n([L313-L320](https://github.com/AlexisBalayre/claude-code-config/blob/87dc53df9bcee869572b898b8b0e3a5c64a44ad0/tools/hooks-rs/src/rule_audit.rs#L313-L320))\n\nMutant: delete `|| word == \"-r\"`. The suite still passes:\n- The only `-r` case is `git pull -r` in `passes_text_and_allowed_calls_that_only_look_like_breaks`. It runs before any push, so the `pushed &&` gate gives 0 with or without the alternative.\n- The tests that pull after a push spell it `--rebase`, `--rebase=merges` or `--rebase=false`, never `-r`.\n\nFix: add the `-r` spelling to the `there` list in `counts_a_rebase_only_where_commits_were_pushed_from`:\n\n```rust\n\"git -C ../other pull -r\",\n```\n\nThe expected row there then becomes `\"rebase after a push\\t3\\t0\\ts\"`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "298",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`has(rest, \"--no-verify\")` looks for the flag after any git subcommand and in any position, including option values and pathspecs after `--`. So searching for the flag counts as using it: `git grep -n -e --no-verify`, `git grep -- --no-verify`, `git log -S --no-verify` and `git log --grep --no-verify` each add 1 to the `--no-verify` row. In this repo, whose rules are about that flag, such a search is a realistic call, and the test `passes_text_and_allowed_calls_that_only_look_like_breaks` says such text must not count. The fix is to accept the flag only for subcommands that run hooks, and only in the words before `--`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "503-517",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The retry search counts a sibling call from the same assistant message as a reworded retry of a refused call. The model issued that sibling before it could see the refusal. Example: a worker sends `gh pr view 12 --json state` and `gh pr diff 12` in one message. A JSON denial refuses the first. The second has a different input and the same target (`gh pr`), so the 'retry after a refusal, to review' row goes up by one, though no rewording happened. Fix: keep the record's `message.id` on `Call` and skip candidates that share it with the refused call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "531",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The settings rules come from `project_dir()` (CLAUDE_PROJECT_DIR or `.`), but the transcripts come from `anchor_here()`'s main checkout. Run by hand from `tools/hooks-rs/`, the command exits 2 with `cannot read ./.claude/settings.json`. Run from a worktree whose branch edits the settings, it counts every session against that branch's deny/ask lists. Read the settings from the anchored main checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "424, 488, 505",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Pushes and retries are keyed by session id, and the comment at L383 says a resumed session copies its records into a new file with a new id. So a `git push` in session A followed, after `claude --resume`, by `git rebase main` in session B in the same directory is not counted, and a refusal just before a resume loses its retry. This depends on undocumented transcript shapes, part of the declared limit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/transcripts.rs",
+      "line": "35",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The project filter accepts only `name == own` or the `.worktrees` prefix. A session started in a subdirectory of the main checkout (e.g. `tools/hooks-rs`, slug `<own>-tools-hooks-rs`) is silently left out, and the header's session count does not show the gap. A worktree's subdirectories are still read, because the prefix match covers them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "142-144, 174",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`shell_words` joins any run of punctuation into one word. `without_redirects` drops only runs made entirely of `<>|&;`, and `separates` splits only on runs made entirely of `();|&`. So a run that mixes a paren with a redirect (`)>`, `<(`, `>(`) is neither, and stays as an argument. Example: `(git stash)>/dev/null && git rebase main` gives the command `[git, stash, )>, /dev/null]`, `bare_stash` reads `)>` as the subcommand, and the bare stash is not counted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "252-262",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`writes` does not treat `--input` as a write, yet `gh api` sends POST by default when it gets `--input`. So `gh api repos/o/r/merges --input body.json` merges on GitHub but is not counted under `merge through gh api`. Add `--input` to the write flags.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "244",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "In `api_merge`, the `mergePullRequest`, `mergeBranch` and `enablePullRequestAutoMerge` mutation names and the `/merge-upstream` route are each unpinned: only `enqueuePullRequest`, `/merge` and `/merges` appear in `counts_each_way_gh_api_asks_for_a_merge`. Deleting any of them keeps the suite green.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "164-171",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "No test covers backslash line continuation in `commands` (the `escaped` flag). Replacing `'\\n' if !escaped` with `'\\n'` still passes, so a regression in reading `git commit \\\\\\n --no-verify` would go unnoticed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "236",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A bare `git stash save` (no message) is not in the `bare` list of `counts_every_form_of_a_bare_stash_and_no_named_one`, so the `Some(\"save\") => !named && !message` arm is only pinned in its named direction. Changing it to `false` passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "406",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `NotebookEdit` arm that reads `notebook_path` (L406) is unpinned. Reverting it to `file_path` yields an empty target that still matches, so a retry across two different notebooks would be miscounted with nothing to fail.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/transcripts.rs",
+      "line": "70",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`label` truncates to 80 chars (`take(80)`), which is part of the no-transcript-text guarantee but is not tested. Removing it passes, since `cleans_a_session_id_and_falls_back_to_the_file_name` uses a short id.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "121",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The `let Ok(open) = Regex::new(<fixed pattern>) else { return command.to_owned(); }` branch can never run, because the pattern is a constant that always compiles. core.md §Altitude says to delete it. The sibling files already use `Regex::new(..).expect(\"a pattern\")` (`board.rs:32`, `memory_lint.rs:59`, `worker_merge.rs:241`). Line delta −3 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "456",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`[\"Edit\", \"Write\", \"NotebookEdit\"].contains(&call.tool.as_str())` repeats the list that `alike()` already holds at L345. Calling `alike(&call.tool, \"Edit\")` gives the same result and leaves one list to keep up to date. Line delta −1 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "71-77",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `impl Tally { fn add }` block is called only from the `add` closure in `count` (L468). Its three lines can move into that closure, which removes the impl block. Behaviour is unchanged. Line delta −7 +5.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer read docs/conventions/core.md but said it did not read docs/conventions/testing.md or tools/hooks-rs/tests/rule_audit.rs. So no test-file convention audit was done for the 697-line test file."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Security ran as one instance, not the two the size gate gives. Its surface here is a hand-run local reader with no network or auth boundary, and only the src files bear on it."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.4743344,
+  "duration_ms": 367239,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 19690,
+    "cache_read": 332925,
+    "cache_creation": 69380,
+    "total": 422009
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 126,
+      "output": 98001,
+      "cache_read": 1837975,
+      "cache_creation": 307104,
+      "cost_usd": 4.071779
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 12048,
+      "cache_read": 316859,
+      "cache_creation": 100119,
+      "cost_usd": 0.40255540000000006
+    }
+  ],
+  "permission_denials": []
+}
