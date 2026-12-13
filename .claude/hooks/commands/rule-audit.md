@@ -6,10 +6,13 @@ Fires on: none (run by hand)
 It reads the main checkout's transcripts and its worktrees', or every `*.jsonl` under `--dir`, and sends nothing anywhere.
 
 Each `Bash(...)` entry of the `deny` and `ask` lists in `.claude/settings.json` is a rule, so a merge through `gh pr merge` is counted by its `ask` entry.
-The built-in rows cover what those lists cannot express: `--no-verify`, `rebase after a push`, `bare git stash`, `forced worktree remove`, `merge through gh api` and `frozen-path edit`.
+A settings rule with no attempt has no row.
+The built-in rows always print and cover what those lists cannot express: `--no-verify`, `rebase after a push`, `bare git stash`, `forced worktree remove`, `merge through gh api` and `frozen-path edit`.
+A bare stash is one saved without a message, any `pop`, or an `apply` that names no entry.
 The `retry after a refusal, to review` row lists a reworded call that followed a refused one: read the session before you call it a break.
 
 Each row holds the rule, the attempts, how many were refused and the session ids.
+A call counts as refused when Claude Code marks it denied, a hook blocks it, or its error starts with the reason of one of this repository's JSON denials.
 It prints no command, path or message from a transcript.
 An attempt under an `ask` rule counts even when you approved it.
 Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default).
