@@ -338,6 +338,23 @@ jobs:
           git archive "refs/remotes/origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
           chmod -R a-w "$RUNNER_TEMP/plugins/review"
 
+      # The action would install the CLI with `curl | bash`, unchecked. Download
+      # the version it installs, hold it to a hash, and run that one binary for
+      # the probe and the review. A bump of the action bumps all three values.
+      - name: Pin Claude Code
+        id: claude-code
+        env:
+          CLAUDE_URL: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.336.tgz
+          CLAUDE_SHA256: d34581cc521bc47fdc4882a580388edee8cc350219c57c77896a2d8e17d42260
+          # The action commit the version above was read from: a test fails when
+          # `uses:` differs.
+          PINNED_ACTION_SHA: 8691f69327002595490e21392d8cf8d0308763df
+        run: |
+          mkdir "$RUNNER_TEMP/claude-code"
+          path=$(bash "$REVIEW_TOOLING/bin/install-claude.sh" "$RUNNER_TEMP/claude-code")
+          chmod -R a-w "$RUNNER_TEMP/claude-code"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
       # The PR head, as the gate resolved it: see the gate's checkout. A head
       # that moved since the gate ran is a different review than the gate's
       # preflight decided on, so the run stops and the next trigger reviews it.
@@ -368,19 +385,18 @@ jobs:
       # The action restores the root's config from the base, and nothing below
       # it: nested config, symlinks, the conventions the rules link to and refs
       # named to shadow `origin/` would all stay the PR's. Before the AGENTS.md
-      # restore, so a link the base itself holds comes back.
+      # restore, so that step brings AGENTS.md back if the base holds it as a
+      # link.
       - name: Strip the PR's startup context
         env:
           MERGE_BASE: ${{ needs.review-gate.outputs.merge_base }}
         run: bash "$REVIEW_TOOLING/bin/strip-pr-context.sh"
 
-      # AGENTS.md is startup-read config like CLAUDE.md (which imports it), but
-      # the action's SENSITIVE_PATHS list predates it: it restores CLAUDE.md,
-      # .claude/ and .mcp.json, not AGENTS.md, so the PR head's copy would
-      # execute unreviewed. Apply the action's own treatment first: snapshot
-      # the head's copy for reviewers, then take the merge base's. Drop this
-      # step once a bump's SENSITIVE_PATHS lists AGENTS.md. Not under
-      # .claude-pr/: the action clears that directory before the model starts.
+      # AGENTS.md is startup-read config like CLAUDE.md (which imports it). The
+      # pinned action restores it too, from the base tip, over the merge base's
+      # copy taken here. What only this step does is keep the head's copy for
+      # reviewers, in .claude-pr-agents/. Not under .claude-pr/: the action
+      # clears that directory before the model starts.
       # The snapshot is written from the object store into a directory made
       # fresh here, never copied through a path: the head can commit the
       # destination as a symlink, and a `cp` onto it writes through the link.
@@ -468,7 +484,9 @@ jobs:
       # and they would run outside the sandbox. The two `.claude-pr*` denies
       # keep the PR's copies of the restored config out of the session, and
       # strictKnownMarketplaces and --strict-mcp-config keep out any marketplace
-      # or MCP server a file names.
+      # or MCP server a file names. The `/proc` deny keeps the file tools, which
+      # run outside the sandbox, off process environments; `/sys` is kernel
+      # state the review has no use for.
       - name: Lock the review's permissions
         run: |
           sudo mkdir -p /etc/claude-code
@@ -501,6 +519,8 @@ jobs:
                 "NotebookEdit",
                 "Read(./.claude-pr/**)",
                 "Read(./.claude-pr-agents/**)",
+                "Read(//proc/**)",
+                "Read(//sys/**)",
                 "Bash(git *--output*)",
                 "Bash(gh issue view*/*)",
                 "Bash(gh pr view*/*)",
@@ -522,6 +542,31 @@ jobs:
             }
           }
           EOF
+          # With jq, not in the heredoc: the path is the runner's, and review-eval
+          # reads the heredoc as JSON.
+          lock=/etc/claude-code/managed-settings.json
+          jq --arg hooks "$GITHUB_WORKSPACE/.git/hooks" '.sandbox.filesystem.denyWrite = [$hooks]' "$lock" > "$RUNNER_TEMP/lock.json"
+          sudo cp "$RUNNER_TEMP/lock.json" "$lock"
+
+      # One Haiku call under the same settings, plus a rule for the probe's
+      # script, before the review is billed: a sandbox that cannot start, or lets
+      # a write into .git/hooks, fails the job and leaves the PR "not reviewed".
+      # The rule is gone before the review starts.
+      - name: Probe the sandbox
+        timeout-minutes: 5
+        env:
+          CLAUDE_BIN: ${{ steps.claude-code.outputs.path }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: "1"
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          lock=/etc/claude-code/managed-settings.json
+          cp "$lock" "$RUNNER_TEMP/lock.json"
+          command="bash $(realpath "$REVIEW_TOOLING")/bin/probe-payload.sh $PR_NUMBER"
+          jq --arg rule "Bash($command)" '.permissions.allow += [$rule]' "$RUNNER_TEMP/lock.json" | sudo tee "$lock" >/dev/null
+          bash "$REVIEW_TOOLING/bin/probe-sandbox.sh" "$command"
+          sudo cp "$RUNNER_TEMP/lock.json" "$lock"
 
       - name: Run Claude Code Review
         id: claude-review
@@ -536,12 +581,15 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          # The probed binary; without it the action installs its own.
+          path_to_claude_code_executable: ${{ steps.claude-code.outputs.path }}
           prompt: |
             /review:pr-ci-review
 
             Pull request: #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }}
             ${{ needs.review-gate.outputs.mode_line }}
             Merge base: ${{ needs.review-gate.outputs.merge_base }}
+            Default branch: ${{ github.event.repository.default_branch }}
             Depth: ${{ needs.review-gate.outputs.depth }}
             Areas: ${{ needs.review-gate.outputs.areas }}
             ${{ needs.review-gate.outputs.changed_line }}
@@ -559,7 +607,7 @@ jobs:
           # names its own `env:` lists. `settings` lands in user settings, whose
           # `env` Claude Code applies at startup.
           settings: |
-            {"env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}}
+            {"env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "DISABLE_AUTOUPDATER": "1"}}
           # Orchestrator model only: the reviewers take their tiers from their
           # manifests through the aliases the env above pins. The orchestrator
           # runs Opus at its default effort because its spawn and triage
