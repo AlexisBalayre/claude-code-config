@@ -1,0 +1,95 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T22:10:58.062Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49170462291",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49170462291",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7cee8c676b699b92d7920efce028cc9f303f637d",
+  "source": "pr",
+  "pr_number": 432,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "26101d8fa50b207c33e7a6032cfdcf9bc724ce19",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "170",
+      "description": "Test adequacy: the name-character filter `c.is_ascii_alphanumeric() || c == '_'` in `named_variables` is only exercised with names that are all upper-case letters and underscores. Mutant: replace it with `c.is_ascii_uppercase() || c == '_'`, or with `c.is_ascii_alphabetic() || c == '_'`. A lowercase name such as `${my_token}` would then stay readable in the sandbox, as would a name with a digit after its first character such as `${S3_KEY}`. Both new tests still pass. `a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands` and `an_mcp_config_naming_no_hidden_variable_adds_no_credentials_setting` in `tools/hooks-rs/tests/worker_launch.rs` use only `[A-Z_]+` names. The one digit is the leading one in `${1ST}`, which is meant to be skipped. This character class decides which secrets get hidden, so it is a filter.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1675",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment on the new test (\"One name in an object inside an array, the other with an empty default.\") restates what the config literal shows rather than a non-obvious why, against `docs/conventions/core.md` §Comments; drop it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1672-1688",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_lowercase_name_and_a_digit_inside_a_name_are_hidden_too` checks a lowercase name, an inner digit, an object nested in an array and an empty `:-` default in one assertion. `docs/conventions/testing.md` asks for \"One reason to fail per test\", so a failure here won't show which case broke. Splitting the lowercase and inner-digit cases into separate tests would fix that.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5827256,
+  "duration_ms": 56747,
+  "num_turns": 9,
+  "tokens": {
+    "input": 10,
+    "output": 4496,
+    "cache_read": 215187,
+    "cache_creation": 39553,
+    "total": 259246
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 10,
+      "output": 4496,
+      "cache_read": 215187,
+      "cache_creation": 39553,
+      "cost_usd": 0.44942139999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 2064,
+      "cache_read": 12772,
+      "cache_creation": 44550,
+      "cost_usd": 0.1333042
+    }
+  ],
+  "permission_denials": []
+}
