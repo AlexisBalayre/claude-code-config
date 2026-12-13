@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::Duration;
 
-const USAGE: &str = "usage: claude-hooks worker-launch [--queue] <handle>-<N> [claude args...]";
+const USAGE: &str =
+    "usage: claude-hooks worker-launch [--queue] <handle>-<N> [--title <text>] [claude args...]";
 
 const SESSION: &str = "workers";
 
@@ -650,6 +651,14 @@ pub fn run(args: &[String]) {
     let Some(issue) = issue_of(name) else {
         refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}')"))
     };
+    // The title is the launcher's own option, taken out before claude's arguments are checked.
+    let mut extra = extra.to_vec();
+    let title = extra.iter().position(|arg| arg == "--title").map(|at| {
+        if at + 1 == extra.len() {
+            refuse("--title needs the ticket's title after it")
+        }
+        extra.drain(at..=at + 1).nth(1).unwrap_or_default()
+    });
     if let Some(arg) = extra.iter().find(|arg| reserved(arg)) {
         refuse(&format!("no option that names, resumes or moves the session, and no /command prompt, among the extra arguments (got '{arg}')"))
     }
@@ -1171,7 +1180,7 @@ pub fn run(args: &[String]) {
     // most tickets need no more.
     let model = model_args(
         &config,
-        extra,
+        &extra,
         ("WORKER_MODEL", "sonnet"),
         ("WORKER_ADVISOR", "opus"),
     );
@@ -1289,20 +1298,26 @@ pub fn run(args: &[String]) {
     }
     println!("{name}: started in {start}, pane {pane}");
     // Read once, here: the `w` tree that shows it opens with no network call.
-    let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
-    // gh runs git to pick the repository, and the worker is already live: hold that git to the
-    // main checkout's, as merge-poll does.
-    let found = main_pin(&main).and_then(|pin| {
-        for (key, value) in pin {
-            std::env::set_var(key, value);
-        }
-        // The queue stays locked until this launch exits.
-        gh_json_within(&view, TITLE_WAIT)
-    });
+    // A tracker that is not GitHub's passes its ticket's title in --title.
+    let found = title.map_or_else(
+        || {
+            let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
+            // gh runs git to pick the repository, and the worker is already live: hold that git
+            // to the main checkout's, as merge-poll does.
+            main_pin(&main).and_then(|pin| {
+                for (key, value) in pin {
+                    std::env::set_var(key, value);
+                }
+                // The queue stays locked until this launch exits.
+                let found = gh_json_within(&view, TITLE_WAIT)?;
+                Ok(found["title"].as_str().unwrap_or_default().to_owned())
+            })
+        },
+        Ok,
+    );
     match found {
         // tmux reads an argument's closing `;` as the end of its command.
-        Ok(found) => {
-            let title = found["title"].as_str().unwrap_or_default();
+        Ok(title) => {
             let _ = tmux()
                 .args(["set-option", "-w", "-t", &pane, "@worker_title"])
                 .arg(title.trim_end_matches(';'))

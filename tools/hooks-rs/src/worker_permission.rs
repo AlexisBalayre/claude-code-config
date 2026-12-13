@@ -211,15 +211,20 @@ fn tracker_call(command: &str, issue: &str, repo: &str) -> bool {
         }
 }
 
-/// Whether the call is a tracker write on the worker's own ticket: an `mcp__*` tool whose
-/// top-level argument keys are all in `keys` (`WORKER_TRACKER_OWN_KEYS`) and whose first listed
-/// key, the one that names the ticket, holds the worker's issue number. A `owner`, `repo` or
-/// `repository` key must name `repo`, the launcher's repository. An empty list names no key,
-/// so no call passes, an id-only one included.
-fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &str) -> bool {
-    let keys: Vec<&str> = keys.split_whitespace().collect();
-    let (Some(ticket_key), Some(args)) = (
-        keys.first(),
+/// Whether the call is one on the worker's own ticket that needs no grant: an `mcp__*` tool
+/// whose ticket key, the first of `WORKER_TRACKER_OWN_KEYS`, names the worker's issue. A `owner`,
+/// `repo` or `repository` key must name `repo`, the launcher's repository. An empty key list
+/// names no ticket key, so no call passes, an id-only one included.
+///
+/// With `WORKER_TRACKER_TOOL` empty, any tool may write the bare issue number with listed keys.
+/// With it set, the id is `WORKER_TRACKER_ID_PREFIX` glued to the number, and only that tool may
+/// write, with the listed keys, or a tool of `WORKER_TRACKER_READ_TOOLS` read, with the ticket
+/// key and those of `WORKER_TRACKER_READ_KEYS`.
+fn own_ticket_call(tool: &str, input: &Value, config: &Config, issue: &str, repo: &str) -> bool {
+    let own_keys = config.get("WORKER_TRACKER_OWN_KEYS");
+    let own_keys: Vec<&str> = own_keys.split_whitespace().collect();
+    let (Some(&ticket_key), Some(args)) = (
+        own_keys.first(),
         input.as_object().filter(|_| tool.starts_with("mcp__")),
     ) else {
         return false;
@@ -236,12 +241,30 @@ fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &s
         };
         !want.is_empty() && value.as_str() == Some(want)
     });
+    let write_tool = config.get("WORKER_TRACKER_TOOL");
+    let write_tool = write_tool.trim();
+    let prefix = match write_tool {
+        "" => String::new(),
+        _ => config.get("WORKER_TRACKER_ID_PREFIX").trim().to_owned(),
+    };
+    let names_own = match args.get(ticket_key) {
+        Some(Value::String(text)) => text.strip_prefix(&prefix) == Some(issue),
+        Some(Value::Number(number)) => prefix.is_empty() && number.to_string() == issue,
+        _ => false,
+    };
+    let only = |listed: &[&str]| args.keys().all(|key| listed.contains(&key.as_str()));
+    let reads = || {
+        let tools = config.get("WORKER_TRACKER_READ_TOOLS");
+        let keys = config.get("WORKER_TRACKER_READ_KEYS");
+        let mut keys: Vec<&str> = keys.split_whitespace().collect();
+        keys.push(ticket_key);
+        tools.split_whitespace().any(|read| read == tool) && only(&keys)
+    };
     pinned
-        && args.keys().all(|key| keys.contains(&key.as_str()))
-        && match args.get(*ticket_key) {
-            Some(Value::String(text)) => text == issue,
-            Some(Value::Number(number)) => number.to_string() == issue,
-            _ => false,
+        && names_own
+        && match write_tool {
+            "" => only(&own_keys),
+            _ => tool == write_tool && only(&own_keys) || reads(),
         }
 }
 
@@ -1055,16 +1078,10 @@ pub fn run() {
         );
         deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
     }
-    // The key list is read from the main checkout: a worktree's project.env is its branch's copy.
+    // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
     if sandboxed
         && tool.starts_with("mcp__")
-        && own_ticket_write(
-            tool,
-            input,
-            &Config::load_main(project_dir()).get("WORKER_TRACKER_OWN_KEYS"),
-            issue,
-            &repo,
-        )
+        && own_ticket_call(tool, input, &Config::load_main(project_dir()), issue, &repo)
     {
         allow();
     }

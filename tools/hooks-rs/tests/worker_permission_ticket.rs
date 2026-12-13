@@ -42,6 +42,119 @@ impl Ticket {
     }
 }
 
+const READ: &str = "mcp__tracker__get_issue";
+
+/// A project whose tracker ids are `T-<n>`, with one write tool and one read tool.
+fn prefixed(test: &str, lines: &str) -> Ticket {
+    let ticket = Ticket::new(test, None);
+    write(&ticket.repo.join(".claude/project.env"), lines);
+    ticket
+}
+
+const PREFIXED: &str = r#"WORKER_TRACKER_TOOL="mcp__tracker__update_issue"
+WORKER_TRACKER_ID_PREFIX="T-"
+WORKER_TRACKER_OWN_KEYS="id body"
+WORKER_TRACKER_READ_TOOLS="mcp__tracker__get_issue mcp__tracker__list_comments"
+WORKER_TRACKER_READ_KEYS="fields limit"
+"#;
+
+#[test]
+fn a_prefixed_id_names_the_workers_own_ticket_for_the_write_tool_alone() {
+    let ticket = prefixed("wpt-prefixed", PREFIXED);
+    let verdict = ticket.ask(TOOL, json!({"id": "T-12", "body": "done"}));
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    for input in [
+        json!({"id": "T-13", "body": "x"}),
+        json!({"id": "T-112"}),
+        json!({"id": "XT-12"}),
+        json!({"id": "12"}),
+        json!({"id": 12}),
+        json!({"id": "T-12", "state": "closed"}),
+        // A read key is no write key.
+        json!({"id": "T-12", "fields": "title"}),
+        json!({"body": "T-12"}),
+    ] {
+        ticket.assert_grant_route(TOOL, input);
+    }
+    ticket.assert_grant_route("mcp__tracker__delete_issue", json!({"id": "T-12"}));
+}
+
+#[test]
+fn a_read_tool_reads_the_workers_own_ticket_with_the_read_keys_alone() {
+    let ticket = prefixed("wpt-read", PREFIXED);
+    for (tool, input) in [
+        (READ, json!({"id": "T-12"})),
+        (READ, json!({"id": "T-12", "fields": ["title"], "limit": 5})),
+        ("mcp__tracker__list_comments", json!({"id": "T-12"})),
+    ] {
+        let verdict = ticket.ask(tool, input.clone());
+        assert_eq!(
+            verdict.behavior, "allow",
+            "{tool} {input}: {}",
+            verdict.message
+        );
+    }
+    for input in [
+        json!({"id": "T-13"}),
+        json!({"id": "12"}),
+        json!({"limit": 5}),
+        json!({}),
+        // A write key is no read key.
+        json!({"id": "T-12", "body": "x"}),
+        json!({"id": "T-12", "project": "other"}),
+        json!({"id": "T-12", "owner": "x"}),
+        json!({"id": "T-12", "dangerouslyDisableSandbox": true}),
+    ] {
+        ticket.assert_grant_route(READ, input);
+    }
+    ticket.assert_grant_route("mcp__other__get_issue", json!({"id": "T-12"}));
+}
+
+#[test]
+fn a_set_tool_keeps_reads_and_writes_in_the_workers_own_repository() {
+    let lines = PREFIXED
+        .replace("\"fields limit\"", "\"owner repo\"")
+        .replace("\"id body\"", "\"id body owner\"");
+    let ticket = prefixed("wpt-prefixed-repo", &lines);
+    for (tool, input) in [
+        (READ, json!({"id": "T-12", "owner": "o", "repo": "repo"})),
+        (TOOL, json!({"id": "T-12", "owner": "o"})),
+    ] {
+        let verdict = ticket.ask(tool, input.clone());
+        assert_eq!(
+            verdict.behavior, "allow",
+            "{tool} {input}: {}",
+            verdict.message
+        );
+    }
+    ticket.assert_grant_route(READ, json!({"id": "T-12", "owner": "x", "repo": "repo"}));
+    ticket.assert_grant_route(READ, json!({"id": "T-12", "owner": "o", "repo": "other"}));
+    ticket.assert_grant_route(TOOL, json!({"id": "T-12", "owner": "x"}));
+}
+
+#[test]
+fn with_no_write_tool_the_bare_number_rule_stays_and_no_tool_reads() {
+    let ticket = prefixed(
+        "wpt-no-tool",
+        &PREFIXED.replace("\"mcp__tracker__update_issue\"", "\"\""),
+    );
+    let verdict = ticket.ask(TOOL, json!({"id": "12", "body": "done"}));
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    ticket.assert_grant_route(TOOL, json!({"id": "T-12", "body": "done"}));
+    ticket.assert_grant_route(READ, json!({"id": "T-12"}));
+    ticket.assert_grant_route(READ, json!({"id": "12", "fields": "title"}));
+}
+
+#[test]
+fn with_no_prefix_a_set_tool_takes_the_number_and_without_own_keys_nothing_passes() {
+    let ticket = prefixed("wpt-no-prefix", &PREFIXED.replace("\"T-\"", "\"\""));
+    let verdict = ticket.ask(TOOL, json!({"id": 12}));
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    let ticket = prefixed("wpt-no-own-keys", &PREFIXED.replace("\"id body\"", "\"\""));
+    ticket.assert_grant_route(TOOL, json!({"id": "T-12"}));
+    ticket.assert_grant_route(READ, json!({"id": "T-12"}));
+}
+
 #[test]
 fn the_keys_come_from_the_main_checkout_not_the_worktrees_copy() {
     let input = json!({"id": "12", "state": "closed"});
