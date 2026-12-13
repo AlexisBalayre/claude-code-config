@@ -1,10 +1,12 @@
-//! The accident check of `worker-secrets`: a plain run of a shell script nobody reviewed. It
-//! knows a few plain forms and lets every other pass, so it is no sandbox.
+//! Whether a worker's call runs what a reviewer saw. The script check of `worker-secrets` is an
+//! accident check: it knows a few plain forms and lets every other pass, so it is no sandbox. The
+//! skill check of `worker-permission` allows only what it can compare.
 
 use crate::common::project_dir;
 use crate::worker_permission::{shell_words, split_commands};
 use crate::worker_reads::read_only;
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 /// The first command of `call` that runs, in a plain form, a script no reviewer saw.
 pub(crate) fn unreviewed_script(call: &str, cwd: &str) -> Option<String> {
@@ -84,11 +86,8 @@ fn writes(command: &[String]) -> bool {
 /// Whether the file is the worktree's, byte for byte the main checkout's file at the same path.
 /// That is the trunk's copy: a working file, since the worker can move a ref.
 fn reviewed(file: &Path) -> bool {
-    let main = std::env::var_os("AGENT_GIT_COMMON_DIR")
-        .and_then(|common| Path::new(&common).parent().map(Path::to_owned))
-        .filter(|main| main.is_absolute());
-    let (Some(Ok(main)), Ok(file), Ok(worktree)) = (
-        main.map(|main| main.canonicalize()),
+    let (Some(main), Ok(file), Ok(worktree)) = (
+        main_checkout(),
         file.canonicalize(),
         Path::new(&project_dir()).canonicalize(),
     ) else {
@@ -106,4 +105,71 @@ fn reviewed(file: &Path) -> bool {
                     .is_ok_and(|text| std::fs::read(trunk).is_ok_and(|trunk| trunk == text))
         })
     })
+}
+
+fn main_checkout() -> Option<PathBuf> {
+    let common = std::env::var_os("AGENT_GIT_COMMON_DIR")?;
+    let main = Path::new(&common)
+        .parent()
+        .filter(|main| main.is_absolute())?;
+    main.canonicalize().ok()
+}
+
+/// Whether a `Skill` call loads a skill as the trunk has it: one of the repository's own, every
+/// file the main checkout's, or one of the plugins a worker loads from the main checkout.
+pub(crate) fn reviewed_skill(name: &str) -> bool {
+    let (plugin, skill) = match name.split_once(':') {
+        Some((plugin, skill)) => (Some(plugin), skill),
+        None => (None, name),
+    };
+    // No `/` or `.`: a directory-scoped name and a path are neither.
+    let plain = !skill.is_empty()
+        && skill
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    let Some(main) = main_checkout().filter(|_| plain) else {
+        return false;
+    };
+    match plugin {
+        // The two `worker-launch` passes with `--plugin-dir`: what loads is the main checkout's
+        // copy, whatever the worktree holds.
+        Some(plugin @ ("review" | "core")) => {
+            let plugin = main.join("plugins").join(plugin);
+            plugin.join(".claude-plugin/plugin.json").is_file()
+                && plugin.join("skills").join(skill).join("SKILL.md").is_file()
+        }
+        Some(_) => false,
+        None => {
+            let dir = Path::new(".claude/skills").join(skill);
+            let own = Path::new(&project_dir()).join(&dir);
+            // The names too: a file the branch dropped or added changes the skill as well.
+            tree(&own).is_some_and(|files| {
+                files.contains(Path::new("SKILL.md"))
+                    && tree(&main.join(&dir)).is_some_and(|trunk| trunk == files)
+                    && files.iter().all(|file| reviewed(&own.join(file)))
+            })
+        }
+    }
+}
+
+/// The files below `dir`, or `None` where it is no plain directory tree: it is or holds a link or
+/// a special file, or cannot be read.
+fn tree(dir: &Path) -> Option<BTreeSet<PathBuf>> {
+    if !std::fs::symlink_metadata(dir).ok()?.is_dir() {
+        return None;
+    }
+    let mut files = BTreeSet::new();
+    for entry in std::fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let name = PathBuf::from(entry.file_name());
+        let kind = entry.file_type().ok()?;
+        if kind.is_dir() {
+            files.extend(tree(&entry.path())?.into_iter().map(|file| name.join(file)));
+        } else if kind.is_file() {
+            files.insert(name);
+        } else {
+            return None;
+        }
+    }
+    Some(files)
 }
