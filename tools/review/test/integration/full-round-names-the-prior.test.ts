@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
-/** The preflight's outputs for a PR whose parent head has a record, asked by `comment`. */
-function preflight(comment: string) {
+/** The preflight's outputs for a PR at `trigger`, whose parent head has a record when `recorded`. */
+function preflight(comment: string, trigger = "comment", recorded = true) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const repo = mkdtempSync(join(tmpdir(), "preflight-repo-"));
   const git = (...args: string[]) =>
@@ -33,7 +33,7 @@ function preflight(comment: string) {
   writeFileSync(join(repo, "records", "1.json"), JSON.stringify(record, null, 2));
   git("add", "records");
   git("commit", "-q", "-m", "records");
-  git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
+  if (recorded) git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
   git("checkout", "-q", "pr");
 
   writeFileSync(
@@ -46,13 +46,15 @@ function preflight(comment: string) {
   spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/review-preflight.script.ts")], {
     cwd: PACKAGE_DIR,
     encoding: "utf8",
+    // A wait for a late record is killed here, before the Mode line is written.
+    timeout: 10_000,
     env: {
       ...env,
       PATH: `${dir}:${env.PATH ?? ""}`,
       GITHUB_WORKSPACE: repo,
       GITHUB_OUTPUT: output,
       REVIEW_PR_NUMBER: "1",
-      REVIEW_TRIGGER: "comment",
+      REVIEW_TRIGGER: trigger,
       REVIEW_COMMENT: comment,
     },
   });
@@ -64,5 +66,9 @@ describe("the preflight's Mode line", () => {
     expect(preflight("@claude review full")).toContain(
       "mode_line=Mode: full (prior record: records/1.json on origin/ci/review-metrics)\n",
     );
+  });
+
+  it("resolves a push with no record without waiting for one", () => {
+    expect(preflight("", "synchronize", false)).toContain("mode_line=Mode: full\n");
   });
 });

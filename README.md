@@ -94,9 +94,9 @@ git push origin "$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 're
 The review bills whoever's token that secret holds, so the job runs **only when the actor is the
 repository owner**: the person who opened or pushed to the PR, or who commented `@claude review`.
 A PR from anyone else is skipped, spending nothing, and so is a re-run anyone else starts. Widen
-or narrow that gate in the job's `if:`; on an organization repo `github.repository_owner` is the
-org name, which matches no user, so replace both of its uses with the logins (or a team check)
-you want to allow.
+or narrow that gate in the job's `if:` and in the workflow's `concurrency.group`, which repeats
+it; on an organization repo `github.repository_owner` is the org name, which matches no user, so
+replace each of its uses with the logins (or a team check) you want to allow.
 
 **Asking by comment.** `@claude review` on a PR runs the review on demand, and the words right
 after it on the same line, in any order, shape it. The first word that is not one of them ends
