@@ -57,6 +57,10 @@ function location(entry: PriorImportant): string {
   return `${entry.file}:${entry.line}`;
 }
 
+function finding(entry: PriorImportant): string {
+  return `${location(entry)}\n${entry.description}`;
+}
+
 function byOwner(entry: PriorImportant): boolean {
   return entry.resolution === "cut" || entry.resolution === "overruled";
 }
@@ -73,15 +77,19 @@ export function carryOwnerCuts(
   markers: OwnerMarker[],
 ): PriorImportant[] {
   const held = new Map<string, PriorImportant>();
-  const oldestFirst = [...records].sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
-  for (const record of oldestFirst) {
+  const heldAt = new Set<string>();
+  for (const record of records) {
     for (const entry of (record.prior_importants ?? []) as PriorImportant[]) {
       const resolution = byOwner(entry) ? namedBy(entry, markers) : undefined;
-      if (resolution) held.set(location(entry), { ...entry, status: "resolved", resolution });
+      if (!resolution) continue;
+      held.set(finding(entry), { ...entry, status: "resolved", resolution });
+      heldAt.add(location(entry));
     }
   }
+  // A finding raised since on a cut's line has its own description and no owner
+  // resolution: it is not the model's copy of the cut, so it stays.
   const rest = returned
-    .filter((entry) => !held.has(location(entry)))
+    .filter((entry) => !(heldAt.has(location(entry)) && (byOwner(entry) || held.has(finding(entry)))))
     .map((entry): PriorImportant =>
       byOwner(entry) && !namedBy(entry, markers) ? { ...entry, status: "unresolved", resolution: null } : entry,
     );

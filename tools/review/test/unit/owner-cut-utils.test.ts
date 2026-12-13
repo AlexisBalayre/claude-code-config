@@ -34,7 +34,7 @@ describe("carryOwnerCuts", () => {
   const open = { file: "a.ts", line: "10", description: "the finding", status: "unresolved" as const };
   const cut = { ...open, status: "resolved" as const, resolution: "cut" as const };
   const overruled = { ...open, status: "resolved" as const, resolution: "overruled" as const };
-  const records = [{ timestamp: "1", prior_importants: [cut] }];
+  const records = [{ prior_importants: [cut] }];
   const named = (from: number, to = from, file = "a.ts") => [{ file, from, to, resolution: "cut" as const }];
   const standing = named(10);
 
@@ -48,7 +48,8 @@ describe("carryOwnerCuts", () => {
 
   it.each([
     ["another file", named(10, 10, "b.ts")],
-    ["other lines", named(11, 12)],
+    ["lines after it", named(11, 12)],
+    ["lines before it", named(8, 9)],
   ])("does not hold an entry for a marker on %s", (_label, markers) => {
     expect(carryOwnerCuts([], records, markers)).toEqual([]);
   });
@@ -62,15 +63,31 @@ describe("carryOwnerCuts", () => {
   });
 
   it("carries an overrule as the marker names it", () => {
-    const recorded = [{ timestamp: "1", prior_importants: [overruled] }];
+    const recorded = [{ prior_importants: [overruled] }];
     const markers = [{ file: "a.ts", from: 10, to: 10, resolution: "overruled" as const }];
     expect(carryOwnerCuts([], recorded, markers)).toEqual([overruled]);
   });
 
-  it("takes the newest record's text", () => {
-    const newer = { ...cut, description: "newer" };
-    const both = [{ timestamp: "2", prior_importants: [newer] }, ...records];
-    expect(carryOwnerCuts([], both, standing)).toEqual([newer]);
+  it("holds two findings cut on one line", () => {
+    const second = { ...cut, description: "another defect" };
+    expect(carryOwnerCuts([], [...records, { prior_importants: [second] }], standing)).toEqual([cut, second]);
+  });
+
+  it("keeps a different open finding on a cut's line", () => {
+    const other = { ...open, description: "another defect" };
+    expect(carryOwnerCuts([other], records, standing)).toEqual([other, cut]);
+  });
+
+  it("replaces a cut the model reworded", () => {
+    expect(carryOwnerCuts([{ ...cut, description: "reworded" }], records, standing)).toEqual([cut]);
+  });
+
+  it("does not close an entry a record left open", () => {
+    expect(carryOwnerCuts([open], [{ prior_importants: [open] }], standing)).toEqual([open]);
+  });
+
+  it("skips a record with no list", () => {
+    expect(carryOwnerCuts([], [{ prior_importants: null }, ...records], standing)).toEqual([cut]);
   });
 
   it("reopens an entry the model closed once no marker names it", () => {
