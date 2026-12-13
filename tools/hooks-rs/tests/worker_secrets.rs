@@ -123,6 +123,30 @@ fn a_trunk_script_that_another_command_can_write_asks() {
 }
 
 #[test]
+fn a_pipe_of_both_streams_ends_a_command() {
+    Scripts::new("both-streams")
+        .expect("ask", &["bash same.sh |& tee same.sh", "ls |& bash new.sh"]);
+}
+
+#[test]
+fn a_newline_after_an_escaped_backslash_ends_a_command() {
+    Scripts::new("escaped").expect("ask", &["echo a\\\\\nbash new.sh", "bash \\\nnew.sh"]);
+}
+
+#[test]
+fn a_redirect_to_nowhere_is_no_write() {
+    Scripts::new("nowhere").expect(
+        "none",
+        &[
+            "ls >/dev/null; bash same.sh",
+            "echo x >&2; bash same.sh",
+            "ls &>/dev/null && bash same.sh",
+            "ls >>/dev/null; bash same.sh",
+        ],
+    );
+}
+
+#[test]
 fn source_and_dot_are_read_as_bash_is() {
     let scripts = Scripts::new("sourced");
     scripts.expect("ask", &["source new.sh", ". ./changed.sh"]);

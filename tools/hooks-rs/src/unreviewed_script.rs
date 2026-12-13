@@ -8,10 +8,16 @@ use std::path::Path;
 
 /// The first command of `call` that runs, in a plain form, a script no reviewer saw.
 pub(crate) fn unreviewed_script(call: &str, cwd: &str) -> Option<String> {
-    // A newline ends a command as `;` does, but the splitter reads it as a blank.
-    let words = shell_words(&call.replace("\\\n", "").replace('\n', " ; "))?;
+    // A newline ends a command as `;` does, but the splitter reads it as a blank. Escaped
+    // backslashes step aside, so that the newline after one is no continuation.
+    let text = call
+        .replace(r"\\", "\0")
+        .replace("\\\n", "")
+        .replace('\n', " ; ")
+        .replace('\0', r"\\");
+    let words = shell_words(&text)?;
     let commands: Vec<&[String]> = words
-        .split(|word| matches!(word.as_str(), ";" | "&&" | "||" | "|" | "&"))
+        .split(|word| matches!(word.as_str(), ";" | "&&" | "||" | "|" | "|&" | "&"))
         .filter(|command| !command.is_empty())
         .collect();
     let moves = commands.iter().any(|command| command[0] == "cd");
@@ -55,7 +61,19 @@ fn script(command: &[String]) -> Option<&str> {
 
 /// Whether the command can change a file: it is no `cd` or known read, or it redirects.
 fn writes(command: &[String]) -> bool {
-    split_commands(command.to_vec()).is_none_or(|commands| {
+    // `split_commands` drops only a redirect that names its descriptor.
+    let mut named: Vec<String> = Vec::new();
+    for word in command {
+        if matches!(word.as_str(), ">" | ">>" | "&>" | ">&") {
+            if !matches!(named.last().map(String::as_str), Some("1" | "2")) {
+                named.push("1".to_owned());
+            }
+            named.push(if word == ">&" { ">&" } else { ">" }.to_owned());
+        } else {
+            named.push(word.clone());
+        }
+    }
+    split_commands(named).is_none_or(|commands| {
         commands.iter().any(|command| {
             let words: Vec<&str> = command.iter().map(String::as_str).collect();
             words.first() != Some(&"cd") && !read_only(&words)
