@@ -1716,6 +1716,70 @@ fn an_inline_mcp_config_is_copied_as_it_is() {
 }
 
 #[test]
+fn a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands() {
+    let fixture = Fixture::new("mcp-env");
+    fixture.worktree("issue-1");
+    // Each field Claude Code expands, a default that names another variable, a name named twice,
+    // and what is not hidden: a shell's own variables, and what is not expanded.
+    let config = concat!(
+        r#"{"mcpServers":{"#,
+        r#""stdio":{"command":"${HOME}/bin/${SERVER_BIN}","#,
+        r#""args":["--key=${API_KEY}","${ARG_KEY}","${PATH}:${XDG_DATA_HOME}","$BARE ${} ${1ST} ${OPEN"],"#,
+        r#""env":{"TOKEN":"${TRACKER_TOKEN:-${FALLBACK_TOKEN}}","W":"${AGENT_WORKER}"}},"#,
+        r#""http":{"url":"https://${MCP_HOST:-localhost}/mcp","#,
+        r#""headers":{"Authorization":"Bearer ${API_KEY}"}}}}"#,
+    );
+    let hidden = [
+        "API_KEY",
+        "ARG_KEY",
+        "FALLBACK_TOKEN",
+        "MCP_HOST",
+        "SERVER_BIN",
+        "TRACKER_TOKEN",
+    ]
+    .map(|name| json!({"name": name, "mode": "deny"}));
+    write(&fixture.repo.join("mcp.json"), config);
+    for value in ["mcp.json", config] {
+        fixture.project_env(&format!("WORKER_MCP_CONFIG='{value}'\n"));
+        let settings = fixture.settings(&["w5-1"]);
+        assert_eq!(settings["sandbox"]["credentials"]["envVars"], json!(hidden));
+        assert_eq!(mcp_copy(&fixture), config);
+    }
+}
+
+#[test]
+fn a_lowercase_name_and_a_digit_inside_a_name_are_hidden_too() {
+    let fixture = Fixture::new("mcp-env-chars");
+    fixture.worktree("issue-1");
+    // One name in an object inside an array, the other with an empty default.
+    let config =
+        r#"{"mcpServers":{"t":{"command":"x","args":[{"k":"${my_token}"},"${S3_KEY:-}"]}}}"#;
+    fixture.project_env(&format!("WORKER_MCP_CONFIG='{config}'\n"));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([
+            {"name": "S3_KEY", "mode": "deny"},
+            {"name": "my_token", "mode": "deny"},
+        ])
+    );
+}
+
+#[test]
+fn an_mcp_config_naming_no_hidden_variable_adds_no_credentials_setting() {
+    let fixture = Fixture::new("mcp-env-none");
+    fixture.worktree("issue-1");
+    // Every name that is never hidden.
+    let command = "${HOME}${PATH}${USER}${LOGNAME}${SHELL}${TMPDIR}${PWD}${LANG}${TERM}\
+                   ${XDG_CACHE_HOME}${AGENT_LEAD}/t";
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{{\"mcpServers\":{{\"t\":{{\"command\":\"{command}\"}}}}}}'\n"
+    ));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(settings["sandbox"]["credentials"], Value::Null);
+}
+
+#[test]
 fn each_mcp_server_of_the_config_gets_an_ask_rule_and_no_config_gets_none() {
     let fixture = Fixture::new("mcp-ask");
     fixture.worktree("issue-1");

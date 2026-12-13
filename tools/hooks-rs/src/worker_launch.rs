@@ -5,6 +5,7 @@ use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fs::{File, Permissions};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -153,6 +154,36 @@ pub(crate) const HIDDEN_NAMES: [&str; 8] = [
     "**/secrets.env",
 ];
 
+// Variables a config may name that stay in the sandbox: every sandboxed command needs them, and
+// none holds a secret. So do the `XDG_*` folders and the launch's own `AGENT_*`.
+const SHELL_VARIABLES: [&str; 9] = [
+    "HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "PWD", "LANG", "TERM",
+];
+
+/// Add to `names` every variable a string of `value` names as `${NAME}` or `${NAME:-default}`,
+/// the two forms Claude Code expands in an MCP config, a default's own names included.
+fn named_variables(value: &Value, names: &mut BTreeSet<String>) {
+    match value {
+        Value::String(text) => {
+            for rest in text.split("${").skip(1) {
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len());
+                let (name, after) = rest.split_at(end);
+                // The sandbox takes no name that is empty or starts with a digit.
+                if name.starts_with(|c: char| !c.is_ascii_digit())
+                    && (after.starts_with('}') || after.starts_with(":-"))
+                {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+        Value::Array(list) => list.iter().for_each(|item| named_variables(item, names)),
+        Value::Object(map) => map.values().for_each(|item| named_variables(item, names)),
+        _ => {}
+    }
+}
+
 // The variables that move one of those stores, each with what it moves under the path it names.
 // npm reads its own in either case. KUBECONFIG holds a colon-separated list.
 const MOVED_READS: [(&str, &[&str]); 20] = [
@@ -293,12 +324,12 @@ pub(crate) fn model_args(
     added
 }
 
-fn extend(settings: &mut Value, path: &[&str], items: Vec<String>) {
+fn extend<T: Into<Value>>(settings: &mut Value, path: &[&str], items: Vec<T>) {
     let mut at = settings;
     for key in path {
         at = &mut at[*key];
     }
-    let items = items.into_iter().map(Value::String);
+    let items = items.into_iter().map(Into::into);
     match at {
         Value::Array(list) => list.extend(items),
         _ => *at = Value::Array(items.collect()),
@@ -1111,6 +1142,27 @@ pub fn run(args: &[String]) {
             &mut settings,
             &["sandbox", "network", "allowUnixSockets"],
             vec![socket.clone()],
+        );
+    }
+    // The sandbox unsets these for the worker's commands alone: claude expands them, outside it,
+    // for the MCP server.
+    let mut named = BTreeSet::new();
+    map.values()
+        .for_each(|server| named_variables(server, &mut named));
+    let hidden: Vec<Value> = named
+        .iter()
+        .filter(|name| {
+            !(SHELL_VARIABLES.contains(&name.as_str())
+                || name.starts_with("XDG_")
+                || name.starts_with("AGENT_"))
+        })
+        .map(|name| json!({"name": name, "mode": "deny"}))
+        .collect();
+    if !hidden.is_empty() {
+        extend(
+            &mut settings,
+            &["sandbox", "credentials", "envVars"],
+            hidden,
         );
     }
     let excluded: Vec<String> = config
