@@ -19,10 +19,18 @@ describe("standingMarkers", () => {
   it.each([
     ["in backticks", marker("cut", "`a.ts:12, 40-42` #400")],
     ["bare", marker("cut", "a.ts:12, 40-42 #400")],
+    ["with a trailing full stop", marker("cut", "`a.ts:12, 40-42`. #400")],
+    ["with a trailing comma", marker("cut", "a.ts:12, 40-42, #400")],
   ])("reads every range of a location list %s", (_label, body) => {
     expect(standingMarkers(conversation(body))).toEqual([
       { file: "a.ts", from: 12, to: 12, resolution: "cut" },
       { file: "a.ts", from: 40, to: 42, resolution: "cut" },
+    ]);
+  });
+
+  it.each([".", ","])("reads an overrule whose location ends with %s", (punctuation) => {
+    expect(standingMarkers(conversation(marker("overrule", `a.ts:10${punctuation}`)))).toEqual([
+      { file: "a.ts", from: 10, to: 10, resolution: "overruled" },
     ]);
   });
 
