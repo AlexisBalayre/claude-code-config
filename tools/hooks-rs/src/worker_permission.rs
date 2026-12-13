@@ -1,5 +1,6 @@
 use crate::common::{agent_work, append_inbox, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
+use crate::unreviewed_script::unreviewed_script;
 use crate::worker_reads::{known_reads, own_repository, read_only, status_append};
 use regex_lite::Regex;
 use serde_json::{json, Value};
@@ -247,7 +248,7 @@ fn own_ticket_write(tool: &str, input: &Value, keys: &str, issue: &str, repo: &s
 /// The words of a command as Python's shlex splits them in POSIX mode: quotes and escapes
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
-fn shell_words(command: &str) -> Option<Vec<String>> {
+pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
     const PUNCTUATION: &str = "();<>|&";
     let mut words = Vec::new();
     let mut word: Option<String> = None;
@@ -300,7 +301,7 @@ fn shell_words(command: &str) -> Option<Vec<String>> {
 /// The commands of a call, split at its separators, with each redirect of stdout or stderr to
 /// /dev/null or to another descriptor dropped. None for a call that cannot be read as plain
 /// commands: any other redirect, a subshell, a quoted operator.
-fn split_commands(words: Vec<String>) -> Option<Vec<Vec<String>>> {
+pub(crate) fn split_commands(words: Vec<String>) -> Option<Vec<Vec<String>>> {
     let mut commands = vec![Vec::new()];
     let mut words = words.into_iter().peekable();
     while let Some(word) = words.next() {
@@ -626,8 +627,9 @@ fn is_sandboxed(input: &Value) -> bool {
 }
 
 /// The `PreToolUse` hook of a worker's launch settings: deny a Bash call that runs a secrets
-/// tool. A sandboxed call that auto-allow runs never reaches `run`, and a deny rule matches the
-/// call's raw text, which misses another letter case and a package runner.
+/// tool, and ask on one that runs a script no reviewer saw. A sandboxed call that auto-allow runs
+/// never reaches `run`, and a deny rule matches the call's raw text, which misses another letter
+/// case and a package runner.
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
     // An MCP call has no shell, so only the user's own words and merges are looked for.
@@ -859,8 +861,15 @@ pub fn run_secrets() {
             seen.then(|| command.to_owned())
         }
     };
-    let Some(shown) = shown else { return };
-    secrets_deny(&named("a secrets tool", &shown), true);
+    if let Some(shown) = shown {
+        secrets_deny(&named("a secrets tool", &shown), true);
+        return;
+    }
+    // After every deny, which wins. The ask reaches `run`, which records it for the lead's grant.
+    let cwd = payload["cwd"].as_str().unwrap_or(".");
+    if let Some(segment) = unreviewed_script(command, cwd) {
+        pre_tool_use("ask", &named("a script no reviewer saw", &segment));
+    }
 }
 
 /// Whether `text` carries a review marker (`review-cut:` or `review-overrule:`), in any letter
@@ -883,12 +892,16 @@ fn secrets_deny(shown: &str, own: bool) {
     } else {
         ""
     };
+    pre_tool_use("deny", &format!("{shown}.{advice}"));
+}
+
+fn pre_tool_use(decision: &str, reason: &str) {
     println!(
         "{}",
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": format!("worker-secrets: {shown}.{advice}"),
+            "permissionDecision": decision,
+            "permissionDecisionReason": format!("worker-secrets: {reason}"),
         }})
     );
 }

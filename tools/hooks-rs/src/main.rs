@@ -40,6 +40,7 @@ mod source_check;
 mod stamp;
 mod statusline;
 mod tool_result_size;
+mod unreviewed_script;
 mod validate_file_naming;
 mod verify;
 mod verify_queue;

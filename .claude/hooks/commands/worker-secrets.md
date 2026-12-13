@@ -19,3 +19,20 @@ A backslash-newline is a continuation, not a command separator, except inside a 
 The cost is a false refusal of one command: a call with one of those constructs that also names `op`, `security` or another tool as a word, `sudo ls op`, `npm install secrets-lib`, a command that starts with an expansion (`$HOME/bin/x`), or a file named `secrets.md` inside such a call.
 
 Left open, because no text shows them: a tool name built at run time (`eval "$x"`, `sh -c "$x"`, `p=p; o$p read`, a decoded `$'\x6f\x70'`), and a string run by another interpreter or reader (`echo "op read x" | sh`, `env -S "op read x"`, `find -ok`, `python3 -c`, `node -e`). Only a sandbox or a deny of the shell could close them. The list of forms is examples, not all of them.
+
+## A script no reviewer saw
+
+After every deny above, a Bash call that runs a shell script nobody reviewed gets `ask`, which `worker-permission` turns into a request for the lead's grant. It catches accidents. It is not a sandbox.
+
+The call is split into commands at newlines, `;`, `&&`, `||`, `|` and `&`. A command runs a script when it is:
+
+- `bash`, `sh`, `zsh`, `source` or `.`, then any `-e`, `-u`, `-x` and `-o <name>` flags (clustered too, as `-euo pipefail`), then a literal path (no `$`, `*`, `?`, `~` or backtick);
+- a literal path that holds a `/` and ends `.sh`.
+
+It asks when any of these holds:
+
+- the file is missing, outside the worktree, or not byte for byte the main checkout's file at the same path. That is a working file, since a ref is one the worker could move. A worktree's own file is never the main checkout's copy, and with no main checkout named no file is reviewed;
+- the path is relative and the call also holds a `cd`;
+- another command of the call can write: it is neither a `cd` nor a known read, or it redirects a file other than `/dev/null` or a descriptor. Another script run counts as one. The script run's own redirect does not.
+
+The check promises nothing for any other form, and a way past through one is by design: a wrapper or assignment before the command (`timeout`, `env`, `FOO=1`), `bash -c`, any other flag, `eval`, a script fed on stdin (`bash < x.sh`, a pipe, a heredoc), `$(...)`, a subshell, a group, a loop or an `if`, a variable or glob in the path, another shell, a path not ending `.sh` run directly, an alias, a function or `PATH`, a link, a second call that rewrites the file, whatever a reviewed script runs itself, and a call the splitter cannot read. A script a package manager runs is not this check's either. The other way, a heredoc body line that reads as a script run can ask though nothing runs.
