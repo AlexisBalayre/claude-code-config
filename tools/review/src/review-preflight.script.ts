@@ -267,12 +267,13 @@ function main(): void {
   // required check from passing an unreviewed head.
   const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
   const spend = trigger === "comment" ? "review" : budgetDecision(records, budget, headReviewState(headSha));
-  if (spend === "keep") {
+  // On a head another PR shares, the verdict may be that PR's: hold over it.
+  if (spend === "keep" && !sharedHead([headSha])) {
     process.stdout.write(`::notice::head ${headSha} already carries a review verdict; keeping it\n`);
     out("skip", "true");
     return;
   }
-  if (spend === "hold") {
+  if (spend !== "review") {
     gh(
       "api",
       "--method",
