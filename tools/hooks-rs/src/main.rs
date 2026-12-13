@@ -9,6 +9,7 @@ mod check_plugins;
 mod comment_pruner;
 mod common;
 mod convention_spot_check;
+mod cost_retro;
 mod ensure_deps;
 mod frozen_paths;
 mod gate_lock;
@@ -86,6 +87,7 @@ fn main() {
         "audit" => lead_store::audit(rest),
         "audit-round" => audit_round::run(rest),
         "rule-audit" => rule_audit::run(rest),
+        "cost-retro" => cost_retro::run(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),

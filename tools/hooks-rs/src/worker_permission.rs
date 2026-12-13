@@ -1,6 +1,6 @@
 use crate::common::{agent_work, append_inbox, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
-use crate::unreviewed_script::unreviewed_script;
+use crate::unreviewed_script::{reviewed_skill, unreviewed_script};
 use crate::worker_reads::{known_reads, own_repository, read_only, status_append};
 use regex_lite::Regex;
 use serde_json::{json, Value};
@@ -1113,6 +1113,12 @@ pub fn run() {
     // The one command `worker-merge` printed for this worker, which the state directory holds
     // and the worker's sandbox cannot write. Any other byte goes through the rules below.
     if sandboxed && tool == "Bash" && is_stored_merge_command(&worker, command) {
+        allow();
+    }
+
+    // A skill is instructions and the `allowed-tools` it declares, both reviewed with its files.
+    // Every other skill takes the grant route.
+    if sandboxed && tool == "Skill" && input["skill"].as_str().is_some_and(reviewed_skill) {
         allow();
     }
 
