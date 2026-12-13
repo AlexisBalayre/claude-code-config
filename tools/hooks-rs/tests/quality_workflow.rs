@@ -98,31 +98,39 @@ fn code_moved_into_the_docs_counts_as_code() {
     }));
 }
 
+// An adopter fills the toolchain slot with steps that carry the same `if:`, and deletes its
+// TODO line: neither a count of the conditions nor that line can be pinned.
 #[test]
-fn a_docs_only_pr_skips_the_profile_commands_and_nothing_else() {
+fn a_docs_only_pr_skips_the_profile_commands_and_no_check() {
     let workflow = workflow();
-    let gated = "if: steps.scope.outputs.docs_only != 'true'";
+    let gated = |name: &str| {
+        step(&workflow, name)
+            .iter()
+            .any(|line| line.trim() == "if: steps.scope.outputs.docs_only != 'true'")
+    };
     for name in ["Install", "Lint", "Typecheck", "Test"] {
-        assert!(
-            step(&workflow, name)
-                .iter()
-                .any(|line| line.trim() == gated),
-            "{name} runs on a docs-only PR"
-        );
+        assert!(gated(name), "{name} runs on a docs-only PR");
     }
-    let conditions = workflow.lines().filter(|line| line.trim() == gated);
-    assert_eq!(conditions.count(), 4);
+    for name in [
+        "Build claude-hooks",
+        "Dashes",
+        "Agent config",
+        "Plugin versions",
+        "Plugin manifests",
+    ] {
+        assert!(!gated(name), "a docs-only PR skips {name}");
+    }
 }
 
 // A step reads the output of an earlier step alone, so an adopter's toolchain step can carry
-// the same `if:` only below the Scope step.
+// the `if:` only below the Scope step.
 #[test]
-fn the_scope_is_known_before_the_toolchain_steps() {
+fn the_scope_is_the_first_step_after_the_merge() {
     let workflow = workflow();
-    let at = |text: &str| {
-        workflow
-            .find(text)
-            .unwrap_or_else(|| panic!("no {text} in the workflow"))
-    };
-    assert!(at("- name: Scope") < at("TODO(adapt): set up the toolchain"));
+    let next = workflow
+        .lines()
+        .skip_while(|line| line.trim() != "- name: Merge the head into the base")
+        .skip(1)
+        .find(|line| line.starts_with("      - "));
+    assert_eq!(next.map(str::trim), Some("- name: Scope"));
 }
