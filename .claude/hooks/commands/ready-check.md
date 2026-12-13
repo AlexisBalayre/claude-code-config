@@ -20,5 +20,6 @@ A PR passes when:
 
 `claude-hooks ready-check --body-file <file> [--branch <b>]` checks a draft before the PR exists, with no `gh` call: the `body` and `dashes` lines of the rules above, on the file (a link or a missing file exits 2), then `VERDICT`.
 With `--branch`, a `size` line counts the branch's production lines over its merge base with `origin/<trunk>` as `claude-hooks added-lines` does for the `PR size` job, the one source of the cap.
+That job reads the skip keys and the diff attributes from the base branch, so a branch that edits either can count lower here than in CI.
 It fails at the cap (800, or 1,001 when every changed file is `.md`), and from 400 lines when the body has no line that starts `Size:` followed by why the PR cannot split, wherever it stands.
 A branch the `size-waiver` file lists gets a `WARN` line at the cap instead of a failure.

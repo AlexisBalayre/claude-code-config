@@ -64,7 +64,7 @@ pub struct Output {
 // The environment is emptied because a test run started from a git hook inherits GIT_DIR,
 // which would point every git call at the real repository, and because the hooks fall back
 // to the environment for a key project.env leaves out.
-fn isolated(program: &str) -> Command {
+pub fn isolated(program: &str) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()
