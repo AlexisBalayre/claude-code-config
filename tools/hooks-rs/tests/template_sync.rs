@@ -185,7 +185,13 @@ fn settings_json_is_printed_and_never_written() {
 
 #[test]
 fn a_local_link_is_never_written_through() {
-    let repo = fixture("sync-link", &[("tools/dir/a", "a\n"), ("tools/b", "b\n")]);
+    // `tools/c` is listed after the link `tools/b`, whose blob is not to be paired with it.
+    let files = [
+        ("tools/dir/a", "a\n"),
+        ("tools/b", "b\n"),
+        ("tools/c", "c\n"),
+    ];
+    let repo = fixture("sync-link", &files);
     let outside = repo.copy.parent().unwrap().join("outside");
     write(&outside.join("a"), "a\n");
     std::fs::remove_dir_all(repo.copy.join("tools/dir")).unwrap();
@@ -506,6 +512,33 @@ fn a_converted_file_outside_the_template_is_tolerated() {
 }
 
 #[test]
+fn a_file_the_diff_would_not_show_as_written_is_not_written() {
+    let repo = fixture("sync-hidden", &[("tools/a", "a\n")]);
+    // Its name sorts ahead of the rule file's.
+    write(&repo.template.join(".claude/-note"), "$Id: hidden $\n");
+    commit(&repo.template);
+    // Through the index, so the rule converts nothing in the template itself.
+    let rules = fed(
+        &repo.template,
+        &["hash-object", "-w", "--stdin"],
+        "-note ident\n",
+    );
+    let added = format!("100644,{rules},.claude/.gitattributes");
+    git(
+        &repo.template,
+        &["update-index", "--add", "--cacheinfo", &added],
+    );
+    git(&repo.template, &["commit", "-q", "-m", "c"]);
+    git(&repo.template, &["tag", "template-v2"]);
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains(".claude/-note"), "{}", out.stderr);
+    assert_eq!(repo.read(".claude/-note"), None);
+}
+
+#[test]
 fn a_file_git_ignores_is_not_removed() {
     let repo = fixture("sync-ignored-rm", &[("tools/gone", "x\n")]);
     git(&repo.copy, &["rm", "-q", "--cached", "tools/gone"]);
@@ -634,7 +667,7 @@ fn a_dot_git_part_is_never_written() {
     let out = repo.sync("template-v2");
 
     assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
-    // The store's fsck refuses the tree on arrival, ahead of the path guard.
+    // The store's fsck refuses the tree on arrival.
     assert!(out.stderr.contains("cannot fetch"), "{}", out.stderr);
     assert!(!repo.copy.join("tools/.git").exists());
 }

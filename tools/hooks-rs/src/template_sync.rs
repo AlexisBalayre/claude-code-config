@@ -6,7 +6,7 @@ use crate::common::{agent_work, pin_repository, write_nofollow, Config};
 use crate::pinned::Pinned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -113,9 +113,10 @@ fn tree(store: &Pinned, commit: &str) -> Result<BTreeMap<PathBuf, Tracked>, Stri
         if let (Some(mode), Some("blob"), Some(oid)) = (fields.next(), fields.next(), fields.next())
         {
             let path = &path[1..];
-            let plain = path.split(|b| *b == b'/').all(|part| {
-                crate::plugin_export::plain_part(part) && !part.eq_ignore_ascii_case(b".git")
-            });
+            // The store's fsck has already refused a `.git` part.
+            let plain = path
+                .split(|b| *b == b'/')
+                .all(crate::plugin_export::plain_part);
             // macOS takes two names that differ only in case for one.
             if !plain || !folded.insert(path.to_ascii_lowercase()) {
                 let shown = crate::plugin_export::shown(path);
@@ -251,9 +252,43 @@ fn comparable(root: &Path, paths: &BTreeSet<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+/// The id git would give `data` at `path`, through the filters and attributes of `options`.
+fn oid(root: &Path, options: &[&std::ffi::OsStr], data: &[u8]) -> Result<Vec<u8>, String> {
+    let fail = |error: std::io::Error| format!("git hash-object: {error}");
+    let mut child = crate::pinned::git()
+        .arg("-C")
+        .arg(root)
+        .args(["hash-object", "--stdin"])
+        .args(options)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(fail)?;
+    // It prints nothing before the end of its input, and closing the pipe ends it.
+    let fed = child.stdin.take().map(|mut pipe| pipe.write_all(data));
+    let out = child.wait_with_output().map_err(fail)?;
+    fed.transpose().map_err(fail)?;
+    if !out.status.success() {
+        return Err("git hash-object failed".into());
+    }
+    Ok(out.stdout)
+}
+
 /// Write `entry` where `local` found a file, a link or nothing.
 fn put(root: &Path, path: &Path, entry: &Entry) -> Result<(), String> {
     let at = root.join(path);
+    if entry.mode != LINK {
+        // An attribute such as `ident` makes `git diff` show other bytes than those that run.
+        let mut here = std::ffi::OsString::from("--path=");
+        here.push(path);
+        let raw = oid(root, &["--no-filters".as_ref()], &entry.data)?;
+        if oid(root, &[&here], &entry.data)? != raw {
+            return Err(format!(
+                "git would not show {} as written (a .gitattributes rule or a filter), so it is not",
+                path.display()
+            ));
+        }
+    }
     let write = || -> std::io::Result<()> {
         fs::create_dir_all(at.parent().unwrap_or(root))?;
         let link = fs::symlink_metadata(&at).is_ok_and(|found| found.is_symlink());
@@ -458,10 +493,12 @@ fn sync(tag: &str) -> Result<bool, String> {
     let all: BTreeSet<_> = before.keys().chain(after.keys()).collect();
     let mut paths: Vec<_> = all.into_iter().collect();
     // Removals first: a new name can differ from a gone one only in case, or take the place of
-    // its folder. Then each `.gitignore`, outermost first, so no file is written before the
-    // rule that hides it.
+    // its folder. Then git's rule files, outermost first, so no file is written before the rule
+    // that hides or converts it.
     paths.sort_by_key(|path| {
-        let rules = path.file_name() == Some(".gitignore".as_ref());
+        let rules = [".gitignore", ".gitattributes"]
+            .iter()
+            .any(|name| path.file_name() == Some(name.as_ref()));
         (after.contains_key(*path), !rules, path.components().count())
     });
     let placed = |path: &Path| {
