@@ -1,0 +1,204 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T14:58:12.444Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49124140402",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49124140402",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a587e725de80b279045e0463aa7719ce6ddf0f66",
+  "source": "pr",
+  "pr_number": 407,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "48, 87-99",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The Scope comment tells adopters to put `if: steps.scope.outputs.docs_only != 'true'` on their own toolchain steps. Those steps go at the line 48 `TODO(adapt)` slot, which runs before Scope (line 92). At that point the output is still empty, so the `if:` always passes and the toolchain setup never skips on a docs-only PR.",
+      "body": "The new Scope comment says: \"TODO(adapt): narrow the list if your tests read a file in it, and give your own toolchain steps the same `if:`.\" The slot for those toolchain steps comes earlier in the job:\n\n```yaml\n      # TODO(adapt): set up the toolchain your commands need beyond the runner's own.\n```\n<https://github.com/AlexisBalayre/claude-code-config/blob/a587e725de80b279045e0463aa7719ce6ddf0f66/.github/workflows/quality.yml#L48>\n\nScope runs only at line 92, after Build claude-hooks, Dashes, Agent config, Plugin versions and Plugin manifests:\n<https://github.com/AlexisBalayre/claude-code-config/blob/a587e725de80b279045e0463aa7719ce6ddf0f66/.github/workflows/quality.yml#L87-L99>\n\nThe `steps` context only holds steps that have already run. In any step before Scope, `steps.scope.outputs.docs_only` is empty, and `'' != 'true'` is true. So an adopter who follows the comment gets an `if:` that never skips anything. setup-node, language installs and caches still run on every docs-only PR, and that setup is usually the costly part this change exists to skip (#396). `docs/workflow.md` line 115 also tells adopters to \"Add your toolchain's setup steps where the workflow marks them\", which is the same slot before Scope.\n\nScope needs only git and `BASE`/`HEAD_SHA`, which the merge step writes to `GITHUB_ENV`. It doesn't depend on the claude-hooks build. Moving the Scope step (its comment and lines 92-99, unchanged) to sit right after \"Merge the head into the base\", ahead of the toolchain `TODO(adapt)`, makes the instruction work. It keeps the four-`if:` count that `quality_workflow.rs` asserts.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "137",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The sentence \"A draft starts no job, except when a PR becomes one\" claims too much. The new `if:` only filters events that carry `pull_request.draft`. A push to the trunk, the hourly sweep, and a `workflow_run` from a draft's review or base-change run still start the job. Suggested wording: \"A draft's own pull request and review events start no job, except the one that makes it a draft.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/pr-state-labels.yml",
+      "line": "61-63",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "A draft that still holds managed labels now keeps them until the next sweep. This happens when a conflicted PR is converted to draft (GitHub starts no pull_request run on it) or when the converted_to_draft run fails. The draft's later synchronize, which used to strip the labels, is now skipped. The docs/workflow.md list of what dropping `schedule` costs doesn't mention this: such a draft would then wait for the next trunk push.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "95",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`:(exclude,glob)README.md` has no wildcard, so git also matches everything under a root directory named `README.md/`. A PR that replaces the root README.md with a `README.md/` directory of source files would be classed docs-only and skip Install, Lint, Typecheck and Test. The path is contrived and visible in the diff, but a full-path filter such as `grep -zvxE 'README\\.md|docs/.+\\.md'` closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "56-114",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The Scope tests never cover a deletion-only PR. A test that removes src/a.ts and asserts the PR is not docs-only would pin that a deleted code file still counts as code.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "11-23",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`step()` ends a step at the next line starting with six spaces and `- `, so comment lines above a step header land in the step before it. That is harmless today, but it breaks if the workflow's indentation changes. The non-empty assert makes such a failure loud rather than silent.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/pr-state-labels.yml",
+      "line": "56-63",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "No crate test reads pr-state-labels.yml, so nothing guards the new draft skip or its `converted_to_draft` exception. A revert or a dropped exception would fail no test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "66-89",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "`markdown_outside_the_docs_counts_as_code` builds seven repos, and three of them (`tests/fixtures/case.md`, `.claude/skills/x/SKILL.md`, `plugins/core/agents/a.md`) repeat what `packages/a/README.md`, `packages/a/docs/b.md` and `AGENTS.md` already pin: the pathspecs anchor at the root. The `docs/a.md` added beside each path adds nothing either. Cut both for about -4 lines and three fewer repo setups.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "56-63",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`adds` only wraps `docs_only` with a write loop. Once each case passes a single path, both callers can inline `docs_only(name, |r| write(&r.join(path), \"text\\n\"))` (about -6 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "5-8, 14-20",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`workflow()` and the `run: |` script extraction repeat `count_script()` in tools/hooks-rs/tests/pr_size.rs. A shared workflow-script reader in tests/common would remove about 5 lines from each file. This is optional, since it touches an unrelated file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "95-99",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The Scope step could use `if git diff --quiet --no-renames \"$BASE\" \"$HEAD_SHA\" -- <same pathspecs>; then` in place of capturing `code` and testing `-z`. That is one line and one variable fewer, and a git error then counts as not docs-only.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "87-99",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The PR says `Closes #396`, but #396's first Done item (cache the cargo build and restore it on a second run) is not delivered. The PR body records it as dropped by the maintainer, so closing the issue leaves that item untracked unless a follow-up issue picks it up.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": ".github/workflows/quality.yml",
+      "line": "95",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Done item 2 claims \"A docs-only PR passes the required `Quality` check without running lint, typecheck or tests\". The ticket also says \"Markdown that tests or skills read counts as code.\" The `Scope` step treats every `docs/**/*.md` file as docs, and this repo's own tests read some of them.",
+      "refutation": "Quality's four gated steps run no tests in this repo: INSTALL_CMD, LINT_CMD, TYPECHECK_CMD and TEST_CMD are all empty in .claude/project.env, so each step already exits with \"skipped\". The crate tests that read docs/how-to/adopt-the-plugins.md and move-to-the-plugins.md run in hooks-rs.yml. Its paths list includes both pages, so a PR that edits only one of them still starts those tests. The PR body states this, and it declares that adopters must narrow the list."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.7133335,
+  "duration_ms": 243753,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 16514,
+    "cache_read": 347003,
+    "cache_creation": 61124,
+    "total": 424655
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 68,
+      "output": 51847,
+      "cache_read": 943737,
+      "cache_creation": 182852,
+      "cost_usd": 2.3235914
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 12755,
+      "cache_read": 263681,
+      "cache_creation": 94296,
+      "cost_usd": 0.3897421
+    }
+  ],
+  "permission_denials": []
+}
