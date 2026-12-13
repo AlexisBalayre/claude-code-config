@@ -1,6 +1,7 @@
 use crate::common::{admin_dir, agent_work, git, Config};
 use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_branches, PR_FIELDS};
+use crate::worker_permission::fresh;
 use crate::worker_tree;
 use regex_lite::Regex;
 use serde_json::Value;
@@ -455,6 +456,16 @@ fn watch_notice(main: &Path, work: &Path) {
     }
 }
 
+/// Whether to show the inbox line: any but a `GRANT?` one whose request has closed, granted or
+/// past its window, or already stands in this batch.
+fn still_open<'a>(line: &'a str, requests: &Path, listed: &mut HashSet<&'a str>) -> bool {
+    let id = line
+        .strip_prefix("GRANT? ")
+        .and_then(|rest| rest.split(' ').nth(1))
+        .filter(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()));
+    id.is_none_or(|id| listed.insert(id) && fresh(&requests.join(format!("{id}.json"))))
+}
+
 /// Print each whole inbox line past the offset `lead-inbox.read` holds, then move that offset
 /// past them.
 fn inbox(main: &Path, work: &Path) -> Result<(), String> {
@@ -477,8 +488,11 @@ fn inbox(main: &Path, work: &Path) -> Result<(), String> {
         return Ok(());
     };
     let end = read + last + 1;
-    let shown: String = String::from_utf8_lossy(&text[read..end])
+    let batch = String::from_utf8_lossy(&text[read..end]);
+    let (requests, mut listed) = (work.join("requests"), HashSet::new());
+    let shown: String = batch
         .lines()
+        .filter(|line| still_open(line, &requests, &mut listed))
         .map(|line| clean(line) + "\n")
         .collect();
     // Printed before the offset moves: showing a request twice beats losing it.
@@ -686,6 +700,11 @@ pub fn run(args: &[String]) {
     }
     for row in overlap.rows() {
         println!("{}", clean(&row));
+    }
+    // What only the user can do, in a file of the lead's that no worker writes.
+    let actions = std::fs::read_to_string(work.join("user-actions.md")).unwrap_or_default();
+    for action in actions.lines().filter_map(|line| line.strip_prefix("- ")) {
+        println!("{}", clean(&format!("user: {action}")));
     }
 
     let Some(sent_file) = sent_file else {

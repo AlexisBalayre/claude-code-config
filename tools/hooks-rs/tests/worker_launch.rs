@@ -252,6 +252,7 @@ impl Fixture {
             "watch.beat",
             "watch.lock",
             "private",
+            "user-actions.md",
             "merge-command.w5-1",
             "merge-conflict.w5-1",
         ]

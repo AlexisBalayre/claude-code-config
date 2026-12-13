@@ -10,8 +10,11 @@ A committed change counts only while the file still differs from the trunk's tip
 A rename counts under both paths.
 An `overlap: unknown for <name>` line says some of that PR's or worktree's files could not be listed, so a missing line there proves nothing.
 
+Last, the board prints a `user: <text>` row for each line starting with `- ` in `user-actions.md` in the state directory, the lead's list of what only the user can do; a worker cannot write it, and with no file there is no row.
+
 `claude-hooks board --inbox` prints no screen and calls neither origin nor GitHub.
 It prints the lines of `lead-inbox.txt` in the state directory (the requests `worker-permission` announces) that no earlier `--inbox` run printed, with control characters dropped.
+A `GRANT?` line is left out once its request is closed, with no file `requests/<id>.json` (granted) or one older than the 30-minute window, and a request id repeated among the lines of one run is printed once.
 The file `lead-inbox.read` beside it holds the byte offset already printed, moved only after the lines are out, so a run that dies in between shows them again.
 A line with no newline yet waits for the next run.
 When that offset no longer ends a line (the inbox was cut or replaced), the whole inbox is printed.

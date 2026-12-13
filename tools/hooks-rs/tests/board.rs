@@ -70,6 +70,29 @@ fn prints_a_ready_pr_as_one_row() {
 }
 
 #[test]
+fn shows_each_listed_user_action_as_a_row() {
+    let fixture = LeadRepo::new("board-user-actions");
+    fixture.serve(&[], &clean_state());
+    let rows = |out: String| {
+        out.lines()
+            .filter(|line| line.starts_with("user:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(fixture.board(&[]).stdout), [""; 0]);
+    write(
+        &fixture.tmp.path().join("work/user-actions.md"),
+        "# To do\n- rotate the key\n\n- merge #7\u{1b}[2J\n",
+    );
+    let out = fixture.board(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(
+        rows(out.stdout),
+        ["user: rotate the key", "user: merge #7[2J"]
+    );
+}
+
+#[test]
 fn reads_github_once_for_the_list_and_once_per_pr() {
     let fixture = LeadRepo::new("board-calls");
     let second = ready_pr(2, &fixture.head);
