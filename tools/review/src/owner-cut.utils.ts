@@ -8,8 +8,10 @@ const conversationSchema = z.object({
   comments: z.array(z.object({ authorAssociation: z.string(), includesCreatedEdit: z.boolean(), body: z.string() })),
 });
 
-// REVIEW.md section 2's two marker lines. A cut names the issue it goes to.
-const MARKER = /^review-(?:cut:[ \t]*`?([^\s`]+)`?[ \t]+#\d+|overrule:[ \t]*`?([^\s`]+))/gm;
+// REVIEW.md section 2's two marker lines, whose location is `file:ranges` with
+// ranges a list such as `12, 40-42`. A cut also names the issue it goes to.
+const MARKER =
+  /^review-(cut|overrule):[ \t]*`?([^\s`]+):(\d+(?:[ \t]*-[ \t]*\d+)?(?:[ \t]*,[ \t]*\d+(?:[ \t]*-[ \t]*\d+)?)*)`?[.,]?([ \t]+#\d+)?/gm;
 
 export interface OwnerMarker {
   file: string;
@@ -18,10 +20,11 @@ export interface OwnerMarker {
   resolution: OwnerResolution;
 }
 
-// `N` or `N-M`; whatever follows (a comma, a full stop) is not part of the lines.
-function lineRange(text: string | null): { from: number; to: number } | null {
-  const match = /^\s*(\d+)(?:\s*-\s*(\d+))?/.exec(text ?? "");
-  return match ? { from: Number(match[1]), to: Number(match[2] ?? match[1]) } : null;
+function lineRanges(text: string | null): { from: number; to: number }[] {
+  return (text ?? "").split(",").flatMap((part) => {
+    const match = /^\s*(\d+)(?:\s*-\s*(\d+))?/.exec(part);
+    return match ? [{ from: Number(match[1]), to: Number(match[2] ?? match[1]) }] : [];
+  });
 }
 
 /**
@@ -33,11 +36,10 @@ export function standingMarkers(conversation: string): OwnerMarker[] {
   const markers: OwnerMarker[] = [];
   for (const comment of conversationSchema.parse(JSON.parse(conversation)).comments) {
     if (comment.authorAssociation !== "OWNER" || comment.includesCreatedEdit) continue;
-    for (const [, cut, overruled] of comment.body.matchAll(MARKER)) {
-      const token = cut ?? overruled;
-      const colon = token.lastIndexOf(":");
-      const lines = lineRange(token.slice(colon + 1));
-      if (colon > 0 && lines) markers.push({ file: token.slice(0, colon), ...lines, resolution: cut ? "cut" : "overruled" });
+    for (const [, verb, file, lines, issue] of comment.body.matchAll(MARKER)) {
+      if (verb === "cut" && !issue) continue;
+      const resolution = verb === "cut" ? "cut" : "overruled";
+      markers.push(...lineRanges(lines).map((range) => ({ file, ...range, resolution }) satisfies OwnerMarker));
     }
   }
   return markers;
@@ -46,19 +48,21 @@ export function standingMarkers(conversation: string): OwnerMarker[] {
 // Overlap, not equality: an inline comment sits on the first line of its
 // finding's range, so that is the line the owner has to hand.
 function namedBy(entry: PriorImportant, markers: OwnerMarker[]): OwnerResolution | undefined {
-  const lines = lineRange(entry.line);
-  if (!lines) return undefined;
+  const ranges = lineRanges(entry.line);
   return markers.findLast(
-    (marker) => marker.file === entry.file && marker.from <= lines.to && lines.from <= marker.to,
+    (marker) => marker.file === entry.file && ranges.some((lines) => marker.from <= lines.to && lines.from <= marker.to),
   )?.resolution;
 }
 
-function location(entry: PriorImportant): string {
-  return `${entry.file}:${entry.line}`;
+// A marker is `file:line`, so none can be written for an entry that lacks either.
+function nameable(entry: PriorImportant): boolean {
+  return entry.file !== null && lineRanges(entry.line).length > 0;
 }
 
+// Which finding an entry is a copy of. Its line moves with the head between
+// rounds; its description is copied from the prior record.
 function finding(entry: PriorImportant): string {
-  return `${location(entry)}\n${entry.description}`;
+  return `${entry.file}\n${entry.description ?? entry.line}`;
 }
 
 function byOwner(entry: PriorImportant): boolean {
@@ -77,21 +81,18 @@ export function carryOwnerCuts(
   markers: OwnerMarker[],
 ): PriorImportant[] {
   const held = new Map<string, PriorImportant>();
-  const heldAt = new Set<string>();
   for (const record of records) {
     for (const entry of (record.prior_importants ?? []) as PriorImportant[]) {
       const resolution = byOwner(entry) ? namedBy(entry, markers) : undefined;
-      if (!resolution) continue;
-      held.set(finding(entry), { ...entry, status: "resolved", resolution });
-      heldAt.add(location(entry));
+      if (resolution) held.set(finding(entry), { ...entry, status: "resolved", resolution });
     }
   }
-  // A finding raised since on a cut's line has its own description and no owner
-  // resolution: it is not the model's copy of the cut, so it stays.
   const rest = returned
-    .filter((entry) => !(heldAt.has(location(entry)) && (byOwner(entry) || held.has(finding(entry)))))
+    .filter((entry) => !held.has(finding(entry)))
     .map((entry): PriorImportant =>
-      byOwner(entry) && !namedBy(entry, markers) ? { ...entry, status: "unresolved", resolution: null } : entry,
+      byOwner(entry) && nameable(entry) && !namedBy(entry, markers)
+        ? { ...entry, status: "unresolved", resolution: null }
+        : entry,
     );
   return [...rest, ...held.values()];
 }

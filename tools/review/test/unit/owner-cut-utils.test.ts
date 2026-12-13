@@ -17,6 +17,16 @@ describe("standingMarkers", () => {
   });
 
   it.each([
+    ["in backticks", marker("cut", "`a.ts:12, 40-42` #400")],
+    ["bare", marker("cut", "a.ts:12, 40-42 #400")],
+  ])("reads every range of a location list %s", (_label, body) => {
+    expect(standingMarkers(conversation(body))).toEqual([
+      { file: "a.ts", from: 12, to: 12, resolution: "cut" },
+      { file: "a.ts", from: 40, to: 42, resolution: "cut" },
+    ]);
+  });
+
+  it.each([
     ["someone who is not the owner", conversation(marker("cut", "a.ts:10 #400"), { authorAssociation: "COLLABORATOR" })],
     ["an edited comment", conversation(marker("cut", "a.ts:10 #400"), { includesCreatedEdit: true })],
     ["a quoted line", conversation(`> ${marker("cut", "a.ts:10 #400")}`)],
@@ -41,6 +51,7 @@ describe("carryOwnerCuts", () => {
   it.each([
     ["a line inside the entry's range", "8-12", named(10)],
     ["a range around the entry's line", "10", named(8, 12)],
+    ["a line in a later segment of the entry's list", "12, 40-42", named(41)],
   ])("holds an entry a marker names by %s", (_label, line, markers) => {
     const ranged = { ...cut, line };
     expect(carryOwnerCuts([], [{ prior_importants: [ranged] }], markers)).toEqual([ranged]);
@@ -78,8 +89,31 @@ describe("carryOwnerCuts", () => {
     expect(carryOwnerCuts([other], records, standing)).toEqual([other, cut]);
   });
 
-  it("replaces a cut the model reworded", () => {
-    expect(carryOwnerCuts([{ ...cut, description: "reworded" }], records, standing)).toEqual([cut]);
+  it.each([
+    ["unresolved", { ...open, line: "14" }],
+    ["cut", { ...cut, line: "14" }],
+  ])("replaces a copy returned %s on a moved line", (_label, moved) => {
+    expect(carryOwnerCuts([moved], records, standing)).toEqual([cut]);
+  });
+
+  it("keeps the first cut of another finding on a held cut's line", () => {
+    const other = { ...cut, description: "another defect" };
+    expect(carryOwnerCuts([other], records, standing)).toEqual([other, cut]);
+  });
+
+  it.each([
+    ["no line", { line: null }],
+    ["free text for a line", { line: "whole file" }],
+    ["no file", { file: null }],
+  ])("leaves the model's cut on an entry with %s, which no marker can name", (_label, over) => {
+    const unnameable = { ...cut, ...over };
+    expect(carryOwnerCuts([unnameable], [], [])).toEqual([unnameable]);
+  });
+
+  it("pairs entries with no description by their line", () => {
+    const bare = { ...cut, description: null };
+    const other = { ...open, line: "3", description: null };
+    expect(carryOwnerCuts([other], [{ prior_importants: [bare] }], standing)).toEqual([other, bare]);
   });
 
   it("does not close an entry a record left open", () => {
