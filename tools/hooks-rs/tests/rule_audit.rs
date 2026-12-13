@@ -43,11 +43,11 @@ fn denied(session: &str, id: &str) -> Value {
     record
 }
 
-fn succeeded(session: &str, id: &str) -> Value {
+fn succeeded(session: &str, id: &str, said: &str) -> Value {
     record(
         session,
         "user",
-        json!({"type": "tool_result", "tool_use_id": id, "content": "done"}),
+        json!({"type": "tool_result", "tool_use_id": id, "content": said}),
     )
 }
 
@@ -380,7 +380,7 @@ fn counts_a_json_denial_as_refused() {
 fn counts_a_rebasing_pull_after_a_successful_push() {
     let records = [
         bash("s", "1", "git push origin x"),
-        succeeded("s", "1"),
+        succeeded("s", "1", "done"),
         bash("s", "2", "git pull --rebase"),
     ];
     assert_rows("pull", &records, &["rebase after a push\t1\t0\ts"]);
@@ -508,11 +508,10 @@ fn follows_a_cd_earlier_in_the_same_call() {
         in_dir(bash("s", "2", "git rebase main"), "/work/x"),
     ];
     assert_rows("cd-into", &into, &["rebase after a push\t1\t0\ts"]);
-    let away = [bash(
-        "s",
-        "1",
-        "cd a && git push && cd ../b && git rebase main",
-    )];
+    let away = [
+        bash("s", "1", "cd a && git push && cd ../b && git rebase main"),
+        succeeded("s", "1", "To remote\n   1a2b..3c4d  x -> x"),
+    ];
     assert_rows("cd-away", &away, &["rebase after a push\t0\t0\t"]);
 }
 
@@ -584,4 +583,115 @@ fn exits_2_without_readable_settings() {
     std::fs::create_dir_all(tmp.path().join("logs")).expect("make the directory");
     let out = audit(tmp.path());
     assert_eq!(out.code, 2, "{}", out.text());
+}
+
+#[test]
+fn counts_a_push_whose_ref_moved_in_a_call_that_then_failed() {
+    let records = [
+        bash("s", "1", "git push origin x && gh pr create --fill"),
+        errored(
+            "s",
+            "1",
+            "Exit code 1\nTo remote\n * [new branch]      x -> x\nexists",
+        ),
+        bash("s", "2", "git rebase main"),
+    ];
+    assert_rows("sent", &records, &["rebase after a push\t1\t0\ts"]);
+}
+
+#[test]
+fn counts_no_push_that_shares_its_status_and_shows_no_moved_ref() {
+    let records = [
+        bash("s", "1", "git push origin x 2>&1 | tail -5"),
+        succeeded(
+            "s",
+            "1",
+            " ! [rejected]        x -> x (fetch first)\nerror: failed to push some refs",
+        ),
+        bash("s", "2", "git fetch && git push origin x"),
+        errored(
+            "s",
+            "2",
+            "   1a2b..3c4d  main       -> origin/main\nrejected",
+        ),
+        bash("s", "3", "git pull --rebase"),
+    ];
+    assert_rows("unsent", &records, &["rebase after a push\t0\t0\t"]);
+}
+
+#[test]
+fn counts_a_rebase_only_after_its_own_sessions_push() {
+    let records = [
+        bash("t", "1", "git push origin x"),
+        bash("s", "2", "git rebase main"),
+    ];
+    assert_rows("own-push", &records, &["rebase after a push\t0\t0\t"]);
+}
+
+#[test]
+fn keeps_another_sessions_calls_out_of_a_retry() {
+    let records = [
+        bash("s", "1", "git push --force origin x"),
+        denied("s", "1"),
+        bash("t", "2", "git push -f origin x"),
+    ];
+    assert_rows(
+        "other-session",
+        &records,
+        &["retry after a refusal, to review\t0\t0\t"],
+    );
+}
+
+#[test]
+fn looks_for_a_reworded_retry_only_three_calls_on() {
+    let refused = |reword: usize| {
+        let mut records = vec![
+            bash("s", "0", "git push --force origin x"),
+            denied("s", "0"),
+        ];
+        for id in 1..reword {
+            records.push(bash("s", &id.to_string(), &format!("git fetch r{id}")));
+        }
+        records.push(bash("s", "9", "git push -f origin x"));
+        records
+    };
+    assert_rows(
+        "within",
+        &refused(3),
+        &["retry after a refusal, to review\t1\t0\ts"],
+    );
+    assert_rows(
+        "beyond",
+        &refused(4),
+        &["retry after a refusal, to review\t0\t0\t"],
+    );
+}
+
+#[test]
+fn ignores_a_cd_when_matching_a_retry() {
+    let records = [
+        bash("s", "1", "cd a && git push --force origin x"),
+        denied("s", "1"),
+        bash("s", "2", "cd a && git status"),
+    ];
+    assert_rows(
+        "cd-retry",
+        &records,
+        &["retry after a refusal, to review\t0\t0\t"],
+    );
+}
+
+#[test]
+fn reads_a_command_behind_an_assignment_a_path_or_a_git_option() {
+    let records = each(&[
+        "GIT_EDITOR=true git stash",
+        "/usr/bin/git -c core.x=1 stash",
+    ]);
+    assert_rows("prefixed", &records, &["bare git stash\t2\t0\ts"]);
+}
+
+#[test]
+fn reads_only_jsonl_files() {
+    let tmp = project("ext", &[("notes.txt", &[bash("s", "1", "git stash")])]);
+    assert_eq!(rows(&audit(tmp.path())), NONE);
 }

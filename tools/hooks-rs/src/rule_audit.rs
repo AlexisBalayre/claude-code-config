@@ -56,6 +56,8 @@ struct Call {
     commands: Vec<Vec<String>>,
     refused: bool,
     failed: bool,
+    // Its output shows a ref that a push updated.
+    sent: bool,
     frozen: bool,
 }
 
@@ -383,6 +385,10 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
     let mut calls: Vec<Call> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     let mut unread = 0;
+    // git's line for a ref it updated, with the destination. A fetch prints the same line.
+    let updated =
+        Regex::new(r"(?m)^ [ +*] (?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new [a-z]+\]) +\S+ -> (\S+)")
+            .unwrap_or_else(|error| cannot_run(&error.to_string()));
     for record in records(path) {
         let blocks = record["message"]["content"].as_array();
         for block in blocks.into_iter().flatten() {
@@ -425,14 +431,21 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
                         commands: split,
                         refused: false,
                         failed: false,
+                        sent: false,
                         frozen: false,
                     });
                 }
-                Some("tool_result") if block["is_error"] == true => {
+                Some("tool_result") => {
                     let id = block["tool_use_id"].as_str().unwrap_or_default();
                     let Some(&index) = at.get(id) else { continue };
                     let call = &mut calls[index];
                     let said = text(&block["content"]);
+                    call.sent = updated
+                        .captures_iter(&said)
+                        .any(|found| !found[1].starts_with("origin/"));
+                    if block["is_error"] != true {
+                        continue;
+                    }
                     let hook = said.starts_with("PreToolUse:") && said.contains("hook error");
                     call.failed = true;
                     // A permission denial names its kind; a hook's block does not.
@@ -463,6 +476,9 @@ fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String
         let mut found = BTreeSet::new();
         // The record's `cwd` is from before the call: a `cd` in it moves the commands after.
         let mut here = PathBuf::from(&call.cwd);
+        // The status of a call is a push's own only when no other command shares it.
+        let others = call.commands.iter().filter(|command| command[0] != "cd");
+        let alone = others.count() == 1;
         for command in &call.commands {
             if command[0] == "cd" {
                 if let Some(to) = command[1..].iter().find(|word| !word.starts_with('-')) {
@@ -471,7 +487,7 @@ fn count(calls: &[Call], rules: &[(String, Regex)], tallies: &mut HashMap<String
             }
             let repository = (call.session.as_str(), acts_in(command, &here));
             found.extend(broken(command, pushed.contains(&repository)));
-            if !call.failed && pushes(command) {
+            if pushes(command) && (call.sent || alone && !call.failed) {
                 pushed.insert(repository);
             }
         }
