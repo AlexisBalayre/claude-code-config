@@ -127,6 +127,8 @@ Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tool
       "NotebookEdit",
       "Read(./.claude-pr/**)",
       "Read(./.claude-pr-agents/**)",
+      "Read(//proc/**)",
+      "Read(//sys/**)",
       "Bash(git *--output*)",
       "Bash(gh issue view*/*)",
       "Bash(gh pr view*/*)",
@@ -150,6 +152,17 @@ Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tool
 ```
 
 In the workflow it is written to `/etc/claude-code/managed-settings.json` with `sudo tee`, in the `Lock the review's permissions` step. Do not run `review` in a session that holds your credentials without a lock like this.
+
+The same step then denies writes to the checkout's git hooks, a path only the runner knows:
+
+<!-- drift: .github/workflows/claude-code-review.yml -->
+```bash
+          lock=/etc/claude-code/managed-settings.json
+          jq --arg hooks "$GITHUB_WORKSPACE/.git/hooks" '.sandbox.filesystem.denyWrite = [$hooks]' "$lock" > "$RUNNER_TEMP/lock.json"
+          sudo cp "$RUNNER_TEMP/lock.json" "$lock"
+```
+
+Two steps go with the lock, both run from `tools/review/bin/`: `Pin Claude Code` downloads the release the action would install and checks its sha256, and `Probe the sandbox` fails the run, before the review is billed, when the sandbox cannot start or lets a write into `.git/hooks`. Copy both steps, and the action's `path_to_claude_code_executable` input, with the lock. A bump of the action SHA changes the pinned version, URL and hash too.
 
 Creates: `/etc/claude-code/managed-settings.json` on the runner, written by the workflow step (copied from the template's step).
 
@@ -185,4 +198,4 @@ These are never installed by a plugin; set them up yourself if you want them: ot
 
 ## Check the guide against the workflow
 
-The three marked blocks above are excerpts of `claude-code-review.yml`. The test `adopt_the_plugins` in `tools/hooks-rs/tests` fails when a marked block is no longer a run of lines of the workflow (indentation and blank lines are ignored), so a change to the workflow updates this page in the same pull request.
+The four marked blocks above are excerpts of `claude-code-review.yml`. The test `adopt_the_plugins` in `tools/hooks-rs/tests` fails when a marked block is no longer a run of lines of the workflow (indentation and blank lines are ignored), so a change to the workflow updates this page in the same pull request.
