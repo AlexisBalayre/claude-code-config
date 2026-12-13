@@ -1,0 +1,181 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T12:01:40.945Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49106516620",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49106516620",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2a6277125b3488204ad2c04dfdc881f3ca8c8153",
+  "source": "pr",
+  "pr_number": 402,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "requirements"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "273-288",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `--advisor` and `--autocompact` guards are never tested apart, so a swapped guard still passes.",
+      "body": "**Test adequacy:** only one test, `lead_adds_no_flag_the_user_passed`, passes `--advisor` or `--autocompact`, and it passes both at once. So the two guards in [`lead.rs#L131-L138`](https://github.com/AlexisBalayre/claude-code-config/blob/2a6277125b3488204ad2c04dfdc881f3ca8c8153/tools/hooks-rs/src/lead.rs#L131-L138) are never tested on their own.\n\n**Mutant that survives:** change the autocompact guard to `if !passed(\"--advisor\")`, or the advisor guard to check `--autocompact`. With both flags passed, each version produces the same argv. The only other user flag any test passes is `--model opus` (line 209), and with it the swapped guards still give the expected output. So the suite stays green.\n\nTest: [`tests/lead.rs#L273-L288`](https://github.com/AlexisBalayre/claude-code-config/blob/2a6277125b3488204ad2c04dfdc881f3ca8c8153/tools/hooks-rs/tests/lead.rs#L273-L288)\n\nTo fix it, add two tests that each pass one flag, so each guard is the only key that goes missing:\n\n```rust\n#[test]\nfn lead_adds_no_advisor_when_the_user_passed_one_but_keeps_the_window() {\n    let fixture = Fixture::new(\"lead-passed-advisor\");\n    assert_eq!(\n        fixture.lead(&fixture.repo, &[\"--advisor\", \"opus\"]),\n        [\"--model\", \"sonnet\", \"--autocompact\", \"200000\", \"--name\", \"lead-repo\", \"/lead\", \"--advisor\", \"opus\"]\n    );\n}\n\n#[test]\nfn lead_adds_no_window_when_the_user_passed_one_but_keeps_the_models() {\n    let fixture = Fixture::new(\"lead-passed-window\");\n    assert_eq!(\n        fixture.lead(&fixture.repo, &[\"--autocompact=auto\"]),\n        [\"--advisor\", \"fable\", \"--model\", \"sonnet\", \"--name\", \"lead-repo\", \"/lead\", \"--autocompact=auto\"]\n    );\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "117-139",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "important",
+      "description": "The new `key` closure, `passed` closure and model/advisor block in lead.rs copy `or_default` (worker_launch.rs:703-707), `passed` (worker_launch.rs:1109-1114) and the advisor rule (worker_launch.rs:1115-1125) almost line for line.",
+      "body": "[`lead.rs#L117-L139`](https://github.com/AlexisBalayre/claude-code-config/blob/2a6277125b3488204ad2c04dfdc881f3ca8c8153/tools/hooks-rs/src/lead.rs#L117-L139) copies launch logic that `worker_launch.rs` already has:\n\n- `key` is the same as `or_default` at `tools/hooks-rs/src/worker_launch.rs:703-707`.\n- `passed` is the same as the closure at `worker_launch.rs:1109-1114`. Only the slice it reads changes (`args` instead of `extra`).\n- The guard `!passed(\"--advisor\") && advisor != \"off\" && advisor != model` matches `worker_launch.rs:1115-1125` character for character. Only the key names and defaults change.\n\nThe new comment even says \"As for workers\". A later change to the advisor rule would have to be made in both files. The helper would have two callers today, so it passes the keep-test in `AGENTS.md` §Altitude.\n\nOne way to fix it: add a `pub(crate)` helper to `worker_launch.rs`, which `lead.rs` already imports `bind` from. The helper takes the config, the user's args, the two key names and the two defaults, and returns the `--advisor`/`--model` args. Call it from both launches, and keep only the `--autocompact` line in `lead`. This removes about 20 lines in total.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "84-105",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`lead --continue` adds no --model/--advisor/--autocompact, on the stated premise that a resumed session keeps its own. If Claude Code takes the model and window from the settings at resume time, a resumed lead runs on the user's default model, with no advisor and the default window. The PR declares the no-flags choice intentional (to keep the cache), and this run could not check the premise. Worth confirming.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "84-85",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only a leading `--continue`/`-c` takes the resume path. `lead --resume <id>`, `lead -r`, or a later `--continue` (e.g. `lead --verbose --continue`) now also gets `--advisor fable --model sonnet --autocompact 200000` forced on top of the new `--name` and `/lead` prompt they already received before this PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "81-83",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The LEAD_AUTOCOMPACT comment says \"tokens, at least 100000, or \\\"auto\\\"\". Nothing in the repo enforces or sources the 100000 floor, since lead.rs passes the value straight to `claude --autocompact`. Drop the floor, or say it is the CLI's limit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "82",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The project.env comment says only `\"off\" for none` for LEAD_ADVISOR. lead.md and the code (`advisor != \"off\" && advisor != model`) also skip the advisor when it equals the lead's model, so the comment leaves out the second case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "237-262",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The advisor-equals-model case only uses the default model `sonnet`. A mutant that compares the advisor with the literal \"sonnet\" instead of the resolved model would pass. Add a LEAD_MODEL=opus, LEAD_ADVISOR=opus case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "207-222",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Only the separate `--model opus` form is tested. The `--model=opus` form that `passed` also matches is not. A one-line case with `[\"--model=opus\"]` would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "245-266",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`lead_runs_with_no_advisor_when_it_is_off_or_the_lead_model_itself` builds a new Fixture for each loop iteration. The two cases could share one Fixture and rewrite project.env each time. Optional; saves about a line.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "whole file (source lead.rs 118-122)",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: no test sets a `LEAD_*` key to an empty value, so the `.filter(|value| !value.is_empty())` fallback in `key` is unpinned.",
+      "refutation": "`Config::get` (common.rs:532-540) returns an empty string for a key the file leaves out, and the fixture writes no project.env. So every defaults test (e.g. lead_starts_claude_in_the_main_checkout_from_anywhere_in_it) reaches `key` with \"\", the same input as `LEAD_MODEL=\"\"`. Deleting the filter would emit `--model \"\"` etc. and those tests would fail against `with_defaults`."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer said it did not read docs/conventions/testing.md, docs/adr/*, or the ci-and-agent-config skill, so the test file's conventions and the ADRs were not audited."
+    },
+    {
+      "component": "platform",
+      "description": "The static CI run could not confirm that the installed claude CLI accepts `--autocompact <tokens|auto>` or the `fable` advisor alias (both correctness instances raised this). The tests use a fake claude that accepts any argument. Workers set the window through `autoCompactWindow` in worker-settings.json instead. If the flag is unknown, every plain `lead` would fail to start."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0463815,
+  "duration_ms": 249170,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 16729,
+    "cache_read": 294278,
+    "cache_creation": 53699,
+    "total": 364718
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 58,
+      "output": 32852,
+      "cache_read": 844676,
+      "cache_creation": 131151,
+      "cost_usd": 1.6430592000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 12177,
+      "cache_read": 247523,
+      "cache_creation": 102688,
+      "cost_usd": 0.4033223
+    }
+  ],
+  "permission_denials": []
+}
