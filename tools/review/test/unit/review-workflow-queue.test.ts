@@ -17,7 +17,11 @@ describe("the review workflow's queue", () => {
   it("admits only the runs the gate's `if` lets through", () => {
     const gate = /review-gate:.*?if:\|(.*?)runs-on:/.exec(packed)?.[1];
     expect(gate).toContain("github.triggering_actor==github.repository_owner");
-    expect(packed).toContain(`group:>-\${{(${gate})&&format('claude-review-{0}',`);
-    expect(packed).toContain("||format('claude-review-skipped-{0}',github.run_id)}}");
+    // Keyed on the PR number the preflight reviews.
+    const pr = /REVIEW_PR_NUMBER:\$\{\{(.*?)\}\}/.exec(packed)?.[1];
+    expect(pr).toContain("github.event.issue.number");
+    expect(packed).toContain(
+      `group:>-\${{(${gate})&&format('claude-review-{0}',${pr})||format('claude-review-skipped-{0}',github.run_id)}}`,
+    );
   });
 });
