@@ -357,7 +357,7 @@ fn counts_the_rounds_and_the_head_s_importants() {
 fn counts_the_importants_of_a_kept_verdict() {
     let state = head_state(
         "SUCCESS",
-        "Verdict kept from abc1234; 3 important finding(s)",
+        "Verdict kept from 0123456; 3 important finding(s)",
         &[],
     );
     let row = pr_row("board-kept", &state, |pr| {
@@ -367,6 +367,19 @@ fn counts_the_importants_of_a_kept_verdict() {
         row.contains("| review r1, 3 important | ready FAIL [importants] |"),
         "{row}"
     );
+}
+
+#[test]
+fn marks_a_kept_verdict_that_names_an_older_round_stale() {
+    let state = head_state(
+        "SUCCESS",
+        "Verdict kept from abc1234; no blocking issues",
+        &[],
+    );
+    let row = pr_row("board-kept-older", &state, |pr| {
+        pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
+    });
+    assert!(row.contains("| review r1 (stale) |"), "{row}");
 }
 
 #[test]

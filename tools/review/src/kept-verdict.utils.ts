@@ -12,15 +12,16 @@ export interface MinorRange {
 }
 
 /**
- * The status description a kept verdict carries: where it came from, then the
- * old head's own count text after the last `; `, which `ready-check` and `board`
- * read the importants from. A description that is already kept loses its prefix
- * first, so the count stays the only text after the last `; `.
+ * The status description a kept verdict carries: the reviewed head it came
+ * from, which `ready-check` and `board` match against the newest round, then
+ * that round's count text after the last `; `, which they read the importants
+ * from. A verdict that was kept already names the same reviewed head again.
  */
 export function keptDescription(before: string, verdict: string): string {
+  const kept = /^Verdict kept from ([0-9a-f]{7}); /.exec(verdict);
   const cut = verdict.lastIndexOf("; ");
   const count = cut < 0 ? verdict : verdict.slice(cut + 2);
-  return `Verdict kept from ${before.slice(0, 7)}; ${count}`;
+  return `Verdict kept from ${kept?.[1] ?? before.slice(0, 7)}; ${count}`;
 }
 
 /**
@@ -101,12 +102,12 @@ export function parseHeadReview(line: string): HeadReview | null {
 /**
  * True when the head's `claude-review` status is already a verdict of its own
  * (anything but unset or `pending`, which is only a wait): a carry never
- * overwrites it. A status this very carry from `before` posted is no verdict of
- * its own, so a re-run of the run re-carries for free.
+ * overwrites it. A success that already reads `carried`, the description this
+ * carry would post, is no verdict of its own, so a re-run re-carries for free.
  */
-export function hasOwnVerdict(review: HeadReview | null, before: string): boolean {
+export function hasOwnVerdict(review: HeadReview | null, carried: string): boolean {
   if (review === null || review.state === "pending") return false;
-  return !(review.state === "success" && review.description.startsWith(`Verdict kept from ${before.slice(0, 7)}; `));
+  return !(review.state === "success" && review.description === carried);
 }
 
 /**
@@ -130,10 +131,11 @@ export function keepVerdict(args: {
   const { head, before, after, repository, runId, gh, headReview, fetchBefore, samePush } = args;
   if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
   try {
-    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
-    if (hasOwnVerdict(headReview(head), before)) return false;
     const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
     if (verdict === null) return false;
+    const carried = keptDescription(before, verdict);
+    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
+    if (hasOwnVerdict(headReview(head), carried)) return false;
     if (!fetchBefore(before)) return false;
     if (!samePush(before)) return false;
     gh(
@@ -146,7 +148,7 @@ export function keepVerdict(args: {
       "-f",
       "context=claude-review",
       "-f",
-      `description=${keptDescription(before, verdict)}`,
+      `description=${carried}`,
       "-f",
       `target_url=https://github.com/${repository}/actions/runs/${runId}`,
     );

@@ -18,9 +18,9 @@ describe("keptDescription", () => {
     expect(keptDescription(BEFORE, "2 important finding(s)")).toBe("Verdict kept from 0123456; 2 important finding(s)");
   });
 
-  it("keeps the count the only text after the last semicolon when the verdict was kept already", () => {
+  it("keeps the reviewed head, and the count alone after the last semicolon, when the verdict was kept already", () => {
     expect(keptDescription(BEFORE, "Verdict kept from aaaaaaa; 2 important finding(s)")).toBe(
-      "Verdict kept from 0123456; 2 important finding(s)",
+      "Verdict kept from aaaaaaa; 2 important finding(s)",
     );
   });
 });
@@ -139,24 +139,25 @@ describe("parseHeadReview", () => {
 
 describe("hasOwnVerdict", () => {
   const review = (state: string, description = "no blocking issues") => ({ state, description });
+  const CARRIED = "Verdict kept from 0123456; no blocking issues";
 
   it("is true for a head with a success, failure or error claude-review state", () => {
-    expect(hasOwnVerdict(review("success"), BEFORE)).toBe(true);
-    expect(hasOwnVerdict(review("failure"), BEFORE)).toBe(true);
-    expect(hasOwnVerdict(review("error"), BEFORE)).toBe(true);
+    expect(hasOwnVerdict(review("success"), CARRIED)).toBe(true);
+    expect(hasOwnVerdict(review("failure"), CARRIED)).toBe(true);
+    expect(hasOwnVerdict(review("error"), CARRIED)).toBe(true);
   });
 
   it("is false for a pending state or none", () => {
-    expect(hasOwnVerdict(review("pending"), BEFORE)).toBe(false);
-    expect(hasOwnVerdict(null, BEFORE)).toBe(false);
+    expect(hasOwnVerdict(review("pending"), CARRIED)).toBe(false);
+    expect(hasOwnVerdict(null, CARRIED)).toBe(false);
   });
 
-  it("is false for the verdict a carry from the same old head posted", () => {
-    expect(hasOwnVerdict(review("success", "Verdict kept from 0123456; no blocking issues"), BEFORE)).toBe(false);
+  it("is false for the very status this carry would post", () => {
+    expect(hasOwnVerdict(review("success", CARRIED), CARRIED)).toBe(false);
   });
 
   it("is true for a verdict kept from another head", () => {
-    expect(hasOwnVerdict(review("success", "Verdict kept from aaaaaaa; no blocking issues"), BEFORE)).toBe(true);
+    expect(hasOwnVerdict(review("success", "Verdict kept from aaaaaaa; no blocking issues"), CARRIED)).toBe(true);
   });
 });
 
@@ -192,7 +193,12 @@ describe("keepVerdict", () => {
 
   const run = (
     samePush: (before: string) => boolean,
-    opts: { headReview?: { state: string; description: string } | null; after?: string; before?: string } = {},
+    opts: {
+      headReview?: { state: string; description: string } | null;
+      after?: string;
+      before?: string;
+      beforeStatus?: string;
+    } = {},
   ) => {
     const calls: string[][] = [];
     const kept = keepVerdict({
@@ -203,7 +209,7 @@ describe("keepVerdict", () => {
       runId: "7",
       gh: (...args) => {
         calls.push(args);
-        return BEFORE_STATUS;
+        return opts.beforeStatus ?? BEFORE_STATUS;
       },
       headReview: () => ("headReview" in opts ? (opts.headReview ?? null) : null),
       fetchBefore: () => true,
@@ -239,6 +245,16 @@ describe("keepVerdict", () => {
       const { kept, posts } = run(samePush, { headReview: own });
       expect(kept).toBe(true);
       expect(posts).toHaveLength(1);
+    });
+
+    it("names the reviewed head when the old head's verdict was kept too, and re-runs free", () => {
+      const description = "Verdict kept from aaaaaaa; no blocking issues";
+      const beforeStatus = JSON.stringify({ statuses: [{ context: "claude-review", state: "success", description }] });
+      for (const headReview of [null, { state: "success", description }]) {
+        const { kept, posts } = run(samePush, { beforeStatus, headReview });
+        expect(kept).toBe(true);
+        expect(posts[0]).toContain(`description=${description}`);
+      }
     });
 
     it("posts nothing when the event is not this push", () => {

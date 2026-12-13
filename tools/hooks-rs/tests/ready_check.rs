@@ -205,6 +205,21 @@ fn passes_the_review_of_a_head_whose_verdict_ci_kept() {
 }
 
 #[test]
+fn fails_a_kept_verdict_that_names_an_older_round() {
+    let newer = "fedcba9876543210fedcba9876543210fedcba98";
+    let mut fixture = ReadyCheck::new("rc-kept-older")
+        .with_status("SUCCESS", "Verdict kept from 0123456; no blocking issues");
+    fixture.pr["reviews"] = json!([
+        review("2026-10-29T10:00:00Z", OLD),
+        review("2026-10-29T11:00:00Z", newer),
+    ]);
+    assert_eq!(
+        fixture.rows("review"),
+        ["FAIL review: the status keeps the verdict of 0123456, but the last round is on fedcba9; comment @claude review"]
+    );
+}
+
+#[test]
 fn judges_the_review_submitted_last_not_the_one_listed_last() {
     let mut fixture = ReadyCheck::new("rc-newest");
     fixture.pr["reviews"] = json!([
