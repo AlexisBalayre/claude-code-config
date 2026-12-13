@@ -178,6 +178,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 | `source-check` | SessionStart | Warn when the binary was built from other sources than `tools/hooks-rs`; `bash setup.sh` replaces it |
 | `plugin-export <sha> <dir>` | none (run by hand) | Export one commit's `core` plugin into a new folder for a trial load and show its diff from the remote trunk; refuses a commit whose tree differs from that trunk's in a `.gitattributes`, a path a disk could write under another name, and a link out of the exported files ([Plugins](#6-plugins)) |
 | `memory-lint [<dir>]` | none (run by hand) | Check the auto-memory directory: the `MEMORY.md` budget and links, each memory file listed once, its frontmatter and `[[name]]` links; exits 1 on an error, 0 on warnings alone, 2 when it cannot run. Pass `<dir>` when `autoMemoryDirectory` moves it |
+| `rule-audit [--dir <transcripts>]` | none (run by hand) | Count, from local transcripts, the calls that broke or tried to break a rule, with the session ids; prints no command, path or message |
 
 **Exit codes:**
 - `0` — success, continue
