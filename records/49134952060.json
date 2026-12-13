@@ -1,0 +1,109 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T16:39:06.680Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49134952060",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49134952060",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e8b3d11919783d9d7174be87ff44db61ecc1f000",
+  "source": "pr",
+  "pr_number": 410,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "requirements",
+    "security"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "requirements",
+    "security"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/core/skills/file-ticket/SKILL.md",
+      "line": "58",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The rule that keeps an exploitable security defect out of a public repository's issues sits in step 4 (Draft), which covers new issues. The fold verdict (`gh issue edit`, L32/L67) and the duplicate verdict (`gh issue comment`, L31/L68) also write to public issues. bugs-hunt anchors findings on `file:line`, so folds are likely, and an agent could read the rule as covering new issues only. Move the rule to the top of step 3 and make it cover every verdict, so nothing about an exploitable defect gets written as a new issue, a fold or a comment. The confirm step at L62 still stands in front of every write.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/bugs-hunt/SKILL.md",
+      "line": "5, 19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Step 1's line count, `git ls-files -z -- <area> | xargs -0 wc -l`, pipes into `xargs`. `xargs` is not in the skill's `allowed-tools` (only `git ls-files *` and `wc *` are), so this step asks for permission on every run. Add `Bash(xargs *)` or rewrite the count as a single granted command.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/bugs-hunt/SKILL.md",
+      "line": "5, 41",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Step 4 hands confirmed findings to the `core:file-ticket` skill, but `allowed-tools` has no `Skill` entry. If invoking a skill is gated, that hand-off asks for permission. Check this against how other skills call `pr-description`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/.claude-plugin/plugin.json",
+      "line": "4",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The description line, which this PR rewrote to add \"issue filing\", still says \"three proactive review agents\". The READMEs and marketplace.json say four.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1955702000000001,
+  "duration_ms": 169774,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 7030,
+    "cache_read": 229732,
+    "cache_creation": 54017,
+    "total": 290791
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 24,
+      "output": 18241,
+      "cache_read": 338763,
+      "cache_creation": 90035,
+      "cost_usd": 1.0448945999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 4060,
+      "cache_read": 77866,
+      "cache_creation": 40906,
+      "cost_usd": 0.15067560000000002
+    }
+  ],
+  "permission_denials": []
+}
