@@ -1646,13 +1646,14 @@ fn a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands() {
     let config = concat!(
         r#"{"mcpServers":{"#,
         r#""stdio":{"command":"${HOME}/bin/${SERVER_BIN}","#,
-        r#""args":["--key=${API_KEY}","${PATH}:${XDG_DATA_HOME}","$BARE ${} ${1ST} ${OPEN"],"#,
+        r#""args":["--key=${API_KEY}","${ARG_KEY}","${PATH}:${XDG_DATA_HOME}","$BARE ${} ${1ST} ${OPEN"],"#,
         r#""env":{"TOKEN":"${TRACKER_TOKEN:-${FALLBACK_TOKEN}}","W":"${AGENT_WORKER}"}},"#,
         r#""http":{"url":"https://${MCP_HOST:-localhost}/mcp","#,
         r#""headers":{"Authorization":"Bearer ${API_KEY}"}}}}"#,
     );
     let hidden = [
         "API_KEY",
+        "ARG_KEY",
         "FALLBACK_TOKEN",
         "MCP_HOST",
         "SERVER_BIN",
@@ -1672,8 +1673,12 @@ fn a_variable_the_mcp_config_names_is_hidden_from_sandboxed_commands() {
 fn an_mcp_config_naming_no_hidden_variable_adds_no_credentials_setting() {
     let fixture = Fixture::new("mcp-env-none");
     fixture.worktree("issue-1");
-    fixture
-        .project_env("WORKER_MCP_CONFIG='{\"mcpServers\":{\"t\":{\"command\":\"${HOME}/t\"}}}'\n");
+    // Every name that is never hidden.
+    let command = "${HOME}${PATH}${USER}${LOGNAME}${SHELL}${TMPDIR}${PWD}${LANG}${TERM}\
+                   ${XDG_CACHE_HOME}${AGENT_LEAD}/t";
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{{\"mcpServers\":{{\"t\":{{\"command\":\"{command}\"}}}}}}'\n"
+    ));
     let settings = fixture.settings(&["w5-1"]);
     assert_eq!(settings["sandbox"]["credentials"], Value::Null);
 }
