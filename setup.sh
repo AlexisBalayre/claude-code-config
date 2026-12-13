@@ -7,6 +7,8 @@
 # nothing there. Without such a checkout (a separate git dir, a bare repository whatever its name,
 # a core.worktree elsewhere, a submodule) it runs the binary of the checkout it fires in.
 # It refuses the commit or push when that binary is missing.
+# A downloaded binary runs only when the release's SHA256SUMS lists it, and setup exits otherwise;
+# a release up to v2.0.0 has none and passes with a warning.
 # Run in the main checkout, it ends by printing the lead and workers shell functions; with
 # --shortcuts it writes them to .claude/bin/shortcuts.sh and sources that file from your shell's
 # startup file, once. From the main checkout it also prints the claudeMdExcludes line while
@@ -65,10 +67,47 @@ have=0
 current "$BIN" || have=$?
 # Release assets are named by `uname -s` lowercased and `uname -m`.
 ASSET="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+# Exit unless SHA256SUMS at $1, a release's download URL ending in its tag, lists $BIN.part; a
+# release up to v2.0.0 has none and passes with a warning.
+listed() {
+  local sums why="" want
+  want=$($HASH <"$BIN.part" | cut -d' ' -f1)
+  if sums=$(curl -fsSL "$1/SHA256SUMS" 2>&1); then
+    [ "$(printf '%s\n' "$sums" | awk -v a="$ASSET" '$2 == a || $2 == "*" a { print $1 }')" = "$want" ] ||
+      why="$ASSET does not match SHA256SUMS"
+  else
+    case $sums in
+      *"error: 404"*)
+        case ${1##*/} in
+          v1.* | v2.0.0) echo "Warning: release ${1##*/} predates SHA256SUMS: $ASSET is unverified" >&2 ;;
+          *) why="the release has no SHA256SUMS" ;;
+        esac
+        ;;
+      *) echo "$sums" >&2; why="could not fetch SHA256SUMS" ;;
+    esac
+  fi
+  [ -z "$why" ] && return
+  rm -f "$BIN.part"
+  echo "Error: $why at $1: refusing the download, $BIN is unchanged" >&2
+  exit 1
+}
 if [ "$have" -ne 0 ]; then
   mkdir -p .claude/bin
-  URL="${HOOKS_RELEASE_URL:?set in .claude/project.env}/$ASSET"
-  if error=$(curl -fsSL -o "$BIN.part" "$URL" 2>&1); then
+  from=${HOOKS_RELEASE_URL:?set in .claude/project.env}
+  error=
+  # latest/download can move between two fetches: take its tag once, and both files from it.
+  case $from in
+    */latest/download)
+      releases=${from%/latest/download}
+      if latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest" 2>&1); then
+        from=$releases/download/${latest##*/}
+      else
+        error=$latest
+      fi
+      ;;
+  esac
+  if [ -z "$error" ] && error=$(curl -fsSL -o "$BIN.part" "$from/$ASSET" 2>&1); then
+    listed "$from"
     chmod +x "$BIN.part"
     got=0
     current "$BIN.part" || got=$?

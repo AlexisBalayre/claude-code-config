@@ -5,16 +5,31 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Logs the URL, its last argument, then fails as curl does or writes a binary exiting $FAKE_CURL.
+// Logs the URL, its last argument. Names v$FAKE_LATEST's page for releases/latest, and lists in
+// SHA256SUMS what it last wrote, or what $FAKE_SUMS says. Else fails as curl does or writes a
+// binary exiting $FAKE_CURL, which leaves $T/ran when run.
 const CURL: &str = r#"#!/bin/sh
 for url; do :; done
 echo "$url" >>"$T/curl.log"
+case $url in
+  */releases/latest) echo "${url%/latest}/tag/v${FAKE_LATEST:-9.9.9}"; exit 0 ;;
+  */SHA256SUMS)
+    case $FAKE_SUMS in
+      absent) echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
+      fail) echo 'curl: (6) Could not resolve host: releases.example' >&2; exit 6 ;;
+      other) sum=$(printf '%064d' 0) ;;
+      *) sum=$( (shasum -a 256 2>/dev/null || sha256sum) <"$T/asset" | cut -d' ' -f1) ;;
+    esac
+    echo "$sum  claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+    exit 0 ;;
+esac
 case $FAKE_CURL in
   404) echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
   fail) echo 'curl: (6) Could not resolve host: releases.example' >&2; exit 6 ;;
 esac
 while [ "$1" != -o ]; do shift; done
-printf '#!/bin/sh\necho fetched\nexit %s\n' "$FAKE_CURL" >"$2"
+printf '#!/bin/sh\ntouch "%s/ran"\necho fetched\nexit %s\n' "$T" "$FAKE_CURL" >"$2"
+cp "$2" "$T/asset"
 "#;
 
 // Fails, or leaves a current binary where cargo would: a build in the target dir, an install in
@@ -152,10 +167,73 @@ fn fetches_the_release_asset_of_this_platform() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(repo.kept().as_deref(), Some("fetched"), "{}", out.text());
     let asset = format!("claude-hooks-{}", platform());
+    let from = "https://releases.example/download";
     assert_eq!(
         fs::read_to_string(repo.path("curl.log")).expect("a curl call"),
-        format!("https://releases.example/download/{asset}\n")
+        format!("{from}/{asset}\n{from}/SHA256SUMS\n")
     );
+}
+
+/// The fixture with a release URL of the shape the template ships, which names no tag.
+fn latest(test: &str, seed: Option<u8>) -> Repo {
+    let repo = Repo::new(test, seed);
+    write(
+        &repo.path("repo/.claude/project.env"),
+        "HOOKS_RELEASE_URL=https://releases.example/releases/latest/download\n",
+    );
+    repo
+}
+
+#[test]
+fn takes_the_latest_tag_once_and_fetches_both_files_from_it() {
+    let repo = latest("setup-latest", None);
+    let out = repo.setup("0", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("fetched"), "{}", out.text());
+    let releases = "https://releases.example/releases";
+    let tag = format!("{releases}/download/v9.9.9");
+    let asset = format!("claude-hooks-{}", platform());
+    assert_eq!(
+        fs::read_to_string(repo.path("curl.log")).expect("curl calls"),
+        format!("{releases}/latest\n{tag}/{asset}\n{tag}/SHA256SUMS\n")
+    );
+}
+
+#[test]
+fn refuses_a_binary_it_cannot_check_without_running_it() {
+    // name, the sums, the latest tag, what it says.
+    let rows = [
+        ("unlisted", "other", "9.9.9", "does not match SHA256SUMS"),
+        ("sums-error", "fail", "2.0.0", "could not fetch SHA256SUMS"),
+        ("sums-absent", "absent", "2.0.1", "has no SHA256SUMS"),
+        ("sums-absent-ten", "absent", "10.0.0", "has no SHA256SUMS"),
+    ];
+    for (name, sums, tag, says) in rows {
+        let repo = latest(&format!("setup-{name}"), Some(1));
+        // A working cargo: a refusal does not fall back to building.
+        let mut command = repo.command("0", "ok");
+        command.env("FAKE_SUMS", sums).env("FAKE_LATEST", tag);
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 1, "{name}: {}", out.text());
+        assert!(out.stderr.contains(says), "{name}: {}", out.text());
+        assert!(!repo.path("ran").exists(), "{name}: the download ran");
+        let part = repo.path("repo/.claude/bin/claude-hooks.part");
+        assert!(!part.exists(), "{name}");
+        assert_eq!(repo.kept().as_deref(), Some("seeded"), "{name}");
+    }
+}
+
+#[test]
+fn a_release_up_to_v2_0_0_without_sha256sums_is_fetched_with_a_warning() {
+    for tag in ["1.21.0", "2.0.0"] {
+        let repo = latest(&format!("setup-unverified-{tag}"), None);
+        let mut command = repo.command("0", "fail");
+        command.env("FAKE_SUMS", "absent").env("FAKE_LATEST", tag);
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{tag}: {}", out.text());
+        assert!(out.stderr.contains("unverified"), "{}", out.text());
+        assert_eq!(repo.kept().as_deref(), Some("fetched"), "{tag}");
+    }
 }
 
 #[test]

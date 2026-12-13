@@ -1,5 +1,5 @@
 mod common;
-use common::{git, TempDir};
+use common::{executable, find_on_path, git, TempDir};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -16,8 +16,41 @@ fn asset() -> String {
     format!("claude-hooks-{}-{}", sh("-s"), sh("-m"))
 }
 
-/// A git project, a fake plugin (a PIN beside a copy of the script) and a file:// release holding
-/// `payload` as the asset of tag v9.9.9, when given.
+/// Logs its arguments and answers as `FAKE_GH` says: "old" has no attestation command,
+/// "logged-out" no token, "refuse" fails the verification.
+const GH: &str = r#"#!/bin/sh
+echo "$@" >>"$0.log"
+case "$FAKE_GH $*" in
+  "old attestation verify --help" | "logged-out auth token"*) exit 1 ;;
+  "refuse attestation verify "*--signer-workflow*) exit 1 ;;
+esac
+"#;
+
+/// The sha256 of `text`, by either tool the setup takes.
+fn sha256(text: &str) -> String {
+    use std::io::Write;
+    let tool = |name: &str, args: &[&str]| {
+        Command::new(name)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+    };
+    let mut child = tool("shasum", &["-a", "256"])
+        .or_else(|_| tool("sha256sum", &[]))
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    String::from_utf8(out.stdout).unwrap()[..64].to_owned()
+}
+
+/// A git project, a fake plugin (a PIN beside a copy of the script), a fake `gh` and a file://
+/// release holding `payload` as the asset of tag v9.9.9, when given, with its SHA256SUMS.
 struct World {
     dir: TempDir,
 }
@@ -31,11 +64,55 @@ impl World {
         std::fs::create_dir_all(root.join("plugin/scripts")).unwrap();
         std::fs::copy(SETUP, root.join("plugin/scripts/claude-hooks-setup")).unwrap();
         std::fs::write(root.join("plugin/PIN"), "v9.9.9\n").unwrap();
+        executable(&root.join("bin/gh"), GH);
+        let world = World { dir };
         if let Some(payload) = payload {
-            std::fs::create_dir_all(root.join("release/v9.9.9")).unwrap();
-            std::fs::write(root.join(format!("release/v9.9.9/{}", asset())), payload).unwrap();
+            world.publish("v9.9.9", payload);
         }
-        World { dir }
+        world
+    }
+
+    /// Serve `payload` as this platform's asset of `tag`, listed in its SHA256SUMS.
+    fn publish(&self, tag: &str, payload: &str) {
+        let release = self.dir.path().join("release").join(tag);
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::write(release.join(asset()), payload).unwrap();
+        let line = format!("{}  {}\n", sha256(payload), asset());
+        std::fs::write(release.join("SHA256SUMS"), line).unwrap();
+    }
+
+    /// Serve `payload` as `tag`'s asset with no SHA256SUMS, and pin that tag.
+    fn publish_unlisted(&self, tag: &str, payload: &str) {
+        self.publish(tag, payload);
+        let release = self.dir.path().join("release").join(tag);
+        std::fs::remove_file(release.join("SHA256SUMS")).unwrap();
+        std::fs::write(self.dir.path().join("plugin/PIN"), format!("{tag}\n")).unwrap();
+    }
+
+    /// What the fake `gh` was called with.
+    fn gh_log(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("bin/gh.log")).unwrap_or_default()
+    }
+
+    /// An installed binary and tag from an earlier run, which a refusal must leave.
+    fn seed(&self) {
+        let bin = self.project().join(".claude/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("claude-hooks"), "old\n").unwrap();
+        std::fs::write(bin.join("claude-hooks.tag"), "v1.0.0\n").unwrap();
+    }
+
+    fn assert_refused(&self, out: &Output, why: &str) {
+        assert!(!out.status.success(), "{}", stderr(out));
+        assert!(stderr(out).contains(why), "{}", stderr(out));
+        let kept = self.read(".claude/bin/claude-hooks");
+        assert_eq!(kept.as_deref(), Some("old\n"));
+        let tag = self.read(".claude/bin/claude-hooks.tag");
+        assert_eq!(tag.as_deref(), Some("v1.0.0\n"));
+        let part = self.project().join(".claude/bin/claude-hooks.part");
+        assert!(!part.exists());
+        assert!(!self.project().join("ran").exists(), "the download ran");
+        assert!(!self.project().join(".git/hooks/pre-commit").exists());
     }
 
     fn project(&self) -> PathBuf {
@@ -60,8 +137,11 @@ impl World {
         self.command_from_release_with_path(&std::env::var_os("PATH").unwrap_or_default())
     }
 
+    /// The fakes' folder goes first, so no run meets the real `gh`.
     fn command_from_release_with_path(&self, path: &std::ffi::OsStr) -> Command {
-        let mut command = self.command(path);
+        let fakes = std::iter::once(self.dir.path().join("bin"));
+        let path = std::env::join_paths(fakes.chain(std::env::split_paths(path))).unwrap();
+        let mut command = self.command(&path);
         command.env(
             "HOOKS_RELEASE_URL",
             format!("file://{}", self.dir.path().join("release").display()),
@@ -273,6 +353,122 @@ fn a_linked_project_path_still_installs_into_the_default_hooks_dir() {
     assert!(world.read(".git/hooks/pre-commit").is_some());
 }
 
+#[test]
+fn a_binary_sha256sums_does_not_list_is_refused_and_never_run() {
+    let other_hash = format!("{}  {}\n", "0".repeat(64), asset());
+    let other_name = format!("{}  claude-hooks-plan9-mips\n", sha256(MARKING));
+    for (name, sums) in [("hash", other_hash), ("name", other_name)] {
+        let world = World::new(&format!("setup-unlisted-{name}"), Some(MARKING));
+        world.seed();
+        let release = world.dir.path().join("release/v9.9.9");
+        std::fs::write(release.join("SHA256SUMS"), sums).unwrap();
+        let out = world.setup();
+        world.assert_refused(&out, "does not match SHA256SUMS");
+        assert_eq!(world.gh_log(), "", "{name}");
+    }
+}
+
+#[test]
+fn a_release_up_to_v2_0_0_without_sha256sums_passes_with_a_warning() {
+    for tag in ["v1.0.0", "v1.21.0", "v2.0.0"] {
+        let world = World::new(&format!("setup-old-{tag}"), None);
+        world.publish_unlisted(tag, GOOD);
+        let out = world.setup();
+        assert!(out.status.success(), "{tag}: {}", stderr(&out));
+        assert!(stderr(&out).contains("unverified"), "{}", stderr(&out));
+        let kept = world.read(".claude/bin/claude-hooks");
+        assert_eq!(kept.as_deref(), Some(GOOD));
+        assert_eq!(world.gh_log(), "", "{tag}");
+    }
+}
+
+#[test]
+fn a_later_release_without_sha256sums_is_refused() {
+    for tag in ["v2.0.1", "v2.1.0", "v10.0.0"] {
+        let world = World::new(&format!("setup-new-{tag}"), None);
+        world.publish_unlisted(tag, MARKING);
+        world.seed();
+        let out = world.setup();
+        world.assert_refused(&out, "has no SHA256SUMS");
+    }
+}
+
+#[test]
+fn a_sha256sums_that_cannot_be_fetched_is_refused_not_skipped() {
+    let world = World::new("setup-sums-error", None);
+    world.publish_unlisted("v2.0.0", MARKING);
+    world.seed();
+    let curl = format!(
+        "#!/bin/sh\ncase \"$*\" in *SHA256SUMS) echo 'curl: (6) no host' >&2; exit 6 ;; esac\nexec {} \"$@\"\n",
+        find_on_path("curl").display()
+    );
+    executable(&world.dir.path().join("bin/curl"), &curl);
+    let out = world.setup();
+    world.assert_refused(&out, "could not fetch SHA256SUMS");
+}
+
+#[test]
+fn gh_verifies_the_download_against_the_release_workflow() {
+    let world = World::new("setup-attested", Some(GOOD));
+    let out = world.setup();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let log = world.gh_log();
+    let call = "attestation verify .claude/bin/claude-hooks.part --repo AlexisBalayre/claude-code-config --signer-workflow AlexisBalayre/claude-code-config/.github/workflows/release.yml\n";
+    assert!(log.contains(call), "{log}");
+}
+
+#[test]
+fn a_failed_attestation_is_refused_and_the_binary_never_run() {
+    let world = World::new("setup-attest-refused", Some(MARKING));
+    world.seed();
+    let out = world
+        .command_from_release()
+        .env("FAKE_GH", "refuse")
+        .output()
+        .unwrap();
+    world.assert_refused(&out, "no attestation");
+}
+
+#[test]
+fn a_gh_that_cannot_verify_leaves_the_checksum_alone_with_a_warning() {
+    for fake in ["old", "logged-out"] {
+        let world = World::new(&format!("setup-gh-{fake}"), Some(GOOD));
+        let out = world
+            .command_from_release()
+            .env("FAKE_GH", fake)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{fake}: {}", stderr(&out));
+        assert!(stderr(&out).contains("checksum alone"), "{}", stderr(&out));
+        assert!(!world.gh_log().contains("--signer-workflow"), "{fake}");
+    }
+}
+
+#[test]
+fn without_gh_the_checksum_alone_applies() {
+    let world = World::new("setup-no-gh", Some(GOOD));
+    let tools = world.dir.path().join("tools");
+    let hash = ["shasum", "sha256sum"]
+        .into_iter()
+        .find(|tool| Command::new(tool).arg("--version").output().is_ok())
+        .unwrap();
+    for tool in [
+        "id", "dirname", "cat", "git", "uname", "tr", "mkdir", "curl", "cut", "awk", "chmod", "mv",
+        "rm", "grep", hash,
+    ] {
+        let real = find_on_path(tool);
+        let wrapper = format!("#!/bin/sh\nexec {} \"$@\"\n", real.display());
+        executable(&tools.join(tool), &wrapper);
+    }
+    let release = world.dir.path().join("release");
+    let out = world
+        .command(tools.as_os_str())
+        .env("HOOKS_RELEASE_URL", format!("file://{}", release.display()))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
 const GOOD: &str = "#!/bin/sh\nexit 0\n";
 const OTHER: &str = "#!/bin/sh\nexit 0\n# another binary\n";
 
@@ -383,11 +579,7 @@ fn setup_refuses_without_a_hash_tool_before_it_writes_anything() {
     let tools = world.dir.path().join("tools");
     std::fs::create_dir_all(&tools).unwrap();
     for tool in ["id", "dirname", "cat"] {
-        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .map(|dir| dir.join(tool))
-            .find(|path| path.exists())
-            .unwrap();
-        std::os::unix::fs::symlink(found, tools.join(tool)).unwrap();
+        std::os::unix::fs::symlink(find_on_path(tool), tools.join(tool)).unwrap();
     }
     let out = world
         .command_from_release_with_path(tools.as_os_str())
@@ -448,11 +640,7 @@ fn the_git_hooks_refuse_a_symlinked_bin_to_a_different_binary() {
 fn a_setup_rerun_after_a_new_download_pins_the_new_binary() {
     let world = World::new("setup-hash-rerun", Some(GOOD));
     assert!(world.setup().status.success());
-    std::fs::write(
-        world.dir.path().join(format!("release/v9.9.9/{}", asset())),
-        OTHER,
-    )
-    .unwrap();
+    world.publish("v9.9.9", OTHER);
     assert!(world.setup().status.success());
     assert_eq!(
         world.read(".claude/bin/claude-hooks").as_deref(),
