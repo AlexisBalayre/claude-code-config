@@ -1,6 +1,6 @@
 mod common;
 
-use common::{run, verdict, write, Lead, Verdict, WORKER};
+use common::{git, run, verdict, write, Lead, Verdict, WORKER};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -37,6 +37,41 @@ impl Ticket {
         assert!(
             !verdict.id().is_empty(),
             "{tool} {input}: {}",
+            verdict.message
+        );
+    }
+}
+
+#[test]
+fn the_keys_come_from_the_main_checkout_not_the_worktrees_copy() {
+    let input = json!({"id": "12", "state": "closed"});
+    for (test, main, tree, allowed) in [
+        ("wpt-main-lists", "id state", "id", true),
+        ("wpt-tree-lists", "id", "id state", false),
+    ] {
+        let ticket = Ticket::new(test, Some(main));
+        // The worker's branch in a linked worktree, as a launch leaves it.
+        let worktree = ticket.lead.tmp.path().join("tree");
+        let path = worktree.display().to_string();
+        git(&ticket.repo, &["checkout", "-q", "-b", "trunk"]);
+        git(
+            &ticket.repo,
+            &["worktree", "add", "-q", &path, "feature/issue-12"],
+        );
+        write(
+            &worktree.join(".claude/project.env"),
+            &format!("WORKER_TRACKER_OWN_KEYS=\"{tree}\"\n"),
+        );
+        let payload = json!({"cwd": &worktree, "tool_name": TOOL, "tool_input": &input});
+        let mut hook = ticket.lead.hook(WORKER);
+        hook.env("AGENT_GH_REPO", "o/repo")
+            .env("CLAUDE_PROJECT_DIR", &worktree)
+            .current_dir(&worktree);
+        let verdict = verdict(&run(&mut hook, &payload.to_string()));
+        assert_eq!(
+            verdict.behavior == "allow",
+            allowed,
+            "{test}: {}",
             verdict.message
         );
     }

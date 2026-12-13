@@ -683,9 +683,14 @@ fn names_a_hidden_name_for_the_lead_to_install() {
         "deep/credentials.json",
         "credentials/x",
         "Sub/Credentials.json",
+        "frontend/.env",
+        "frontend/.env.local",
+        "a/b/.env.test.local",
+        "deep/secrets.env",
     ];
     let shown = [
         "frontend/.env.example",
+        "frontend/.env.test",
         "secrets.txt",
         "env",
         "plain.txt",

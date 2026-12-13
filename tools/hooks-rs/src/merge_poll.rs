@@ -1,5 +1,6 @@
-use crate::common::{agent_work, append_inbox, main_pin, Config};
+use crate::common::{agent_work, append_inbox, git, main_pin, Config};
 use crate::pinned;
+use crate::push_gate::{plans_file, unlist_plan};
 use crate::ready_check::{clean, gh_json};
 use serde_json::Value;
 use std::io::ErrorKind;
@@ -7,10 +8,11 @@ use std::path::Path;
 use std::process::exit;
 
 /// Append a `MERGED <pr> <branch> <sha>` line to the lead's inbox for each merged PR of a
-/// worktree branch that the inbox does not hold yet.
+/// worktree branch that the inbox does not hold yet, and drop that branch's line from the
+/// approved-plans file `plans`, where it lists `main`'s push URL.
 // The inbox is the only record of what was reported. Only a line its newline ends counts, as in
 // board: an append that stopped partway leaves a fragment, and the next one starts below it.
-fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
+fn poll(main: &Path, work: &Path, plans: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
     // By update, so an old PR merged today is inside the limit: gh lists by creation.
     let prs = gh_json(&[
         "pr",
@@ -35,7 +37,7 @@ fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
         Err(error) => return Err(failed(error)),
     };
     let prefix = format!("{prefix}/");
-    let mut new: Vec<(u64, String)> = prs
+    let mut new: Vec<(u64, &str, String)> = prs
         .iter()
         .filter_map(|pr: &Value| {
             let number = pr["number"].as_u64()?;
@@ -51,14 +53,30 @@ fn poll(work: &Path, trunk: &str, prefix: &str) -> Result<(), String> {
                 && !seen
                     .split_inclusive('\n')
                     .any(|line| line.ends_with('\n') && line.starts_with(&key)))
-            .then(|| (number, clean(&format!("{key}{branch} {sha}")) + "\n"))
+            .then(|| {
+                (
+                    number,
+                    branch,
+                    clean(&format!("{key}{branch} {sha}")) + "\n",
+                )
+            })
         })
         .collect();
     if new.is_empty() {
         return Ok(());
     }
     new.sort();
-    let lines: String = new.into_iter().map(|(_, line)| line).collect();
+    // Before the append: a reported merge is not looked at again, so a drop that failed would
+    // never be retried.
+    if !new.is_empty() {
+        let url = git(main, &["remote", "get-url", "--push", "origin"])
+            .ok_or("origin has no push URL here")?;
+        for (_, branch, _) in &new {
+            unlist_plan(plans, branch, &url)
+                .map_err(|error| format!("{}: {error}", plans.display()))?;
+        }
+    }
+    let lines: String = new.into_iter().map(|(_, _, line)| line).collect();
     append_inbox(work, &lines).map_err(failed)
 }
 
@@ -95,7 +113,9 @@ pub fn run(args: &[String]) {
             .unwrap_or_else(|| default.into())
     };
     poll(
+        main,
         &work,
+        &plans_file(&config, &work),
         &or_default("GIT_TRUNK", "main"),
         &or_default("WORKTREE_BRANCH_PREFIX", "feature"),
     )

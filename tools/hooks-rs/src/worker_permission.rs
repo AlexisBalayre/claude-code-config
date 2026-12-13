@@ -1042,13 +1042,13 @@ pub fn run() {
         );
         deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
     }
-    // The key list is read from the project's .claude, which the worker's sandbox cannot write.
+    // The key list is read from the main checkout: a worktree's project.env is its branch's copy.
     if sandboxed
         && tool.starts_with("mcp__")
         && own_ticket_write(
             tool,
             input,
-            &Config::load(project_dir()).get("WORKER_TRACKER_OWN_KEYS"),
+            &Config::load_main(project_dir()).get("WORKER_TRACKER_OWN_KEYS"),
             issue,
             &repo,
         )
@@ -1222,7 +1222,7 @@ pub fn run() {
         }
         // The approved plan is the go for every push of the worker's own branch, to the one URL
         // the lead listed and under no setting that sends it to another ref or sends more.
-        let prefix = Some(Config::load(project_dir()).get("WORKTREE_BRANCH_PREFIX"))
+        let prefix = Some(Config::load_main(project_dir()).get("WORKTREE_BRANCH_PREFIX"))
             .filter(|prefix| !prefix.is_empty())
             .unwrap_or_else(|| "feature".into());
         if sandboxed

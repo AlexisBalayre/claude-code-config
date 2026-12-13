@@ -290,10 +290,27 @@ fn sorted(mut list: Vec<String>) -> Vec<String> {
     list
 }
 
-/// What every worker is denied reading: the credential stores and the lead's private directory.
+/// What every worker is denied reading: the credential stores, the hidden names in the other
+/// checkouts, the lead's private directory and the launch files.
 fn credentials(fixture: &Fixture) -> Vec<String> {
     let mut list = CREDENTIALS.map(str::to_owned).to_vec();
     list.push(format!("{}/private", fixture.work.display()));
+    list.push(format!("{}/launch", fixture.work.display()));
+    list.extend(in_every_checkout(fixture));
+    list
+}
+
+/// The hidden names under the main checkout and under every worktree of it.
+fn in_every_checkout(fixture: &Fixture) -> Vec<String> {
+    let repo = fixture.repo.display();
+    let mut list = Vec::new();
+    for name in &CREDENTIALS[..HIDDEN] {
+        list.push(format!("{repo}/{name}"));
+        // A `**/` name under the main checkout reaches into its worktrees already.
+        if !name.starts_with("**/") {
+            list.push(format!("{repo}/.worktrees/*/{name}"));
+        }
+    }
     list
 }
 
@@ -879,11 +896,18 @@ fn allow_write_adds_the_projects_own_paths() {
     }
 }
 
-const CREDENTIALS: [&str; 29] = [
+/// How many names, at the head of CREDENTIALS, are relative to a checkout.
+const HIDDEN: usize = 8;
+
+const CREDENTIALS: [&str; 33] = [
     ".env*",
     "secrets.env*",
     "secrets.*.env",
     "**/credentials*",
+    "**/.env",
+    "**/.env.local",
+    "**/.env.*.local",
+    "**/secrets.env",
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -969,12 +993,16 @@ fn the_credential_paths_are_read_denied_to_the_sandbox_and_the_read_tool() {
     for dir in ["handoffs", "launch", "private", "logs"] {
         assert!(fixture.work.join(dir).is_dir(), "no {dir}");
     }
-    // The lead's private directory is denied whole.
-    for rule in [
-        format!("Read(/{}/private)", fixture.work.display()),
-        format!("Read(/{}/private/**)", fixture.work.display()),
-    ] {
-        assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+    // The lead's private directory, the launch files and the other checkouts' hidden names,
+    // each by its absolute path.
+    let work = fixture.work.display();
+    for path in in_every_checkout(&fixture)
+        .into_iter()
+        .chain([format!("{work}/private"), format!("{work}/launch")])
+    {
+        for rule in [format!("Read(/{path})"), format!("Read(/{path}/**)")] {
+            assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+        }
     }
 }
 
@@ -1563,6 +1591,27 @@ fn claude_gets_a_copy_of_the_checked_config_file() {
     fixture.settings(&["w5-1"]);
     write(&source, "{\"mcpServers\":{\"other\":{}}}\n");
     assert_eq!(mcp_copy(&fixture), "{\"mcpServers\":{\"t\":{}}}\n");
+}
+
+#[test]
+fn the_mcp_config_file_and_what_it_links_to_are_read_denied() {
+    let fixture = Fixture::new("mcp-config-denied");
+    fixture.worktree("issue-1");
+    let source = fixture.repo.join("mcp.json");
+    let target = fixture.repo.join("servers.json");
+    write(&target, "{\"mcpServers\":{}}\n");
+    std::os::unix::fs::symlink(&target, &source).expect("link the config");
+    // A `./` in the setting is not part of the denied path.
+    fixture.project_env("WORKER_MCP_CONFIG=\"./mcp.json\"\n");
+    let settings = fixture.settings(&["w5-1"]);
+    let read = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
+    let deny = strings(&settings["permissions"]["deny"]);
+    for path in [source, target] {
+        let path = path.display().to_string();
+        assert!(read.contains(&path), "no {path} in {read:?}");
+        let rule = format!("Read(/{path})");
+        assert!(deny.contains(&rule), "no {rule} in {deny:?}");
+    }
 }
 
 #[test]

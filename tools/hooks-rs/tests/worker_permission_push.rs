@@ -39,8 +39,10 @@ impl Plan {
     /// named.
     fn hook(&self) -> Command {
         let mut hook = self.lead.hook(WORKER);
+        // In the fixture's repository: the hook reads the main checkout's project.env.
         hook.env("AGENT_APPROVED_PLANS", &self.plans)
-            .env("AGENT_GH_REPO", "o/repo");
+            .env("AGENT_GH_REPO", "o/repo")
+            .current_dir(&self.repo);
         hook
     }
 
@@ -316,8 +318,25 @@ fn an_approved_plans_push_leaves_no_request() {
     assert_eq!(plan.lead.requests(), 0);
 }
 
-// worktree-remove prunes only the file the variable names, so a default path would keep the
-// line of a deleted branch.
+#[test]
+fn the_branch_prefix_comes_from_the_main_checkout_not_the_worktrees_copy() {
+    let plan = Plan::new("wpp-main-prefix");
+    git(&plan.repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    let tree = plan.lead.tmp.path().join("tree");
+    let path = tree.display().to_string();
+    git(&plan.repo, &["worktree", "add", "-q", "-b", "other", &path]);
+    write(
+        &tree.join(".claude/project.env"),
+        "WORKTREE_BRANCH_PREFIX=task\n",
+    );
+    let payload = json!({"cwd": &plan.repo, "tool_name": "Bash", "tool_input": {"command": PUSH}});
+    let mut hook = plan.hook();
+    hook.env("CLAUDE_PROJECT_DIR", &tree);
+    let verdict = verdict(&run(&mut hook, &payload.to_string()));
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+}
+
+// Only a file the session's environment names approves a push.
 #[test]
 fn with_no_plans_file_named_the_state_directorys_one_approves_nothing() {
     let plan = Plan::new("wpp-default-plans");

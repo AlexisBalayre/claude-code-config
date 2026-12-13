@@ -207,6 +207,62 @@ fn a_worktree_config_stops_it_before_gh_runs() {
     assert!(!inbox(&fixture).exists());
 }
 
+/// The approved-plans lines of a PR merged from `feature/issue-3`: its own, one of another
+/// branch and one of the same branch for another repository.
+fn plan_lines(fixture: &LeadRepo) -> [String; 3] {
+    let url = fixture.tmp.path().join("origin.git").display().to_string();
+    [
+        format!("feature/issue-3 {url} issue-3\n"),
+        format!("feature/issue-30 {url} issue-30\n"),
+        "feature/issue-3 git@github.com:o/other.git issue-3\n".to_owned(),
+    ]
+}
+
+#[test]
+fn a_reported_merge_drops_its_plan_line_from_the_state_directorys_file() {
+    let fixture = LeadRepo::new("merge-poll-plans");
+    let plans = fixture.tmp.path().join("work/approved-plans");
+    let [own, branch, repository] = plan_lines(&fixture);
+    write(&plans, &format!("{own}{branch}{repository}"));
+    serve(&fixture, &[merged(3, "feature/issue-3")]);
+    poll(&fixture);
+    assert_eq!(read(&plans), format!("{branch}{repository}"));
+    // A merge already reported leaves a later approval of the same name alone.
+    write(&plans, &own);
+    poll(&fixture);
+    assert_eq!(read(&plans), own);
+}
+
+#[test]
+fn a_reported_merge_drops_its_plan_line_from_the_named_file() {
+    let fixture = LeadRepo::new("merge-poll-named-plans");
+    let plans = fixture.tmp.path().join("plans");
+    let [own, branch, _] = plan_lines(&fixture);
+    write(&plans, &format!("{own}{branch}"));
+    serve(&fixture, &[merged(3, "feature/issue-3")]);
+    let mut command = hook("merge-poll");
+    command
+        .current_dir(&fixture.repo)
+        .env("PATH", path_with(&[&fixture.tmp.path().join("bin")]))
+        .env("AGENT_WORK", fixture.tmp.path().join("work"))
+        .env("AGENT_APPROVED_PLANS", &plans);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(read(&plans), branch);
+}
+
+#[test]
+fn a_plan_line_it_cannot_drop_leaves_the_merge_unreported() {
+    let fixture = LeadRepo::new("merge-poll-plans-stuck");
+    std::fs::create_dir_all(fixture.tmp.path().join("work/approved-plans"))
+        .expect("put a directory in the way");
+    serve(&fixture, &[merged(3, "feature/issue-3")]);
+    let out = poll_in(&fixture, &fixture.repo);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("approved-plans"), "{}", out.stderr);
+    assert!(!inbox(&fixture).exists());
+}
+
 #[test]
 fn gh_runs_with_git_held_to_the_main_checkout() {
     let fixture = LeadRepo::new("merge-poll-pin");

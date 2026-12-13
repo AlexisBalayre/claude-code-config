@@ -199,20 +199,27 @@ fn unreadable_push_url_keeps_the_plan_line_and_says_so() {
 }
 
 #[test]
-fn unset_plans_file_still_deletes_the_branch_and_says_the_line_stayed() {
+fn with_no_plans_file_named_the_state_directorys_line_goes() {
     let fixture = Fixture::new("no-plans");
     fixture.worktree("w");
     fixture.merged_pr_ships_every_branch();
+    let plans = fixture
+        .tmp
+        .path()
+        .join("home/.agent-work/clone/approved-plans");
+    let url = &fixture.url;
+    write(
+        &plans,
+        &format!("feature/w {url} KEY-1\nfeature/y {url} KEY-2\n"),
+    );
     let out = run(
         fixture.command(&["w"]).env_remove("AGENT_APPROVED_PLANS"),
         "",
     );
     assert!(!fixture.has_branch("feature/w"), "{}", out.text());
-    assert!(
-        out.text()
-            .contains("Kept feature/w's line in approved-plans"),
-        "{}",
-        out.text()
+    assert_eq!(
+        std::fs::read_to_string(&plans).expect("read the state directory's file"),
+        format!("feature/y {url} KEY-2\n")
     );
 }
 

@@ -4,6 +4,7 @@ use crate::common::{
     Config,
 };
 use crate::pinned::{self, Pinned};
+use crate::push_gate::{plans_file, unlist_plan};
 use crate::worktree_create::valid_name;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -14,8 +15,8 @@ struct Repo {
     main: PathBuf,
     prefix: String,
     trunk: String,
-    /// AGENT_APPROVED_PLANS: the lead's approved-plans file, read by the push gate.
-    plans: String,
+    /// The lead's approved-plans file, read by the push gate.
+    plans: PathBuf,
     fetched: bool,
     merged_only: bool,
     pinned: Pinned,
@@ -79,34 +80,15 @@ impl Repo {
             .map(str::to_owned)
     }
 
-    // Drops a deleted branch's line from the approved-plans file, so a later branch of
-    // that name needs a fresh approval.
+    // Drops a deleted branch's line from the approved-plans file.
     fn unlist_plan(&self, branch: &str) {
-        if !Path::new(&self.plans).is_file() {
-            eprintln!("Kept {branch}'s line in approved-plans: AGENT_APPROVED_PLANS names no file here (the lead removes it)");
-            return;
-        }
-        // A line holds its checkout's push URL, and another repository may name its branches as
-        // this one does: only this repo's line of the branch goes.
+        // A line holds its checkout's push URL.
         let Ok(url) = git_loud(&["remote", "get-url", "--push", "origin"]) else {
             eprintln!("Kept {branch}'s line in approved-plans: origin has no push URL here");
             return;
         };
-        let rewritten = std::fs::read_to_string(&self.plans).and_then(|text| {
-            let kept: Vec<&str> = text
-                .lines()
-                .filter(|line| {
-                    let mut fields = line.split_whitespace();
-                    !(fields.next() == Some(branch) && fields.next() == Some(&url))
-                })
-                .collect();
-            std::fs::write(
-                &self.plans,
-                format!("{}\n", kept.join("\n").trim_end_matches('\n')),
-            )
-        });
-        if let Err(error) = rewritten {
-            eprintln!("{}: {error}", self.plans);
+        if let Err(error) = unlist_plan(&self.plans, branch, &url) {
+            eprintln!("{}: {error}", self.plans.display());
             exit(1)
         }
     }
@@ -266,8 +248,11 @@ pub fn run(args: &[String]) {
             exit(1)
         }
     }
-    let pinned = agent_work(".")
-        .and_then(|work| Pinned::new(&main.join(".git"), &work))
+    let (pinned, plans) = agent_work(".")
+        .and_then(|work| {
+            let pinned = Pinned::new(&main.join(".git"), &work)?;
+            Some((pinned, plans_file(&config, &work)))
+        })
         .unwrap_or_else(|| {
             eprintln!("could not set up the lead's store: set AGENT_WORK");
             exit(1)
@@ -277,7 +262,7 @@ pub fn run(args: &[String]) {
         main,
         prefix: or_default("WORKTREE_BRANCH_PREFIX", "feature"),
         trunk: or_default("GIT_TRUNK", "main"),
-        plans: config.get("AGENT_APPROVED_PLANS"),
+        plans,
         fetched,
         merged_only,
     };
