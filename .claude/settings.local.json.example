@@ -1,5 +1,5 @@
 {
-  "_comment": "Personal, machine-local overrides. Copy to settings.local.json (gitignored). These extend settings.json — they never replace it. Put anything personal here: extra permissions, machine-specific tools, and which project .mcp.json servers you opt into.",
+  "_comment": "Personal, machine-local overrides. Copy to settings.local.json (gitignored). These extend settings.json and never replace it. Put anything personal here: extra permissions, machine-specific tools, and which project .mcp.json servers you opt into. The ask rules below prompt before your tracker's MCP write tools, matched by verb: rename your-issue-tracker to your server's name.",
   "permissions": {
     "allow": [
       "Bash(docker build:*)",
@@ -10,6 +10,12 @@
       "WebFetch(domain:docs.example.com)",
       "Skill(superpowers:writing-plans)",
       "Skill(superpowers:subagent-driven-development)"
+    ],
+    "ask": [
+      "mcp__your-issue-tracker__save_*",
+      "mcp__your-issue-tracker__update_*",
+      "mcp__your-issue-tracker__delete_*",
+      "mcp__your-issue-tracker__create_*"
     ]
   },
   "enabledMcpjsonServers": [

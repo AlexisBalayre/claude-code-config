@@ -1,8 +1,8 @@
-use crate::common::git;
+use crate::common::{git, Config};
 use serde_json::Value;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -570,8 +570,7 @@ pub(crate) fn remapped(path: &str) -> bool {
 /// file can hold the same branch name for several repositories.
 // The file is the one the user's settings `env` names: a path the command can't choose and the
 // worker can't write, so an absolute one, since a relative path would resolve in the call's
-// cwd. With the variable unset there is no plan: worktree-remove prunes only the named file,
-// so a default path would keep a deleted branch's line.
+// cwd. With the variable unset there is no plan.
 pub(crate) fn planned(branch: &str, url: &str) -> bool {
     std::env::var("AGENT_APPROVED_PLANS")
         .ok()
@@ -583,6 +582,42 @@ pub(crate) fn planned(branch: &str, url: &str) -> bool {
                 words.next() == Some(branch) && words.next() == Some(url)
             })
         })
+}
+
+/// The approved-plans files the lead's commands prune: the state directory's, which
+/// `worker-launch` names to each worker, and another one `AGENT_APPROVED_PLANS` names.
+pub(crate) fn plans_files(config: &Config, work: &Path) -> Vec<PathBuf> {
+    let mut files = vec![work.join("approved-plans")];
+    let named = PathBuf::from(config.get("AGENT_APPROVED_PLANS"));
+    if !named.as_os_str().is_empty() && named != files[0] {
+        files.push(named);
+    }
+    files
+}
+
+/// Drop the lines of `file` that list `branch` for the push URL `url`, so a later branch of that
+/// name needs a fresh approval. A missing file holds none. Another repository may name its
+/// branches as this one does, so its lines stay.
+// Written in place: on Linux a rename over a file a worker is denied removes that deny.
+pub(crate) fn unlist_plan(file: &Path, branch: &str, url: &str) -> std::io::Result<()> {
+    let text = match std::fs::read_to_string(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        read => read?,
+    };
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let mut fields = line.split_whitespace();
+            !(fields.next() == Some(branch) && fields.next() == Some(url))
+        })
+        .collect();
+    if kept.len() == text.lines().count() {
+        return Ok(());
+    }
+    std::fs::write(
+        file,
+        format!("{}\n", kept.join("\n").trim_end_matches('\n')),
+    )
 }
 
 /// Origin's push URL in `path`, when it has one alone, that one runs no helper and it is the

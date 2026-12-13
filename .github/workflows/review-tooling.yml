@@ -4,7 +4,7 @@ name: Review tooling
 # no other gate runs. quality.yml and hooks-rs.yml hold the other gates.
 on:
   # No paths filter: a required check whose workflow a filter skips stays pending. The job always
-  # reports, and skips the install and the tests when the change leaves tools/review alone.
+  # reports, and skips the install and the tests when the change touches nothing its tests read.
   pull_request:
     # edited for a base retarget, which changes what the PR adds.
     types: [opened, synchronize, reopened, edited]
@@ -33,8 +33,8 @@ jobs:
           persist-credentials: false
 
       # A push to the trunk always runs the suite. A PR runs it when it touches the tooling or this
-      # workflow, judged against the merge base with the base branch.
-      - name: Does the change touch tools/review
+      # workflow or the review workflow, judged against the merge base with the base branch.
+      - name: Does the change touch tools/review or a file its tests read
         id: changed
         env:
           # Through env, never inline in the script: a branch name is PR text.
@@ -46,8 +46,8 @@ jobs:
             exit 0
           fi
           head=$(git rev-parse HEAD^2)
-          if git diff --quiet "refs/remotes/origin/$BASE_REF...$head" -- tools/review .github/workflows/review-tooling.yml; then
-            echo "The PR leaves tools/review alone: install, typecheck and tests skipped."
+          if git diff --quiet "refs/remotes/origin/$BASE_REF...$head" -- tools/review .github/workflows/review-tooling.yml .github/workflows/claude-code-review.yml; then
+            echo "The PR leaves tools/review and its workflows alone: install, typecheck and tests skipped."
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
             echo "run=true" >>"$GITHUB_OUTPUT"

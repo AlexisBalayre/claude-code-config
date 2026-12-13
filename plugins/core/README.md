@@ -10,6 +10,7 @@ claude plugin install core@claude-code-config
 | Component | Use |
 | --- | --- |
 | `pr-description` | Write a PR title and body, then create or update the PR |
+| `file-ticket` | File issues: search for duplicates first, then Goal, Why and Done when |
 | `resolve-merge-conflicts` | A merge, pull, rebase or cherry-pick that stopped on a conflict |
 | `address-review-comments` | Work a PR's open review threads, with you deciding each call |
 | `core:convention-checker` | Check files against `docs/conventions/` |
