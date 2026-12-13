@@ -1,5 +1,5 @@
 mod common;
-use common::{commit, git, isolated, run, write, TempDir};
+use common::{commit, git, isolated, run, TempDir};
 use std::path::Path;
 
 /// The `run` script of the PR size workflow's counting step, as CI runs it.
@@ -35,8 +35,7 @@ fn counts_in_full(test: &str, file: &str, base: Option<&str>, line: &str) {
     git(&repo, &["checkout", "-q", "main"]);
     git(&repo, &["merge", "-q", "--no-ff", "-m", "merge", "pr"]);
     let built = repo.join("tools/hooks-rs/target/debug/claude-hooks");
-    write(&built, "");
-    std::fs::remove_file(&built).expect("clear the binary's place");
+    std::fs::create_dir_all(built.parent().expect("a target directory")).expect("create it");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_claude-hooks"), &built)
         .expect("link the binary");
 
