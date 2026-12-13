@@ -1,0 +1,154 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-13T20:02:30.391Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "49156362106",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/49156362106",
+  "actor": "AlexisBalayre",
+  "commit_sha": "197bf4a4ab6de3cb7739dc47b8e64afb7415c828",
+  "source": "pr",
+  "pr_number": 424,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The permissions.ask sentence says the worker's own ticket can be read with no grant once \"the `WORKER_TRACKER_*` read keys\" are set. In the code, `own_ticket_call` allows that read only when `WORKER_TRACKER_TOOL` is also set and the tool is listed in `WORKER_TRACKER_READ_TOOLS`. The sentence should name those two keys, as worker-permission.md and project.env already do.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "27",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `@worker_title` sentence (\"the `--title` text or else the issue's, read with one `gh issue view`\") reads as if both branches run `gh issue view`. Only the no-`--title` branch does, and only that branch has a read that can fail and warn. Splitting the sentence would make this clear.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_ticket.rs",
+      "line": "149",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`with_no_prefix_a_set_tool_takes_the_number_and_without_own_keys_nothing_passes` tests two behaviours: an empty prefix accepts the bare number, and empty own keys let nothing pass. testing.md asks for \"one reason to fail per test\", so this could be two tests.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3037",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`a_queued_launch_keeps_its_title_for_the_tick` checks only the text of the queue file. No test runs the launch-tick replay to confirm the queued `--title` reaches `@worker_title` without a `gh` read, so a tick that drops or mangles the title would still pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "264-268",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Both arms of the closing `match write_tool` in `own_ticket_call` call `only(&own_keys)`, and the `_` arm's `tool == write_tool && only(&own_keys) || reads()` depends on operator precedence. Adding parentheses around the `&&` term would make the grouping explicit. Merging the arms would also let reads through when the tool is empty, so keep the match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "245-248",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The `prefix` binding allocates a `String` (`String::new()` / `.to_owned()`) where a borrowed `&str` that is `\"\"` when `WORKER_TRACKER_TOOL` is empty would do. That would drop one arm and one allocation.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1300-1316",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "`title.map_or_else(|| { ... }, Ok)` uses an `Ok` identity closure as the Some branch. `match title { Some(title) => Ok(title), None => { ... } }` is about the same length and reads more directly.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1212",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "With WORKER_TRACKER_TOOL set, the launch and the worker prompt still say the worker's ticket is GitHub issue #N, not tracker ticket <prefix>N: the worker reads and comments on an unrelated GitHub issue with no grant, and without --title the `w` tree shows that issue's title.",
+      "refutation": "Every sub-claim is pre-existing, and this PR does not change its reach. The hardcoded first message \"Start on issue #{issue}\" (worker_launch.rs:1212) is outside the PR's hunks. worker-prompt.md is not in the diff, and a project's own copy of the template overrides the built-in one (worker_launch.rs:860-863). `tracker_call`'s no-grant `gh issue comment|edit N` path is untouched and never depended on WORKER_TRACKER_TOOL. Without `--title`, the launch runs the same `gh issue view` the base always ran. Issue #390's Proposal and Done list never ask for the prompt or first message to follow the tracker. At most this is a follow-up: adapt-to-project step 7 could say the prompt template needs adapting too."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.4479968999999997,
+  "duration_ms": 283289,
+  "num_turns": 16,
+  "tokens": {
+    "input": 16,
+    "output": 16625,
+    "cache_read": 459508,
+    "cache_creation": 72222,
+    "total": 548371
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 140,
+      "output": 54174,
+      "cache_read": 2512012,
+      "cache_creation": 264167,
+      "cost_usd": 3.123943400000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 7447,
+      "cache_read": 185260,
+      "cache_creation": 92399,
+      "cost_usd": 0.32405350000000005
+    }
+  ],
+  "permission_denials": []
+}
