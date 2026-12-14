@@ -526,7 +526,7 @@ jobs:
       - name: Run Claude Code Review
         id: claude-review
         # SHA-pinned (secrets); the tag comment tracks the version.
-        uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         # The reviewer manifests keep their `opus` / `sonnet` aliases; these pin
         # the aliases to exact ids, so a Claude Code bump cannot move a tier
         # silently, while a local session that spawns them follows its own defaults.
