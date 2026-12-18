@@ -11,6 +11,7 @@ use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -1308,6 +1309,14 @@ fn the_sandbox_is_on_with_no_unsandboxed_command_and_a_strict_allowlist() {
     );
 }
 
+/// The `SSH_AUTH_SOCK=` words of the `env` line that started the worker.
+fn agent_words(fixture: &Fixture) -> Vec<String> {
+    let log = fixture.tmux_log().join(" ");
+    let words = log.split_whitespace();
+    let agent = words.filter(|word| word.starts_with("SSH_AUTH_SOCK="));
+    agent.map(str::to_owned).collect()
+}
+
 #[test]
 fn the_sandbox_opens_no_unix_socket() {
     let fixture = Fixture::new("sockets");
@@ -1321,6 +1330,113 @@ fn the_sandbox_opens_no_unix_socket() {
         ],
         [&Value::Null, &Value::Null]
     );
+    assert_eq!(agent_words(&fixture), Vec::<String>::new());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_agent_socket_alone_is_opened_under_its_resolved_path() {
+    // Short names: a socket's path holds at most 103 bytes on macOS.
+    for (test, home) in [("s-abs", false), ("s-home", true)] {
+        let fixture = Fixture::new(test);
+        fixture.worktree("issue-1");
+        let socket = fixture.root.join("s");
+        let _agent = UnixListener::bind(&socket).expect("bind the socket");
+        std::fs::create_dir_all(fixture.root.join("home")).expect("create home");
+        let link = fixture.root.join("home/a");
+        symlink(&socket, &link).expect("link to the socket");
+        let value = if home {
+            "~/a".to_owned()
+        } else {
+            link.display().to_string()
+        };
+        fixture.project_env(&format!("WORKER_SSH_AGENT_SOCK=\"{value}\"\n"));
+        let network = &fixture.settings(&["w5-1"])["sandbox"]["network"];
+        let socket = socket.display().to_string();
+        assert_eq!(
+            [
+                &network["allowAllUnixSockets"],
+                &network["allowUnixSockets"]
+            ],
+            [&Value::Null, &json!([socket])]
+        );
+        assert_eq!(agent_words(&fixture), [format!("SSH_AUTH_SOCK={socket}")]);
+    }
+}
+
+const MCP_NAMING_SSH_AUTH_SOCK: &str =
+    r#"{"mcpServers":{"t":{"command":"x","args":["${SSH_AUTH_SOCK}","${KEY}"]}}}"#;
+
+#[test]
+fn an_mcp_config_hides_ssh_auth_sock_while_no_agent_socket_is_set() {
+    let fixture = Fixture::new("s-mcp-unset");
+    fixture.worktree("issue-1");
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{MCP_NAMING_SSH_AUTH_SOCK}'\nWORKER_SSH_AGENT_SOCK=\"\"\n"
+    ));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([
+            {"name": "KEY", "mode": "deny"},
+            {"name": "SSH_AUTH_SOCK", "mode": "deny"}
+        ])
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_mcp_config_leaves_ssh_auth_sock_to_the_agent_socket_once_set() {
+    let fixture = Fixture::new("s-mcp");
+    fixture.worktree("issue-1");
+    let socket = fixture.root.join("s");
+    let _agent = UnixListener::bind(&socket).expect("bind the socket");
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{MCP_NAMING_SSH_AUTH_SOCK}'\nWORKER_SSH_AGENT_SOCK=\"{}\"\n",
+        socket.display()
+    ));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([{"name": "KEY", "mode": "deny"}])
+    );
+}
+
+/// A launch that must refuse, naming the key, before any worktree exists.
+fn refused_agent_socket(fixture: &Fixture, value: &str) {
+    fixture.project_env(&format!("WORKER_SSH_AGENT_SOCK=\"{value}\"\n"));
+    let out = fixture.launch(&["w5-1"]);
+    refused(fixture, &out);
+    assert!(
+        out.text().contains("WORKER_SSH_AGENT_SOCK"),
+        "{}",
+        out.text()
+    );
+    assert!(!fixture.repo.join(".worktrees/issue-1").exists(), "{value}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_socket_that_is_relative_missing_or_no_socket_refuses() {
+    let fixture = Fixture::new("s-bad");
+    // The launch runs in the main checkout, so only the form of `s` is wrong.
+    let _agent = UnixListener::bind(fixture.root.join("s")).expect("bind the socket");
+    symlink(fixture.root.join("s"), fixture.repo.join("s")).expect("link to the socket");
+    let missing = fixture.root.join("none").display().to_string();
+    let file = fixture.repo.join("f").display().to_string();
+    let directory = fixture.root.display().to_string();
+    for value in ["s", &missing, &file, &directory] {
+        refused_agent_socket(&fixture, value);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_agent_socket_refuses_the_launch_off_macos() {
+    let fixture = Fixture::new("s-linux");
+    let socket = fixture.root.join("s");
+    let _agent = UnixListener::bind(&socket).expect("bind the socket");
+    refused_agent_socket(&fixture, &socket.display().to_string());
 }
 
 #[test]
