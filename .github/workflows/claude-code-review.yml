@@ -314,11 +314,11 @@ jobs:
       # the action bumps all three values.
       - name: Pin Claude Code
         env:
-          CLAUDE_URL: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.336.tgz
-          CLAUDE_SHA256: d34581cc521bc47fdc4882a580388edee8cc350219c57c77896a2d8e17d42260
+          CLAUDE_URL: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.337.tgz
+          CLAUDE_SHA256: 707ad7e061a871d06bb8bc6ef2d0b8ea9b75402b106bfc31fae0b3e0806740e9
           # The action commit the version above was read from: a test fails when
           # `uses:` differs.
-          PINNED_ACTION_SHA: 8691f69327002595490e21392d8cf8d0308763df
+          PINNED_ACTION_SHA: d305b0f28abc435c6c13fb5a49abec683fbfc74f
         run: |
           mkdir "$RUNNER_TEMP/claude-code"
           path=$(bash "$REVIEW_TOOLING/bin/install-claude.sh" "$RUNNER_TEMP/claude-code")
