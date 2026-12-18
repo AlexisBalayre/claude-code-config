@@ -1364,26 +1364,42 @@ fn the_agent_socket_alone_is_opened_under_its_resolved_path() {
     }
 }
 
+const MCP_NAMING_SSH_AUTH_SOCK: &str =
+    r#"{"mcpServers":{"t":{"command":"x","args":["${SSH_AUTH_SOCK}","${KEY}"]}}}"#;
+
+#[test]
+fn an_mcp_config_hides_ssh_auth_sock_while_no_agent_socket_is_set() {
+    let fixture = Fixture::new("s-mcp-unset");
+    fixture.worktree("issue-1");
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{MCP_NAMING_SSH_AUTH_SOCK}'\nWORKER_SSH_AGENT_SOCK=\"\"\n"
+    ));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([
+            {"name": "KEY", "mode": "deny"},
+            {"name": "SSH_AUTH_SOCK", "mode": "deny"}
+        ])
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
-fn an_mcp_config_hides_ssh_auth_sock_only_while_no_agent_socket_is_set() {
+fn an_mcp_config_leaves_ssh_auth_sock_to_the_agent_socket_once_set() {
     let fixture = Fixture::new("s-mcp");
     fixture.worktree("issue-1");
     let socket = fixture.root.join("s");
     let _agent = UnixListener::bind(&socket).expect("bind the socket");
-    let config = r#"{"mcpServers":{"t":{"command":"x","args":["${SSH_AUTH_SOCK}","${KEY}"]}}}"#;
-    let key = json!({"name": "KEY", "mode": "deny"});
-    let sock = json!({"name": "SSH_AUTH_SOCK", "mode": "deny"});
-    for (value, hidden) in [
-        (socket.display().to_string(), json!([key])),
-        (String::new(), json!([key, sock])),
-    ] {
-        fixture.project_env(&format!(
-            "WORKER_MCP_CONFIG='{config}'\nWORKER_SSH_AGENT_SOCK=\"{value}\"\n"
-        ));
-        let settings = fixture.settings(&["w5-1"]);
-        assert_eq!(settings["sandbox"]["credentials"]["envVars"], hidden);
-    }
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{MCP_NAMING_SSH_AUTH_SOCK}'\nWORKER_SSH_AGENT_SOCK=\"{}\"\n",
+        socket.display()
+    ));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([{"name": "KEY", "mode": "deny"}])
+    );
 }
 
 /// A launch that must refuse, naming the key, before any worktree exists.
