@@ -1,0 +1,124 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-18T09:43:29.477Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50268327615",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50268327615",
+  "actor": "AlexisBalayre",
+  "commit_sha": "90345dc043c8e5dd757f49e0c615dd0b498cedf0",
+  "source": "pr",
+  "pr_number": 420,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "2d451a3a2ca8bf3638d0f496f4cc55567ea106a7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "523-572",
+      "description": "The held-file diffs (`.gitattributes`, settings.json) are printed only after the write loop. When `put()` refuses a write, the run stops with exit 2 before printing them. That is the case where the template removed the rule hiding a file it changes, and the user never sees that removal.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "551-572",
+      "description": "The printed diff of the held files (each .gitattributes and .claude/settings.json) is raw template bytes without --text, so a release can hide or misdraw what the user is told to apply by hand. This skips the repo's own control for exactly this kind of diff.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "565",
+      "description": "Test adequacy: the `!held.is_empty()` guard has no test that fails without it. Remove the guard and a release that changes no held file runs `git diff <base> <new> --` with no pathspec, which prints the whole template diff and the 'never written' header. No test checks stdout when `held` is empty. Every other sync test checks only the exit code or the files on disk.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "515-566",
+      "description": "Test adequacy: no test shows the diff of a removed `.gitattributes` being printed. The `held` filter builds from `before.keys().chain(after.keys())`, so removals are covered. Replace that with `after.keys()` and every test still passes. The new removal test exits 2 before the print, and the print test only adds files. The new doc line promises that removed files are printed too.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "523-526",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Test adequacy: no test pins the `before.get(**path) != after.get(**path)` clause in the `held` filter. Every test's held files are either changed or absent, so dropping the clause still passes. The mutant would print the \"never written\" header with an empty diff whenever a release leaves `.claude/settings.json` unchanged. A test whose fixture has an unchanged `.claude/settings.json`, and which asserts stdout lacks \"never written\", would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "574-590",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Two held-file cases have no test: a `.gitattributes` the release adds as a new file (after-only path), and a `.claude/settings.json` change still being printed when the run stops at exit 2.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer reported that it did not Read docs/conventions/core.md or testing.md before auditing, so its comment and Altitude verdicts rest on the diff alone. It returned no findings."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4668681,
+  "duration_ms": 135811,
+  "num_turns": 10,
+  "tokens": {
+    "input": 12,
+    "output": 9248,
+    "cache_read": 289463,
+    "cache_creation": 54520,
+    "total": 353243
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 21749,
+      "cache_read": 573683,
+      "cache_creation": 120376,
+      "cost_usd": 1.3153325999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 5210,
+      "cache_read": 151850,
+      "cache_creation": 33681,
+      "cost_usd": 0.15153550000000002
+    }
+  ],
+  "permission_denials": []
+}
