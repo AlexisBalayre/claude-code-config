@@ -1,0 +1,164 @@
+{
+  "schema_version": 9,
+  "timestamp": "2026-12-18T09:34:40.048Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50266510870",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50266510870",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7493bef5801a1fc54a4a1354ff6544541cd8dc0a",
+  "source": "pr",
+  "pr_number": 438,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1140-1146, 1157-1159, 1303",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "`Test adequacy:` none of the three uses of `agent` in `run()` is pinned by any test that CI runs.",
+      "body": "**`Test adequacy:` CI never runs the tests for a set `WORKER_SSH_AGENT_SOCK`.**\n\n`cargo test` runs in one place only: `.github/workflows/hooks-rs.yml`, a single `ubuntu-24.04` job with no matrix. Its own comment says \"Linux only\". `release.yml` has macOS jobs, but they only run `cargo build --release` and a smoke run.\n\nEvery test that sets the key is `#[cfg(target_os = \"macos\")]`:\n- `the_agent_socket_alone_is_opened_under_its_resolved_path`\n- `an_mcp_config_hides_ssh_auth_sock_only_while_no_agent_socket_is_set`\n- `an_agent_socket_that_is_relative_missing_or_no_socket_refuses`\n\nOn Linux, `agent_socket()` returns `Err` before any socket handling (`!cfg!(target_os = \"macos\")`). So CI would stay green if any of these were deleted:\n- the `extend(&mut settings, &[\"sandbox\", \"network\", \"allowUnixSockets\"], …)` block (L1140-1146);\n- the `|| (agent.is_some() && name.as_str() == \"SSH_AUTH_SOCK\")` exemption (L1157-1159);\n- `.args(agent.iter().map(|socket| format!(\"SSH_AUTH_SOCK={socket}\")))` (L1303);\n- the `canonicalize` / `is_socket` / `is_absolute` checks in `agent_socket`.\n\nThe unset half of the MCP test needs no socket at all, yet it is gated to macOS too. That half guards the ticket's \"Each key, unset, leaves behaviour unchanged\": with an MCP config naming `${SSH_AUTH_SOCK}` and the key empty, `envVars` must still deny it. Moving that case into an ungated test would bring it under CI.\n\nThere are two ways to cover the set-key paths:\n- add a test-only seam, so the set path can run on Linux;\n- add a macOS `cargo test` job for this crate.\n\nIf you take neither, say in the PR that these tests run only locally on macOS.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7493bef5801a1fc54a4a1354ff6544541cd8dc0a/tools/hooks-rs/src/worker_launch.rs#L1140-L1146\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7493bef5801a1fc54a4a1354ff6544541cd8dc0a/tools/hooks-rs/src/worker_launch.rs#L1157-L1159\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7493bef5801a1fc54a4a1354ff6544541cd8dc0a/tools/hooks-rs/src/worker_launch.rs#L1303",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "271-281",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "agent_socket follows links and accepts any socket they reach, and nothing in the code checks that the configured path is out of a worker's reach, though every worker can write /tmp and /private/tmp. If the path or a link on it is worker-writable, a worker can point it at the Docker socket or the user's main agent, and the next launch opens that socket to every worker. This is the limit the PR's own docs state (\"at a path no worker can write, since the launch follows a link there\", \"not under /tmp\"). Enforcing it would mean refusing a value that differs from its canonical form or that sits under a root a worker can write.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1303",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "With WORKER_SSH_AGENT_SOCK set, the SSH_AUTH_SOCK= word replaces the user's own agent in the whole worker session, not only in its sandboxed commands. Claude expands ${SSH_AUTH_SOCK} for stdio MCP servers, and the unsandboxed hooks (e.g. push_gate's git ls-remote) now get the workers' agent as well. The docs only describe the sandboxed commands; add a sentence to worker-launch.md / project.env saying that MCP servers and hooks get the workers' agent too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-launch.md",
+      "line": "23",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"No Unix socket is open to the sandbox unless WORKER_SSH_AGENT_SOCK…\" and the security-model row's \"opens that one socket and no other\" describe only the settings file worker-launch writes. A worker also loads the user's own settings, and a socket listed in that user's sandbox.network.allowUnixSockets would probably reach workers too (unverified).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "769",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "description": "The comment `// Before anything is created too.` only points at the comment below it, which already gives the reason; docs/conventions/core.md §Comments says a comment whose removal wouldn't confuse a reader should not exist. Delete it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "266-269",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The comment and error text state as fact that Claude Code's Linux sandbox cannot open a single Unix socket, but nothing in the tree backs that up. The doc marks other Linux claims as tested or untested; cite a source or say \"per Claude Code's documentation\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "112-121",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "The new WORKER_SSH_AGENT_SOCK comment is ambiguous in two places. \"again after a reboot\" does not say what to repeat (restarting the agent and running ssh-add). \"drop that one\" could mean the private key or one of the .pub/known_hosts/config entries; name the private-key entry of WORKER_ALLOWED_READS.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "\"The key cannot be copied through it\" is true, but next to \"can sign or log in with every key\" it can read as \"the key is safe\". Saying that the key material is not exposed but its use is unbounded would be clearer.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1330-1420",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "description": "Some edge cases have no test: a whitespace-only WORKER_SSH_AGENT_SOCK, which is trimmed to unset (an ungated test would pin the .trim()); `~/x` with HOME unset; and a `~/` link that resolves to a regular file or a directory.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.3009563999999996,
+  "duration_ms": 260811,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 16316,
+    "cache_read": 288959,
+    "cache_creation": 81466,
+    "total": 386753
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 86,
+      "output": 55133,
+      "cache_read": 1305160,
+      "cache_creation": 220377,
+      "cost_usd": 2.710318999999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 14120,
+      "cache_read": 468349,
+      "cache_creation": 161001,
+      "cost_usd": 0.5906374000000001
+    }
+  ],
+  "permission_denials": []
+}
