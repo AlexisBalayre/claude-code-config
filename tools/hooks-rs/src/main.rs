@@ -41,6 +41,7 @@ mod session;
 mod source_check;
 mod stamp;
 mod statusline;
+mod template_sync;
 mod tool_result_size;
 mod transcripts;
 mod unreviewed_script;
@@ -112,6 +113,7 @@ fn main() {
         "next-version" => next_version::run(),
         "plugin-export" => plugin_export::run(rest),
         "statusline" => statusline::run(),
+        "template-sync" => template_sync::run(rest),
         "comment-pruner" => comment_pruner::run(rest),
         "convention-spot-check" => convention_spot_check::run(),
         "post-compact-state" => post_compact_state::run(),
