@@ -135,6 +135,7 @@ function carry(headSha: string, samePush: (before: string) => boolean): boolean 
     gh,
     headReview,
     fetchBefore: (before) => gitOk(...GH_CREDENTIAL, "fetch", "origin", before),
+    pr: process.env.REVIEW_PR_NUMBER ?? "",
     samePush,
   });
 }

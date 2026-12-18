@@ -4,6 +4,7 @@ import { commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
 import { carryOwnerCuts, standingMarkers } from "./owner-cut.utils";
 import { positiveInt } from "./preflight.utils";
 import { storedRecords } from "./prior-records.utils";
+import { verdictLink } from "./rebase-only.utils";
 import {
   bodyLines,
   commentBody,
@@ -171,12 +172,18 @@ function postReview(repository: string, prNumber: number, body: string, comments
  * required check here, though an adopting repo may make it one; its own failure only warns,
  * because the review comment is the primary contract and this the signal.
  */
-function setCommitStatus(repository: string, sha: string, state: "success" | "failure", description: string): void {
-  const runUrl = `https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID ?? ""}`;
+function setCommitStatus(
+  repository: string,
+  prNumber: number,
+  sha: string,
+  state: "success" | "failure",
+  description: string,
+): void {
+  const link = verdictLink(repository, process.env.GITHUB_RUN_ID ?? "", prNumber);
   try {
     gh(
       ["api", "--method", "POST", `repos/${repository}/statuses/${sha}`, "--input", "-"],
-      JSON.stringify({ state, context: "claude-review", description, target_url: runUrl }),
+      JSON.stringify({ state, context: "claude-review", description, target_url: link }),
     );
   } catch {
     warn("could not set the claude-review commit status");
@@ -268,8 +275,8 @@ function main(): void {
     if (sha) {
       const outcome = outcomeDescription(importants);
       if (partial) process.stdout.write("partial pass; leaving the claude-review status to the full review\n");
-      else if (failure) setCommitStatus(repository, sha, "failure", failure);
-      else setCommitStatus(repository, sha, "success", outcome);
+      else if (failure) setCommitStatus(repository, prNumber, sha, "failure", failure);
+      else setCommitStatus(repository, prNumber, sha, "success", outcome);
     } else {
       warn("no commit sha; skipping the claude-review status");
     }

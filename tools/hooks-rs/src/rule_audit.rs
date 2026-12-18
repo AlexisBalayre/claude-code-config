@@ -385,10 +385,12 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
     let mut calls: Vec<Call> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     let mut unread = 0;
-    // git's line for a ref it updated, with the destination. A fetch prints the same line.
-    let updated =
-        Regex::new(r"(?m)^ [ +*] (?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new [a-z]+\]) +\S+ -> (\S+)")
-            .unwrap_or_else(|error| cannot_run(&error.to_string()));
+    // git's line for a ref a push updated, in the block under `To <url>`. A fetch prints the same
+    // line under `From <url>`.
+    let updated = Regex::new(
+        r"(?m)^To .*\n(?: .*\n)*? [ +*] (?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new [a-z]+\]) +\S+ -> ",
+    )
+    .unwrap_or_else(|error| cannot_run(&error.to_string()));
     for record in records(path) {
         let blocks = record["message"]["content"].as_array();
         for block in blocks.into_iter().flatten() {
@@ -440,9 +442,7 @@ fn calls(path: &Path, seen: &mut HashSet<String>) -> (Vec<Call>, usize) {
                     let Some(&index) = at.get(id) else { continue };
                     let call = &mut calls[index];
                     let said = text(&block["content"]);
-                    call.sent = updated
-                        .captures_iter(&said)
-                        .any(|found| !found[1].starts_with("origin/"));
+                    call.sent = updated.is_match(&said);
                     if block["is_error"] != true {
                         continue;
                     }

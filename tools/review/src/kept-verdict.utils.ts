@@ -1,5 +1,5 @@
 import { ownMinors, type PriorRecord } from "./preflight.utils";
-import { successVerdict } from "./rebase-only.utils";
+import { successVerdict, verdictLink } from "./rebase-only.utils";
 
 /** The most lines one nit may span for its round to be a base for a kept verdict. */
 const MAX_MINOR_LINES = 20;
@@ -114,7 +114,8 @@ export function hasOwnVerdict(review: HeadReview | null, carried: string): boole
  * Copies `before`'s `success` verdict to `head` and returns true, or returns
  * false having posted nothing: the event must be this push (`before` a full sha
  * other than `head`, `after` the head), `head` must have no verdict of its own,
- * `before` must hold a `success` verdict, and `samePush` must clear the push.
+ * `before` must hold a `success` verdict posted for `pr`, and `samePush` must
+ * clear the push.
  * Any failure along the way answers false, so the PR reviews as usual.
  */
 export function keepVerdict(args: {
@@ -123,15 +124,16 @@ export function keepVerdict(args: {
   after: string | undefined;
   repository: string;
   runId: string;
+  pr: string;
   gh: (...args: string[]) => string;
   headReview: (sha: string) => HeadReview | null;
   fetchBefore: (before: string) => boolean;
   samePush: (before: string) => boolean;
 }): boolean {
-  const { head, before, after, repository, runId, gh, headReview, fetchBefore, samePush } = args;
+  const { head, before, after, repository, runId, pr, gh, headReview, fetchBefore, samePush } = args;
   if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
   try {
-    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)));
+    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)), pr);
     if (verdict === null) return false;
     const carried = keptDescription(before, verdict);
     // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
@@ -150,7 +152,7 @@ export function keepVerdict(args: {
       "-f",
       `description=${carried}`,
       "-f",
-      `target_url=https://github.com/${repository}/actions/runs/${runId}`,
+      `target_url=${verdictLink(repository, runId, pr)}`,
     );
     return true;
   } catch {

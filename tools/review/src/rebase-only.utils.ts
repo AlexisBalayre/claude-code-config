@@ -86,13 +86,22 @@ export function replayOnTrunk(args: {
 }
 
 /**
+ * A verdict status's link to its run. It also names the PR: a status belongs to
+ * the commit, which two PRs can share.
+ */
+export function verdictLink(repository: string, runId: string, pr: string | number): string {
+  return `https://github.com/${repository}/actions/runs/${runId}?pr=${pr}`;
+}
+
+/**
  * The verdict a head's `claude-review` status carries, from the combined status
  * of `GET commits/<sha>/status`, or null unless that status is `success` with a
- * description: anything else is no verdict to copy.
+ * description and was posted for `pr`: anything else is no verdict to copy.
  */
-export function successVerdict(combinedStatus: unknown): string | null {
+export function successVerdict(combinedStatus: unknown, pr: string): string | null {
   const statuses = (combinedStatus as { statuses?: unknown } | null)?.statuses;
   if (!Array.isArray(statuses)) return null;
   const review = statuses.find((status) => status?.context === "claude-review");
-  return review?.state === "success" && typeof review.description === "string" ? review.description : null;
+  if (review?.state !== "success" || typeof review.description !== "string") return null;
+  return String(review.target_url).endsWith(`?pr=${pr}`) ? review.description : null;
 }

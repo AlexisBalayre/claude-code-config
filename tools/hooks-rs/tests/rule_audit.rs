@@ -626,11 +626,44 @@ fn counts_no_push_that_shares_its_status_and_shows_no_moved_ref() {
         errored(
             "s",
             "2",
-            "   1a2b..3c4d  main       -> origin/main\nrejected",
+            "From remote\n   1a2b..3c4d  main       -> origin/main\nrejected",
         ),
         bash("s", "3", "git pull --rebase"),
     ];
     assert_rows("unsent", &records, &["rebase after a push\t0\t0\t"]);
+}
+
+#[test]
+fn counts_a_moved_existing_ref() {
+    for line in [
+        "   1a2b..3c4d  x -> x",
+        " + 1a2b...3c4d x -> x (forced update)",
+    ] {
+        let records = [
+            bash("s", "1", "git push origin x && gh pr create --fill"),
+            errored("s", "1", &format!("To remote\n{line}\nexists")),
+            bash("s", "2", "git rebase main"),
+        ];
+        assert_rows("moved", &records, &["rebase after a push\t1\t0\ts"]);
+    }
+}
+
+#[test]
+fn counts_no_ref_that_a_fetch_printed() {
+    let fetched =
+        "From remote\n * [new tag]         v1 -> v1\n   1a2b..3c4d  main -> upstream/main\n";
+    let rejected = "To remote\n ! [rejected]        x -> x (fetch first)\nerror: failed to push\n";
+    for said in [
+        format!("{fetched}{rejected}"),
+        format!("{rejected}{fetched}"),
+    ] {
+        let records = [
+            bash("s", "1", "git fetch --all && git push origin x"),
+            errored("s", "1", &said),
+            bash("s", "2", "git rebase main"),
+        ];
+        assert_rows("fetched", &records, &["rebase after a push\t0\t0\t"]);
+    }
 }
 
 #[test]
