@@ -1,0 +1,215 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-19T13:49:39.545Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50494305353",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50494305353",
+  "actor": "AlexisBalayre",
+  "commit_sha": "75f7ce9f0d4ec682679390151dc23c01f9ad0aed",
+  "source": "pr",
+  "pr_number": 452,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "389-399",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "small-stand-in-ignores-prior-round",
+      "description": "The small-PR stand-in passes the `claude-review`, `review` and `importants` lines whenever the head's status is still the pending small one. It never checks whether the bot has already posted a review on the PR. So when a partial round (quick or area-restricted, which never sets the status) or a round whose record failed to persist leaves that status in place, its importants are bypassed.",
+      "body": "**ready-check lets the small status stand in even when the PR already had a review round.**\n\n```rust\nlet stand_in = by_human.or_else(|| {\n    // Two PRs can share a head, so only the status posted for this one counts.\n    let small = status[\"state\"] == \"PENDING\"\n        && description.starts_with(\"Not reviewed (small): \")\n        && text(&status[\"targetUrl\"]).ends_with(&format!(\"?pr={}\", pr[\"number\"]))\n        && small_skip();\n```\n\nThe PR says a PR is still reviewed \"after an earlier round\", and the preflight's own comment says the skip applies \"Only on a PR with no round, whose importants a skip would drop\". But only the preflight enforces that, through `records.length === 0` in `tools/review/src/review-preflight.script.ts` L258, and that count comes only from records on `ci/review-metrics`. A posted round can be missing from there:\n\n- `.github/workflows/claude-code-review.yml` L874-L889: `persist-metrics` downloads the artifact with `continue-on-error: true` and skips the append when the download fails, for example when the metrics step failed after `post-review` had already posted the review.\n- L902-L912: the PUT gives up after 5 conflicting attempts.\n\n**How it happens:** a full round on head A posts `failure` with N importants, but its record never persists. The author pushes a small head B. The preflight sees no record and posts `Not reviewed (small)` with `?pr=<n>` on B. `evaluate` then passes `claude-review`, `review` (whose detail even says the PR was last reviewed on A) and `importants`, and `merge-state` excuses the pending status. Round A's importants are never checked again. Resolving the threads is all a worker needs to do to get `ready PASS`. `rounds` is built from `pr[\"reviews\"]` at L497-L507, after `stand_in` is fixed, and is only used for the `review` detail text.\n\nThe same `evaluate` drives `claude-hooks board` (`tools/hooks-rs/src/board.rs` L231-L234), which shows the PR as `ready`.\n\n(The same check also passes over a quick or area-restricted `@claude review` round on a skipped head, since `post-review.script.ts` L273-L277 leaves the status alone on a partial pass. That on its own matches the rule that a partial pass is never the verdict.)\n\n**Fix:** a legitimate small skip never follows a bot round. Compute the bot rounds from `pr[\"reviews\"]` (as at L497-L507) before `stand_in`, and add `&& rounds.is_empty()` to the `small` condition. That fixes both ready-check and board.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/75f7ce9f0d4ec682679390151dc23c01f9ad0aed/tools/hooks-rs/src/ready_check.rs#L389-L399",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "335-339",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-comment-strip",
+      "description": "Test adequacy: the `.and_then(|value| value.split('#').next())` comment strip in `small_skip_set` (ready_check.rs, in the `small_skip_set` fn) is covered by no test that would fail if it were removed.",
+      "body": "**No test would fail if the trailing-comment strip in `small_skip_set` were removed.**\n\n`Config::parse` (`tools/hooks-rs/src/common.rs` L491-L509) skips only lines that start with `#`. It does not drop a trailing `# comment`. So `REVIEW_SMALL_PR_LINES=10 # a comment` reaches `small_skip_set` as `10 # a comment`, and only `split('#')` lets `parse::<u64>()` succeed.\n\nIf the split is removed, the check fails closed: ready-check would silently refuse every small PR in a project that puts a comment after the key. The suite would stay green:\n- The `SET` fixture (`REVIEW_SMALL_PR_LINES=10 # a comment`, `tests/ready_check.rs` L381) is used only by `passes_no_small_status_posted_for_another_pr` and `passes_no_small_description_on_a_status_that_is_not_pending`. Both expect FAIL, with or without the split.\n- The only small-PR PASS test, `passes_a_small_pr_when_the_default_branch_sets_the_key` (L428), uses `export REVIEW_SMALL_PR_LINES=\"10\"`, which has no comment.\n\nThe preflight side does test its comment handling (`export ... # always`). The Rust reader has no matching test.\n\n**Fix:** give the PASS test a commented value, for example `Some(\"export REVIEW_SMALL_PR_LINES=\\\"10\\\" # small PRs\\n\")`, or add a second PASS case that uses `SET`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/75f7ce9f0d4ec682679390151dc23c01f9ad0aed/tools/hooks-rs/src/ready_check.rs#L335-L339",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "231-234",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-board-small-skip",
+      "description": "Test adequacy: the board's `small_skip` closure and `OnceLock` (board.rs 231-234, plus `small_skip: OnceLock::new()` at 642) are tested nowhere. The mutant `&|| false`, or never calling `small_skip_set`, leaves every board test green.",
+      "body": "**The board's small-PR pass has no test.**\n\nThe PR body says \"`claude-hooks ready-check` and the board pass that status\". Every small-status test is in `tools/hooks-rs/tests/ready_check.rs`, which runs only the `ready-check` subcommand. Nothing in `tools/hooks-rs/tests` (`board.rs` or any other file) sends a small status through the board.\n\nSo replacing the closure with `&|| false`, or never calling `small_skip_set`, leaves every test green. The board would then show `ready FAIL [claude-review,review,importants]` for a small PR that `ready-check` passes, and nothing would catch the disagreement. The rule that the profile is read once per board run (the `OnceLock`) has no test either.\n\n**Fix:** add a board test like `marks_a_reviewed_head_with_a_failed_status_as_no_verdict`: a head whose status is `PENDING` / `Not reviewed (small): 2 changed lines` with a `targetUrl` ending in `?pr=<n>`, plus a `profile.json` that sets the key, and assert the row does not fail `claude-review`. Then run the same PR with no profile and assert the row does fail it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/75f7ce9f0d4ec682679390151dc23c01f9ad0aed/tools/hooks-rs/src/board.rs#L231-L234",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "59-60",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "author-named-files-count-zero",
+      "description": "Further case of the limit `.claude/project.env` declares (\"Lockfiles, minified files and GENERATED_PATHS_REGEX paths count no line\"): the author picks file names, so a hand-written 5000-line `src/payload.min.js` (or new code under a generated path, or a `*-lock.json` used as config) plus a one-line import counts as 1 changed line, gets `Not reviewed (small)` and passes ready-check. Consider letting only real lockfile basenames count zero in this count and reviewing any other skipped path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "10",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "never-small-misses-review-tooling",
+      "description": "The built-in never-small list covers `tools/hooks-rs/` but not the review's own code and instructions (`tools/review/`, `plugins/review/`, and arguably `.gitattributes`), which the workflow loads from the base branch on every run. A sub-threshold PR to `opt-ins.utils.ts` or `REVIEW.md` is skipped and, once merged, weakens every later review. Issue #394 names the default as the four built-ins, so this is the owner's call; adding them costs nothing where they don't exist.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "119-138",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unset-key-warns",
+      "description": "`skipSmallPr` reads the default branch's `.claude/project.env` with a plain `git show` and runs both diffs before checking the key, so a repository with no profile (supported, per `docs/how-to/use-the-ci-review.md`) logs \"could not size the PR against REVIEW_SMALL_PR_LINES; reviewing it\" on every first round, and so can a very large PR whose `--raw` output passes execFileSync's 1 MB buffer. Reading the profile behind a `gitOk(\"cat-file\", \"-e\", …)` guard, as the base-profile read lower in the file does, and checking the key before diffing, removes the false warning.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "3-6",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The JSDoc block (\"The review's opt-ins, each off unless its key is set…\") is attached to no symbol and acts as a file-header banner, which `core.md` §Comments rules out (\"no file-header banners\"). Its real WHY (only the default branch is read, so a PR or its base cannot switch its own review off) belongs on `setting` or `smallPrLines`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/README.md",
+      "line": "31",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "readme-omits-uncountable-changes",
+      "description": "The `review-preflight.script.ts` row lists the never-small paths but not that a PR the count cannot size (a binary, an empty file, a mode change, a link or submodule, a rename touching a never-small path, an unparseable `REVIEW_NEVER_SMALL_PATHS`) is also reviewed; `smallPrLines`'s comment says so, the README and `project.env` do not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/package-standalone.test.ts",
+      "line": "9-26",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "hooks-rs-in-portable-package",
+      "description": "Hardcoding `tools\\/hooks-rs` in `NEVER_SMALL` (opt-ins.utils.ts) is what forces the new `EXCEPTIONS` map and filter rewrite in this standalone check, plus a second excusal for the test case. Setting `REVIEW_NEVER_SMALL_PATHS='^tools/hooks-rs/'` in this repo's `.claude/project.env` instead keeps the package portable with the same protection (about -14 +1 lines). This conflicts with issue #394's stated default list, so it is the owner's call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/small-pr-skip.test.ts",
+      "line": "150-160",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "small-pr-untested-inputs",
+      "description": "Untested inputs of `smallPrLines`: a new executable file (mode 100755, the second `REGULAR_FILE` entry; removing it passes the suite), a submodule or type change (they share the symlink's branch), and a small PR on the `synchronize` trigger (every skip case uses `opened`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "365-482",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "cross-language-status-contract",
+      "description": "The `Not reviewed (small): ` description and the `?pr=<n>` link are written by `review-preflight.script.ts` and read by `ready_check.rs`, and each side's tests hard-code their own copy of the string. A wording change on one side passes both suites. A shared fixture, or at least a comment on each side naming the other, would pin the contract.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "372-374, 389-395",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "status-creator-unchecked",
+      "description": "ready-check trusts the newest `claude-review` status on the head without checking who posted it, so a same-repo PR's own workflow with `statuses: write` could post a passing status after the real review. That was already possible with a forged SUCCESS verdict. With the opt-in on, a forged pending `Not reviewed (small)` with `?pr=<n>` is one more route, but it needs no new ability. A fork PR's token is read-only.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.390704400000002,
+  "duration_ms": 443221,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 23919,
+    "cache_read": 352896,
+    "cache_creation": 71450,
+    "total": 448279
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 198,
+      "output": 124601,
+      "cache_read": 4026564,
+      "cache_creation": 455349,
+      "cost_usd": 5.7892198
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 72,
+      "output": 15361,
+      "cache_read": 721556,
+      "cache_creation": 150230,
+      "cost_usd": 0.6014846000000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 452 -- tools/review/src tools/review/test/integration/small-pr-skip.test.ts .claude/project.env"
+    }
+  ]
+}
