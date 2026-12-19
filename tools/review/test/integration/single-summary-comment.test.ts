@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SUMMARY_MARKER } from "@src/summary-comment.utils";
+import { SUMMARY_MARKER, summaryBody } from "@src/summary-comment.utils";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
@@ -33,11 +33,13 @@ const verdict = (findings: ReturnType<typeof finding>[]) =>
 
 /**
  * Runs the poster with `gh` stubbed to log each call as `<arguments> <stdin>`, to list `comments`
- * as the pull request's, and to refuse the calls that match `refuse`.
+ * (the bot's unless `by` says otherwise) through the call's own `--jq` filter as the pull request's,
+ * and to refuse the calls that match `refuse`.
  */
-function post(env: Record<string, string> = {}, comments: { id: number; body: string }[] = [], refuse = "") {
+function post(env: Record<string, string> = {}, comments: { id: number; body: string; by?: string }[] = [], refuse = "") {
   const dir = mkdtempSync(join(tmpdir(), "review-summary-"));
-  writeFileSync(join(dir, "listed"), comments.map((comment) => `${JSON.stringify(comment)}\n`).join(""));
+  const listed = comments.map(({ by, ...comment }) => ({ ...comment, user: { login: by ?? "github-actions[bot]" } }));
+  writeFileSync(join(dir, "listed"), JSON.stringify(listed));
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
@@ -46,7 +48,9 @@ input=
 case "$*" in *--input*) input=$(cat) ;; esac
 printf '%s %s\\n' "$*" "$input" >> "$dir/gh.log"
 if [ -n "$REFUSE" ] && printf '%s %s' "$*" "$input" | grep -qE -- "$REFUSE"; then exit 1; fi
-case "$*" in *--paginate*) cat "$dir/listed" ;; *) echo '{}' ;; esac
+case "$*" in *--paginate*) ;; *) echo '{}'; exit ;; esac
+while [ "$1" != --jq ]; do shift; done
+jq -c "$2" "$dir/listed"
 `,
   );
   chmodSync(join(dir, "gh"), 0o755);
@@ -131,6 +135,37 @@ describe("the review's one summary comment", () => {
     expect(run.edited[0]).not.toContain("the last full verdict");
   });
 
+  it("edits the newest of the bot's summary comments", () => {
+    const newer = { id: 7, body: earlier.body.replace('"round":1', '"round":3') };
+    const run = post({}, [{ ...earlier, id: 5 }, newer]);
+    expect(record(run.edited[0]).round).toBe(4);
+  });
+
+  it("leaves alone a summary comment someone else wrote", () => {
+    const run = post({}, [{ ...earlier, by: "someone" }]);
+    expect(run.edited).toEqual([]);
+    expect(record(run.created[0]).round).toBe(1);
+  });
+
+  it("keeps a full verdict it wrote itself through a partial pass", () => {
+    const run = post({ REVIEW_PARTIAL: "true" }, [{ id: 7, body: post().created[0] }]);
+    expect(run.edited[0]).toMatch(/<!-- full-pass -->\nNo issues found\.[\s\S]*<!-- \/full-pass -->/);
+  });
+
+  // The crate's tests read the same file, so the poster and `ready-check` cannot drift apart.
+  it("writes the record ready-check reads", () => {
+    const body = summaryBody(null, {
+      heading: "## Claude code review",
+      lines: ["No issues found."],
+      runUrl: "https://example.test/run",
+      sha: "abcdef1234567890abcdef1234567890abcdef12",
+      at: new Date("2026-10-29T10:00:00.500Z"),
+      partial: false,
+    });
+    const fixture = resolve(PACKAGE_DIR, "../hooks-rs/tests/fixtures/summary-comment.txt");
+    expect(`${body}\n`).toBe(readFileSync(fixture, "utf8"));
+  });
+
   it("keeps the last full verdict through a partial pass, which sets no status", () => {
     const run = post({ REVIEW_PARTIAL: "true" }, [earlier]);
     expect(run.edited[0]).toContain("### Latest pass (partial)");
@@ -139,9 +174,9 @@ describe("the review's one summary comment", () => {
     expect(run.calls.join("\n")).not.toContain("statuses/");
   });
 
-  it("leaves the inline comments to a review with no body", () => {
+  it("leaves the inline comments to a review whose body ready-check counts as no round", () => {
     const run = post({ REVIEW_STRUCTURED_OUTPUT: verdict([finding("breaks")]) });
-    expect(run.reviews).toEqual([""]);
+    expect(run.reviews).toEqual(["Important findings of this round, on the diff."]);
     expect(run.created[0]).toContain("1 important finding on the diff.");
     expect(run.calls.join("\n")).toContain('"description":"1 important finding(s)"');
   });

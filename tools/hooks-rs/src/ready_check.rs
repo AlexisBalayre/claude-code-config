@@ -480,7 +480,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
 
     // A round is counted by the record of the poster's summary comment, or, when the comment
     // could not be written, by a bot review whose body opens with the poster's heading: the
-    // reviews that only carry inline comments have an empty body. The comment can be older than
+    // reviews that only carry inline comments do not open with it. The comment can be older than
     // the last 100 comments, or newer than the first 100, so both ends are read.
     let mut rounds: Vec<(String, String)> = pr["reviews"]
         .as_array()

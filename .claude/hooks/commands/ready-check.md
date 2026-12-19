@@ -7,9 +7,10 @@ A PR passes when:
   Two runs side by side both count, as do the runs of two events (`push` and `pull_request`), and a skipped run replaces none.
   A head with more than 100 checks fails, since only the first 100 are read.
   A failed `PR size` on a branch the `size-waiver` file lists is left out (with a `WARN` line);
-- the `claude-review` status of the head commit is a success that counts no important finding, and the newest posted review is on that commit.
+- the `claude-review` status of the head commit is a success that counts no important finding, and the newest review round is on that commit.
+  A round is the record on the second line of the poster's summary comment (read among the first and last 100 comments, and ignored when someone other than the bot wrote or last edited it), or, when the comment could not be written, a posted review that opens with the poster's heading.
   The count is the text after the last `; ` of the status description (the whole description when it holds none), so a verdict CI kept from an earlier head (`Verdict kept from <sha>; 2 important finding(s)`) counts its importants.
-  A success `Verdict kept from <sha>; …` also covers the review line when `<sha>` is the commit of the newest posted review: CI keeps a verdict on a head it posts no review on, and `board` does not call that head stale. A kept verdict that names an older round fails the line; a `@claude review` comment runs a new one.
+  A success `Verdict kept from <sha>; …` also covers the review line when `<sha>` is the commit of the newest review round: CI keeps a verdict on a head it runs no round on, and `board` does not call that head stale. A kept verdict that names an older round fails the line; a `@claude review` comment runs a new one.
   Without a success there, the `claude-review`, `review` and `importants` lines also pass, and say so, on a PR comment whose whole text is `/approve <full 40-character head id>` in lowercase, from a user (never a bot) who is its owner, a member or a collaborator, among the newest 100 comments; that comment also excuses a `claude-review` status that makes the merge state `UNSTABLE`.
   A failing `review` line then prints the comment to post;
 - every review thread is resolved;

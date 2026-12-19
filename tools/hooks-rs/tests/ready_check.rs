@@ -591,6 +591,34 @@ fn reads_a_round_that_left_only_its_summary_comment() {
     }
 }
 
+// The poster's own tests hold its output to the same file.
+#[test]
+fn reads_the_record_the_poster_writes() {
+    let mut written = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
+    written["body"] = json!(include_str!("fixtures/summary-comment.txt"));
+    let mut fixture = ReadyCheck::new("rc-summary-written");
+    fixture.pr["reviews"] = json!([]);
+    fixture.state["data"]["repository"]["pullRequest"]["comments"] = json!({"nodes": [written]});
+    assert_eq!(
+        fixture.rows("review"),
+        ["PASS review: reviewed at 2026-10-29T10:00:00Z, on the head commit"]
+    );
+}
+
+// The canned reply holds these fields whatever the query asks for.
+#[test]
+fn asks_both_ends_of_the_comments_for_their_last_editor() {
+    let fixture = ReadyCheck::new("rc-summary-query");
+    fixture.rows("review");
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the calls");
+    for asked in [
+        "comments(last:100){nodes{body authorAssociation author{__typename login} editor{login}}}",
+        "opening:comments(first:100){nodes{body author{__typename login} editor{login}}}",
+    ] {
+        assert!(calls.contains(asked), "{calls}");
+    }
+}
+
 #[test]
 fn takes_the_later_of_the_summary_record_and_a_headed_review() {
     let mut fixture = ReadyCheck::new("rc-summary-newest");
@@ -614,7 +642,12 @@ fn ignores_a_summary_record_the_poster_did_not_write_or_last_edit() {
     edited["editor"] = json!({"login": "someone"});
     let mut unmarked = real.clone();
     unmarked["body"] = json!(format!("quoted:\n{}", real["body"].as_str().unwrap()));
-    for comment in [by_user, by_other_bot, edited, unmarked] {
+    let mut other_marker = real.clone();
+    other_marker["body"] = json!(real["body"]
+        .as_str()
+        .unwrap()
+        .replace("claude-review-summary", "another-comment"));
+    for comment in [by_user, by_other_bot, edited, unmarked, other_marker] {
         let mut fixture = ReadyCheck::new("rc-summary-forged");
         fixture.pr["reviews"] = json!([]);
         fixture.state["data"]["repository"]["pullRequest"]["comments"] =

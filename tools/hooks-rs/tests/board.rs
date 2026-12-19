@@ -374,6 +374,9 @@ fn counts_the_round_a_summary_comment_records_beside_the_headed_reviews() {
             fixture.head
         ),
     }]});
+    // Under 100 comments, both ends of the list hold the summary.
+    state["data"]["repository"]["pullRequest"]["opening"] =
+        state["data"]["repository"]["pullRequest"]["comments"].clone();
     fixture.serve(&[pr], &state);
     let row = fixture.row("#1 ");
     assert!(row.contains("| review r3, 0 important |"), "{row}");

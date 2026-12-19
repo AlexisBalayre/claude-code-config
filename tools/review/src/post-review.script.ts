@@ -32,6 +32,9 @@ import { type Round, SUMMARY_FILTER, summaryBody, summaryComment } from "./summa
  */
 
 const REVIEW_HEADING = "## Claude code review";
+// GitHub requires a body on a `COMMENT` review. It must not open with the
+// heading, by which `ready-check` counts a review as a round.
+const INLINE_REVIEW_BODY = "Important findings of this round, on the diff.";
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -273,7 +276,7 @@ function main(): void {
     let rejected: Finding[] = [];
     if (anchored.length > 0) {
       try {
-        postReview(repository, prNumber, "", anchored);
+        postReview(repository, prNumber, INLINE_REVIEW_BODY, anchored);
       } catch {
         // The reviews endpoint is all-or-nothing on positions, so one anchor GitHub
         // disagrees with (the head moved after our checkout) would cost every
