@@ -1,0 +1,216 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const WORKFLOW = readFileSync(resolve(import.meta.dirname, "../../../../.github/workflows/review-retro.yml"), "utf8");
+/** Without the comment lines, which name what the workflow must not do. */
+const CODE = WORKFLOW.replace(/^ *#.*\n/gm, "");
+
+const jobs = Object.fromEntries(
+  CODE.split("\njobs:\n")[1]!
+    .split(/\n(?= {2}[a-z-]+:\n)/)
+    .map((block) => [/^ {2}([a-z-]+):$/m.exec(block)![1]!, block]),
+);
+
+/** The script of the named step's `run: |` block, as the runner would get it. */
+function script(name: string): string {
+  const body = new RegExp(`- name: ${name}\\n[\\s\\S]*?\\n {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`).exec(CODE)?.[1];
+  if (!body) throw new Error(`no run block in ${name}`);
+  return body.replace(/^ {10}/gm, "");
+}
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@t",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@t",
+};
+
+function git(cwd: string, args: string[], env: Record<string, string> = {}): string {
+  return execFileSync("git", args, { cwd, env: { ...GIT_ENV, ...env }, encoding: "utf8" }).trim();
+}
+
+function write(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+
+const date = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00Z`;
+const epoch = (day: number) => String(Date.parse(date(day)) / 1000);
+
+function commit(repo: string, day: number): void {
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "--allow-empty", "-m", "c"], { GIT_COMMITTER_DATE: date(day) });
+}
+
+/** A checkout whose metrics branch holds its `init` commit, then one record per `[day, pr_number]`. */
+function checkout(records: [number, number | null][] | null, initDay = 1): string {
+  const repo = mkdtempSync(join(tmpdir(), "retro-"));
+  git(repo, ["init", "-q", "-b", "main"]);
+  commit(repo, initDay);
+  if (records === null) return repo;
+  for (const [day, pr_number] of records) {
+    write(join(repo, `records/${day}.json`), JSON.stringify({ pr_number }));
+    commit(repo, day);
+  }
+  git(repo, ["update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD"]);
+  return repo;
+}
+
+type Pr = { day: number; state?: string; title?: string };
+
+/** Runs a step as the runner would, with a `gh` that answers from `prs` and `runs`. */
+function step(name: string, cwd: string, env: Record<string, string>, prs: Pr[] = [], runs: number[] = []) {
+  const stub = mkdtempSync(join(tmpdir(), "gh-"));
+  write(
+    join(stub, "prs.json"),
+    JSON.stringify(
+      prs.map(({ day, state = "MERGED", title = "chore: x [review-retro]" }) => ({ title, state, createdAt: date(day) })),
+    ),
+  );
+  write(join(stub, "runs.json"), JSON.stringify(runs.map((day) => ({ createdAt: date(day) }))));
+  writeFileSync(
+    join(stub, "gh"),
+    `#!/bin/sh
+case "$1 $2" in
+  "pr list") cat "${stub}/prs.json" ;;
+  "run list") cat "${stub}/runs.json" ;;
+  "api graphql") echo '{}' ;;
+  "pr create") echo "$@" >"${stub}/created" ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const output = join(stub, "output");
+  const result = spawnSync("bash", ["-eo", "pipefail", "-c", script(name)], {
+    cwd,
+    env: { ...GIT_ENV, PATH: `${stub}:${process.env.PATH}`, GITHUB_OUTPUT: output, ...env },
+    encoding: "utf8",
+  });
+  return {
+    status: result.status,
+    stderr: result.stderr,
+    output: existsSync(output) ? readFileSync(output, "utf8") : "",
+    created: existsSync(join(stub, "created")),
+  };
+}
+
+describe("the retro's gate", () => {
+  const gate = (repo: string, prs: Pr[], runs: number[]) => {
+    const result = step("Decide whether there is something to mine", repo, {}, prs, runs);
+    expect(result.status, result.stderr).toBe(0);
+    return /^run=(.*)$/m.exec(result.output)?.[1];
+  };
+
+  it.each<[string, number[], Pr[], number[], string]>([
+    ["no record newer than the last retro PR", [3], [{ day: 4 }], [], "false"],
+    ["no record newer than the last run", [3], [{ day: 2 }], [4], "false"],
+    ["a record newer than both", [5], [{ day: 2 }], [4], "true"],
+    ["no retro yet", [3], [], [], "true"],
+    ["a retro PR still open", [5], [{ day: 2, state: "OPEN" }], [], "false"],
+    ["a later PR without the tag in its title", [5], [{ day: 6, title: "review retro notes" }], [], "true"],
+  ])("with %s", (_, days, prs, runs, run) => {
+    expect(gate(checkout(days.map((day) => [day, 1])), prs, runs)).toBe(run);
+  });
+
+  it("skips a metrics branch that holds no record, or no branch at all", () => {
+    expect(gate(checkout([], 9), [], [])).toBe("false");
+    expect(gate(checkout(null), [], [])).toBe("false");
+  });
+
+  it("is the only way to the model", () => {
+    expect(jobs.retro).toContain("needs: gate\n    if: needs.gate.outputs.run == 'true'\n");
+    expect(CODE.match(/uses: anthropics\//g)).toHaveLength(1);
+    expect(jobs.retro).toContain("uses: anthropics/");
+  });
+});
+
+describe("the retro's evidence", () => {
+  it.each([
+    ["0", ["2.json", "5.json", "6.json"], ["10.json", "11.json"]],
+    [epoch(4), ["5.json", "6.json"], ["11.json"]],
+  ])("holds the records since %s and each of their PRs once", (since, records, prs) => {
+    const repo = checkout([
+      [2, 10],
+      [5, 11],
+      [6, null],
+    ]);
+    // Beside the checkout's own files, which a runner's clone does not have on its default branch.
+    const work = mkdtempSync(join(tmpdir(), "evidence-"));
+    git(work, ["clone", "-q", "--no-checkout", repo, "."]);
+    git(work, ["update-ref", "refs/remotes/origin/ci/review-metrics", "origin/main"]);
+    const result = step("Collect the evidence", work, { SINCE: since, GITHUB_REPOSITORY: "o/r" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readdirSync(join(work, ".review-retro/records")).sort()).toEqual(records);
+    expect(readdirSync(join(work, ".review-retro/prs")).sort()).toEqual(prs);
+  });
+});
+
+describe("the retro's write access", () => {
+  it("is held by the job without the model, and only there", () => {
+    expect(CODE).toContain("\npermissions: {}\n");
+    const scopes = Object.fromEntries(
+      Object.entries(jobs).map(([job, block]) => [
+        job,
+        Object.fromEntries([...block.matchAll(/^ {6}([a-z-]+): (read|write)$/gm)].map(([, s, level]) => [s, level])),
+      ]),
+    );
+    expect(scopes).toEqual({
+      gate: { actions: "read", contents: "read", "pull-requests": "read" },
+      retro: { contents: "read", "pull-requests": "read" },
+      "open-pr": { contents: "write", "pull-requests": "write" },
+    });
+  });
+
+  it("gives the model file tools only", () => {
+    const args = /claude_args: \|\n((?: {12}.*\n)+)/.exec(jobs.retro!)![1]!;
+    expect(args.trim().split("\n").map((line) => line.trim()).filter((line) => !line.startsWith("--json-schema"))).toEqual([
+      '--model "claude-opus-5-5"',
+      "--permission-mode dontAsk",
+      '--tools "Read,Glob,Grep,Edit,Write"',
+      '--allowedTools "Edit(./plugins/review/**),Edit(./tools/review/**)"',
+      '--disallowedTools "Read(./.git/**),Read(//proc/**),Read(//sys/**)"',
+      "--setting-sources user",
+      "--strict-mcp-config",
+    ]);
+  });
+
+  it("pushes one new branch and merges nothing", () => {
+    expect(CODE.match(/git push.*|gh pr merge.*|--force.*|\/merges?\b.*/g)).toEqual([
+      'git push origin "HEAD:refs/heads/$branch"',
+    ]);
+    expect(script("Open the pull request")).toContain('branch="feature/review-retro-$GITHUB_RUN_ID"');
+  });
+
+  it.each([
+    ["plugins/review/a.md", true],
+    [".github/workflows/a.yml", false],
+  ])("opens a PR for a patch to %s: %s", (path, opens) => {
+    const repo = checkout(null);
+    const origin = mkdtempSync(join(tmpdir(), "origin-"));
+    git(origin, ["init", "-q", "--bare"]);
+    git(repo, ["remote", "add", "origin", origin]);
+    const temp = mkdtempSync(join(tmpdir(), "temp-"));
+    write(join(repo, path), "x\n");
+    git(repo, ["add", "-A"]);
+    write(join(temp, "retro/retro.patch"), `${git(repo, ["diff", "--cached", "--binary"])}\n`);
+    git(repo, ["reset", "-q", "--hard"]);
+
+    const result = step("Open the pull request", repo, {
+      RUNNER_TEMP: temp,
+      GITHUB_RUN_ID: "7",
+      GITHUB_REPOSITORY: "o/r",
+      DEFAULT_BRANCH: "main",
+      VERDICT: JSON.stringify({ summary: "tighten a brief", body: "why" }),
+    });
+    expect(result.status === 0, result.stderr).toBe(opens);
+    expect(result.created).toBe(opens);
+    expect(git(origin, ["branch", "--list", "feature/*"])).toBe(opens ? "feature/review-retro-7" : "");
+  });
+});

@@ -33,8 +33,8 @@ jobs:
           persist-credentials: false
 
       # A push to the trunk always runs the suite. A PR runs it when it touches the tooling, this
-      # workflow, the review workflow or its caller's how-to, judged against the merge base with the
-      # base branch.
+      # workflow, the review or retro workflow or the caller's how-to, judged against the merge base
+      # with the base branch.
       - name: Does the change touch tools/review or a file its tests read
         id: changed
         env:
@@ -47,7 +47,7 @@ jobs:
             exit 0
           fi
           head=$(git rev-parse HEAD^2)
-          if git diff --quiet "refs/remotes/origin/$BASE_REF...$head" -- tools/review .github/workflows/review-tooling.yml .github/workflows/claude-code-review.yml docs/how-to/use-the-ci-review.md; then
+          if git diff --quiet "refs/remotes/origin/$BASE_REF...$head" -- tools/review .github/workflows/review-tooling.yml .github/workflows/claude-code-review.yml .github/workflows/review-retro.yml docs/how-to/use-the-ci-review.md; then
             echo "The PR leaves tools/review and the files its tests read alone: install, typecheck and tests skipped."
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
