@@ -97,7 +97,7 @@ esac
   spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/review-preflight.script.ts")], {
     cwd: PACKAGE_DIR,
     encoding: "utf8",
-    timeout: 10_000,
+    timeout: 60_000,
     env: {
       ...process.env,
       ...GIT_ENV,
@@ -127,7 +127,9 @@ esac
 
 const REVIEWED = { skip: false, reviews: true, posts: [] };
 
-describe("a PR under REVIEW_SMALL_PR_LINES", () => {
+// Each case spawns git and the preflight, which a loaded machine stretches past
+// vitest's 5 s default.
+describe("a PR under REVIEW_SMALL_PR_LINES", { timeout: 90_000 }, () => {
   it("gets a pending status that says so, and no model review", () => {
     const run = preflight({});
     expect(run.skip).toBe(true);
