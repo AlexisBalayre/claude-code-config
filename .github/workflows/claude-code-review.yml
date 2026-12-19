@@ -658,7 +658,7 @@ jobs:
             {"env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "DISABLE_AUTOUPDATER": "1"}}
           # Orchestrator model only: it names each reviewer's model and effort on
           # the Agent call (SKILL.md §4), as aliases the env above pins. It runs
-          # Sonnet with an Opus advisor it calls once before consolidating (§6),
+          # Sonnet with an Opus advisor it calls at most once, before consolidating (§6),
           # at high effort only when a comment asks for a deep review. The metrics
           # step records a reviewer under the floor and a skipped advisor call.
           # The permission rules live in the managed settings locked above, which

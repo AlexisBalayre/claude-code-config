@@ -229,11 +229,12 @@ export function reviewableChanges(
 
 // Read by an agent as instructions, whatever the extension says: never docs or tests alone.
 const INSTRUCTIONS =
-  /(^|\/)(\.claude|\.github)\/|(^|\/)(\.agents|\.codex|\.cursor|\.windsurf|\.gemini|skills|agents|commands|docs\/conventions)\/.*\.mdx?$|(^|\/)(claude(\.local)?|agents[^/]*|gemini|skill|review|review-manifest)\.md$/i;
+  /(^|\/)(\.claude|\.github)\/|(^|\/)(\.agents|\.codex|\.cursor|\.windsurf|\.gemini|skills|agents|commands|docs\/(conventions|adr))\/.*\.mdx?$|(^|\/)(claude(\.local)?|agents[^/]*|gemini|skill|review|review-manifest)\.md$/i;
 const PROSE = /\.(md|mdx|rst|adoc)$/i;
 // A test by its name, or test data by its directory; a helper or a config beside them is neither.
+// The name counts on source files alone: an API spec or a test compose file is not a test.
 const TEST =
-  /(\.(test|spec)\.[a-z]+|_test\.[a-z]+|\.snap)$|(^|\/)test_[^/]*\.py$|(^|\/)tests\/.*\.rs$|(^|\/)(testdata|(tests?|__tests__)\/(.*\/)?fixtures?)\/(.*\/)?(?!(package|tsconfig[^/]*)\.json$)[^/]*\.(json|jsonl|ya?ml|csv|txt|xml|html)$/;
+  /((\.(test|spec)|_test)\.([cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|cs|php|exs?|c|cc|cpp)|\.snap)$|(^|\/)test_[^/]*\.py$|(^|\/)tests\/.*\.rs$|(^|\/)(testdata|(tests?|__tests__)\/(.*\/)?fixtures?)\/(.*\/)?(?!(package|tsconfig[^/]*)\.json$)[^/]*\.(json|jsonl|ya?ml|csv|txt|xml|html)$/;
 
 export type DiffType = "docs-only" | "tests-only" | "mixed";
 

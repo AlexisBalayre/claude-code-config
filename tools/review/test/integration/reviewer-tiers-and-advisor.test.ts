@@ -42,8 +42,10 @@ const assistant = (block: object, parent: string | null = null) => ({
 const advisorCall = (id: string) => ({ type: "server_tool_use", id, name: "advisor", input: {} });
 const result = { type: "result", subtype: "success", total_cost_usd: 1 };
 
+const descriptions = (issues: { description: string }[]) => issues.map((issue) => issue.description);
+
 /** The record `review-metrics.script.ts` writes for `verdict` over an execution log holding `messages`. */
-function record(messages: object[]) {
+function record(messages: object[], { summary = {}, env = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "review-tiers-"));
   const execution = join(dir, "execution.json");
   writeFileSync(execution, JSON.stringify(messages));
@@ -55,10 +57,11 @@ function record(messages: object[]) {
     env: {
       ...inherited,
       REVIEW_STEP_OUTCOME: "success",
-      REVIEW_STRUCTURED_OUTPUT: verdict,
+      REVIEW_STRUCTURED_OUTPUT: JSON.stringify({ ...JSON.parse(verdict), ...summary }),
       REVIEW_EXECUTION_FILE: execution,
       REVIEW_DIFF_TYPE: "mixed",
       REVIEW_METRICS_OUTPUT: output,
+      ...env,
     },
   });
   return JSON.parse(readFileSync(output, "utf8"));
@@ -70,6 +73,7 @@ describe("the record of a round's tiers and advisor calls", () => {
       assistant(advisorCall("srvtoolu_1")),
       assistant(advisorCall("srvtoolu_1")),
       assistant(advisorCall("srvtoolu_2"), "toolu_reviewer"),
+      assistant({ type: "server_tool_use", id: "srvtoolu_3", name: "web_search", input: {} }),
       result,
     ];
     expect(record(messages).advisor_calls).toBe(1);
@@ -84,9 +88,32 @@ describe("the record of a round's tiers and advisor calls", () => {
       is_error: false,
       incomplete_reason: null,
     });
-    expect(written.process_issues.map((issue: { description: string }) => issue.description)).toEqual([
+    expect(descriptions(written.process_issues)).toEqual([
       "correctness ran on sonnet at medium, below the Opus medium floor for a mixed diff: small",
       "no advisor call before consolidating 1 important finding(s)",
+    ]);
+  });
+
+  it("types the round by the preflight's Diff type, not the model's echo", () => {
+    const written = record([result], { summary: { diff_type: "docs-only" } });
+    expect(written.diff_type).toBe("mixed");
+    expect(descriptions(written.process_issues)).toContain(
+      "diff_type says docs-only where the preflight's Diff type line said mixed",
+    );
+  });
+
+  it("keeps the model's own process issues ahead of its own checks'", () => {
+    const own = { component: "orchestrator", description: "no compiler in the checkout" };
+    const written = record([result], { summary: { process_issues: [own] } });
+    expect(written.process_issues[0]).toEqual(own);
+    expect(written.process_issues).toHaveLength(3);
+  });
+
+  it("claims no advisor count, and no skipped call, without an execution log", () => {
+    const written = record([result], { env: { REVIEW_EXECUTION_FILE: "/nonexistent" } });
+    expect(written.advisor_calls).toBeNull();
+    expect(descriptions(written.process_issues)).toEqual([
+      "correctness ran on sonnet at medium, below the Opus medium floor for a mixed diff: small",
     ]);
   });
 });
