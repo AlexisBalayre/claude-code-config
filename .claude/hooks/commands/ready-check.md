@@ -12,7 +12,7 @@ A PR passes when:
   A success `Verdict kept from <sha>; …` also covers the review line when `<sha>` is the commit of the newest posted review: CI keeps a verdict on a head it posts no review on, and `board` does not call that head stale. A kept verdict that names an older round fails the line; a `@claude review` comment runs a new one.
   Without a success there, the `claude-review`, `review` and `importants` lines also pass, and say so, on a PR comment whose whole text is `/approve <full 40-character head id>` in lowercase, from a user (never a bot) who is its owner, a member or a collaborator, among the newest 100 comments; that comment also excuses a `claude-review` status that makes the merge state `UNSTABLE`.
   A failing `review` line then prints the comment to post.
-  The same three lines, and that merge state, also pass on a pending `Not reviewed (small): …` status posted for this PR (its link ends with `?pr=<number>`) while the default branch's `.claude/project.env` sets `REVIEW_SMALL_PR_LINES`, which costs one more `gh` call on such a head;
+  The same three lines, and that merge state, also pass on a pending `Not reviewed (small): …` status posted for this PR (its link ends with `?pr=<number>`), on a PR with no review round posted, while the default branch's `.claude/project.env` sets `REVIEW_SMALL_PR_LINES`, which costs one more `gh` call on such a head;
 - every review thread is resolved;
 - the merge state is `CLEAN`, or `UNSTABLE` while the check runs are green and no commit status is red;
 - the body holds the layout of the `pr-description` template, and neither the title nor the body holds an em or en dash.
