@@ -1258,12 +1258,32 @@ pub fn run(args: &[String]) {
     let mcp_file = launch.join(format!("{name}.mcp.json"));
     write_private(&mcp_file, &mcp_config)
         .unwrap_or_else(|error| refuse(&format!("{}: {error}", mcp_file.display())));
+    // A set tracker tool means the ticket lives in that tracker: the GitHub issue of the same
+    // number is another's, and the prompt must not send the worker to it.
+    let tool = config.get("WORKER_TRACKER_TOOL");
+    let ticket = (!tool.trim().is_empty())
+        .then(|| format!("{}{issue}", config.get("WORKER_TRACKER_ID_PREFIX").trim()));
+    let (reference, short, comment) = match &ticket {
+        Some(ticket) => (
+            format!("the tracker ticket `{ticket}`: read it with the tracker's MCP tools. It is not GitHub issue #{issue}: run no `gh issue` call on that number and write no `#{issue}`, since a closing keyword would close an unrelated issue. Wherever this prompt says the issue, it means that ticket"),
+            format!("ticket {ticket}"),
+            format!("write to your ticket only with `{}`, naming it `{ticket}`; any other write to it takes the grant route", tool.trim()),
+        ),
+        None => (
+            format!("#{issue} (`gh issue view {issue} -R {repo}`)"),
+            format!("issue #{issue}"),
+            format!("a comment on your issue goes inline and names the repository: `gh issue comment {issue} -R {repo} --body '<text>'` needs no grant"),
+        ),
+    };
     write_or_refuse(
         &prompt_file,
         &prompt
             .replace("@AGENT_WORK@", &work)
             .replace("@WORKER@", name)
             .replace("@LEAD@", &lead)
+            .replace("@TICKET@", &reference)
+            .replace("@TICKET_NAME@", &short)
+            .replace("@TICKET_COMMENT@", &comment)
             .replace("@ISSUE@", issue)
             .replace("@WORKTREE@", start.strip_prefix(&trees).unwrap_or(&key))
             .replace("@REPO@", &repo),
@@ -1304,7 +1324,7 @@ pub fn run(args: &[String]) {
         .args(["claude", "--name", name])
         // A system prompt alone starts no turn. The first message sits between two single-value
         // options: after a variadic one such as --mcp-config, claude would read it as a value.
-        .arg(format!("Start on issue #{issue}: read it and your newest handoff if there is one, then follow your standing instructions."))
+        .arg(format!("Start on {short}: read it and your newest handoff if there is one, then follow your standing instructions."))
         .arg("--append-system-prompt-file")
         .arg(&prompt_file)
         .args(["--strict-mcp-config", "--mcp-config"])
@@ -1392,8 +1412,8 @@ pub fn run(args: &[String]) {
     }
     println!("{name}: started in {start}, pane {pane}");
     // Read once, here: the `w` tree that shows it opens with no network call.
-    // A tracker that is not GitHub's passes its ticket's title in --title.
-    let found = title.map_or_else(
+    // A tracker that is not GitHub's passes its ticket's title in --title, or shows its id.
+    let found = title.or(ticket).map_or_else(
         || {
             let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
             // gh runs git to pick the repository, and the worker is already live: hold that git

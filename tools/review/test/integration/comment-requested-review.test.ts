@@ -26,6 +26,7 @@ const IMPORTANT = {
   area: "correctness",
   confidence: "high",
   tag: "important",
+  rule: null,
   description: "the description",
   body: null,
   suggestion: null,

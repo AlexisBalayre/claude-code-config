@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { incompleteReason, noVerdictReason } from "@src/review-completeness.utils";
 import type { ReviewSummary } from "@src/review-metrics.schemas";
 import { describe, expect, it } from "vitest";
@@ -68,6 +71,7 @@ describe("incompleteReason", () => {
           area: "correctness",
           confidence: "high",
           tag: "nit",
+          rule: null,
           description: "a nit",
           body: null,
           suggestion: null,
@@ -109,6 +113,44 @@ describe("noVerdictReason", () => {
     expect(noVerdictReason(summary(), "cancelled")).toBe(
       "Not reviewed: the review step's outcome was cancelled; re-run",
     );
+  });
+
+  const executionFile = (content: string) => {
+    const path = join(mkdtempSync(join(tmpdir(), "execution-")), "execution.json");
+    writeFileSync(path, content);
+    return path;
+  };
+  const limit = (status: string, resetsAt?: number) => ({
+    type: "rate_limit_event",
+    rate_limit_info: { status, resetsAt },
+  });
+  const failed = "Not reviewed: the review step's outcome was failure; re-run";
+
+  it("names the reset time of the last limit that rejected a failed run", () => {
+    const log = JSON.stringify([limit("rejected", 0), { type: "result" }, limit("rejected", 1_797_181_200)]);
+    expect(noVerdictReason(null, "failure", executionFile(log))).toBe(
+      "Not reviewed: usage limit reached, resets 2026-12-13 17:00 UTC; re-run",
+    );
+  });
+
+  it.each([
+    ["a limit that only warned", JSON.stringify([limit("allowed_warning", 1_797_181_200)])],
+    ["a rejection with no reset time", JSON.stringify([limit("rejected")])],
+    ["a reset time no date holds", JSON.stringify([limit("rejected", 1e20)])],
+    ["a log that is not JSON", "not json"],
+    ["a rejection on another message type", JSON.stringify([{ ...limit("rejected", 1_797_181_200), type: "assistant" }])],
+  ])("keeps the step's reason for %s", (_label, content) => {
+    expect(noVerdictReason(null, "failure", executionFile(content))).toBe(failed);
+  });
+
+  it("keeps the step's reason when the log is missing or not passed", () => {
+    expect(noVerdictReason(null, "failure", "/nowhere/execution.json")).toBe(failed);
+    expect(noVerdictReason(null, "failure", "")).toBe(failed);
+  });
+
+  it("ignores the limit on a step that succeeded", () => {
+    const log = JSON.stringify([limit("rejected", 1_797_181_200)]);
+    expect(noVerdictReason(summary(), "success", executionFile(log))).toBeNull();
   });
 
   it("calls a round with no structured output not reviewed", () => {

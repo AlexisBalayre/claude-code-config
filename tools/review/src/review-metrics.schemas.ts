@@ -65,6 +65,12 @@ const findingSchema = z.object({
   area: reviewerAreaSchema.describe("Reviewer area that raised it."),
   confidence: confidenceSchema,
   tag: tagSchema,
+  rule: z
+    .string()
+    .nullable()
+    .describe(
+      "What the finding breaks: `<doc> §<section>` when it cites a written rule, else a short kebab-case slug of the defect. Two findings of one problem carry the same value, and those that also share file and lines are merged into one; null when unsure.",
+    ),
   description: z
     .string()
     .describe(
@@ -85,9 +91,10 @@ const findingSchema = z.object({
 });
 
 // Refuted findings render from description + refutation in a collapsed section,
-// never inline, so the author-facing pair would only ever be null
-// on them; omitting it keeps it out of the model's output.
-const refutedFindingSchema = findingSchema.omit({ body: true, suggestion: true }).extend({
+// never inline and never merged, so the author-facing pair and `rule` would
+// only ever be null or unread on them; omitting them keeps them out of the
+// model's output.
+const refutedFindingSchema = findingSchema.omit({ body: true, suggestion: true, rule: true }).extend({
   refutation: z.string().describe("Why validation refuted the finding, grounded in the code."),
 });
 

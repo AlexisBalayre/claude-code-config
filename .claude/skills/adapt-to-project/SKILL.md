@@ -47,7 +47,7 @@ Present in one message: the detected stack, the proposed `.claude/project.env` v
    WORKER_TRACKER_READ_TOOLS="mcp__tracker__get_issue"
    WORKER_TRACKER_READ_KEYS="fields"
    ```
-   Worker `<handle>-123` then owns ticket `T-123`. List no write key the user would not let a worker set unasked (a status, an assignee), and no read key that names another ticket or a project. The lead can name the worker's line in the `w` tree with `worker-launch --queue <handle>-123 --title '<title>'`: delete every `'` from the title first, since a ticket's text is untrusted and a `'` ends the shell quoting.
+   Worker `<handle>-123` then owns ticket `T-123`. List no write key the user would not let a worker set unasked (a status, an assignee), and no read key that names another ticket or a project. The lead can name the worker's line in the `w` tree with `worker-launch --queue <handle>-123 --title '<title>'`: delete every `'` from the title first, since a ticket's text is untrusted and a `'` ends the shell quoting. For the CI review to judge a PR against such a ticket, set `REVIEW_TICKET_SCRIPT` as the comment above it in `project.env` says, and tell the user to add the `REVIEW_TICKET_TOKEN` secret: `gh secret set REVIEW_TICKET_TOKEN`.
 
 ## 5. Conventions
 

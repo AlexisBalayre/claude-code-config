@@ -86,6 +86,7 @@ jobs:
       replay_sha: ${{ steps.preflight.outputs.replay_sha }}
       partial: ${{ steps.preflight.outputs.partial }}
       schema: ${{ steps.gen-schema.outputs.schema }}
+      ticket: ${{ steps.ticket.outputs.ticket }}
     env:
       # Where "Stage the review tooling" writes it, and the working directory of
       # every script step: node and tsx read the working directory's package.json
@@ -205,6 +206,39 @@ jobs:
           REVIEW_MAX_ROUNDS: "5"
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/review-preflight.script.ts
+
+      # A tracker that is not GitHub's: the project's REVIEW_TICKET_SCRIPT, from
+      # the default branch, prints the PR's ticket. This step has no GH_TOKEN:
+      # the script gets the tracker's read-only token and nothing of the job's.
+      # The ticket crosses to the model job as a file, never a job output or an
+      # env value, which the log of a public repository would print. A broken
+      # script costs the ticket, not the review.
+      # Only for a PR the repository's own people opened: an outside author names
+      # the ticket through their PR, and the review quotes it in public.
+      - name: Read the ticket
+        id: ticket
+        if: >-
+          steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true' &&
+          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+          github.event.pull_request.author_association || github.event.issue.author_association)
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          REVIEW_TICKET_TOKEN: ${{ secrets.REVIEW_TICKET_TOKEN }}
+          REVIEW_PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          REVIEW_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REVIEW_TICKET_OUTPUT: ${{ runner.temp }}/review-ticket/ticket.md
+        working-directory: ${{ env.REVIEW_TOOLING }}
+        run: node node_modules/tsx/dist/cli.mjs src/review-ticket.script.ts
+
+      - name: Upload the ticket
+        if: steps.ticket.outputs.ticket == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-ticket
+          path: ${{ runner.temp }}/review-ticket/ticket.md
+          retention-days: 1
+          overwrite: true
 
       - name: Generate review schema
         if: steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true'
@@ -385,6 +419,22 @@ jobs:
             rm -f AGENTS.md
           fi
 
+      # The gate's ticket, into a directory made fresh here: the head can commit
+      # the path as a symlink, or a ticket of its own, and only the Ticket file
+      # line of the prompt makes the review read it.
+      - name: Make the ticket's directory
+        run: |
+          rm -rf .review-ticket
+          echo /.review-ticket/ >> "$(git rev-parse --git-path info/exclude)"
+
+      - name: Download the ticket
+        if: needs.review-gate.outputs.ticket == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-ticket
+          path: .review-ticket
+
       # The Bash sandbox below needs these on Linux, plus the unprivileged user
       # namespaces Ubuntu 24.04 restricts. claude-code-action makes the same
       # setup only when `allowed_non_write_users` is set, which this workflow
@@ -550,6 +600,7 @@ jobs:
             Areas: ${{ needs.review-gate.outputs.areas }}
             ${{ needs.review-gate.outputs.changed_line }}
             ${{ needs.review-gate.outputs.skipped_line }}
+            ${{ needs.review-gate.outputs.ticket == 'true' && 'Ticket file: .review-ticket/ticket.md' || '' }}
           # Background tasks off: recent Claude Code runs a subagent in the
           # background unless the model asks otherwise, and the action keeps the
           # first `result` a run emits and stops reading. With reviewers still
@@ -694,6 +745,8 @@ jobs:
           REVIEW_COMMIT_SHA: ${{ needs.review-gate.outputs.sha }}
           REVIEW_MERGE_BASE: ${{ steps.head.outcome == 'success' && needs.review-gate.outputs.merge_base || '' }}
           REVIEW_PARTIAL: ${{ needs.review-gate.outputs.partial }}
+          # Names the reset time when the usage limit failed the review step.
+          REVIEW_EXECUTION_FILE: ${{ steps.download-exec.outcome == 'success' && format('{0}/review-execution/execution.json', runner.temp) || '' }}
           # Minor findings the posted review lists; the rest are only counted.
           REVIEW_MAX_MINORS: "5"
           GH_TOKEN: ${{ github.token }}

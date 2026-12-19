@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseReviewRequest } from "./preflight.utils";
+import { mergeDuplicateFindings } from "./review-body.utils";
 import { noVerdictReason } from "./review-completeness.utils";
 import {
   type MetricsRecord,
@@ -25,7 +26,7 @@ import {
 // Bump whenever the record's meaning changes (a field added or repurposed, a
 // pipeline change that alters what a field measures): the retro partitions
 // trends by schema_version, so a silent semantic change poisons its baselines.
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -59,7 +60,7 @@ function parseSummary(raw: string): ReviewSummary | null {
     warn(`structured output did not match the schema: ${result.error.message}`);
     return null;
   }
-  return result.data;
+  return { ...result.data, findings: mergeDuplicateFindings(result.data.findings) };
 }
 
 interface PlatformMetrics {
@@ -252,7 +253,7 @@ function main(): void {
   // record is errored, not clean, so the preflight never takes this head as
   // reviewed: neither skipping its re-run as a duplicate nor diffing the next
   // one from it.
-  const incomplete = noVerdictReason(summary, env.REVIEW_STEP_OUTCOME ?? "");
+  const incomplete = noVerdictReason(summary, env.REVIEW_STEP_OUTCOME ?? "", env.REVIEW_EXECUTION_FILE);
   if (incomplete) warn(`${incomplete}; marking the record errored`);
 
   const record: MetricsRecord = {

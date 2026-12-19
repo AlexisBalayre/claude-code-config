@@ -1,4 +1,12 @@
-import { bodyLines, collapsedSections, commentBody, findingLine, openPriors, outcomeDescription } from "@src/review-body.utils";
+import {
+  bodyLines,
+  collapsedSections,
+  commentBody,
+  findingLine,
+  mergeDuplicateFindings,
+  openPriors,
+  outcomeDescription,
+} from "@src/review-body.utils";
 import { reviewSummarySchema, type Finding, type ReviewSummary } from "@src/review-metrics.schemas";
 import { describe, expect, it } from "vitest";
 
@@ -9,6 +17,7 @@ function finding(overrides: Partial<Finding> = {}): Finding {
     area: "correctness",
     confidence: "high",
     tag: "important",
+    rule: null,
     description: "the description",
     body: null,
     suggestion: null,
@@ -208,10 +217,21 @@ describe("collapsedSections minor cap", () => {
   const nits = (count: number) =>
     Array.from({ length: count }, (_, index) => finding({ tag: "nit", description: `nit ${index}` }));
 
-  it("lists only the first minors up to the cap, in record order", () => {
+  it("lists only the first minors up to the cap, in record order within one place", () => {
     const rendered = collapsedSections(summary({ findings: nits(7) }), 5).join("\n");
     expect(rendered).toContain("nit 4");
     expect(rendered).not.toContain("nit 5");
+  });
+
+  it("lists minors by file, then first line, and caps them in that order", () => {
+    const at = (file: string | null, line: string | null) =>
+      finding({ tag: "nit", file, line, description: `at ${file}:${line}` });
+    const rendered = collapsedSections(
+      summary({ findings: [at("src/b.ts", "1"), at("src/a.ts", "20"), at("src/a.ts", "3, 40"), at(null, null)] }),
+      3,
+    ).join("\n");
+    const listed = [...rendered.matchAll(/at (\S+?:[\d, ]+|null:null)/g)].map((match) => match[1]);
+    expect(listed).toEqual(["null:null", "src/a.ts:3, 40", "src/a.ts:20"]);
   });
 
   it("says how many minors were left out", () => {
@@ -376,5 +396,37 @@ describe("an earlier important still unresolved", () => {
   it("words the status in the form ready-check parses", () => {
     expect(outcomeDescription(2)).toBe("2 important finding(s)");
     expect(outcomeDescription(0)).toBe("no blocking issues");
+  });
+});
+
+describe("mergeDuplicateFindings", () => {
+  const same = (overrides: Partial<Finding> = {}) => finding({ rule: "unchecked-input", ...overrides });
+
+  it("keeps the strongest tag's finding whole when two reviewers report one problem", () => {
+    const nit = same({ tag: "nit", area: "quality", description: "weaker" });
+    const important = same({ area: "security", description: "stronger", body: "the comment" });
+    expect(mergeDuplicateFindings([nit, important])).toEqual([important]);
+    expect(mergeDuplicateFindings([important, nit])).toEqual([important]);
+  });
+
+  it("keeps the first of two equally strong findings", () => {
+    const first = same({ description: "first" });
+    expect(mergeDuplicateFindings([first, same({ description: "second" })])).toEqual([first]);
+  });
+
+  it("matches line ranges by their numbers, in any order", () => {
+    expect(mergeDuplicateFindings([same({ line: "12, 40-42" }), same({ line: "40 - 42,12" })])).toHaveLength(1);
+  });
+
+  it.each([
+    ["another file", { file: "src/b.ts" }],
+    ["other lines", { line: "10-11" }],
+    ["another rule", { rule: "leaked-handle" }],
+  ])("keeps a finding with %s apart", (_label, overrides) => {
+    expect(mergeDuplicateFindings([same(), same(overrides)])).toHaveLength(2);
+  });
+
+  it.each([{ file: null }, { line: null }, { rule: null }])("never merges findings with %o", (overrides) => {
+    expect(mergeDuplicateFindings([same(overrides), same(overrides)])).toHaveLength(2);
   });
 });
