@@ -1,5 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::{agent_work, git, lock_within, main_pin, Config};
+use crate::plugin_dirs::PLUGINS;
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
@@ -424,7 +425,8 @@ fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
 /// which may be newer than the binary, else `built_in`, the binary's. A file that is absent falls
 /// back, one that cannot be read is an error, so a broken copy never hides.
 fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
-    for dir in [".claude/worker", "plugins/guards/worker"] {
+    let plugins = PLUGINS.map(|plugins| format!("{plugins}/guards/worker"));
+    for dir in std::iter::once(".claude/worker".to_owned()).chain(plugins) {
         let path = main.join(dir).join(file);
         match std::fs::read_to_string(&path) {
             Ok(text) => return Ok(text),

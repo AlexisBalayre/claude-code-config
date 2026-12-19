@@ -408,6 +408,29 @@ fn lead_loads_the_vendored_board_mod_unless_the_checkout_has_its_own() {
     }
 }
 
+#[test]
+fn lead_passes_over_a_board_folder_with_no_manifest() {
+    let fixture = Fixture::new("lead-bare-mod");
+    let vendored = fixture
+        .repo
+        .join("vendor/claude-code-config/plugins/lead-board");
+    write(&vendored.join(".claude-plugin/plugin.json"), "{}\n");
+    write(
+        &fixture
+            .repo
+            .join("plugins/lead-board/.claude-plugin/types/tsconfig.json"),
+        "{}\n",
+    );
+    assert_eq!(
+        fixture.lead(&fixture.repo, &["--continue"]),
+        [
+            "--plugin-dir",
+            &vendored.display().to_string(),
+            "--continue"
+        ]
+    );
+}
+
 /// The session's own plugin named `name` under the config directory `config`.
 fn dev_mod(config: &Path, session: &str, name: &str) -> PathBuf {
     let folder = config.join("dev-mods").join(session).join("a-mod");

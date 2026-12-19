@@ -1,4 +1,5 @@
 use crate::common::{agent_work, anchor_here, claude_dir, main_pin, pin, Config};
+use crate::plugin_dirs::plugin_dir;
 use crate::worker_launch::{bind, model_args, or_default, passed};
 use crate::worker_tmux::Tmux;
 use serde_json::Value;
@@ -77,12 +78,7 @@ pub fn lead(args: &[String]) {
     let name = lead_name(&main);
     let mut claude = Command::new("claude");
     // A flag, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
-    // `template-sync` puts plugins/ under vendor/ in a project made from the template.
-    let board = ["plugins", "vendor/claude-code-config/plugins"]
-        .map(|plugins| main.join(plugins).join("lead-board"))
-        .into_iter()
-        .find(|board| board.join(".claude-plugin/plugin.json").is_file());
-    if let Some(board) = board {
+    if let Some(board) = plugin_dir(&main, "lead-board", ".claude-plugin/plugin.json") {
         claude.arg("--plugin-dir").arg(board);
     }
     match args.split_first() {

@@ -3022,6 +3022,17 @@ fn a_guards_plugins_worker_template_wins_over_the_built_in_one_not_over_the_chec
     let guards = Fixture::new("guards-template");
     std::fs::remove_dir_all(guards.repo.join(".claude/worker")).expect("remove the templates");
     assert!(prompt(&guards).contains("GUARDS PROMPT"));
+    // `template-sync` puts plugins/ under vendor/ in a project made from the template.
+    let vendored = Fixture::new("guards-template-vendored");
+    std::fs::remove_dir_all(vendored.repo.join(".claude/worker")).expect("remove the templates");
+    write(
+        &vendored
+            .repo
+            .join("vendor/claude-code-config/plugins/guards/worker/worker-prompt.md"),
+        "VENDORED PROMPT\n",
+    );
+    vendored.settings(&["w5-1"]);
+    assert!(written(&vendored, "w5-1.prompt.md").contains("VENDORED PROMPT"));
 }
 
 #[test]

@@ -308,19 +308,46 @@ fn assert_crate_input(test: &str, path: &str) {
         repo.calls()
     );
 
+    assert!(
+        hooks_workflow_takes(path),
+        "the Hooks workflow's paths miss {path}"
+    );
+}
+
+/// Whether the Hooks workflow's paths filter takes `path`: the last entry matching it decides.
+fn hooks_workflow_takes(path: &str) -> bool {
     let workflow = Path::new(CRATE).join("../../.github/workflows/hooks-rs.yml");
     let workflow = fs::read_to_string(workflow).expect("read the Hooks workflow");
-    let listed = workflow
+    workflow
         .lines()
         .map(str::trim)
         .skip_while(|line| *line != "paths:")
         .skip(1)
         .map_while(|line| line.strip_prefix("- "))
-        .any(|entry| match entry.strip_suffix("**") {
-            Some(dir) => path.starts_with(dir),
-            None => path == entry,
-        });
-    assert!(listed, "the Hooks workflow's paths miss {path}");
+        .fold(false, |taken, entry| {
+            let entry = entry.trim_matches('"');
+            let excluded = entry.strip_prefix('!');
+            let pattern = excluded.unwrap_or(entry);
+            let matches = match pattern.strip_suffix("**") {
+                Some(dir) => path.starts_with(dir),
+                None => path == pattern,
+            };
+            if matches {
+                excluded.is_none()
+            } else {
+                taken
+            }
+        })
+}
+
+#[test]
+fn the_hooks_workflow_leaves_the_guards_pages_out() {
+    assert!(hooks_workflow_takes(
+        "plugins/guards/worker/worker-prompt.md"
+    ));
+    assert!(!hooks_workflow_takes(
+        "plugins/guards/docs/commands/verify.md"
+    ));
 }
 
 // The crate's tests run setup.sh, read the settings, the shipped list, the move-to-the-plugins

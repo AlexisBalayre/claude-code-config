@@ -48,7 +48,6 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 ├── settings.json              # Shared project config (permissions, hooks)
 ├── settings.local.json.example # Template for personal overrides (real file gitignored)
 ├── project.env                # Project profile: commands, generated paths, naming, trunk
-├── spot-checks.tsv            # Checks run by claude-hooks convention-spot-check
 │
 ├── rules/                 # Symlinks to docs/conventions/ (auto-load by path)
 │   ├── core-conventions.md
@@ -63,26 +62,21 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 ├── agents/                # Custom subagents for specialized tasks
 │   └── comment-pruner.md          # dispatched by the comment-pruner Stop hook
 │
-├── worker/                # Templates claude-hooks worker-launch and workers fill
-│   ├── worker-prompt.md           worker-settings.json
-│
-├── mods/lead-board/       # Claude Code mod claude-hooks lead loads: PR board pane, inbox delivery
-│
-├── bin/claude-hooks       # Deterministic hooks, one subcommand each (gitignored; setup.sh)
-│   ├── quality-checks             # Stop: format/lint the dirty files of the session's tree
-│   ├── convention-spot-check      # Stop: spot-checks.tsv scan (blocks once)
-│   ├── comment-pruner             # Stop: dispatch the comment-pruner subagent on new comments
-│   ├── git-safety                 # PreToolUse(Bash): block dangerous git/shell ops
-│   ├── push-gate                  # PreToolUse(Bash): ask before a first push or a merge
-│   ├── frozen-paths               # PreToolUse(Edit|Write|NotebookEdit): block frozen paths
-│   ├── tool-result-size           # PostToolUse: warn on a context-crowding result
-│   ├── protect-generated          # PreToolUse(Edit|Write): block generated files
-│   ├── validate-file-naming       # PreToolUse(Write): enforce the project's file naming
-│   ├── post-compact-state         # SessionStart(compact): re-inject live git/PR state
-│   └── source-check               # SessionStart: warn on a binary built from other sources
-│
-└── hooks/                 # README.md indexes commands/<name>.md, the doc of each subcommand
+└── bin/claude-hooks       # Deterministic hooks, one subcommand each (gitignored; setup.sh)
+    ├── quality-checks             # Stop: format/lint the dirty files of the session's tree
+    ├── convention-spot-check      # Stop: spot-checks.tsv scan (blocks once)
+    ├── comment-pruner             # Stop: dispatch the comment-pruner subagent on new comments
+    ├── git-safety                 # PreToolUse(Bash): block dangerous git/shell ops
+    ├── push-gate                  # PreToolUse(Bash): ask before a first push or a merge
+    ├── frozen-paths               # PreToolUse(Edit|Write|NotebookEdit): block frozen paths
+    ├── tool-result-size           # PostToolUse: warn on a context-crowding result
+    ├── protect-generated          # PreToolUse(Edit|Write): block generated files
+    ├── validate-file-naming       # PreToolUse(Write): enforce the project's file naming
+    ├── post-compact-state         # SessionStart(compact): re-inject live git/PR state
+    └── source-check               # SessionStart: warn on a binary built from other sources
 ```
+
+The doc of each subcommand is in `plugins/guards/docs/`, the worker templates in `plugins/guards/worker/` (a project's own copy goes in `.claude/worker/`) and the lead's board mod in `plugins/lead-board/`.
 
 ---
 
@@ -159,7 +153,7 @@ Specialized AI workers that run in their own context window. Claude delegates to
 
 **Catalog:** [`agents/README.md`](agents/README.md) — every agent, when it fires, and its model/tools.
 
-### 5. `hooks/` — Deterministic Automation
+### 5. Hooks: Deterministic Automation
 
 Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outside the LLM loop on lifecycle events. Zero context cost, zero hallucination risk: purely deterministic.
 
@@ -192,7 +186,7 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 
 **When to add a hook:** For deterministic checks that should always run. If it doesn't need LLM reasoning, it's a hook.
 
-**Catalog:** [`hooks/README.md`](hooks/README.md) — every hook, the event it fires on, and what it does.
+**Catalog:** [`plugins/guards/docs/README.md`](../plugins/guards/docs/README.md): every hook, the event it fires on, and what it does.
 
 ### 6. Plugins
 
@@ -256,7 +250,7 @@ A rule matches the command's text and `*` matches any text, so these rules back 
 | Claude to auto-discover and use this knowledge | `skills/` |
 | A workflow I trigger explicitly | `skills/` with `disable-model-invocation: true` |
 | Isolated analysis that won't bloat context | `agents/` |
-| A check that runs every time, deterministically | `hooks/` |
+| A check that runs every time, deterministically | a hook |
 | External service access | MCP (`.mcp.json`) |
 
 ---
@@ -281,3 +275,4 @@ A rule matches the command's text and `*` matches any text, so these rules back 
 1. Add its module under `tools/hooks-rs/src/` and its arm in `main.rs`
 2. Wire `"$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks <name>` in `settings.json` under the appropriate event, with `onFailure: block` on a `PreToolUse` hook
 3. Use exit code `2` to block operations
+4. Describe it in `plugins/guards/docs/commands/<name>.md`, with an index line in `plugins/guards/docs/README.md`

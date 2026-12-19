@@ -159,6 +159,8 @@ fn guards_may_hold_its_pages_and_the_worker_templates() {
     repo.fails_with("plugins/guards/worker/mcp.json is outside what a plugin may hold");
     repo.write("plugins/core/docs/README.md", "text\n");
     repo.fails_with("plugins/core/docs/README.md is outside what a plugin may hold");
+    repo.write("plugins/core/worker/worker-prompt.md", "text\n");
+    repo.fails_with("plugins/core/worker/worker-prompt.md is outside what a plugin may hold");
 }
 
 #[test]

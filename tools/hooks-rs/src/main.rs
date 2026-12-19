@@ -26,6 +26,7 @@ mod next_version;
 mod nofollow;
 mod pin_check;
 mod pinned;
+mod plugin_dirs;
 mod plugin_export;
 mod post_compact_state;
 mod pre_commit;
