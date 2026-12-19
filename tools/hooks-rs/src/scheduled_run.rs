@@ -51,7 +51,12 @@ fn or_stop<T>(result: std::io::Result<T>, path: &Path) -> T {
 }
 
 fn succeeds(command: &mut Command, what: &str) -> Result<(), String> {
-    match command.stdin(Stdio::null()).status() {
+    // The caller reads the output's path on stdout, so what the program prints goes to stderr.
+    match command
+        .stdin(Stdio::null())
+        .stdout(std::io::stderr())
+        .status()
+    {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(format!("the {what} failed ({status})")),
         Err(error) => Err(format!("the {what} did not start: {error}")),
@@ -122,9 +127,13 @@ fn publish(
             return Err(Bad { why, text });
         }
     }
+    // The window moves last, once the output is on disk under its name: a crash or a power loss
+    // then repeats the window rather than skipping it.
+    let synced = File::open(&draft).and_then(|file| file.sync_all());
+    or_stop(synced, &draft);
     let output = state.join(format!("{since}-{until}.md"));
     or_stop(fs::rename(&draft, &output), &output);
-    // The window moves last: a crash before this repeats the window rather than skipping it.
+    or_stop(File::open(state).and_then(|dir| dir.sync_all()), state);
     let next = state.join("window.tmp");
     let written = File::create(&next).and_then(|mut file| {
         writeln!(file, "{until}")?;
@@ -175,7 +184,12 @@ pub fn run(args: &[String]) {
         cannot_run("the last window ends after now: check the clock")
     }
 
-    let inputs = std::env::temp_dir().join(format!("scheduled-run-{}-{until}", std::process::id()));
+    // In the state directory: under cron the temp directory is often /tmp, where a sandboxed
+    // session could swap the inputs. A killed run leaves them, and the lock says none uses them.
+    let inputs = state.join("inputs");
+    if inputs.symlink_metadata().is_ok() {
+        or_stop(fs::remove_dir_all(&inputs), &inputs);
+    }
     or_stop(DirBuilder::new().mode(0o700).create(&inputs), &inputs);
     let mut snapshot = Command::new(snapshot);
     snapshot

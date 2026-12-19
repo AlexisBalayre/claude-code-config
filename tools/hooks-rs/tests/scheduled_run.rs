@@ -22,12 +22,12 @@ impl Job {
         executable(
             &job.path("snapshot"),
             "#!/bin/sh\necho \"$1 $2\" >> \"$JOB/windows\"\necho data > \"$3/input.txt\"\n\
-             if [ -f \"$JOB/nested\" ]; then . \"$JOB/nested\"; fi\n\
+             ls -ld \"$3\" > \"$JOB/mode\"\nif [ -f \"$JOB/nested\" ]; then . \"$JOB/nested\"; fi\n\
              exit \"$(cat \"$JOB/snapshot-exit\")\"\n",
         );
         executable(
             &job.path("check"),
-            "#!/bin/sh\necho \"$2 $3 $(cat \"$1\")\" > \"$JOB/checked\"\n\
+            "#!/bin/sh\necho \"$2 $3 $(cat \"$1\")\" > \"$JOB/checked\"\necho looked\n\
              exit \"$(cat \"$JOB/check-exit\")\"\n",
         );
         write(&job.path("prompt.md"), "Count the breaks.");
@@ -105,6 +105,7 @@ fn a_good_run_publishes_its_output_and_moves_the_window() {
     let (since, until) = job.windows()[0];
     assert_eq!(since, 0);
     let output = format!("0-{until}.md");
+    assert_eq!(out.stdout.lines().count(), 1, "{}", out.stdout);
     assert!(out.stdout.trim_end().ends_with(&output), "{}", out.stdout);
     assert_eq!(job.state(), [output.clone(), "window".to_owned()]);
     assert_eq!(job.read(&format!("state/{output}")), "two breaks");
@@ -118,6 +119,7 @@ fn a_good_run_publishes_its_output_and_moves_the_window() {
 #[test]
 fn claude_runs_on_the_snapshot_with_no_tool_that_writes() {
     let job = Job::new();
+    write(&job.path("state/inputs/stale"), "left by a killed run");
     assert_eq!(job.run().code, 0);
     let args = job.read("args");
     let args: Vec<&str> = args.lines().collect();
@@ -144,8 +146,15 @@ fn claude_runs_on_the_snapshot_with_no_tool_that_writes() {
         .read("stdin")
         .contains(&format!("from {since} to {until}")));
     assert_eq!(job.read("read"), "data\n");
+    // Under the state directory, not the temp directory that others can write.
     let inputs = job.read("cwd");
+    assert!(inputs.trim_end().ends_with("state/inputs"), "{inputs}");
     assert!(!Path::new(inputs.trim_end()).exists(), "{inputs} is left");
+    assert!(
+        job.read("mode").starts_with("drwx------"),
+        "{}",
+        job.read("mode")
+    );
 }
 
 #[test]
@@ -167,7 +176,7 @@ fn a_bad_run_leaves_the_window_where_it_was() {
         (
             "another object",
             "reply",
-            r#"{"result":"two breaks"}"#,
+            r#"{"type":"assistant","subtype":"success","is_error":false,"result":"two breaks"}"#,
             "two breaks",
         ),
         (
@@ -214,7 +223,6 @@ fn a_bad_run_leaves_the_window_where_it_was() {
             assert_eq!(job.read(&format!("state/{rejected}")), kept, "{wrong}");
         }
 
-        // The next run covers the same time again.
         job.reply(GOOD);
         for code in ["claude-exit", "snapshot-exit", "check-exit"] {
             write(&job.path(code), "0");
@@ -222,6 +230,34 @@ fn a_bad_run_leaves_the_window_where_it_was() {
         assert_eq!(job.run().code, 0, "{wrong}");
         assert_eq!(job.windows()[1].0, 1000, "{wrong}");
     }
+}
+
+#[test]
+fn a_check_that_does_not_start_leaves_the_window() {
+    let job = Job::new();
+    write(&job.path("state/window"), "1000\n");
+    std::fs::remove_file(job.path("check")).expect("remove the check");
+    let out = job.run();
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("the check did not start"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(job.read("state/window"), "1000\n");
+}
+
+#[test]
+fn an_output_that_cannot_be_published_leaves_the_window() {
+    let job = Job::new();
+    write(&job.path("state/window"), "1000\n");
+    // A directory that is not empty takes the output's name, so the rename fails.
+    executable(
+        &job.path("check"),
+        "#!/bin/sh\nmkdir -p \"$(dirname \"$1\")/$2-$3.md/x\"\n",
+    );
+    assert_eq!(job.run().code, 2);
+    assert_eq!(job.read("state/window"), "1000\n");
 }
 
 #[test]
@@ -261,11 +297,24 @@ fn a_window_it_cannot_trust_stops_the_run() {
 }
 
 #[test]
+fn a_window_that_cannot_be_read_stops_the_run() {
+    let job = Job::new();
+    std::fs::create_dir_all(job.path("state/window")).expect("a directory");
+    let out = job.run();
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert_eq!(job.read("windows"), "", "the snapshot ran");
+}
+
+#[test]
 fn a_missing_or_unknown_flag_prints_the_usage() {
+    // The last has every required flag, so only the unknown one can refuse it.
+    let typo = "--state s --prompt p --snapshot x --max-budget-usd 1 --chek c";
+    let typo: Vec<&str> = typo.split(' ').collect();
     for args in [
         &["--state", "s", "--prompt", "p", "--snapshot", "x"][..],
         &["--tools", "Bash"],
         &["--state"],
+        &typo,
     ] {
         let out = run(hook("scheduled-run").args(args), "");
         assert_eq!(out.code, 2, "{args:?}");
