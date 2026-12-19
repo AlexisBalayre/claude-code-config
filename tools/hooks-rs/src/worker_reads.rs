@@ -98,14 +98,16 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
 /// `WORKER_READ_ROOTS`: what a known read may name beside the worktree.
 pub(crate) struct Roots {
     open: Vec<PathBuf>,
-    /// The credential stores the sandbox hides, which a broad root would hold.
+    /// The credential stores the sandbox hides, and the paths the project reopens to it, which
+    /// a broad root would hold.
     stores: Vec<PathBuf>,
 }
 
 impl Roots {
     /// The space-separated absolute or `~/` paths of `value`. A relative or missing one is
-    /// dropped, and all of them when the credential stores cannot be listed.
-    pub(crate) fn new(value: &str) -> Roots {
+    /// dropped, and all of them when the credential stores cannot be listed or `reopened`,
+    /// `WORKER_ALLOWED_READS`, holds a glob or a relative path, which names no path to refuse.
+    pub(crate) fn new(value: &str, reopened: &str) -> Roots {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let real = |path: &str| {
             let path = match path.strip_prefix("~/") {
@@ -114,11 +116,19 @@ impl Roots {
             };
             path.is_absolute().then(|| path.canonicalize().ok())?
         };
+        let unnamed = reopened.split_whitespace().any(|path| {
+            path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
+        });
         let open: Vec<PathBuf> = value.split_whitespace().filter_map(real).collect();
-        match (!open.is_empty()).then(denied_reads) {
+        match (!unnamed && !open.is_empty()).then(denied_reads) {
             Some(Ok(denied)) => Roots {
                 open,
-                stores: denied.iter().filter_map(|path| real(path)).collect(),
+                stores: denied
+                    .iter()
+                    .map(String::as_str)
+                    .chain(reopened.split_whitespace())
+                    .filter_map(real)
+                    .collect(),
             },
             _ => Roots {
                 open: Vec::new(),

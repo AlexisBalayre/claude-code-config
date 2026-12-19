@@ -765,14 +765,21 @@ impl Rooted {
 
     /// Ask about `command`, with `{tmp}` standing for the directory that holds them all.
     fn ask(&self, command: &str) -> Verdict {
+        self.ask_env(command, &[])
+    }
+
+    fn ask_env(&self, command: &str, envs: &[(&str, &str)]) -> Verdict {
         let tmp = self.0.lead.tmp.path();
-        let command = command.replace("{tmp}", &tmp.display().to_string());
-        let input = json!({"command": command});
+        let real = |text: &str| text.replace("{tmp}", &tmp.display().to_string());
+        let input = json!({"command": real(command)});
         let payload = json!({"cwd": self.0.repo, "tool_name": "Bash", "tool_input": input});
         let mut hook = self.0.lead.hook(WORKER);
-        hook.env("CLAUDE_PROJECT_DIR", &self.0.repo)
+        // In the repository, where a relative root would name a directory beside it.
+        hook.current_dir(&self.0.repo)
+            .env("CLAUDE_PROJECT_DIR", &self.0.repo)
             .env("AGENT_GIT_COMMON_DIR", self.0.repo.join(".git"))
-            .env("HOME", tmp.join("home"));
+            .env("HOME", tmp.join("home"))
+            .envs(envs.iter().map(|(name, value)| (name, real(value))));
         verdict(&run(&mut hook, &payload.to_string()))
     }
 
@@ -876,6 +883,40 @@ fn a_credential_store_under_a_read_root_takes_the_grant_route() {
     ]);
     if cfg!(target_os = "macos") {
         rooted.assert_grant_route(&["cat {tmp}/home/.SSH/id_ed25519"]);
+    }
+}
+
+#[test]
+fn a_store_the_environment_moves_into_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-moved", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/gpg/key");
+    let moved = [("GNUPGHOME", "{tmp}/home/gpg")];
+    let ask = |command, envs: &[_]| rooted.ask_env(command, envs);
+    assert_eq!(ask("cat {tmp}/home/notes", &moved).behavior, "allow");
+    assert!(!ask("cat {tmp}/home/gpg/key", &moved).id().is_empty());
+    // A relative one cannot be listed, so no root opens.
+    let unlisted = [("GNUPGHOME", "gpg")];
+    assert!(!ask("cat {tmp}/home/notes", &unlisted).id().is_empty());
+}
+
+#[test]
+fn a_path_the_project_reopens_to_the_sandbox_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-reopened", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/.vault-token");
+    let reopen = |reopened: &str| {
+        let env = rooted.0.repo.join(".claude/project.env");
+        let lines = format!("WORKER_READ_ROOTS=\"~/\"\nWORKER_ALLOWED_READS=\"{reopened}\"\n");
+        write(&env, &lines);
+    };
+    reopen("~/.vault-token");
+    rooted.assert_allowed(&["cat {tmp}/home/notes"]);
+    rooted.assert_grant_route(&["cat {tmp}/home/.vault-token"]);
+    // Neither names a path to refuse, so no root opens.
+    for reopened in ["~/.vault-*", "secrets/token"] {
+        reopen(reopened);
+        rooted.assert_grant_route(&["cat {tmp}/home/notes"]);
     }
 }
 

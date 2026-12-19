@@ -1141,7 +1141,8 @@ pub fn run() {
     // refused whatever it does.
     let root = project_dir();
     let work = agent_work(project_dir());
-    let roots = Roots::new(&config.get("WORKER_READ_ROOTS"));
+    let [open, reopened] = ["WORKER_READ_ROOTS", "WORKER_ALLOWED_READS"].map(|key| config.get(key));
+    let roots = Roots::new(&open, &reopened);
     let reads = known_reads(command, cwd, &root, &roots, work.as_deref(), &worker);
     // A file tool runs no command, so only its path can aim it at the settings.
     let reads_only = tool != "Bash" || reads.is_some();
