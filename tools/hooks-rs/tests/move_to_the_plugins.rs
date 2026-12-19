@@ -19,6 +19,16 @@ fn is_a_copy() -> bool {
     !root().join("plugins/guards/PIN").is_file()
 }
 
+/// The shipped list's component lines: a `held <plugin>` line names a plugin, not a component.
+fn shipped_components() -> Vec<String> {
+    read(".claude-plugin/shipped.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("held "))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The local path a shipped line `<plugin>/<kind>/<name>` was copied to.
 fn local_path(line: &str) -> String {
     let mut parts = line.split('/');
@@ -36,11 +46,8 @@ fn the_page_lists_the_local_path_of_each_shipped_component() {
         return;
     }
     let page = read(PAGE);
-    for line in read(".claude-plugin/shipped.txt").lines().map(str::trim) {
-        if line.is_empty() {
-            continue;
-        }
-        let path = local_path(line);
+    for line in shipped_components() {
+        let path = local_path(&line);
         assert!(
             page.contains(&format!("`{path}`")),
             "{PAGE} does not list {path} for {line}: add a row for it"
@@ -59,11 +66,9 @@ fn the_page_lists_no_path_that_is_not_shipped() {
     if is_a_copy() {
         return;
     }
-    let shipped: BTreeSet<String> = read(".claude-plugin/shipped.txt")
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(local_path)
+    let shipped: BTreeSet<String> = shipped_components()
+        .iter()
+        .map(|line| local_path(line))
         .collect();
     for part in read(PAGE).split('`').skip(1).step_by(2) {
         if part.starts_with(".claude/skills/") || part.starts_with(".claude/agents/") {
