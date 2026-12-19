@@ -46,7 +46,10 @@ const files = (from: string) => ({
   "plugins/review/plugin.json": from,
 });
 
-/** Runs the model job's two staging steps in `checkout`, as a job of `repo` would. */
+/**
+ * Runs the two staging steps in a checkout, as a job of `repo` would. The checkout's default
+ * branch holds `checkoutFiles`, its base branch `release` and its HEAD (the PR) each their own.
+ */
 function stage(repo: string, checkoutFiles: Record<string, string>, workflowRepository = "template/repo") {
   const scratch = mkdtempSync(join(tmpdir(), "stage-"));
   const server = join(scratch, "server");
@@ -56,6 +59,11 @@ function stage(repo: string, checkoutFiles: Record<string, string>, workflowRepo
   git(join(server, "template/repo"), "commit", "-qam", "later");
   const checkout = join(scratch, "checkout");
   repository(checkout, checkoutFiles);
+  for (const branch of ["base", "head"]) {
+    for (const path of Object.keys(checkoutFiles)) writeFileSync(join(checkout, path), branch);
+    git(checkout, "commit", "-qam", branch);
+    if (branch === "base") git(checkout, "update-ref", "refs/remotes/origin/release", "HEAD");
+  }
   const runnerTemp = join(scratch, "temp");
   mkdirSync(runnerTemp);
   const env = {
@@ -64,7 +72,7 @@ function stage(repo: string, checkoutFiles: Record<string, string>, workflowRepo
     GITHUB_REPOSITORY: repo,
     TEMPLATE_REPOSITORY: workflowRepository,
     TEMPLATE_SHA: sha,
-    BASE_REF: "main",
+    BASE_REF: "release",
     DEFAULT_BRANCH: "main",
     RUNNER_TEMP: runnerTemp,
     REVIEW_TOOLING: join(scratch, "review-tooling"),
@@ -99,7 +107,7 @@ describe("the review workflow called from another repository", () => {
     // An empty name is what a server without `job.workflow_repository` gives.
     for (const workflowRepository of ["template/repo", ""]) {
       expect(stage("template/repo", files("own"), workflowRepository)).toEqual({
-        tooling: "own",
+        tooling: "base",
         plugin: "own",
         fetched: false,
       });
@@ -117,7 +125,9 @@ describe("the review workflow called from another repository", () => {
   });
 
   it("is callable, and the how-to's caller grants every permission and secret it uses", () => {
-    expect(WORKFLOW).toMatch(/\n {2}workflow_call:\n {4}secrets:\n/);
+    const used = [...new Set([...WORKFLOW.matchAll(/secrets\.([A-Z_]+)/g)].map(([, name]) => name!))].sort();
+    const declared = /\n {2}workflow_call:\n {4}secrets:\n((?: {6}.*\n)+)/.exec(WORKFLOW)?.[1] ?? "";
+    expect([...declared.matchAll(/^ {6}([A-Z_]+):$/gm)].map(([, name]) => name!).sort()).toEqual(used);
     const example = /```yaml\n([\s\S]*?)```/.exec(HOW_TO)?.[1] ?? "";
     expect(example).toMatch(
       /uses: AlexisBalayre\/claude-code-config\/\.github\/workflows\/claude-code-review\.yml@<[^>]+>/,
@@ -132,7 +142,7 @@ describe("the review workflow called from another repository", () => {
       [...example.matchAll(/^ {6}([a-z-]+): (read|write)$/gm)].map(([, scope, level]) => [scope, level]),
     );
     expect(granted).toEqual(needed);
-    for (const secret of new Set([...WORKFLOW.matchAll(/secrets\.([A-Z_]+)/g)].map(([, name]) => name))) {
+    for (const secret of used) {
       expect(example).toContain(`${secret}: \${{ secrets.${secret} }}`);
     }
   });
