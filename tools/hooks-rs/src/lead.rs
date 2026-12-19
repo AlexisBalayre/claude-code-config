@@ -77,8 +77,12 @@ pub fn lead(args: &[String]) {
     let name = lead_name(&main);
     let mut claude = Command::new("claude");
     // A flag, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
-    let board = main.join(".claude/mods/lead-board");
-    if board.join(".claude-plugin/plugin.json").is_file() {
+    // `template-sync` puts plugins/ under vendor/ in a project made from the template.
+    let board = ["plugins", "vendor/claude-code-config/plugins"]
+        .map(|plugins| main.join(plugins).join("lead-board"))
+        .into_iter()
+        .find(|board| board.join(".claude-plugin/plugin.json").is_file());
+    if let Some(board) = board {
         claude.arg("--plugin-dir").arg(board);
     }
     match args.split_first() {

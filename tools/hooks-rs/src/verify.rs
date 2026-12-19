@@ -149,15 +149,16 @@ pub fn gates(
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings, the guards
     // plugin, the shipped list, the move-to-the-plugins page and the adopter guide, the Hooks,
-    // review, PR size and Quality workflows, and compile in files of .claude/worker/ and the
-    // review package's kept-verdict line. The Hooks workflow's paths list the same.
+    // review, PR size and Quality workflows, and compile in files of plugins/guards/worker/ and
+    // the review package's kept-verdict line. The Hooks workflow's paths list the same. The
+    // plugin's pages are read by none of them.
     let outside = [
         "setup.sh",
         "plugins/guards",
+        ":(exclude)plugins/guards/docs",
         ".claude-plugin/shipped.txt",
         "docs/how-to/move-to-the-plugins.md",
         ".claude/settings.json",
-        ".claude/worker",
         ".github/workflows/hooks-rs.yml",
         ".github/workflows/claude-code-review.yml",
         ".github/workflows/pr-size.yml",
@@ -477,8 +478,8 @@ mod tests {
             "docs/a.md.rs",
             "a/docs/a.md",
             "plugins/core/README.md",
-            ".claude/hooks/README.md",
-            ".claude/worker/worker-prompt.md",
+            "plugins/guards/docs/README.md",
+            "plugins/guards/worker/worker-prompt.md",
             "tools/hooks-rs/NOTES.md",
             "setup.sh",
         ] {

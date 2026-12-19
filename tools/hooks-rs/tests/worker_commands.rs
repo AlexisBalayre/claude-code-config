@@ -11,9 +11,9 @@ use std::path::Path;
 use std::process::Command;
 
 const BASE_SETTINGS: &str = include_str!("../../../.claude/settings.json");
-const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
-const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
-const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
+const SETTINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json"));
+const PROMPT: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md"));
+const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 const WORKER: &str = "w5-1";
 const BRANCH: &str = "feature/issue-1";
 const PUSH_URL: &str = "git@host.example:acme/tool.git";

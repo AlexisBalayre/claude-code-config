@@ -420,25 +420,26 @@ fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
         })
 }
 
-/// The worker template `file`: the main checkout's own copy, else `built_in`, the binary's. A file
-/// that is absent falls back, one that cannot be read is an error, so a broken copy never hides.
+/// The worker template `file`: the main checkout's own copy, else the one of its `guards` plugin,
+/// which may be newer than the binary, else `built_in`, the binary's. A file that is absent falls
+/// back, one that cannot be read is an error, so a broken copy never hides.
 fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
-    let path = main.join(".claude/worker").join(file);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(text),
-        // A dangling link also reads as NotFound, and is a broken copy, not an absent one.
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                && std::fs::symlink_metadata(&path).is_err() =>
-        {
-            Ok(built_in.to_owned())
+    for dir in [".claude/worker", "plugins/guards/worker"] {
+        let path = main.join(dir).join(file);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => return Ok(text),
+            // A dangling link also reads as NotFound, and is a broken copy, not an absent one.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && std::fs::symlink_metadata(&path).is_err() => {}
+            Err(error) => return Err(format!("{}: {error}", path.display())),
         }
-        Err(error) => Err(format!("{}: {error}", path.display())),
     }
+    Ok(built_in.to_owned())
 }
 
-/// Fill the workers server's status line and keys, from the worker template (the main checkout's
-/// copy, else the built-in one), with this binary and the state directory, and load the copy into the server.
+/// Fill the workers server's status line and keys, from the worker template, with this binary and
+/// the state directory, and load the copy into the server.
 // The server runs outside any sandbox and a `#(...)` in the file runs a shell there, so the
 // copy lands in launch/, which no worker writes.
 pub fn bind(main: &Path, work: &str, exe: &str, mut tmux: Command) -> Result<(), String> {
@@ -451,7 +452,7 @@ pub fn bind(main: &Path, work: &str, exe: &str, mut tmux: Command) -> Result<(),
     let text = template(
         main,
         "workers.tmux.conf",
-        include_str!("../../../.claude/worker/workers.tmux.conf"),
+        include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf")),
     )?;
     let filled = Path::new(work).join("launch/workers.tmux.conf");
     let text = text
@@ -923,11 +924,11 @@ pub fn run(args: &[String]) {
     };
     let prompt = read(
         "worker-prompt.md",
-        include_str!("../../../.claude/worker/worker-prompt.md"),
+        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md")),
     );
     let settings = read(
         "worker-settings.json",
-        include_str!("../../../.claude/worker/worker-settings.json"),
+        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
     );
     let mut settings: Value = serde_json::from_str(&settings)
         .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));

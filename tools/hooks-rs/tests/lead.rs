@@ -5,7 +5,7 @@ use common::{executable, git, hook, path_with, run, write, Output, TempDir, Tmux
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
+const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 
 /// What a new lead runs on when `project.env` names nothing.
 const DEFAULTS: [&str; 6] = [
@@ -377,7 +377,7 @@ fn lead_continue_resumes_the_main_checkouts_session() {
 #[test]
 fn lead_loads_the_main_checkouts_board_mod() {
     let fixture = Fixture::new("lead-mod");
-    let board = fixture.repo.join(".claude/mods/lead-board");
+    let board = fixture.repo.join("plugins/lead-board");
     write(&board.join(".claude-plugin/plugin.json"), "{}\n");
     let flag = ["--plugin-dir".to_owned(), board.display().to_string()];
     for dir in fixture.starts() {
@@ -388,6 +388,22 @@ fn lead_loads_the_main_checkouts_board_mod() {
         assert_eq!(
             fixture.lead(&dir, &["--continue"]),
             [&flag[..], &["--continue".to_owned()]].concat()
+        );
+    }
+}
+
+#[test]
+fn lead_loads_the_vendored_board_mod_unless_the_checkout_has_its_own() {
+    let fixture = Fixture::new("lead-vendored-mod");
+    let vendored = fixture
+        .repo
+        .join("vendor/claude-code-config/plugins/lead-board");
+    let own = fixture.repo.join("plugins/lead-board");
+    for board in [&vendored, &own] {
+        write(&board.join(".claude-plugin/plugin.json"), "{}\n");
+        assert_eq!(
+            fixture.lead(&fixture.repo, &["--continue"]),
+            ["--plugin-dir", &board.display().to_string(), "--continue"]
         );
     }
 }

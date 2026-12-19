@@ -139,6 +139,55 @@ fn refuses_a_pin_in_a_plugin_other_than_guards() {
     repo.fails_with("plugins/core/PIN is outside what a plugin may hold");
 }
 
+#[test]
+fn guards_may_hold_its_pages_and_the_worker_templates() {
+    let repo = Repo::new("plugins-guards-pages");
+    repo.write(
+        "plugins/guards/.claude-plugin/plugin.json",
+        r#"{"name": "guards", "version": "1.0.0"}"#,
+    );
+    repo.write("plugins/guards/docs/README.md", "text\n");
+    repo.write("plugins/guards/docs/commands/verify.md", "text\n");
+    repo.write("plugins/guards/worker/worker-prompt.md", "text\n");
+    repo.write("plugins/guards/worker/worker-settings.json", "{}\n");
+    repo.write("plugins/guards/worker/workers.tmux.conf", "\n");
+    repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
+    repo.passes("pages and worker templates in guards");
+    repo.write("plugins/guards/docs/run.sh", "#!/bin/sh\n");
+    repo.fails_with("plugins/guards/docs/run.sh is outside what a plugin may hold");
+    repo.write("plugins/guards/worker/mcp.json", "{}\n");
+    repo.fails_with("plugins/guards/worker/mcp.json is outside what a plugin may hold");
+    repo.write("plugins/core/docs/README.md", "text\n");
+    repo.fails_with("plugins/core/docs/README.md is outside what a plugin may hold");
+}
+
+#[test]
+fn only_the_lead_board_may_hold_a_mods_files() {
+    let repo = Repo::new("plugins-mod");
+    let files = [
+        "hooks/hooks.json",
+        "hooks/register.tsx",
+        "test/lead-board.test.tsx",
+        "tsconfig.json",
+        ".gitignore",
+    ];
+    repo.write(
+        "plugins/lead-board/.claude-plugin/plugin.json",
+        r#"{"name": "lead-board", "version": "0.1.0"}"#,
+    );
+    for file in files {
+        repo.write(&format!("plugins/lead-board/{file}"), "{}\n");
+    }
+    repo.write(SHIPPED, "core/skills/pr-description\nheld lead-board\n");
+    repo.passes("the mod's files in lead-board");
+    for file in files {
+        repo.write(&format!("plugins/core/{file}"), "{}\n");
+        repo.fails_with(&format!(
+            "plugins/core/{file} is outside what a plugin may hold"
+        ));
+    }
+}
+
 /// A repository holding a second plugin, `other`, that the shipped list holds back.
 fn with_held_plugin(name: &str) -> Repo {
     let repo = Repo::new(name);

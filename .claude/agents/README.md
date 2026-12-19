@@ -22,7 +22,7 @@ These are workers for a specific skill, prompt or hook, not proactive triggers.
 `comment-pruner` is dispatched by the `comment-pruner` Stop hook. The `review-*` family (7 reviewers
 and a validator) is the [`review` plugin](../../plugins/review/README.md): the `review:pr-ci-review`
 skill spawns it (relevance-gated, model-tiered) as `review:review-<area>`, and a worker session
-spawns it in full before its first push ([worker prompt](../worker/worker-prompt.md)); a worker
+spawns it in full before its first push ([worker prompt](../../plugins/guards/worker/worker-prompt.md)); a worker
 loads it from the main checkout with `--plugin-dir`.
 
 | Agent | What it does | Model · tools |

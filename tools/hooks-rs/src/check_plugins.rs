@@ -114,6 +114,21 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             {
                 None
             }
+            // Pages and the worker templates the binary reads: Claude Code loads neither.
+            ["docs", .., file] if plugin == "guards" && file.ends_with(".md") => None,
+            ["worker", "worker-prompt.md" | "worker-settings.json" | "workers.tmux.conf"]
+                if plugin == "guards" =>
+            {
+                None
+            }
+            // The one plugin that is a mod.
+            ["hooks", "hooks.json" | "register.tsx"]
+            | ["test", "lead-board.test.tsx"]
+            | ["tsconfig.json" | ".gitignore"]
+                if plugin == "lead-board" =>
+            {
+                None
+            }
             ["skills", name, _, ..] => Some(("skills", name, parts[2..] == ["SKILL.md"])),
             ["agents", file] if file.ends_with(".md") => {
                 Some(("agents", file.trim_end_matches(".md"), true))

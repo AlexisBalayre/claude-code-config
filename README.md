@@ -245,16 +245,15 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
 ├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
-├── plugins/                   # the core, review and guards plugins
+├── plugins/                   # the core, review, guards and lead-board plugins
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs; `--shortcuts` also installs the lead and workers shell functions)
 ├── .claude/
 │   ├── README.md              # architecture deep-dive (start here)
 │   ├── settings.json          # permissions + hook wiring
 │   ├── project.env            # project profile read by hooks and scripts
-│   ├── spot-checks.tsv        # convention spot-checks
 │   ├── settings.local.json.example
-│   ├── rules/  skills/  agents/  hooks/
+│   ├── rules/  skills/  agents/
 └── docs/
     ├── README.md              # Diátaxis index
     ├── glossary.md            # shared vocabulary
