@@ -1,0 +1,55 @@
+# Use the CI review from another repository
+
+Call this template's [CI review workflow](../../.github/workflows/claude-code-review.yml) from your repository instead of copying it. The review tooling and the review plugin come from the commit you pin; your repository holds neither.
+
+## 1. Prepare your repository
+
+The workflow runs on github.com only, not on GitHub Enterprise Server.
+
+```bash
+# 1. Install the Claude GitHub App at https://github.com/apps/claude
+# 2. Mint a token and store it as a repository secret
+claude setup-token && gh secret set CLAUDE_CODE_OAUTH_TOKEN
+# 3. Create the branch the run records go to
+git push origin "$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 'review-metrics: init')":refs/heads/ci/review-metrics
+```
+
+## 2. Add the workflow
+
+Save this as `.github/workflows/claude-review.yml` on your default branch:
+
+```yaml
+name: Claude Code Review
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+jobs:
+  review:
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      statuses: write
+    uses: AlexisBalayre/claude-code-config/.github/workflows/claude-code-review.yml@<full commit sha> # <release tag>
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      REVIEW_TICKET_TOKEN: ${{ secrets.REVIEW_TICKET_TOKEN }}
+```
+
+- **`permissions`** is the ceiling for every job of the review, each of which asks for less. A missing one fails the run at start.
+- **`REVIEW_TICKET_TOKEN`** is only for [tickets in another tracker](../../README.md#the-ci-review-pipeline); drop the line otherwise.
+- **No `concurrency` block.** The review queues its own runs per PR.
+
+## 3. Pin and bump
+
+Pin the full commit sha of a [release](https://github.com/AlexisBalayre/claude-code-config/releases), with its tag as a comment. The sha brings the workflow, the review tooling, the plugin and the pinned Claude Code together, and all of them run with your token: read the compare before you move it. Dependabot's `github-actions` ecosystem proposes the bump.
+
+## Who can trigger it
+
+Only the repository owner: the person who opened or pushed to the PR, or who commented `@claude review`. Anyone else's run is skipped. Organisation repositories are not supported, because their owner is the organisation, which matches no user.
+
+## Optional files
+
+The review reads `.claude/review-manifest.md` and `.claude/project.env` from your repository when they exist, and runs without them.
