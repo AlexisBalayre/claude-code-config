@@ -162,7 +162,7 @@ describe("the review's one summary comment", () => {
       at: new Date("2026-10-29T10:00:00.500Z"),
       partial: false,
     });
-    const fixture = resolve(PACKAGE_DIR, "../hooks-rs/tests/fixtures/summary-comment.txt");
+    const fixture = resolve(PACKAGE_DIR, "test/fixtures/summary-comment.txt");
     expect(`${body}\n`).toBe(readFileSync(fixture, "utf8"));
   });
 

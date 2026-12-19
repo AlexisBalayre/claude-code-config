@@ -595,7 +595,9 @@ fn reads_a_round_that_left_only_its_summary_comment() {
 #[test]
 fn reads_the_record_the_poster_writes() {
     let mut written = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
-    written["body"] = json!(include_str!("fixtures/summary-comment.txt"));
+    written["body"] = json!(include_str!(
+        "../../review/test/fixtures/summary-comment.txt"
+    ));
     let mut fixture = ReadyCheck::new("rc-summary-written");
     fixture.pr["reviews"] = json!([]);
     fixture.state["data"]["repository"]["pullRequest"]["comments"] = json!({"nodes": [written]});
