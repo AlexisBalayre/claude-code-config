@@ -224,6 +224,22 @@ fn a_tracker_write_beyond_a_comment_or_a_body_takes_the_grant_route() {
     ]);
 }
 
+// `push-gate` asks on a quoted `gh` and this hook then refuses it, so `worker-secrets` need not
+// read the code a wrapper is handed.
+#[test]
+fn a_tracker_call_in_a_quoted_wrapper_is_denied_with_no_request() {
+    let tracker = Tracker::new("wpt-wrapper");
+    for command in [
+        "bash -c 'gh issue close 12'",
+        "echo 'gh api -X PATCH repos/o/r/issues/12' | sh",
+    ] {
+        let verdict = tracker.ask(command);
+        assert_eq!(verdict.behavior, "deny", "command: {command:?}");
+        assert!(verdict.id().is_empty(), "command: {command:?}");
+    }
+    assert_eq!(tracker.lead.requests(), 0);
+}
+
 #[test]
 fn a_tracker_call_with_an_open_quote_is_denied() {
     let tracker = Tracker::new("wpt-tracker-open-quote");
