@@ -149,8 +149,9 @@ pub fn gates(
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings, the guards
     // plugin, the shipped list, the move-to-the-plugins page and the adopter guide, the Hooks,
-    // review, PR size and Quality workflows, and compile in files of .claude/worker/ and the
-    // review package's kept-verdict line. The Hooks workflow's paths list the same.
+    // review, PR size, Quality and Template release workflows, and compile in files of
+    // .claude/worker/ and the review package's kept-verdict line. The Hooks workflow's paths list
+    // the same.
     let outside = [
         "setup.sh",
         "plugins/guards",
@@ -162,6 +163,7 @@ pub fn gates(
         ".github/workflows/claude-code-review.yml",
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
+        ".github/workflows/template-release.yml",
         "docs/how-to/adopt-the-plugins.md",
         "tools/review/test/fixtures/kept-verdict.txt",
     ];
