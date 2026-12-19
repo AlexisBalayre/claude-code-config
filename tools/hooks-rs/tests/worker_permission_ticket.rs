@@ -156,6 +156,22 @@ fn with_no_prefix_a_set_tool_takes_the_number_and_without_own_keys_nothing_passe
 }
 
 #[test]
+fn a_set_tool_takes_the_github_issue_of_the_same_number_out_of_the_workers_writes() {
+    let ticket = prefixed("wpt-github-write", PREFIXED);
+    for command in [
+        "gh issue comment 12 -R o/repo --body 'done'",
+        "gh issue edit 12 -R o/repo --body 'done'",
+    ] {
+        ticket.assert_grant_route("Bash", json!({"command": command}));
+    }
+    let verdict = ticket.ask(
+        "Bash",
+        json!({"command": "gh issue view 12 -R o/repo --comments"}),
+    );
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+}
+
+#[test]
 fn the_keys_come_from_the_main_checkout_not_the_worktrees_copy() {
     let input = json!({"id": "12", "state": "closed"});
     for (test, main, tree, allowed) in [

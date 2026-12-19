@@ -176,7 +176,12 @@ const BUILT_IN_SKIPPED = /\.lock$|-lock\.(json|yaml)$|(^|\/)go\.sum$|\.min\.(js|
  * file is shell. Empty when unset or empty.
  */
 export function generatedPathsRegex(projectEnv: string): string {
-  const match = /^GENERATED_PATHS_REGEX=(?:'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S*))\s*$/m.exec(projectEnv);
+  return profileValue(projectEnv, "GENERATED_PATHS_REGEX");
+}
+
+/** One `project.env` value, read the same way. */
+export function profileValue(projectEnv: string, key: string): string {
+  const match = new RegExp(`^${key}=(?:'([^']*)'|"((?:[^"\\\\]|\\\\.)*)"|(\\S*))\\s*$`, "m").exec(projectEnv);
   if (!match) return "";
   return match[1] ?? match[2]?.replace(/\\(["\\$`])/g, "$1") ?? match[3] ?? "";
 }

@@ -12,6 +12,7 @@ An append of one line to a handoff of the worker's own, as the whole call: `echo
 Neither is allowed when the call or its directory names the settings, as below.
 The other two are allowed only when the launcher named the session's repository in `AGENT_GH_REPO=<owner>/<name>`.
 A `gh issue` call that names that repository with `-R` or `--repo`: a read of any issue, or a comment or new body on the worker's own issue, given inline with `--body` (never a file).
+With `WORKER_TRACKER_TOOL` set (below), the worker's ticket lives in another tracker and only the reads pass: a comment or new body takes the grant route.
 A lone `git push origin <prefix>/issue-<N>` of the checked-out branch of the worker's own issue, to the URL the file `AGENT_APPROVED_PLANS` names lists for it, which must be that repository's (the URL's whole path is the `<owner>/<name>`).
 `<prefix>` is `WORKTREE_BRANCH_PREFIX` (default `feature`) as the main checkout's `project.env` sets it, never the worktree's copy.
 Refuses a push in any other shape.

@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs::{File, Permissions};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::time::Duration;
@@ -253,6 +253,36 @@ fn denied_reads() -> Result<Vec<String>, String> {
 /// <key>-* is, since a worktree that merely holds the key belongs to another issue.
 pub(crate) fn belongs_to(dir: &str, key: &str) -> bool {
     !dir.contains('/') && (dir == key || dir.starts_with(&format!("{key}-")))
+}
+
+/// `WORKER_SSH_AGENT_SOCK`, the one Unix socket the sandbox opens to a worker, links resolved
+/// so that the rule names the socket itself; None when unset.
+fn agent_socket(config: &Config) -> Result<Option<String>, String> {
+    let value = config.get("WORKER_SSH_AGENT_SOCK");
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    // Claude Code takes a list of sockets on macOS alone. Its Linux switch opens every socket,
+    // Docker's too, which gives control of the host.
+    if !cfg!(target_os = "macos") {
+        return Err("WORKER_SSH_AGENT_SOCK works on macOS only: Claude Code's Linux sandbox cannot open one Unix socket; leave it empty".into());
+    }
+    let path = match value.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(|home| Path::new(&home).join(rest)),
+        None => Some(PathBuf::from(value)),
+    };
+    path.filter(|path| path.is_absolute())
+        .and_then(|path| path.canonicalize().ok())
+        .filter(|path| {
+            path.metadata()
+                .is_ok_and(|metadata| metadata.file_type().is_socket())
+        })
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .map(Some)
+        .ok_or_else(|| {
+            format!("WORKER_SSH_AGENT_SOCK must name an existing socket by an absolute or ~/ path (got '{value}')")
+        })
 }
 
 /// `key`'s value in `config`, or `default` when it is unset or empty.
@@ -736,6 +766,8 @@ pub fn run(args: &[String]) {
     } else {
         None
     };
+    // Before anything is created too.
+    let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
     // Before anything is created: a worktree or a queue line must not outlive a refusal.
     // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
     // missing file stops the launch: falling back to no server would hide the mistake. The file
@@ -1105,6 +1137,13 @@ pub fn run(args: &[String]) {
             .map(str::to_owned)
             .collect(),
     );
+    if let Some(socket) = &agent {
+        extend(
+            &mut settings,
+            &["sandbox", "network", "allowUnixSockets"],
+            vec![socket.clone()],
+        );
+    }
     // The sandbox unsets these for the worker's commands alone: claude expands them, outside it,
     // for the MCP server.
     let mut named = BTreeSet::new();
@@ -1115,7 +1154,9 @@ pub fn run(args: &[String]) {
         .filter(|name| {
             !(SHELL_VARIABLES.contains(&name.as_str())
                 || name.starts_with("XDG_")
-                || name.starts_with("AGENT_"))
+                || name.starts_with("AGENT_")
+                // The agent's socket is opened to these commands.
+                || (agent.is_some() && name.as_str() == "SSH_AUTH_SOCK"))
         })
         .map(|name| json!({"name": name, "mode": "deny"}))
         .collect();
@@ -1217,12 +1258,32 @@ pub fn run(args: &[String]) {
     let mcp_file = launch.join(format!("{name}.mcp.json"));
     write_private(&mcp_file, &mcp_config)
         .unwrap_or_else(|error| refuse(&format!("{}: {error}", mcp_file.display())));
+    // A set tracker tool means the ticket lives in that tracker: the GitHub issue of the same
+    // number is another's, and the prompt must not send the worker to it.
+    let tool = config.get("WORKER_TRACKER_TOOL");
+    let ticket = (!tool.trim().is_empty())
+        .then(|| format!("{}{issue}", config.get("WORKER_TRACKER_ID_PREFIX").trim()));
+    let (reference, short, comment) = match &ticket {
+        Some(ticket) => (
+            format!("the tracker ticket `{ticket}`: read it with the tracker's MCP tools. It is not GitHub issue #{issue}: run no `gh issue` call on that number and write no `#{issue}`, since a closing keyword would close an unrelated issue. Wherever this prompt says the issue, it means that ticket"),
+            format!("ticket {ticket}"),
+            format!("write to your ticket only with `{}`, naming it `{ticket}`; any other write to it takes the grant route", tool.trim()),
+        ),
+        None => (
+            format!("#{issue} (`gh issue view {issue} -R {repo}`)"),
+            format!("issue #{issue}"),
+            format!("a comment on your issue goes inline and names the repository: `gh issue comment {issue} -R {repo} --body '<text>'` needs no grant"),
+        ),
+    };
     write_or_refuse(
         &prompt_file,
         &prompt
             .replace("@AGENT_WORK@", &work)
             .replace("@WORKER@", name)
             .replace("@LEAD@", &lead)
+            .replace("@TICKET@", &reference)
+            .replace("@TICKET_NAME@", &short)
+            .replace("@TICKET_COMMENT@", &comment)
             .replace("@ISSUE@", issue)
             .replace("@WORKTREE@", start.strip_prefix(&trees).unwrap_or(&key))
             .replace("@REPO@", &repo),
@@ -1259,10 +1320,11 @@ pub fn run(args: &[String]) {
         .arg(format!("AGENT_GH_REPO={repo}"))
         .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
         .arg(format!("AGENT_GIT_COMMON_DIR={git_dir}"))
+        .args(agent.iter().map(|socket| format!("SSH_AUTH_SOCK={socket}")))
         .args(["claude", "--name", name])
         // A system prompt alone starts no turn. The first message sits between two single-value
         // options: after a variadic one such as --mcp-config, claude would read it as a value.
-        .arg(format!("Start on issue #{issue}: read it and your newest handoff if there is one, then follow your standing instructions."))
+        .arg(format!("Start on {short}: read it and your newest handoff if there is one, then follow your standing instructions."))
         .arg("--append-system-prompt-file")
         .arg(&prompt_file)
         .args(["--strict-mcp-config", "--mcp-config"])
@@ -1350,8 +1412,8 @@ pub fn run(args: &[String]) {
     }
     println!("{name}: started in {start}, pane {pane}");
     // Read once, here: the `w` tree that shows it opens with no network call.
-    // A tracker that is not GitHub's passes its ticket's title in --title.
-    let found = title.map_or_else(
+    // A tracker that is not GitHub's passes its ticket's title in --title, or shows its id.
+    let found = title.or(ticket).map_or_else(
         || {
             let view = ["issue", "view", issue, "-R", &repo, "--json", "title"];
             // gh runs git to pick the repository, and the worker is already live: hold that git

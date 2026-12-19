@@ -147,7 +147,7 @@ pub fn shown(bytes: &[u8]) -> String {
 }
 
 /// Write `text` to `out` a line at a time, each as `shown` prints it.
-fn print_lines(out: &mut impl Write, text: &[u8]) -> std::io::Result<()> {
+pub fn print_lines(out: &mut impl Write, text: &[u8]) -> std::io::Result<()> {
     for line in text.split_inclusive(|&byte| byte == b'\n') {
         let line = line.strip_suffix(b"\n").unwrap_or(line);
         // Not println!, which panics once a pipe's reader has quit.
@@ -241,21 +241,24 @@ fn check_tree(main: &Path, sha: &str) -> Result<(), String> {
 /// another beyond its case, and `folders` holds the folder `path` is in.
 fn written_as_named(path: &[u8], folders: &HashSet<&[u8]>) -> bool {
     let slash = |&byte: &u8| byte == b'/';
-    let plain = |part: &[u8]| {
-        // FAT, NTFS and SMB drop a trailing dot or space and refuse these characters, so a
-        // name with one can land under another.
-        !matches!(part, b"" | b"." | b"..")
-            && !matches!(part.last(), Some(b'.' | b' '))
-            && part
-                .iter()
-                .all(|byte| (b' '..=b'~').contains(byte) && !b"\\:*?\"<>|".contains(byte))
-    };
     // A name that holds a slash makes a folder on disk with no entry of its own.
-    path.split(slash).all(plain)
+    path.split(slash).all(plain_part)
         && path
             .iter()
             .rposition(slash)
             .is_none_or(|end| folders.contains(&path[..end]))
+}
+
+/// Whether `part`, one part of a path, is a plain name of printable ASCII, which no disk folds
+/// into another beyond its case.
+pub fn plain_part(part: &[u8]) -> bool {
+    // FAT, NTFS and SMB drop a trailing dot or space and refuse these characters, so a name
+    // with one can land under another.
+    !matches!(part, b"" | b"." | b"..")
+        && !matches!(part.last(), Some(b'.' | b' '))
+        && part
+            .iter()
+            .all(|byte| (b' '..=b'~').contains(byte) && !b"\\:*?\"<>|".contains(byte))
 }
 
 /// The path `target` names from the link at `link`, when it is leading `../` steps that stay in

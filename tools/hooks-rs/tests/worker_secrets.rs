@@ -80,6 +80,32 @@ impl Scripts {
 }
 
 #[test]
+fn a_github_issue_write_asks_when_the_ticket_is_in_another_tracker() {
+    let scripts = Scripts::new("tracker-issue");
+    // The key is read from the main checkout, which git names.
+    git(&scripts.main, &["init", "--quiet"]);
+    let writes = [
+        "gh issue comment 3 --body done",
+        "gh -R o/r issue edit 3 --title t",
+        "ls && gh issue comment 3 -F body.md",
+    ];
+    scripts.expect("none", &writes);
+    write(
+        &scripts.main.join(".claude/project.env"),
+        "WORKER_TRACKER_TOOL=\"mcp__tracker__get\"\n",
+    );
+    scripts.expect("ask", &writes);
+    scripts.expect(
+        "none",
+        &[
+            "gh issue view 3 --comments",
+            "gh pr comment 3 --body done",
+            "gh issue view 3; gh pr edit 3",
+        ],
+    );
+}
+
+#[test]
 fn a_script_that_is_not_the_trunks_copy_asks_and_one_that_is_runs() {
     let scripts = Scripts::new("unreviewed");
     scripts.expect(
