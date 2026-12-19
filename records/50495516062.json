@@ -1,0 +1,194 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-19T14:00:02.311Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50495516062",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50495516062",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2f79625554266e92d856518e3df2cfa48ab421e7",
+  "source": "pr",
+  "pr_number": 456,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "917, 929-932",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unexpanded-issue-number",
+      "description": "The `gh api` path check matches the issue number only when it is typed out literally. It reads the words before shell expansion, so `N=3; gh api -X PATCH repos/o/r/issues/$N` and `issues/${ISSUE}` get no ask and are auto-allowed. This fits the declared \"catches accidents\" scope. To close it, also ask when a word after `api` has `issues/` followed by `$`, a backtick, `{` or `(`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "928",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unexpanded-issue-verb",
+      "description": "The verb check compares words before shell expansion, so a brace expansion such as `gh issue {close,} 3` reaches gh as `issue close 3` but gets no ask, and `push-gate` lists any `issue` sub-verb. No one types this by accident, so it falls under the hook's \"catches accidents\" disclaimer. `push-gate`'s `api_ok` already refuses comma braces for `gh api`, and the same could be done for the words after `issue`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "920-928",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "verb-matches-option-value",
+      "description": "The verb check matches any later word after `issue`, including option values, so `gh issue create --title close` or `gh issue list --search pin` would ask under a tracker. The old code had the same any-word match for comment/edit, and the 11-verb list widens it. Either pin this with a test as intended, or match only the first non-option word after `issue`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "66-80",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-missing-worker",
+      "description": "`Scripts::expect` now always sets `AGENT_WORKER=issue-3`, so no test covers an absent or malformed worker name, where `issue` is None and the `issues/<N>` check turns off while the verb check stays on. The launcher always sets and validates `AGENT_WORKER`, so production cannot reach this case today. A test with an empty worker would still pin that `gh issue close 3` asks and `gh api …/issues/3` falls back to no decision.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_tracker.rs",
+      "line": "227-241",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "wrapper-test-overclaims",
+      "description": "The new wrapper test runs only `worker-permission` (`Tracker::ask`), so it pins the no-request deny but not the `push-gate` ask that its comment and the PR body describe. That ask is pinned generically by `push_gate_gh.rs` (quoted `gh pr merge` and `gh api` cases). The comment could say the test covers only the deny half. Adding quoted `gh issue close 12` and `gh api …/issues/12` to `push_gate_gh.rs` would pin both halves explicitly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_tracker.rs",
+      "line": "227",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "no-end-to-end-api-grant-test",
+      "description": "No test checks that a newly asked `gh api -X PATCH repos/o/r/issues/12` reaches the lead's grant request in `worker-permission`. `worker_secrets.rs` checks only the ask, and the tracker tests have no `gh api` case. A `Tracker::ask` plus `assert_grant_route` case would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "924-927",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "after-closure-simplify",
+      "description": "The `after` closure uses a position, a slice and a `&[]` fallback to get the words after the first `group`. `rest.iter().skip_while(move |word| *word != group).skip(1)` does the same and drops the fallback (-3 lines, identical behavior).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "741-742",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-use-binding",
+      "description": "`let worker = worker_from_env();` is used only on the next line. Inline it as `issue_write(split, worker_from_env().as_deref().and_then(issue_of))` (-1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "104-106",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-case",
+      "description": "`gh api /repos/o/r/issues/3` and `ls | gh api 'repos/o/r/issues/3?per_page=1'` exercise the same `issues/3\\b` match as the other `gh api` write cases. One of them can go.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "446-476",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "push-gate-issue-develop-ref-write",
+      "description": "`gh_calls_ok` passes every `gh issue <sub>` and `gh release <sub>`. So with `WORKER_TRACKER_TOOL` unset, `gh issue develop`, which creates a remote branch through GraphQL `createLinkedBranch`, and `gh release create`, which creates a tag, run without the user's go. Yet `api_ok` refuses `createlinkedbranch` when it is sent through `gh api`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_tracker.rs",
+      "line": "227-241",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the test does not exercise the `push-gate` ask that the new `issue_write` doc comment relies on. `Tracker::ask` runs only the `WORKER` (worker-permission) hook. That hook denies the quoted `bash -c 'gh issue close 12'` and `echo '…' | sh` on its own, so the test passes whether or not `push-gate` asks on a quoted `gh`.",
+      "refutation": "push-gate's ask on a quoted gh is generic: `gh_calls_ok` fails on `!starts_command(&before_call(raw))` before any group match (push_gate.rs:411-445), and `push_gate.rs:740` asks when `!gh_listed`. The existing tests `push_gate_gh.rs:34` (quoted `gh pr merge`) and `:94` (quoted `gh api`) assert that ask, so a revert of it fails the suite. worker-permission's deny calls the same shared `gh_listed`, so the new test also catches a regression in that predicate. A mutant specific to issue/api forms would need a new group-specific branch, which is not a realistic revert. The test comment only slightly oversells what the test covers, which is kept as a nit."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.4268007999999983,
+  "duration_ms": 300097,
+  "num_turns": 16,
+  "tokens": {
+    "input": 12,
+    "output": 17111,
+    "cache_read": 289562,
+    "cache_creation": 56758,
+    "total": 363443
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 104,
+      "output": 64001,
+      "cache_read": 1898144,
+      "cache_creation": 216649,
+      "cost_usd": 2.9135837999999996
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 54,
+      "output": 16180,
+      "cache_read": 430015,
+      "cache_creation": 123323,
+      "cost_usd": 0.5132169999999999
+    }
+  ],
+  "permission_denials": []
+}
