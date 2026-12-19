@@ -227,6 +227,31 @@ export function reviewableChanges(
   return { lines, files, skipped };
 }
 
+// Read by an agent as instructions, whatever the extension says: never docs or tests alone.
+const INSTRUCTIONS =
+  /(^|\/)(\.claude|\.github)\/|(^|\/)(\.agents|\.codex|\.cursor|\.windsurf|\.gemini|skills|agents|commands|docs\/conventions)\/.*\.mdx?$|(^|\/)(claude(\.local)?|agents[^/]*|gemini|skill|review|review-manifest)\.md$/i;
+const PROSE = /\.(md|mdx|rst|adoc)$/i;
+// A test by its name, or test data by its directory; a helper or a config beside them is neither.
+const TEST =
+  /(\.(test|spec)\.[a-z]+|_test\.[a-z]+|\.snap)$|(^|\/)test_[^/]*\.py$|(^|\/)tests\/.*\.rs$|(^|\/)(testdata|(tests?|__tests__)\/(.*\/)?fixtures?)\/(.*\/)?(?!(package|tsconfig[^/]*)\.json$)[^/]*\.(json|jsonl|ya?ml|csv|txt|xml|html)$/;
+
+export type DiffType = "docs-only" | "tests-only" | "mixed";
+
+/**
+ * What a `git diff --numstat -z` changes: prose alone, tests alone, or anything
+ * else. Both ends of a rename count, and no path at all is `mixed`, the type
+ * that lifts nothing from the reviewers' floor.
+ */
+export function diffType(numstatZ: string): DiffType {
+  const paths = numstatZ
+    .split("\0")
+    .map((token) => token.replace(/^(\d+|-)\t(\d+|-)\t/, ""))
+    .filter(Boolean);
+  const every = (kind: RegExp) => paths.length > 0 && paths.every((path) => kind.test(path) && !INSTRUCTIONS.test(path));
+  if (every(PROSE)) return "docs-only";
+  return every(TEST) ? "tests-only" : "mixed";
+}
+
 // The line goes into every reviewer's brief, so a regenerated tree of thousands
 // of files would cost its paths once per reviewer.
 const SKIPPED_NAMED = 20;

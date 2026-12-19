@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseReviewRequest } from "./preflight.utils";
 import { mergeDuplicateFindings } from "./review-body.utils";
-import { noVerdictReason } from "./review-completeness.utils";
+import { noVerdictReason, pipelineIssues } from "./review-completeness.utils";
 import {
   type MetricsRecord,
   type ModelUsage,
@@ -26,7 +26,7 @@ import {
 // Bump whenever the record's meaning changes (a field added or repurposed, a
 // pipeline change that alters what a field measures): the retro partitions
 // trends by schema_version, so a silent semantic change poisons its baselines.
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -71,6 +71,7 @@ interface PlatformMetrics {
   tokens: Tokens | null;
   model_usage: ModelUsage[] | null;
   permission_denials: PermissionDenial[] | null;
+  advisor_calls: number | null;
 }
 
 const EMPTY_PLATFORM: PlatformMetrics = {
@@ -81,6 +82,7 @@ const EMPTY_PLATFORM: PlatformMetrics = {
   tokens: null,
   model_usage: null,
   permission_denials: null,
+  advisor_calls: null,
 };
 
 function findResultEntry(parsed: unknown): Record<string, unknown> | null {
@@ -92,6 +94,22 @@ function findResultEntry(parsed: unknown): Record<string, unknown> | null {
     }
   }
   return null;
+}
+
+// One `server_tool_use` block per call, repeated across the lines of one message,
+// so counted by id; a subagent's own calls carry its parent's tool use id.
+function advisorCalls(parsed: unknown): number {
+  const ids = new Set<unknown>();
+  for (const raw of Array.isArray(parsed) ? parsed : [parsed]) {
+    const entry = asRecord(raw);
+    if (entry?.type !== "assistant" || entry.parent_tool_use_id) continue;
+    const content = asRecord(entry.message)?.content;
+    for (const block of Array.isArray(content) ? content : []) {
+      const use = asRecord(block);
+      if (use?.type === "server_tool_use" && use.name === "advisor") ids.add(use.id);
+    }
+  }
+  return ids.size;
 }
 
 function tokensFromUsage(usage: Record<string, unknown> | null): Tokens | null {
@@ -160,6 +178,7 @@ function platformMetrics(executionFile: string | undefined): PlatformMetrics {
           };
         })
       : null,
+    advisor_calls: advisorCalls(parsed),
   };
 }
 
@@ -220,6 +239,8 @@ function summaryTable(record: MetricsRecord): string {
     ]),
     ["Tokens (orchestrator)", record.tokens?.total ?? "-"],
     ["Permission denials", record.permission_denials?.length ?? "-"],
+    ["Diff type", record.diff_type ?? "-"],
+    ["Advisor calls", record.advisor_calls ?? "-"],
     ["Turns", record.num_turns ?? "-"],
     ["Errored", String(record.is_error)],
   ];
@@ -256,6 +277,9 @@ function main(): void {
   const incomplete = noVerdictReason(summary, env.REVIEW_STEP_OUTCOME ?? "", env.REVIEW_EXECUTION_FILE);
   if (incomplete) warn(`${incomplete}; marking the record errored`);
 
+  const diffType = env.REVIEW_DIFF_TYPE ?? "";
+  const pipeline = summary ? pipelineIssues(summary, diffType, platform.advisor_calls) : [];
+
   const record: MetricsRecord = {
     schema_version: SCHEMA_VERSION,
     timestamp: new Date().toISOString(),
@@ -270,6 +294,9 @@ function main(): void {
     reviewers_spawned: summary?.reviewers_spawned ?? [],
     reviewers_returned: summary?.reviewers_returned ?? [],
     reviewers_skipped: summary ? reviewersSkipped(summary.reviewers_spawned) : [],
+    reviewer_tiers: summary?.reviewer_tiers ?? null,
+    diff_type: metricsRecordSchema.shape.diff_type.catch(null).parse(diffType),
+    advisor_calls: platform.advisor_calls,
     // A summary-less (errored) run defaults to "full": mode is unknowable without
     // the orchestrator's report, and full is the population errored runs belong in.
     review_mode: summary?.review_mode ?? "full",
@@ -279,7 +306,7 @@ function main(): void {
     prior_importants: posted?.prior_importants ?? summary?.prior_importants ?? null,
     findings: summary?.findings ?? null,
     refuted_findings: summary?.refuted_findings ?? null,
-    process_issues: summary?.process_issues ?? null,
+    process_issues: summary ? [...summary.process_issues, ...pipeline] : null,
     comments_posted_actual: posted?.comments_posted ?? null,
     is_error: platform.is_error || incomplete !== null,
     incomplete_reason: incomplete,

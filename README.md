@@ -121,8 +121,16 @@ the request, so `@claude review, thanks` is a plain review.
 | `@claude review` | the changes since the last complete review; the whole PR when there is none, when it reviewed this same head, or after a rebase or a merge of anything but the base |
 | `@claude review full` | the whole PR diff |
 | `@claude review quick` | correctness, plus security when a trust boundary is touched, one instance each |
-| `@claude review deep` | every area, gate or not (`spec` still needs an issue the PR closes); one more instance of each size-scaled area (up to 3); maintainability on Opus; the orchestrator at high effort |
-| `@claude review security docs` | only the named areas (`correctness`, `security`, `context`, `conventions`, `maintainability`, `docs`), plus `spec` when the PR closes an issue |
+| `@claude review deep` | every area the change touches; two `correctness` and two `security` instances; `simplicity` on Opus; the orchestrator at high effort |
+| `@claude review security qa` | only the named areas (`correctness`, `security`, `qa`, `perf`, `quality`, `simplicity`) |
+
+**Models and limits.** The orchestrator runs Sonnet with an Opus advisor, which it calls once before
+consolidating when a reviewer reports an important finding or two disagree. It picks each reviewer's
+model and effort from the diff. Unless the diff is docs-only or tests-only, `security` runs on Opus
+at high effort and `correctness` on Opus at medium or high. Each area gets one instance;
+`correctness` and `security` get a second past about 800 changed lines or 15 files. A docs-only or
+tests-only diff gets one instance per area, and a tests-only one no `security`, unless the comment
+asks for a depth or areas. The validator runs on Sonnet at medium effort, raised for risky code.
 
 A quick or area-restricted review is partial: the next review diffs from the last complete one,
 so what it skipped is covered then; comment `@claude review` for a complete pass now. A partial

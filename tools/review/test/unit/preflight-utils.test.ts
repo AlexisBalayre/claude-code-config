@@ -1,6 +1,7 @@
 import {
   budgetDecision,
   decideMode,
+  diffType,
   generatedPathsRegex,
   isPartialReview,
   newestCleanRecord,
@@ -288,6 +289,64 @@ describe("reviewableChanges", () => {
   it("counts a renamed file once, by its new path", () => {
     const rows = numstat("2\t1\t", "src/old.ts", "src/new.min.js", "1\t0\tsrc/b.ts");
     expect(reviewableChanges(rows, "")).toEqual({ lines: 1, files: 1, skipped: ["src/new.min.js"] });
+  });
+});
+
+describe("diffType", () => {
+  const numstat = (...paths: string[]) => paths.map((path) => `1\t0\t${path}\0`).join("");
+
+  it("reads prose alone as docs-only", () => {
+    expect(diffType(numstat("README.md", "docs/guide/setup.mdx", "docs/reference/api.rst"))).toBe("docs-only");
+  });
+
+  it("reads tests and their data alone as tests-only", () => {
+    expect(
+      diffType(
+        numstat(
+          "src/a.test.ts",
+          "pkg/b_test.go",
+          "scripts/test_c.py",
+          "tools/hooks-rs/tests/common/mod.rs",
+          "tests/fixtures/user.json",
+          "pkg/testdata/in/golden.txt",
+          "src/__snapshots__/a.test.ts.snap",
+        ),
+      ),
+    ).toBe("tests-only");
+  });
+
+  it.each([
+    ["no path at all", []],
+    ["source beside a test", ["src/a.ts", "src/a.test.ts"]],
+    ["docs beside a test", ["README.md", "src/a.test.ts"]],
+    ["a lockfile beside docs", ["README.md", "pnpm-lock.yaml"]],
+    ["a requirements list", ["requirements.txt"]],
+    ["a skill file", ["plugins/review/skills/pr-ci-review/SKILL.md"]],
+    ["a skill's review rules", ["plugins/review/skills/pr-ci-review/REVIEW.md"]],
+    ["an agent manifest", ["plugins/review/agents/review-qa.md"]],
+    ["a plugin command", ["plugins/core/commands/do.md"]],
+    ["a convention doc", ["docs/conventions/testing.md"]],
+    ["a rules file", [".claude/rules/core.md"]],
+    ["CLAUDE.md", ["CLAUDE.md"]],
+    ["a nested claude.md", ["docs/claude.md"]],
+    ["an AGENTS override", ["AGENTS.override.md"]],
+    ["a Cursor rule", [".cursor/rules/style.md"]],
+    ["a workflow", [".github/workflows/ci.yml"]],
+    ["a hook test under .claude", [".claude/hooks/tests/check.test.ts"]],
+    ["a test helper that no name marks", ["tests/helper.ts"]],
+    ["a script under a tests dir", ["tests/run.sh"]],
+    ["a test config", ["vitest.config.ts", "src/a.test.ts"]],
+    ["a package.json among fixtures", ["tests/fixtures/package.json"]],
+    ["a tsconfig among fixtures", ["tests/fixtures/tsconfig.base.json"]],
+    ["fixtures that are no test's", ["db/fixtures/users.json"]],
+    ["a mock's source", ["src/__mocks__/api.ts"]],
+  ])("reads %s as mixed", (_name, paths) => {
+    expect(diffType(numstat(...paths))).toBe("mixed");
+  });
+
+  it("types a rename by both of its ends", () => {
+    expect(diffType("1\t0\t\0src/a.ts\0docs/a.md\0")).toBe("mixed");
+    expect(diffType("-\t-\t\0docs/a.md\0docs/b.md\0")).toBe("docs-only");
   });
 });
 
