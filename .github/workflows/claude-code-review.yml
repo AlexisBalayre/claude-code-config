@@ -7,6 +7,9 @@
 #
 # Setup for your repo (App install, secret, metrics branch): the commands live
 # once, under "The CI review pipeline" in README.md.
+#
+# Another repository calls this file instead of copying it:
+# docs/how-to/use-the-ci-review.md.
 name: Claude Code Review
 
 on:
@@ -18,6 +21,14 @@ on:
     types: [opened, ready_for_review, synchronize]
   issue_comment:
     types: [created]
+  # From another repository, `github.*` is still the caller's event and checkout.
+  # A secret a job reads is declared here, or a caller cannot pass it.
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+      REVIEW_TICKET_TOKEN:
+        required: false
 
 # One queue per PR, held for the whole run: the preflight reads the record the
 # previous run appends in its last job. Queue, never cancel: cancel-in-progress
@@ -114,11 +125,24 @@ jobs:
       # a copy of its tools/review would run PR-controlled scripts with this
       # job's token. Staged before the toolchain setup so that setup reads the
       # staged package.json too. `git archive` of `<ref>:<path>` puts the
-      # directory's contents at the archive root.
+      # directory's contents at the archive root. Called from another repository,
+      # which need hold neither tools/review nor plugins/review, both come from
+      # this workflow's own commit, fetched outside the checkout. The name is
+      # empty on a server without `job.workflow_repository`, where nothing can
+      # call this.
       - name: Stage the review tooling
+        env:
+          TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}
+          TEMPLATE_SHA: ${{ job.workflow_sha }}
         run: |
+          from=. ref="refs/remotes/origin/$BASE_REF"
+          if [ -n "$TEMPLATE_REPOSITORY" ] && [ "$TEMPLATE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            from="$RUNNER_TEMP/template" ref="$TEMPLATE_SHA"
+            git init -q "$from"
+            git -C "$from" fetch -q --depth=1 "$GITHUB_SERVER_URL/$TEMPLATE_REPOSITORY" "$TEMPLATE_SHA"
+          fi
           mkdir -p "$REVIEW_TOOLING"
-          git archive "refs/remotes/origin/$BASE_REF:tools/review" | tar -x -C "$REVIEW_TOOLING"
+          git -C "$from" archive "$ref:tools/review" | tar -x -C "$REVIEW_TOOLING"
 
       - name: Set up pnpm
         # Pinned to a full SHA: this workflow carries secrets + a write token, so
@@ -305,9 +329,18 @@ jobs:
       # why. The next three steps and "Rebuild the trunk replay" run only on a
       # round whose delta starts at a replay commit.
       - name: Stage the review tooling
+        env:
+          TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}
+          TEMPLATE_SHA: ${{ job.workflow_sha }}
         run: |
+          from=. ref="refs/remotes/origin/$BASE_REF"
+          if [ -n "$TEMPLATE_REPOSITORY" ] && [ "$TEMPLATE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            from="$RUNNER_TEMP/template" ref="$TEMPLATE_SHA"
+            git init -q "$from"
+            git -C "$from" fetch -q --depth=1 "$GITHUB_SERVER_URL/$TEMPLATE_REPOSITORY" "$TEMPLATE_SHA"
+          fi
           mkdir -p "$REVIEW_TOOLING"
-          git archive "refs/remotes/origin/$BASE_REF:tools/review" | tar -x -C "$REVIEW_TOOLING"
+          git -C "$from" archive "$ref:tools/review" | tar -x -C "$REVIEW_TOOLING"
 
       - name: Set up pnpm
         if: needs.review-gate.outputs.replay_sha != ''
@@ -334,12 +367,19 @@ jobs:
       # default branch (git archive, never a copy of the working tree: the
       # checkout is the PR's merge ref on a pull_request event) into the
       # runner's temp, which no later step writes, and loaded with
-      # --plugin-dir below.
+      # --plugin-dir below. Called from another repository, out of the template
+      # the tooling step above fetched.
       - name: Set the review plugin aside
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}
+          TEMPLATE_SHA: ${{ job.workflow_sha }}
         run: |
-          git archive "refs/remotes/origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
+          from=. ref="refs/remotes/origin/$DEFAULT_BRANCH"
+          if [ -n "$TEMPLATE_REPOSITORY" ] && [ "$TEMPLATE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            from="$RUNNER_TEMP/template" ref="$TEMPLATE_SHA"
+          fi
+          git -C "$from" archive "$ref" plugins/review | tar -x -C "$RUNNER_TEMP"
           chmod -R a-w "$RUNNER_TEMP/plugins/review"
 
       # The action would install the CLI with `curl | bash`, unchecked. Download
@@ -690,9 +730,18 @@ jobs:
           persist-credentials: false
 
       - name: Stage the review tooling
+        env:
+          TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}
+          TEMPLATE_SHA: ${{ job.workflow_sha }}
         run: |
+          from=. ref="refs/remotes/origin/$BASE_REF"
+          if [ -n "$TEMPLATE_REPOSITORY" ] && [ "$TEMPLATE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            from="$RUNNER_TEMP/template" ref="$TEMPLATE_SHA"
+            git init -q "$from"
+            git -C "$from" fetch -q --depth=1 "$GITHUB_SERVER_URL/$TEMPLATE_REPOSITORY" "$TEMPLATE_SHA"
+          fi
           mkdir -p "$REVIEW_TOOLING"
-          git archive "refs/remotes/origin/$BASE_REF:tools/review" | tar -x -C "$REVIEW_TOOLING"
+          git -C "$from" archive "$ref:tools/review" | tar -x -C "$REVIEW_TOOLING"
 
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

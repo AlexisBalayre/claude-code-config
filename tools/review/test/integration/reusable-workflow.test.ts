@@ -1,0 +1,139 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const ROOT = resolve(import.meta.dirname, "../../../..");
+const WORKFLOW = readFileSync(join(ROOT, ".github/workflows/claude-code-review.yml"), "utf8");
+const HOW_TO = readFileSync(join(ROOT, "docs/how-to/use-the-ci-review.md"), "utf8");
+
+/** Every step of that name, as its whole text in the workflow. */
+function steps(name: string): string[] {
+  return WORKFLOW.split(/\n(?= {6}(?:#|- ))|\n(?= {2}\S)/).filter((block) => block.startsWith(`      - name: ${name}\n`));
+}
+
+/** The script of a step's `run: |` block, as the runner would get it. */
+function script(step: string): string {
+  const body = /\n {8}run: \|\n((?: {10}.*\n?|\n)+)/.exec(step)?.[1];
+  if (!body) throw new Error(`no run block in ${step}`);
+  return body.replace(/^ {10}/gm, "");
+}
+
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+
+function git(cwd: string, ...args: string[]): string {
+  const identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+  return execFileSync("git", [...identity, ...args], { cwd, env: GIT_ENV, encoding: "utf8" }).trim();
+}
+
+/** A repository holding `files`, with `origin/main` at its one commit. */
+function repository(dir: string, files: Record<string, string>): string {
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "init");
+  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  return git(dir, "rev-parse", "HEAD");
+}
+
+const files = (from: string) => ({
+  "tools/review/package.json": from,
+  "plugins/review/plugin.json": from,
+});
+
+/** Runs the model job's two staging steps in `checkout`, as a job of `repo` would. */
+function stage(repo: string, checkoutFiles: Record<string, string>, workflowRepository = "template/repo") {
+  const scratch = mkdtempSync(join(tmpdir(), "stage-"));
+  const server = join(scratch, "server");
+  const sha = repository(join(server, "template/repo"), files("pinned"));
+  // The template moves on after the commit the caller pinned.
+  writeFileSync(join(server, "template/repo/tools/review/package.json"), "later");
+  git(join(server, "template/repo"), "commit", "-qam", "later");
+  const checkout = join(scratch, "checkout");
+  repository(checkout, checkoutFiles);
+  const runnerTemp = join(scratch, "temp");
+  mkdirSync(runnerTemp);
+  const env = {
+    ...GIT_ENV,
+    GITHUB_SERVER_URL: `file://${server}`,
+    GITHUB_REPOSITORY: repo,
+    TEMPLATE_REPOSITORY: workflowRepository,
+    TEMPLATE_SHA: sha,
+    BASE_REF: "main",
+    DEFAULT_BRANCH: "main",
+    RUNNER_TEMP: runnerTemp,
+    REVIEW_TOOLING: join(scratch, "review-tooling"),
+  };
+  const [tooling] = steps("Stage the review tooling");
+  const [plugin] = steps("Set the review plugin aside");
+  for (const step of [tooling, plugin]) {
+    const run = spawnSync("bash", ["-e", "-c", script(step!)], { cwd: checkout, env, encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+  }
+  return {
+    tooling: readFileSync(join(env.REVIEW_TOOLING, "package.json"), "utf8"),
+    plugin: readFileSync(join(runnerTemp, "plugins/review/plugin.json"), "utf8"),
+    fetched: existsSync(join(runnerTemp, "template")),
+  };
+}
+
+describe("the review workflow called from another repository", () => {
+  it("stages the tooling and the plugin from the pinned commit into a caller that has neither", () => {
+    expect(stage("caller/repo", { "README.md": "caller" })).toEqual({
+      tooling: "pinned",
+      plugin: "pinned",
+      fetched: true,
+    });
+  });
+
+  it("ignores a caller's own tools/review and plugins/review", () => {
+    expect(stage("caller/repo", files("caller"))).toMatchObject({ tooling: "pinned", plugin: "pinned" });
+  });
+
+  it("reads this repository's own branches when it is not called from elsewhere", () => {
+    // An empty name is what a server without `job.workflow_repository` gives.
+    for (const workflowRepository of ["template/repo", ""]) {
+      expect(stage("template/repo", files("own"), workflowRepository)).toEqual({
+        tooling: "own",
+        plugin: "own",
+        fetched: false,
+      });
+    }
+  });
+
+  it("stages the tooling the same way in every job that needs it, naming the called workflow", () => {
+    const tooling = steps("Stage the review tooling");
+    expect(tooling).toHaveLength(3);
+    expect([...new Set(tooling.map((step) => step.trimEnd()))]).toHaveLength(1);
+    for (const step of [tooling[0], ...steps("Set the review plugin aside")]) {
+      expect(step).toContain("TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}");
+      expect(step).toContain("TEMPLATE_SHA: ${{ job.workflow_sha }}");
+    }
+  });
+
+  it("is callable, and the how-to's caller grants every permission and secret it uses", () => {
+    expect(WORKFLOW).toMatch(/\n {2}workflow_call:\n {4}secrets:\n/);
+    const example = /```yaml\n([\s\S]*?)```/.exec(HOW_TO)?.[1] ?? "";
+    expect(example).toMatch(
+      /uses: AlexisBalayre\/claude-code-config\/\.github\/workflows\/claude-code-review\.yml@<[^>]+>/,
+    );
+    const needed: Record<string, string> = {};
+    for (const [, block] of WORKFLOW.matchAll(/\n {4}permissions:\n((?: {6}.*\n)+)/g)) {
+      for (const [, scope, level] of block!.matchAll(/^ {6}([a-z-]+): (read|write)$/gm)) {
+        if (needed[scope!] !== "write") needed[scope!] = level!;
+      }
+    }
+    const granted = Object.fromEntries(
+      [...example.matchAll(/^ {6}([a-z-]+): (read|write)$/gm)].map(([, scope, level]) => [scope, level]),
+    );
+    expect(granted).toEqual(needed);
+    for (const secret of new Set([...WORKFLOW.matchAll(/secrets\.([A-Z_]+)/g)].map(([, name]) => name))) {
+      expect(example).toContain(`${secret}: \${{ secrets.${secret} }}`);
+    }
+  });
+});

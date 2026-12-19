@@ -61,6 +61,8 @@ Creates: `docs/conventions/<area>.md` (written), the `## Conventions` table in `
 
 `/review:pr-ci-review` needs three things around it: a deterministic preflight, a `--json-schema` for its record, and a poster that writes the result to the PR. The model has no write channel to the PR, and the preflight and poster are what make that safe.
 
+To run the review without copying any of it, call the workflow from yours instead: [Use the CI review from another repository](use-the-ci-review.md). The rest of this section is for a copy that you edit.
+
 1. Copy `tools/review/` from this template into your project, whole. It holds the preflight, the schema and the poster.
 2. Copy `.github/workflows/claude-code-review.yml` and adapt it: the pinned action SHAs stay, the owner-only `if:` is yours to widen, together with the same condition in `concurrency.group` (see the README, "The CI review pipeline").
 3. Set up the GitHub App, the `CLAUDE_CODE_OAUTH_TOKEN` secret and the metrics branch with the three commands in the same README section.
@@ -72,8 +74,14 @@ What makes the plugin safe to run is a subset of that workflow, and it is the pa
       - name: Set the review plugin aside
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}
+          TEMPLATE_SHA: ${{ job.workflow_sha }}
         run: |
-          git archive "refs/remotes/origin/$DEFAULT_BRANCH" plugins/review | tar -x -C "$RUNNER_TEMP"
+          from=. ref="refs/remotes/origin/$DEFAULT_BRANCH"
+          if [ -n "$TEMPLATE_REPOSITORY" ] && [ "$TEMPLATE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            from="$RUNNER_TEMP/template" ref="$TEMPLATE_SHA"
+          fi
+          git -C "$from" archive "$ref" plugins/review | tar -x -C "$RUNNER_TEMP"
           chmod -R a-w "$RUNNER_TEMP/plugins/review"
 ```
 
