@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { z } from "zod";
 import type { ReviewSummary } from "./review-metrics.schemas";
 
 /**
@@ -30,6 +32,26 @@ export function incompleteReason(summary: ReviewSummary): string | null {
   return empty && admitted ? "Review incomplete: the orchestrator reports reviewers that never returned; re-run" : null;
 }
 
+// The SDK's event for a run stopped by a usage limit; `resetsAt` is epoch seconds.
+const rejectedLimitSchema = z.object({
+  type: z.literal("rate_limit_event"),
+  rate_limit_info: z.object({ status: z.literal("rejected"), resetsAt: z.number() }),
+});
+
+/** The verdict naming when the limit resets, or null when the execution log is absent, unreadable or names none. */
+function usageLimitReason(executionFile: string | undefined): string | null {
+  if (!executionFile) return null;
+  try {
+    const messages = z.array(z.unknown()).parse(JSON.parse(readFileSync(executionFile, "utf8")));
+    const rejected = messages.map((message) => rejectedLimitSchema.safeParse(message)).findLast((hit) => hit.success);
+    if (!rejected?.success) return null;
+    const reset = new Date(rejected.data.rate_limit_info.resetsAt * 1000).toISOString();
+    return `Not reviewed: usage limit reached, resets ${reset.slice(0, 10)} ${reset.slice(11, 16)} UTC; re-run`;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Why a round is no verdict on the diff, or null when it is one: a review step
  * that did not succeed, a successful one that left no structured output
@@ -37,9 +59,13 @@ export function incompleteReason(summary: ReviewSummary): string | null {
  * full review that spawned no reviewer, or reviewers that never returned. An
  * empty outcome is a local run with no step, not a failure.
  */
-export function noVerdictReason(summary: ReviewSummary | null, stepOutcome: string): string | null {
+export function noVerdictReason(
+  summary: ReviewSummary | null,
+  stepOutcome: string,
+  executionFile?: string,
+): string | null {
   if (stepOutcome !== "" && stepOutcome !== "success") {
-    return `Not reviewed: the review step's outcome was ${stepOutcome}; re-run`;
+    return usageLimitReason(executionFile) ?? `Not reviewed: the review step's outcome was ${stepOutcome}; re-run`;
   }
   if (!summary) return "Not reviewed: the run left no structured output that matches the schema; re-run";
   // An incremental round may rightly find nothing to review in its delta (a

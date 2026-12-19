@@ -745,6 +745,8 @@ jobs:
           REVIEW_COMMIT_SHA: ${{ needs.review-gate.outputs.sha }}
           REVIEW_MERGE_BASE: ${{ steps.head.outcome == 'success' && needs.review-gate.outputs.merge_base || '' }}
           REVIEW_PARTIAL: ${{ needs.review-gate.outputs.partial }}
+          # Names the reset time when the usage limit failed the review step.
+          REVIEW_EXECUTION_FILE: ${{ steps.download-exec.outcome == 'success' && format('{0}/review-execution/execution.json', runner.temp) || '' }}
           # Minor findings the posted review lists; the rest are only counted.
           REVIEW_MAX_MINORS: "5"
           GH_TOKEN: ${{ github.token }}

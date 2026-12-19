@@ -1,3 +1,4 @@
+import { lineRanges } from "./owner-cut.utils";
 import { type Finding, REVIEWER_AREAS, type RefutedFinding, type ReviewSummary } from "./review-metrics.schemas";
 
 /**
@@ -9,6 +10,34 @@ import { type Finding, REVIEWER_AREAS, type RefutedFinding, type ReviewSummary }
  */
 
 type Listed = Pick<Finding, "file" | "line" | "area" | "description"> & { body?: string | null };
+
+const TAG_RANK: Record<Finding["tag"], number> = { important: 0, nit: 1, "pre-existing": 2 };
+
+function sortedRanges(line: string | null) {
+  return lineRanges(line).sort((a, b) => a.from - b.from || a.to - b.to);
+}
+
+/**
+ * Parallel reviewers can name one problem twice: findings of one file, line
+ * ranges and rule are one, and the one with the strongest tag survives whole. A
+ * finding missing any of the three is never merged.
+ */
+export function mergeDuplicateFindings(findings: Finding[]): Finding[] {
+  const merged = new Map<string, Finding>();
+  for (const [index, finding] of findings.entries()) {
+    const { file, rule } = finding;
+    const ranges = sortedRanges(finding.line);
+    const key = file && rule && ranges.length > 0 ? JSON.stringify([file, rule, ranges]) : String(index);
+    const kept = merged.get(key);
+    if (!kept || TAG_RANK[finding.tag] < TAG_RANK[kept.tag]) merged.set(key, finding);
+  }
+  return [...merged.values()];
+}
+
+function byPlace(a: Finding, b: Finding): number {
+  const firstLine = (finding: Finding) => sortedRanges(finding.line)[0]?.from ?? 0;
+  return (a.file ?? "").localeCompare(b.file ?? "") || firstLine(a) - firstLine(b);
+}
 
 export function findingLine(finding: Listed): string {
   const location = finding.file
@@ -85,8 +114,9 @@ export const DEFAULT_MAX_MINORS = 5;
 
 export function collapsedSections(summary: ReviewSummary, maxMinors = DEFAULT_MAX_MINORS): string[] {
   // Nits take the cap first: they are about this change, pre-existing ones are not.
-  const allNits = summary.findings.filter((finding) => finding.tag === "nit");
-  const allPreExisting = summary.findings.filter((finding) => finding.tag === "pre-existing");
+  const placed = summary.findings.toSorted(byPlace);
+  const allNits = placed.filter((finding) => finding.tag === "nit");
+  const allPreExisting = placed.filter((finding) => finding.tag === "pre-existing");
   const nits = allNits.slice(0, maxMinors);
   const preExisting = allPreExisting.slice(0, maxMinors - nits.length);
   const omitted = allNits.length + allPreExisting.length - nits.length - preExisting.length;
