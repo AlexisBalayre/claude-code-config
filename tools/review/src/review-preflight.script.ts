@@ -17,7 +17,7 @@ import {
   workflowPath,
 } from "./preflight.utils";
 import { METRICS_REF, storedRecords } from "./prior-records.utils";
-import { isRebaseOnly, replayOnTrunk } from "./rebase-only.utils";
+import { isRebaseOnly, replayOnTrunk, verdictLink } from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -94,7 +94,7 @@ function headReviewState(sha: string): string | null {
 }
 
 /** A `claude-review` status that leaves the head unreviewed, and says why. */
-function postPending(sha: string, description: string): void {
+function postPending(prNumber: string, sha: string, description: string): void {
   gh(
     "api",
     "--method",
@@ -107,7 +107,7 @@ function postPending(sha: string, description: string): void {
     "-f",
     `description=${description}`,
     "-f",
-    `target_url=https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+    `target_url=${verdictLink(process.env.GITHUB_REPOSITORY ?? "", process.env.GITHUB_RUN_ID ?? "", prNumber)}`,
   );
 }
 
@@ -116,7 +116,7 @@ function postPending(sha: string, description: string): void {
  * that only `ready-check` accepts, and only with the key set. A head that holds
  * a verdict keeps it, and any doubt reviews.
  */
-function skipSmallPr(headSha: string, mergeBase: string): boolean {
+function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): boolean {
   const defaultBranch = process.env.REVIEW_DEFAULT_BRANCH;
   if (!defaultBranch) return false;
   try {
@@ -129,7 +129,7 @@ function skipSmallPr(headSha: string, mergeBase: string): boolean {
     if (lines === null) return false;
     const state = headReviewState(headSha);
     if (state === "success" || state === "failure") return false;
-    postPending(headSha, `Not reviewed (small): ${lines} changed lines`);
+    postPending(prNumber, headSha, `Not reviewed (small): ${lines} changed lines`);
     process.stdout.write(`::notice::${lines} changed lines, under REVIEW_SMALL_PR_LINES; no model review of ${headSha}\n`);
     return true;
   } catch {
@@ -218,7 +218,7 @@ function main(): void {
     defaultBranch &&
     blob(`${process.env.GITHUB_SHA}:${workflow}`) !== blob(`refs/remotes/origin/${defaultBranch}:${workflow}`)
   ) {
-    postPending(headSha, "Not reviewed: this PR changes the review workflow, so it needs a human review");
+    postPending(prNumber, headSha, "Not reviewed: this PR changes the review workflow, so it needs a human review");
     process.stdout.write(`::notice::${workflow} differs from ${defaultBranch}'s copy; the review cannot run on this PR\n`);
     out("skip", "true");
     return;
@@ -255,7 +255,7 @@ function main(): void {
 
   // Only on a PR with no round, whose importants a skip would drop, and never
   // on a request; an unfetched ref cannot say there was none.
-  if (trigger !== "comment" && fetched && records.length === 0 && skipSmallPr(headSha, mergeBase)) {
+  if (trigger !== "comment" && fetched && records.length === 0 && skipSmallPr(prNumber, headSha, mergeBase)) {
     out("skip", "true");
     return;
   }
@@ -300,7 +300,7 @@ function main(): void {
     return;
   }
   if (spend === "hold") {
-    postPending(headSha, `Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`);
+    postPending(prNumber, headSha, `Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`);
     process.stdout.write(`::notice::${budget} review rounds spent on this PR; skipping the paid review of ${headSha}\n`);
     out("skip", "true");
     return;

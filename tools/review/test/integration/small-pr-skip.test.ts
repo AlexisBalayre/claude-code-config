@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,14 +24,16 @@ interface Run {
   main?: Record<string, string>;
   /** Files of the PR's base, when it is not the default branch. */
   base?: Record<string, string>;
-  change?: (git: (...args: string[]) => void, write: (files: Record<string, string>) => void) => void;
+  change?: (git: (...args: string[]) => void, write: (files: Record<string, string>) => void, work: string) => void;
   /** A record of an earlier round of the PR. */
   reviewed?: boolean;
   headState?: string;
+  /** Origin has no `ci/review-metrics` yet. */
+  noMetrics?: boolean;
 }
 
 /** What the preflight does with PR 1: whether it skips, and the statuses it posts. */
-function preflight({ trigger = "opened", main = KEY, base, change, reviewed, headState }: Run) {
+function preflight({ trigger = "opened", main = KEY, base, change, reviewed, headState, noMetrics }: Run) {
   const dir = mkdtempSync(join(tmpdir(), "small-pr-"));
   const work = join(dir, "work");
   const git = (...args: string[]) => {
@@ -47,12 +49,15 @@ function preflight({ trigger = "opened", main = KEY, base, change, reviewed, hea
     git("add", "-A");
     git("commit", "-q", "--allow-empty", "-m", "c");
   };
-  execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(dir, "origin.git")]);
-  execFileSync("git", ["init", "-q", "-b", "main", work]);
+  const init = (...args: string[]) => {
+    execFileSync("git", ["init", "-q", "-b", "main", ...args], { env: { ...process.env, ...GIT_ENV } });
+  };
+  init("--bare", join(dir, "origin.git"));
+  init(work);
   git("remote", "add", "origin", join(dir, "origin.git"));
   write({ "src/a.ts": "a\n", ".claude/skills/s.md": "s\n", ...main });
   commit();
-  git("push", "-q", "origin", "main", "main:ci/review-metrics");
+  git("push", "-q", "origin", "main", ...(noMetrics ? [] : ["main:ci/review-metrics"]));
   if (reviewed) {
     git("checkout", "-q", "--orphan", "metrics");
     git("rm", "-rqf", ".");
@@ -70,7 +75,7 @@ function preflight({ trigger = "opened", main = KEY, base, change, reviewed, hea
     git("push", "-q", "origin", "stack");
   }
   git("checkout", "-q", "-b", "pr");
-  change ? change(git, write) : write({ "src/a.ts": "a\nb\nc\n" });
+  change ? change(git, write, work) : write({ "src/a.ts": "a\nb\nc\n" });
   commit();
   git("fetch", "-q", "origin");
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
@@ -129,6 +134,16 @@ describe("a PR under REVIEW_SMALL_PR_LINES", () => {
     expect(run.posts).toHaveLength(1);
     expect(run.posts[0]).toContain("state=pending");
     expect(run.posts[0]).toContain("description=Not reviewed (small): 2 changed lines ");
+    expect(run.posts[0]).toContain("target_url=https://github.com/o/r/actions/runs/1?pr=1");
+  });
+
+  it("counts no line of a lockfile or of a generated path the default branch names", () => {
+    const run = preflight({
+      main: { ".claude/project.env": "REVIEW_SMALL_PR_LINES=10\nGENERATED_PATHS_REGEX='^gen/'\n" },
+      change: (_git, write) =>
+        write({ "src/a.ts": "a\nb\nc\n", "pnpm-lock.yaml": "x\n".repeat(30), "gen/x.ts": "x\n".repeat(30) }),
+    });
+    expect(run.posts[0]).toContain("description=Not reviewed (small): 2 changed lines ");
   });
 
   it.each([
@@ -140,6 +155,8 @@ describe("a PR under REVIEW_SMALL_PR_LINES", () => {
     ["a request by comment", { trigger: "comment" }],
     ["an earlier round", { reviewed: true }],
     ["a verdict already on the head", { headState: "success" }],
+    ["a failed verdict already on the head", { headState: "failure" }],
+    ["no metrics branch", { noMetrics: true }],
     [
       "generated paths only the base names",
       {
@@ -151,7 +168,7 @@ describe("a PR under REVIEW_SMALL_PR_LINES", () => {
     expect(preflight(run)).toEqual(REVIEWED);
   });
 
-  it.each([".github/x.yml", ".claude/x.md", "tools/hooks-rs/src/x.rs", "setup.sh"])(
+  it.each([".github/x.yml", ".GitHub/x.yml", ".claude/x.md", "tools/hooks-rs/src/x.rs", "setup.sh"])(
     "is reviewed when it touches %s",
     (path) => {
       expect(preflight({ change: (_git, write) => write({ [path]: "x\n" }) })).toEqual(REVIEWED);
@@ -160,11 +177,14 @@ describe("a PR under REVIEW_SMALL_PR_LINES", () => {
 
   it.each([
     ["a rename out of a never-small path", (git) => git("mv", ".claude/skills/s.md", "s.md")],
+    ["a rename into a never-small path", (git) => git("mv", "src/a.ts", "setup.sh")],
+    ["a symlink", (_git, _write, work) => symlinkSync("a.ts", join(work, "src/link"))],
     ["a binary", (_git, write) => write({ "logo.png": "\0\x01" })],
     ["an empty file", (_git, write) => write({ "src/empty": "" })],
     [
       "a mode change",
-      (git) => {
+      (git, write) => {
+        write({ "src/a.ts": "a\nb\n" }); // else its 0 0 count reads as an empty file
         git("config", "core.filemode", "false"); // else `add -A` takes the file's own mode back
         git("update-index", "--chmod=+x", "src/a.ts");
       },
@@ -173,14 +193,30 @@ describe("a PR under REVIEW_SMALL_PR_LINES", () => {
     expect(preflight({ change })).toEqual(REVIEWED);
   });
 
-  it("adds the project's never-small paths to the built-in ones, and reads an unusable pattern as all of them", () => {
-    const profile = (pattern: string) => ({
-      ".claude/project.env": `REVIEW_SMALL_PR_LINES=10\nREVIEW_NEVER_SMALL_PATHS='${pattern}'\n`,
+  const withPattern = (assignments: string) => ({
+    ".claude/project.env": `REVIEW_SMALL_PR_LINES=10\n${assignments}\n`,
+  });
+
+  it.each([
+    ["names the path", "REVIEW_NEVER_SMALL_PATHS='^src/'"],
+    ["names it in another case", "REVIEW_NEVER_SMALL_PATHS='^SRC/'"],
+    ["comes after an empty one", 'REVIEW_NEVER_SMALL_PATHS=""\nREVIEW_NEVER_SMALL_PATHS=^src/'],
+    ["is exported, with a comment", "export REVIEW_NEVER_SMALL_PATHS='^src/' # always"],
+    ["does not compile", "REVIEW_NEVER_SMALL_PATHS='('"],
+    ["cannot be read", "REVIEW_NEVER_SMALL_PATHS='^src/'x"],
+  ])("is reviewed when the project's never-small pattern %s", (_label, assignments) => {
+    expect(preflight({ main: withPattern(assignments) })).toEqual(REVIEWED);
+  });
+
+  it("keeps the built-in never-small paths beside the project's", () => {
+    const run = preflight({
+      main: withPattern("REVIEW_NEVER_SMALL_PATHS='^infra/'"),
+      change: (_git, write) => write({ "setup.sh": "x\n" }),
     });
-    expect(preflight({ main: profile("^src/") })).toEqual(REVIEWED);
-    expect(preflight({ main: profile("(") })).toEqual(REVIEWED);
-    const builtIn = preflight({ main: profile("^infra/"), change: (_git, write) => write({ "setup.sh": "x\n" }) });
-    expect(builtIn).toEqual(REVIEWED);
-    expect(preflight({ main: profile("^infra/") }).skip).toBe(true);
+    expect(run).toEqual(REVIEWED);
+  });
+
+  it("skips a small PR outside the project's never-small paths", () => {
+    expect(preflight({ main: withPattern("REVIEW_NEVER_SMALL_PATHS='^infra/'") }).skip).toBe(true);
   });
 });

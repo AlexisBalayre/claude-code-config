@@ -17,7 +17,7 @@ const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObj
 repository(owner:$owner,name:$name){\
 pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} \
 comments(last:100){nodes{body authorAssociation author{__typename login}}}}\
-object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}\
+object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description targetUrl}}\
 statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
@@ -331,9 +331,11 @@ pub(crate) fn small_skip_set() -> bool {
     ]);
     let Ok(reply) = reply else { return false };
     let profile = Config::parse(reply["text"].as_str().unwrap_or_default());
+    // A comment after the value, which the shell and the preflight drop, is dropped here too.
     profile
         .own("REVIEW_SMALL_PR_LINES")
-        .and_then(|lines| lines.parse::<u64>().ok())
+        .and_then(|value| value.split('#').next())
+        .and_then(|value| value.trim().trim_matches(['"', '\'']).parse::<u64>().ok())
         .is_some_and(|lines| lines > 0)
 }
 
@@ -386,8 +388,10 @@ pub(crate) fn evaluate(
     });
     // What lets the review's three lines pass without a green status.
     let stand_in = by_human.or_else(|| {
+        // Two PRs can share a head, so only the status posted for this one counts.
         let small = status["state"] == "PENDING"
             && description.starts_with("Not reviewed (small): ")
+            && text(&status["targetUrl"]).ends_with(&format!("?pr={}", pr["number"]))
             && small_skip();
         small.then(|| {
             "; passed as a small PR, which REVIEW_SMALL_PR_LINES leaves unreviewed".to_owned()

@@ -480,15 +480,14 @@ const COMMAND_KEYS: [&str; 5] = [
 ];
 
 impl Config {
-    // The shell scripts source this file. Only plain assignments are read here: one
-    // layer of quotes is dropped and nothing is expanded.
     pub fn load(dir: impl AsRef<Path>) -> Config {
         let text =
             std::fs::read_to_string(dir.as_ref().join(".claude/project.env")).unwrap_or_default();
         Config::parse(&text)
     }
 
-    /// The profile whose text is `text`.
+    // The shell scripts source this file. Only plain assignments are read here: one
+    // layer of quotes is dropped and nothing is expanded.
     pub fn parse(text: &str) -> Config {
         let mut values = HashMap::new();
         for line in text.lines() {
@@ -540,13 +539,13 @@ impl Config {
         Config::load(main.as_deref().unwrap_or(dir))
     }
 
-    /// A key the file leaves out falls back to the environment, as sourcing does, except a
-    /// command: the session that runs the hook could set it.
     /// The profile's own value of `key`, the environment not consulted.
     pub fn own(&self, key: &str) -> Option<&str> {
         self.0.get(key).map(String::as_str)
     }
 
+    /// A key the file leaves out falls back to the environment, as sourcing does, except a
+    /// command: the session that runs the hook could set it.
     pub fn get(&self, key: &str) -> String {
         let value = self.0.get(key).cloned();
         if COMMAND_KEYS.contains(&key) {
