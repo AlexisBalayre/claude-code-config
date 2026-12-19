@@ -1,0 +1,116 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-19T13:55:50.526Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50495261762",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50495261762",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ea290aa628a8ef02bb5be24dec7bb85bc4cc0731",
+  "source": "pr",
+  "pr_number": 455,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "22-34",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-placeholder-allowlist",
+      "description": "Test adequacy: `@ISSUE@` can be dropped from `PROMPT_PLACEHOLDERS` and the suite still passes.",
+      "body": "**Test adequacy: the allowlist of filled placeholders is not pinned.** `@ISSUE@` can be deleted from `PROMPT_PLACEHOLDERS` (and `[&str; 9]` changed to `8`), and every test still passes.\n\n- Every existing launch test goes through `Fixture::new`, which writes the repo's own `.claude/worker/worker-prompt.md` (`PROMPT`, `tests/worker_launch.rs:21`, `:89`). That template never uses `@ISSUE@`.\n- The new test uses only `@WORKER@` and `@NEW_THING@`.\n- The only places `@ISSUE@` appears are the const (`worker_launch.rs:31`), the `.replace(\"@ISSUE@\", issue)` at `worker_launch.rs:1315`, and the doc.\n\nWith that mutant, a checkout whose template uses `@ISSUE@`, which `worker-launch.md` lists as filled, would be refused with exit 2. This PR is a fix, so the gap is worth closing. The same test would also catch the reverse drift: a `.replace` removed while the const keeps the name.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ea290aa628a8ef02bb5be24dec7bb85bc4cc0731/tools/hooks-rs/src/worker_launch.rs#L22-L34\n\nA test that pins all nine, written like the neighbouring tests:\n\n```rust\n#[test]\nfn a_prompt_holding_each_placeholder_the_binary_fills_still_launches() {\n    let fixture = Fixture::new(\"known-placeholders\");\n    write(\n        &fixture.repo.join(\".claude/worker/worker-prompt.md\"),\n        \"@AGENT_WORK@ @WORKER@ @LEAD@ @TICKET@ @TICKET_NAME@ @TICKET_COMMENT@ @ISSUE@ @WORKTREE@ @REPO@\\n\",\n    );\n    let out = fixture.launch(&[\"w5-1\"]);\n    assert_eq!(out.code, 0, \"{}\", out.text());\n}\n```\n\nTo also catch a missing `.replace`, have it assert that the written prompt under `launch/` contains no `@`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "944",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "placeholder-pattern-alphabet",
+      "description": "The scan pattern `@[A-Z_]+@` misses a future placeholder that contains a digit or lowercase letter (`@V2@`, `@TICKET_2@`): such a name would reach the worker unfilled, the failure #446 targets. The doc line limits the guarantee to \"capitals and `_`\" and every current name fits, so nothing triggers this today. Widening to `@[A-Za-z0-9_]+@` would still skip emails and `@types/node`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "22-34",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "placeholder-list-duplication",
+      "description": "`PROMPT_PLACEHOLDERS` repeats the nine names already spelled out in the `.replace(...)` chain at lines 1309-1317, and nothing ties the two together: a placeholder added to the chain but not to the const makes a valid template refuse. The const can't simply be derived, because the check runs before the replacement values exist. Keep it, but note the drift risk; a test that pins all nine names covers it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3861-3877",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the test does not pin \"nothing left behind\" beyond the worktree.",
+      "refutation": "In `run()`, the settings file write (`worker_launch.rs:1285`), the queue append `append_at_cap` (`:1062`) and tmux `new-window` (`:1339`) all come after worktree creation (`create` at `:1014`). Any mutant that moved the check past the settings or queue write would also put it past worktree creation, and the test's `.worktrees/issue-1` and `started_in()` assertions would fail. Between the check and `create` the code only reads."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9032393000000003,
+  "duration_ms": 165484,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 12461,
+    "cache_read": 282365,
+    "cache_creation": 51266,
+    "total": 346104
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 62,
+      "output": 25554,
+      "cache_read": 953646,
+      "cache_creation": 122880,
+      "cost_usd": 1.4702552
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 12575,
+      "cache_read": 423916,
+      "cache_creation": 105897,
+      "cost_usd": 0.4329841
+    }
+  ],
+  "permission_denials": []
+}
