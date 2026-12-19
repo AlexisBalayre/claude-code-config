@@ -361,6 +361,25 @@ fn shows_a_pr_with_no_review() {
 }
 
 #[test]
+fn counts_the_round_a_summary_comment_records_beside_the_headed_reviews() {
+    let fixture = LeadRepo::new("board-summary");
+    let mut pr = ready_pr(1, &fixture.head);
+    pr["reviews"] = json!([review("2026-10-29T08:00:00Z", OLD)]);
+    let mut state = head_state("SUCCESS", "no blocking issues", &[]);
+    state["data"]["repository"]["pullRequest"]["comments"] = json!({"nodes": [{
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": null,
+        "body": format!(
+            "<!-- claude-review-summary -->\n<!-- review-round:{{\"sha\":\"{}\",\"round\":2,\"at\":\"2026-10-29T10:00:00Z\"}} -->",
+            fixture.head
+        ),
+    }]});
+    fixture.serve(&[pr], &state);
+    let row = fixture.row("#1 ");
+    assert!(row.contains("| review r3, 0 important |"), "{row}");
+}
+
+#[test]
 fn counts_the_rounds_and_the_head_s_importants() {
     let state = head_state("SUCCESS", "3 important finding(s)", &[]);
     let row = pr_row("board-rounds", &state, |pr| {

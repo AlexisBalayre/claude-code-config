@@ -16,7 +16,8 @@ pub(crate) const PR_FIELDS: &str =
 const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObjectID!){\
 repository(owner:$owner,name:$name){\
 pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} \
-comments(last:100){nodes{body authorAssociation author{__typename login}}}}\
+comments(last:100){nodes{body authorAssociation author{__typename login} editor{login}}} \
+opening:comments(first:100){nodes{body author{__typename login} editor{login}}}}\
 object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}\
 statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
@@ -297,6 +298,28 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
     Err(refused)
 }
 
+/// The round a summary comment records on its second line, as `(number, time, commit id)`. The
+/// poster edits one comment a round, so one anyone else wrote or last edited counts for nothing.
+fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
+    let bot = |actor: &Value| actor["login"] == "github-actions";
+    let author = &comment["author"];
+    let edited_by_other = !comment["editor"].is_null() && !bot(&comment["editor"]);
+    if author["__typename"] != "Bot" || !bot(author) || edited_by_other {
+        return None;
+    }
+    let mut lines = comment["body"].as_str()?.lines();
+    if lines.next()? != "<!-- claude-review-summary -->" {
+        return None;
+    }
+    let record = lines
+        .next()?
+        .strip_prefix("<!-- review-round:")?
+        .strip_suffix(" -->")?;
+    let record: Value = serde_json::from_str(record).ok()?;
+    let text = |key: &str| record[key].as_str().map(str::to_owned);
+    Some((record["round"].as_u64()?, text("at")?, text("sha")?))
+}
+
 /// One PR's verdict: a `(level, check, detail)` per printed line, and the counts behind them.
 pub(crate) struct Report {
     pub rows: Vec<(&'static str, &'static str, String)>,
@@ -311,7 +334,7 @@ pub(crate) struct Report {
     /// Every check was read and none is red or pending.
     pub green: bool,
     pub rounds: usize,
-    /// The newest review round, as `(submittedAt, commit id)`.
+    /// The newest review round, as `(time, commit id)`.
     pub newest: Option<(String, String)>,
     /// The head's status keeps the verdict of the newest round's commit, so the head needs no review of its own.
     pub kept: bool,
@@ -455,8 +478,10 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     }
     rows.push(judge("claude-review", reviewed, detail));
 
-    // An inline comment the poster had to send on its own shows up as a review too, with an
-    // empty body, so a round is a bot review whose body opens with the poster's heading.
+    // A round is counted by the record of the poster's summary comment, or, when the comment
+    // could not be written, by a bot review whose body opens with the poster's heading: the
+    // reviews that only carry inline comments have an empty body. The comment can be older than
+    // the last 100 comments, or newer than the first 100, so both ends are read.
     let mut rounds: Vec<(String, String)> = pr["reviews"]
         .as_array()
         .into_iter()
@@ -468,6 +493,15 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         })
         .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
         .collect();
+    let records: Vec<_> = ["opening", "comments"]
+        .iter()
+        .filter_map(|end| state["pullRequest"][end]["nodes"].as_array())
+        .flatten()
+        .filter_map(summary_round)
+        .collect();
+    let recorded = records.iter().map(|record| record.0).max().unwrap_or(0);
+    let round_count = rounds.len() + recorded as usize;
+    rounds.extend(records.into_iter().map(|(_, at, sha)| (at, sha)));
     rounds.sort_by(|a, b| a.0.cmp(&b.0));
     let newest = rounds.last().cloned();
     let kept = newest
@@ -567,7 +601,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         threads: (open, total),
         checks: runs.len(),
         green,
-        rounds: rounds.len(),
+        rounds: round_count,
         newest,
         kept,
         importants,

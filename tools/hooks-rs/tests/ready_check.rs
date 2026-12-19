@@ -564,3 +564,65 @@ fn strips_line_separators_and_bidi_marks_from_a_title() {
         Some("INFO pr: #1 OPEN abcdef1 feature/issue-1 abcdef")
     );
 }
+
+/// The summary comment the poster edits each round, as `HEAD_STATE` lists it.
+fn summary(round: u64, at: &str, oid: &str) -> Value {
+    json!({
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": {"login": "github-actions"},
+        "body": format!(
+            "<!-- claude-review-summary -->\n<!-- review-round:{{\"sha\":\"{oid}\",\"round\":{round},\"at\":\"{at}\"}} -->\n## Claude code review"
+        ),
+    })
+}
+
+#[test]
+fn reads_a_round_that_left_only_its_summary_comment() {
+    for end in ["comments", "opening"] {
+        let mut fixture = ReadyCheck::new("rc-summary");
+        fixture.pr["reviews"] = json!([]);
+        fixture.state["data"]["repository"]["pullRequest"][end] =
+            json!({"nodes": [summary(1, "2026-10-29T10:00:00Z", PR_HEAD)]});
+        assert_eq!(
+            fixture.rows("review"),
+            ["PASS review: reviewed at 2026-10-29T10:00:00Z, on the head commit"],
+            "{end}"
+        );
+    }
+}
+
+#[test]
+fn takes_the_later_of_the_summary_record_and_a_headed_review() {
+    let mut fixture = ReadyCheck::new("rc-summary-newest");
+    fixture.pr["reviews"] = json!([review("2026-10-29T11:00:00Z", OLD)]);
+    fixture.state["data"]["repository"]["pullRequest"]["comments"] =
+        json!({"nodes": [summary(1, "2026-10-29T10:00:00Z", PR_HEAD)]});
+    assert_eq!(
+        fixture.rows("review"),
+        ["FAIL review: last reviewed on 0123456, but the head is abcdef1"]
+    );
+}
+
+#[test]
+fn ignores_a_summary_record_the_poster_did_not_write_or_last_edit() {
+    let real = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
+    let mut by_user = real.clone();
+    by_user["author"] = json!({"__typename": "User", "login": "github-actions"});
+    let mut by_other_bot = real.clone();
+    by_other_bot["author"]["login"] = json!("dependabot");
+    let mut edited = real.clone();
+    edited["editor"] = json!({"login": "someone"});
+    let mut unmarked = real.clone();
+    unmarked["body"] = json!(format!("quoted:\n{}", real["body"].as_str().unwrap()));
+    for comment in [by_user, by_other_bot, edited, unmarked] {
+        let mut fixture = ReadyCheck::new("rc-summary-forged");
+        fixture.pr["reviews"] = json!([]);
+        fixture.state["data"]["repository"]["pullRequest"]["comments"] =
+            json!({"nodes": [comment]});
+        assert_eq!(
+            fixture.rows("review"),
+            ["FAIL review: the review bot has posted no review"],
+            "{comment}"
+        );
+    }
+}
