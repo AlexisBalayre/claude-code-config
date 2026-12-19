@@ -67,6 +67,9 @@ workflow installs Node and pnpm for this tool alone, whatever the host project b
 it standalone even in a pnpm workspace: the workflow runs a copy of the base branch's `tools/review`, whose
 `node_modules` links must resolve inside it.
 
+Another repository can call the workflow instead of copying it, and then runs the copy of this
+package at the commit it pins: [Use the CI review from another repository](../../docs/how-to/use-the-ci-review.md).
+
 Verify locally with `pnpm --dir tools/review test` and `pnpm --dir tools/review typecheck`.
 
 ## Measuring recall
