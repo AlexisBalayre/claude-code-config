@@ -5,13 +5,9 @@ import { generatedPathsRegex, positiveInt, reviewableChanges } from "./preflight
  * `.claude/project.env`: a PR or its base must not switch its own review off.
  */
 
-// The template's hook crate, in two pieces: package-standalone.test.ts refuses its
-// name, to tie a copied package to no file of it, and a pattern that matches
-// nothing there ties it to none.
-const HOOKS_CRATE = ["hooks", "rs"].join("-");
 // Reviewed however small the change; REVIEW_NEVER_SMALL_PATHS adds to these. Any
 // case: a macOS checkout writes `.Claude/x` into `.claude/`.
-const NEVER_SMALL = new RegExp(`^(\\.github|\\.claude|tools/${HOOKS_CRATE})/|^setup\\.sh$`, "i");
+const NEVER_SMALL = /^(\.github|\.claude|tools\/hooks-rs)\/|^setup\.sh$/i;
 const REGULAR_FILE = ["100644", "100755"];
 
 /**

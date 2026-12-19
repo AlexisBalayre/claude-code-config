@@ -168,7 +168,7 @@ describe("a PR under REVIEW_SMALL_PR_LINES", () => {
     expect(preflight(run)).toEqual(REVIEWED);
   });
 
-  it.each([".github/x.yml", ".GitHub/x.yml", ".claude/x.md", `tools/${["hooks", "rs"].join("-")}/src/x.rs`, "setup.sh"])(
+  it.each([".github/x.yml", ".GitHub/x.yml", ".claude/x.md", "tools/hooks-rs/src/x.rs", "setup.sh"])(
     "is reviewed when it touches %s",
     (path) => {
       expect(preflight({ change: (_git, write) => write({ [path]: "x\n" }) })).toEqual(REVIEWED);
