@@ -748,6 +748,148 @@ fn a_read_of_a_file_outside_the_worktree_takes_the_grant_route() {
     }
 }
 
+/// Hold a worker whose main checkout sets `WORKER_READ_ROOTS`, with HOME at `home/` beside the
+/// worktree and `outside/`.
+struct Rooted(Reads);
+
+impl Rooted {
+    /// `value` is given the real path of the directory that holds them all.
+    fn new(test: &str, value: impl Fn(&str) -> String) -> Rooted {
+        let reads = Reads::new(test);
+        let tmp = reads.lead.tmp.path().canonicalize().expect("real tmp");
+        let value = value(&tmp.display().to_string());
+        let line = format!("WORKER_READ_ROOTS=\"{value}\"\n");
+        write(&reads.repo.join(".claude/project.env"), &line);
+        Rooted(reads)
+    }
+
+    /// Ask about `command`, with `{tmp}` standing for the directory that holds them all.
+    fn ask(&self, command: &str) -> Verdict {
+        let tmp = self.0.lead.tmp.path();
+        let command = command.replace("{tmp}", &tmp.display().to_string());
+        let input = json!({"command": command});
+        let payload = json!({"cwd": self.0.repo, "tool_name": "Bash", "tool_input": input});
+        let mut hook = self.0.lead.hook(WORKER);
+        hook.env("CLAUDE_PROJECT_DIR", &self.0.repo)
+            .env("AGENT_GIT_COMMON_DIR", self.0.repo.join(".git"))
+            .env("HOME", tmp.join("home"));
+        verdict(&run(&mut hook, &payload.to_string()))
+    }
+
+    fn write(&self, path: &str) {
+        write(&self.0.lead.tmp.path().join(path), "k\n");
+    }
+
+    fn assert_allowed(&self, commands: &[&str]) {
+        for command in commands {
+            let verdict = self.ask(command);
+            assert_eq!(
+                verdict.behavior, "allow",
+                "command: {command:?}: {}",
+                verdict.message
+            );
+        }
+        assert_eq!(self.0.lead.requests(), 0);
+    }
+
+    fn assert_grant_route(&self, commands: &[&str]) {
+        for command in commands {
+            let verdict = self.ask(command);
+            assert!(
+                !verdict.id().is_empty(),
+                "command: {command:?}: want a request, got {} {}",
+                verdict.behavior,
+                verdict.message
+            );
+        }
+    }
+}
+
+#[test]
+fn a_read_of_a_file_in_a_read_root_is_allowed() {
+    let rooted = Rooted::new("wpk-roots", |tmp| format!("{tmp}/outside ~/shared"));
+    rooted.write("home/shared/c.rs");
+    rooted.assert_allowed(&[
+        "cat {tmp}/outside/b.rs",
+        "cat ../outside/b.rs",
+        "cat away/b.rs",
+        "grep -n main {tmp}/outside/b.rs src/a.rs",
+        "head -1 {tmp}/home/shared/c.rs | wc -c",
+        "ls {tmp}/outside",
+        "diff src/a.rs {tmp}/outside/b.rs",
+        "cat {tmp}/outside/missing.rs",
+    ]);
+}
+
+#[test]
+fn a_read_beside_or_out_of_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-out", |tmp| format!("{tmp}/outside"));
+    rooted.write("outside-2/b.rs");
+    rooted.write("elsewhere/x");
+    rooted.write("outside/two");
+    let tmp = rooted.0.lead.tmp.path();
+    std::os::unix::fs::symlink("../elsewhere/x", tmp.join("outside/out")).expect("link out");
+    std::fs::hard_link(tmp.join("outside/two"), tmp.join("outside/one")).expect("hard link");
+    rooted.assert_grant_route(&[
+        "cat {tmp}/outside-2/b.rs",
+        "cat {tmp}/elsewhere/x",
+        "cat {tmp}/outside/out",
+        "cat {tmp}/outside/../elsewhere/x",
+        "cat {tmp}/outside/one",
+        "diff {tmp}/outside {tmp}/outside",
+        "grep -r k {tmp}/outside",
+        "cd {tmp}/outside && cat b.rs",
+        "git diff {tmp}/outside/b.rs src/a.rs",
+        "git diff --no-index {tmp}/outside/b.rs src/a.rs",
+        "rm {tmp}/outside/b.rs",
+    ]);
+}
+
+#[test]
+fn a_name_the_sandbox_hides_in_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-hidden", |tmp| format!("{tmp}/outside"));
+    let names = [
+        "outside/.env",
+        "outside/deep/.ENV.local",
+        "outside/credentials.json",
+        "outside/deep/Credentials/key",
+        "outside/deep/secrets.prod.env",
+    ];
+    names.iter().for_each(|name| rooted.write(name));
+    let tmp = rooted.0.lead.tmp.path();
+    std::os::unix::fs::symlink(".env", tmp.join("outside/plain")).expect("link to it");
+    for name in names.iter().chain(&["outside/plain"]) {
+        rooted.assert_grant_route(&[&format!("cat {{tmp}}/{name}")]);
+    }
+}
+
+#[test]
+fn a_credential_store_under_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-stores", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/.ssh/id_ed25519");
+    rooted.write("home/.docker/config.json");
+    rooted.assert_allowed(&["cat {tmp}/home/notes"]);
+    rooted.assert_grant_route(&[
+        "cat {tmp}/home/.ssh/id_ed25519",
+        "cat {tmp}/home/.docker/config.json",
+    ]);
+    if cfg!(target_os = "macos") {
+        rooted.assert_grant_route(&["cat {tmp}/home/.SSH/id_ed25519"]);
+    }
+}
+
+#[test]
+fn an_unset_relative_or_missing_read_root_opens_nothing() {
+    for (test, value) in [
+        ("wpk-roots-unset", ""),
+        ("wpk-roots-relative", "../outside outside"),
+        ("wpk-roots-missing", "/nowhere-to-be-found ~"),
+    ] {
+        Rooted::new(test, |_| value.into()).assert_grant_route(&["cat {tmp}/outside/b.rs"]);
+    }
+}
+
 #[test]
 fn an_option_that_opens_an_unnamed_file_takes_the_grant_route() {
     Reads::new("wpk-unnamed-file").assert_grant_route(&[

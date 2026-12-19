@@ -217,7 +217,7 @@ fn commit(
 /// The paths a worker's sandbox hides, as one regular expression over a whole path: a pattern
 /// without `**/` names the worktree's first component, one with it any component, and the
 /// path below a hidden directory is hidden too.
-fn hidden_pattern() -> String {
+pub(crate) fn hidden_pattern() -> String {
     let names: Vec<String> = HIDDEN_NAMES
         .iter()
         .map(|name| {

@@ -218,7 +218,7 @@ const MOVED_READS: [(&str, &[&str]); 20] = [
 /// `DENIED_READS`, `HIDDEN_NAMES` and the paths the launcher's environment moves a store to. A
 /// relative path that environment names is an error: the worker would resolve it against another directory than a deny of it. One that
 /// names `/dev/null` holds no store, and a deny of it may break a command that reads it.
-fn denied_reads() -> Result<Vec<String>, String> {
+pub(crate) fn denied_reads() -> Result<Vec<String>, String> {
     let mut paths = DENIED_READS.map(str::to_owned).to_vec();
     paths.extend(HIDDEN_NAMES.map(str::to_owned));
     for (variable, stores) in MOVED_READS {
