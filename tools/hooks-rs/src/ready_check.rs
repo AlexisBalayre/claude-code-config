@@ -386,10 +386,27 @@ pub(crate) fn evaluate(
     let by_human = human.as_ref().ok().map(|login| {
         format!("; passed by a human approval, the /approve comment of {login} on the head")
     });
+    // An inline comment the poster had to send on its own shows up as a review too, with an
+    // empty body, so a round is a bot review whose body opens with the poster's heading.
+    let mut rounds: Vec<(String, String)> = pr["reviews"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|review| {
+            ["github-actions", "github-actions[bot]"]
+                .contains(&text(&review["author"]["login"]).as_str())
+                && text(&review["body"]).starts_with("## Claude code review")
+        })
+        .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
+        .collect();
+    rounds.sort_by(|a, b| a.0.cmp(&b.0));
     // What lets the review's three lines pass without a green status.
     let stand_in = by_human.or_else(|| {
-        // Two PRs can share a head, so only the status posted for this one counts.
-        let small = status["state"] == "PENDING"
+        // A round's importants outlive its record on ci/review-metrics, which can fail to
+        // persist, so a posted round rules the skip out. Two PRs can share a head, so only
+        // the status posted for this one counts.
+        let small = rounds.is_empty()
+            && status["state"] == "PENDING"
             && description.starts_with("Not reviewed (small): ")
             && text(&status["targetUrl"]).ends_with(&format!("?pr={}", pr["number"]))
             && small_skip();
@@ -492,20 +509,6 @@ pub(crate) fn evaluate(
     }
     rows.push(judge("claude-review", reviewed, detail));
 
-    // An inline comment the poster had to send on its own shows up as a review too, with an
-    // empty body, so a round is a bot review whose body opens with the poster's heading.
-    let mut rounds: Vec<(String, String)> = pr["reviews"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|review| {
-            ["github-actions", "github-actions[bot]"]
-                .contains(&text(&review["author"]["login"]).as_str())
-                && text(&review["body"]).starts_with("## Claude code review")
-        })
-        .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
-        .collect();
-    rounds.sort_by(|a, b| a.0.cmp(&b.0));
     let newest = rounds.last().cloned();
     let kept = newest
         .as_ref()

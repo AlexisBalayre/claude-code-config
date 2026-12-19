@@ -425,11 +425,21 @@ fn takes_no_small_pr_key_from_the_environment() {
 }
 
 #[test]
+fn passes_no_small_status_on_a_pr_with_a_review_round() {
+    let mut fixture = small_pr("rc-small-reviewed", SMALL, SET);
+    fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
+    for check in ["claude-review", "review", "importants", "merge-state"] {
+        let rows = fixture.rows(check);
+        assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+    }
+}
+
+#[test]
 fn passes_a_small_pr_when_the_default_branch_sets_the_key() {
     let fixture = small_pr(
         "rc-small",
         SMALL,
-        Some("export REVIEW_SMALL_PR_LINES=\"10\"\n"),
+        Some("export REVIEW_SMALL_PR_LINES=\"10\" # small PRs\n"),
     );
     let out = fixture.check();
     assert_eq!(out.code, 0, "{}", out.text());
