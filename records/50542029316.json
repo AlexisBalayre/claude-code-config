@@ -1,0 +1,254 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-19T21:36:25.848Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50542029316",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50542029316",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b4104c7fda0ae950cffccae3841b327cd9b483ce",
+  "source": "pr",
+  "pr_number": 458,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "24-36, 204-211",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "restricted-only-settings-guard",
+      "description": "claude runs with cwd set to `<state>/inputs`, a directory the snapshot fills with copied (and per the doc, repository) content. That makes snapshot content the run's project root. The only thing keeping a copied `.claude/settings.json`, `.claude/settings.local.json` or `CLAUDE.md` from configuring the run is `--restricted`. No other `claude` invocation in the repo uses that flag (they use `--setting-sources`). The test checks it only as an argv string handed to a fake `claude`, so nothing shows the real CLI accepts it or does what the comment says. If it doesn't, project hooks and `env`/`apiKeyHelper` from files in a worktree that a sandboxed session can write run unsandboxed, with the scheduler's API key.",
+      "body": "**The run's workspace is the snapshot's output, and one unverified flag decides whether that output counts as config.**\n\n```rust\nconst CLAUDE_ARGS: [&str; 10] = [\n    \"-p\",\n    \"--strict-mcp-config\",\n    \"--tools\",\n    \"Read,Glob,Grep\",\n    \"--no-session-persistence\",\n    \"--restricted\",\n    ...\nlet mut claude = Command::new(\"claude\");\nclaude\n    .current_dir(&inputs)\n```\n\nThe doc tells snapshot authors that the program \"keeps the caller's working directory, so it can read the repository a job is started in\" (`plugins/guards/docs/commands/scheduled-run.md` L23). A snapshot that copies a subtree or the changed paths with their directory structure can therefore put `inputs/.claude/settings.json`, `inputs/.claude/settings.local.json` or `inputs/CLAUDE.md` in the directory `claude` treats as its project. `-p` shows no workspace-trust dialog. In a worktree, a sandboxed session can write those files, and the run is unsandboxed. The PR's threat model covers where the state dir, prompt and programs live, but it leaves the *content* the snapshot copies to `--restricted` (\"A sign-in from a settings file ... does not reach a run, because of `--restricted`\").\n\n- `--tools Read,Glob,Grep` and `--strict-mcp-config` don't stop settings-level hooks (a `SessionStart` hook runs a shell command), `apiKeyHelper`/`otelHeadersHelper` (both run commands), or `env` (for example `ANTHROPIC_BASE_URL` pointed at a collector, which then receives the scheduler's API key).\n- The repo's established control is `--setting-sources` (`tools/review/bin/probe-sandbox.sh` L19, `tools/review/src/review-eval.script.ts` L236, `tools/review/test/integration/pin-and-probe.test.ts` L118). `--restricted` appears only in this PR's files. The stub `claude` in `tests/scheduled_run.rs` L16-21 only echoes its argv, so nothing pins the flag's meaning. If the flag is unknown, every run is refused: safe, but the feature never works. If it exists but covers less than the doc says, the gap above is open.\n- Same root cause, second path: \"Copy the files in: do not link them\" (doc L21) covers links the snapshot makes, not links it copies. `cp -r`/`cp -a`/`rsync -a` keep a committed symlink (e.g. `notes.md -> /proc/self/environ`) as a symlink inside the directory the file tools are said to be confined to. If the CLI's in-cwd check doesn't resolve links, a prompt injection in the inputs can get the model to read the environment into the published `.md`. This repo's CI denies `Read(//proc/**)` for this reason (`.github/workflows/claude-code-review.yml` L531-533).\n\n**Fix that closes the gap instead of listing file names:**\n- Run `claude` in an empty directory the harness owns and give it the snapshot with `--add-dir <inputs>`, so no copied file ever sits where project settings load from.\n- Add `--setting-sources` (no project or local source) beside `--restricted`, or in its place, so the guarantee rests on a flag the repo already relies on.\n- After the snapshot runs, refuse the run if `inputs` holds any symlink.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b4104c7fda0ae950cffccae3841b327cd9b483ce/tools/hooks-rs/src/scheduled_run.rs#L24-L36\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b4104c7fda0ae950cffccae3841b327cd9b483ce/tools/hooks-rs/src/scheduled_run.rs#L204-L211",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "15, 22, 209-211",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "docs/conventions/core.md §Altitude / YAGNI",
+      "description": "Ticket #428 does not ask for it, and no test passes `--model`. The test file never mentions it. It is the only optional pass-through knob besides `--check`, which the ticket's \"output checked\" does cover. The cut is the `USAGE` text, the `FLAGS` entry (the array becomes `[&str; 5]`), and the `if let Some(model) = flags.get(\"--model\") { ... }` block. Delta: -5 +0. Behavior is unchanged, because the CLI default model applies and a caller who wants another model can add the flag later. AGENTS.md §Altitude and `docs/conventions/core.md` §Altitude / YAGNI bar \"an option ... with a single caller, unless a second caller exists today\". There is no caller and no WHY.",
+      "body": "**`--model` is an option with no caller and no stated reason.**\n\n`docs/conventions/core.md` §Altitude / YAGNI: \"**Inline by default.** No new file, helper, wrapper, param, option, interface, or generic with a single caller, unless a second caller exists today or a convention in this folder prescribes the construct.\" AGENTS.md §Altitude: keep means \"you can name a second caller or a real WHY\".\n\n- Issue #428 names `--strict-mcp-config`, a minimal `--tools` list, `--max-budget-usd` and `--no-session-persistence`. It doesn't mention a model choice. (`--check` is covered by \"the output checked before the next run's window moves\".)\n- The PR \"ships no job\", so nothing calls `scheduled-run --model`. `tests/scheduled_run.rs` never passes it, so the branch is also untested.\n- No sibling subcommand that invokes `claude` (`lead.rs:78`) has a model pass-through to match.\n\nCut: the `[--model <model>]` part of `USAGE` (L15), the `\"--model\"` entry in `FLAGS` (L22, making it `[&str; 5]`), and the block at L209-211:\n```rust\nif let Some(model) = flags.get(\"--model\") {\n    claude.args([\"--model\", model]);\n}\n```\nAlso drop `[--model <model>]` from the usage line in `plugins/guards/docs/commands/scheduled-run.md` L5. Without it, claude's default model applies. Add the flag back when a job needs it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b4104c7fda0ae950cffccae3841b327cd9b483ce/tools/hooks-rs/src/scheduled_run.rs#L209-L211",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "118-124",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "check-gets-draft-path",
+      "description": "The `--check` program gets the draft path `<state>/<since>-<until>.tmp`, but the doc (scheduled-run.md:35) says it gets `<output>`, which it defines as the `.md` file. A checker that keys on the file extension (prettier, markdown linters, `case $1 in *.md)` wrappers) either refuses every run or skips the file and passes it unchecked. Fix: give the draft a `.md` name (a hidden `.{since}-{until}.md` or a `draft/` subdir), or say in the doc that the check gets a `.tmp` draft.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "117",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "false-comment",
+      "description": "The comment on the new arm, \"Pages and the worker templates the binary reads: Claude Code loads neither.\", names worker templates that don't exist. `plugins/guards/docs/` holds only `commands/scheduled-run.md`, and the worker-template code (`worker_launch.rs:423,440`) never reads that directory. Cut it to the pages.",
+      "body": null,
+      "suggestion": "            // Command pages: Claude Code does not load a docs/ directory."
+    },
+    {
+      "file": ".claude/README.md",
+      "line": "183",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "readme-row-omits-flags",
+      "description": "The new `scheduled-run` row in the subcommand table leaves out `[--check <program>] [--model <model>]`, which `USAGE` and the command page list. Other rows show their optional arguments (`memory-lint [<dir>]`, `cost-retro [--dir ...] [--prices ...]`), so a reader of the table won't learn that `--check`, the job's quality gate, exists.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/scheduled-run.md",
+      "line": "1",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "subcommand-doc-placement",
+      "description": "Every other subcommand page (rule-audit.md, cost-retro.md and about 40 more) lives under `.claude/hooks/commands/`, and `.claude/hooks/README.md:60` says \"Each subcommand has its own file under commands/\". This page starts a new `plugins/guards/docs/` directory, which in turn needs the check_plugins.rs allowance, its test and the version bump, and the PR gives no reason for the split.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "61, 91",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "did-not-start-exit-code",
+      "description": "A `--snapshot` program that doesn't exist, or a `PATH` without `claude`, counts as a refused run (exit 1, \"the window stays at N\"). That is a setup error, which the doc's exit-2 meaning (\"cannot run\") fits better, so a scheduler that alerts on 1 and 2 separately files it as bad output on every run. Route the \"did not start\" branches through `cannot_run`, or name the case in the doc.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "150-157",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "repeated-flag-overrides",
+      "description": "A repeated flag silently keeps its last value: `--check a --check b` runs only `b`, and a second `--max-budget-usd` overrides the first. A misspelled flag, by contrast, stops the run with the usage message. Refuse when `flags.insert(..)` returns `Some(_)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/scheduled-run.md",
+      "line": "10-11",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "window-bounds-unspecified",
+      "description": "The doc never says whether `<since>` and `<until>` are inclusive. `until` is the current second, rounded down and taken before the snapshot runs, and it becomes the next `since`. So a snapshot that reads `(since, until]` drops events later in second `until`, and one that reads `[since, until]` counts them twice. One line in the doc fixes it, e.g. \"[since, until), with until the second the run started\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "118-145",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "publish-leftovers",
+      "description": "When `publish` exits 2 (or the run is killed while the check runs), it can leave a `<since>-<until>.tmp` draft that no run removes, and the doc's cleanup line names only `.md` and `.rejected`. An exit 2 after the `.md` rename also leaves a published `.md` whose path was never printed, and the next run writes another `.md` over an overlapping window. Name `*.tmp` and the superseded `.md` in the doc, or delete stale `*.tmp` while holding the lock.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "53-64, 93-107",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "no-child-timeout",
+      "description": "The snapshot, claude and the check all run with no time limit (`.status()` and `wait_with_output()`). A hung child, or a grandchild holding claude's stdout pipe, keeps the flock indefinitely, so every later scheduled run exits 2 with \"another run holds the lock\" until someone kills it by hand. `--max-budget-usd` caps cost, not time. A doc line telling schedulers to wrap the command in `timeout` would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "164, 119, 223",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "state-dir-permissions",
+      "description": "Only `inputs` is created 0700. The state directory (`fs::create_dir_all`), the published `.md` and `<until>.rejected` (which can hold claude's whole stdout) take the umask default, typically world-readable under cron's 022, and they are kept until removed by hand. If the 0700 is meant to keep the inputs from other local users, create the state directory 0700 (`DirBuilder::new().recursive(true).mode(0o700)`) so everything derived from them is covered.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/scheduled_run.rs",
+      "line": "99-117",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "snapshot-stdout-unpinned",
+      "description": "The snapshot stub prints nothing, so no test shows that the snapshot's output goes to stderr. Only the check's echo is caught by the `stdout.lines().count() == 1` assertion. Add `echo snapshotting` to the snapshot stub.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/scheduled_run.rs",
+      "line": "160-232",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-edges",
+      "description": "Some edges have no test case: a result object with no `is_error` field (e.g. `{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"x\"}`, which should be refused), a run with no `--check` (the `Job` harness always passes one), and the `--model` branch.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/scheduled_run.rs",
+      "line": "176-181, 226-231, 235-248",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-tests",
+      "description": "Some test paths repeat each other. The \"another object\" case reaches the same `type != \"result\"` branch as \"no result object\" (-6). Each of the 8 table cases re-runs to prove the retry, which one case or `a_good_run...` already shows (about -5, 7 fewer process spawns). `a_check_that_does_not_start_leaves_the_window` asserts what the table already asserts through the same `succeeds` error arm (-14, or fold it into the table).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "66-108",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-caller-accept-ask",
+      "description": "`accept` has one caller (`ask`) and `ask` has one caller (the closure in `run`), and every test is black-box. Folding `accept` into `ask` drops a signature, a doc comment and the `exited_ok`/`stdout` plumbing (about -4).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.1511639,
+  "duration_ms": 347525,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 23732,
+    "cache_read": 341783,
+    "cache_creation": 86869,
+    "total": 452398
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 124,
+      "output": 88267,
+      "cache_read": 1399121,
+      "cache_creation": 283327,
+      "cost_usd": 3.7229022
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 12231,
+      "cache_read": 301372,
+      "cache_creation": 110289,
+      "cost_usd": 0.42826169999999997
+    }
+  ],
+  "permission_denials": []
+}
