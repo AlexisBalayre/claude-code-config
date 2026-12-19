@@ -1,6 +1,6 @@
 mod common;
 
-use common::{head_state, review, ReadyCheck, PR_HEAD};
+use common::{head_state, hook, path_with, review, run, ReadyCheck, PR_HEAD};
 use serde_json::{json, Value};
 
 const OLD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -55,7 +55,7 @@ fn asks_for_the_claude_review_status_of_the_head() {
     fixture.check();
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
-        calls.contains("object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}"),
+        calls.contains("object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description targetUrl}}"),
         "{calls}"
     );
 }
@@ -358,6 +358,135 @@ fn fails_a_head_with_only_not_reviewed_passes() {
     assert_eq!(
         fixture.rows("importants"),
         ["FAIL importants: no verdict on the head: Not reviewed: no reviewer was spawned; re-run"]
+    );
+}
+
+/// A PR the review left as small, unreviewed, with the default branch's profile serving `profile`.
+fn small_pr(test: &str, description: &str, profile: Option<&str>) -> ReadyCheck {
+    let mut fixture = ReadyCheck::new(test).with_status("PENDING", description);
+    *link(&mut fixture) = json!("https://github.com/o/r/actions/runs/1?pr=1");
+    fixture.pr["reviews"] = json!([]);
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    fixture = fixture.with_checks(json!([
+        {"__typename": "StatusContext", "context": "claude-review", "state": "PENDING"}
+    ]));
+    if let Some(profile) = profile {
+        let served = fixture.tmp.path().join("gh/profile.json");
+        std::fs::write(served, json!({"text": profile}).to_string()).expect("the profile");
+    }
+    fixture
+}
+
+const SMALL: &str = "Not reviewed (small): 2 changed lines";
+const SET: Option<&str> = Some("REVIEW_SMALL_PR_LINES=10 # a comment\n");
+
+/// The link of the head's `claude-review` status.
+fn link(fixture: &mut ReadyCheck) -> &mut Value {
+    &mut fixture.state["data"]["repository"]["object"]["status"]["context"]["targetUrl"]
+}
+
+#[test]
+fn passes_no_small_status_posted_for_another_pr() {
+    for (case, target) in [
+        json!(null),
+        json!("https://github.com/o/r/actions/runs/1"),
+        json!("https://github.com/o/r/actions/runs/1?pr=11"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut fixture = small_pr(&format!("rc-small-link-{case}"), SMALL, SET);
+        *link(&mut fixture) = target.clone();
+        let rows = fixture.rows("claude-review");
+        assert!(rows[0].starts_with("FAIL "), "{target}: {rows:?}");
+    }
+}
+
+#[test]
+fn passes_no_small_description_on_a_status_that_is_not_pending() {
+    let mut fixture = small_pr("rc-small-failed", SMALL, SET);
+    fixture.state["data"]["repository"]["object"]["status"]["context"]["state"] = json!("FAILURE");
+    let rows = fixture.rows("claude-review");
+    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+}
+
+#[test]
+fn takes_no_small_pr_key_from_the_environment() {
+    let fixture = small_pr("rc-small-env", SMALL, Some("GIT_TRUNK=main\n"));
+    fixture.check(); // writes the gh fixtures
+    let mut command = hook("ready-check");
+    command
+        .arg("1")
+        .current_dir(fixture.tmp.path().join("repo"))
+        .env("PATH", path_with(&[&fixture.tmp.path().join("bin")]))
+        .env("REVIEW_SMALL_PR_LINES", "10");
+    let out = run(&mut command, "");
+    assert!(out.stdout.contains("FAIL claude-review:"), "{}", out.text());
+}
+
+#[test]
+fn passes_a_small_pr_when_the_default_branch_sets_the_key() {
+    let fixture = small_pr(
+        "rc-small",
+        SMALL,
+        Some("export REVIEW_SMALL_PR_LINES=\"10\"\n"),
+    );
+    let out = fixture.check();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains(
+            "PASS claude-review: PENDING (Not reviewed (small): 2 changed lines); passed as a small PR"
+        ),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn fails_a_small_pr_without_the_key() {
+    let cases = [
+        None,
+        Some("GIT_TRUNK=main\n"),
+        Some("REVIEW_SMALL_PR_LINES=0\n"),
+        Some("REVIEW_SMALL_PR_LINES=\"\"\n"),
+    ];
+    for (case, profile) in cases.into_iter().enumerate() {
+        let fixture = small_pr(&format!("rc-small-off-{case}"), SMALL, profile);
+        // The PR's own tree sets it, which must not count.
+        let own = fixture.tmp.path().join("repo/.claude");
+        std::fs::create_dir_all(&own).expect("the tree's profile folder");
+        std::fs::write(own.join("project.env"), "REVIEW_SMALL_PR_LINES=10\n").expect("the profile");
+        for check in ["claude-review", "review", "importants", "merge-state"] {
+            let rows = fixture.rows(check);
+            assert!(rows[0].starts_with("FAIL "), "{profile:?}: {rows:?}");
+        }
+    }
+}
+
+#[test]
+fn passes_no_other_pending_status_with_the_key() {
+    for (case, description) in [
+        "Not reviewed: this PR used its 5 review rounds; comment @claude review to run another",
+        "base changed from main; comment @claude review full",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let test = format!("rc-small-other-{case}");
+        let fixture = small_pr(&test, description, Some("REVIEW_SMALL_PR_LINES=10\n"));
+        let rows = fixture.rows("claude-review");
+        assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+    }
+}
+
+#[test]
+fn still_fails_an_unresolved_thread_on_a_small_pr() {
+    let mut fixture = small_pr("rc-small-thread", SMALL, Some("REVIEW_SMALL_PR_LINES=10\n"));
+    fixture.state["data"]["repository"]["pullRequest"]["reviewThreads"] =
+        json!({"totalCount": 1, "nodes": [{"isResolved": false}]});
+    assert_eq!(
+        fixture.rows("threads"),
+        ["FAIL threads: 1 of 1 threads unresolved"]
     );
 }
 
