@@ -31,6 +31,7 @@ Per-area rules. Read the one for the area you are changing.
 - [how-to/move-to-the-plugins.md](how-to/move-to-the-plugins.md): move a project that copied the template's skills, agents and hooks to the plugins
 - [how-to/run-a-lead-and-workers.md](how-to/run-a-lead-and-workers.md): run several issues at once with a lead and worker sessions, from your side: who decides what, the day, one issue from filing to merge
 - [how-to/test-the-hooks-crate.md](how-to/test-the-hooks-crate.md): run the crate's tests (nextest or cargo test) and mutation-test a file
+- [how-to/use-the-ci-review.md](how-to/use-the-ci-review.md): run this template's CI review from another repository without copying the workflow
 - [reference/architecture.md](reference/architecture.md) — components, layout, request/data flow, external dependencies, deployment
 - [explanation/security-model.md](explanation/security-model.md): trust boundaries, authn/authz, secrets, input validation (the `core:security-reviewer` spec)
 - [explanation/claude-code-practices.md](explanation/claude-code-practices.md): the Claude Code practices this setup is built on, each with its why and where it is applied

@@ -81,6 +81,9 @@ poster, metrics — with the design and threat model in its README); each run's 
 appended to a `ci/review-metrics` orphan branch that the `/review-retro` skill mines to
 improve the pipeline itself.
 
+A repository that did not copy the template can call the workflow from its own: see
+[Use the CI review from another repository](docs/how-to/use-the-ci-review.md).
+
 **Turning it on** takes three steps, all in your own repo:
 
 ```bash
