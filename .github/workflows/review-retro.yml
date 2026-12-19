@@ -52,8 +52,10 @@ jobs:
           # Not github.event.repository: a scheduled run's payload carries none.
           DEFAULT_BRANCH: ${{ github.ref_name }}
         run: |
+          # Anyone can title a fork's PR [review-retro]: only a branch of this repository counts.
           retros=$(gh pr list --repo "$GITHUB_REPOSITORY" --state all --search 'review-retro in:title' \
-            --limit 100 --json title,state,createdAt | jq '[.[] | select(.title | contains("[review-retro]"))]')
+            --limit 100 --json title,state,createdAt,isCrossRepository |
+            jq '[.[] | select((.title | contains("[review-retro]")) and (.isCrossRepository | not))]')
           since=$(jq '[.[].createdAt | fromdateiso8601] | max // 0' <<<"$retros")
           open=$(jq '[.[] | select(.state == "OPEN")] | length' <<<"$retros")
           # A retro that found nothing opens no pull request: its run is what dates it.
@@ -72,7 +74,8 @@ jobs:
   # network. Its one product is a patch and a description.
   retro:
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    # "Re-run failed jobs" keeps the gate's success without reading its `if` for whoever clicked.
+    if: needs.gate.outputs.run == 'true' && github.triggering_actor == github.actor
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -95,12 +98,16 @@ jobs:
         run: |
           mkdir -p .review-retro/records .review-retro/prs
           ref=refs/remotes/origin/ci/review-metrics
+          # An hour before the last retro PR: its run read the records well before it opened that PR.
+          # Never below 0, which git reads as later than every commit.
+          cutoff=$((SINCE > 3600 ? SINCE - 3600 : 0))
           # Not --since: it matches nothing from "@0", the cutoff before the first retro PR.
-          git log --max-age="$SINCE" --diff-filter=A --name-only --format= "$ref" -- records |
+          git log --max-age="$cutoff" --diff-filter=A --name-only --format= "$ref" -- records |
             while read -r path; do git show "$ref:$path" >".review-retro/$path"; done
           gh pr list --repo "$GITHUB_REPOSITORY" --state all --search 'review-retro in:title' \
-            --limit 100 --json number,title,state,body |
-            jq '[.[] | select(.title | contains("[review-retro]"))]' >.review-retro/retro-prs.json
+            --limit 100 --json number,title,state,body,isCrossRepository |
+            jq '[.[] | select((.title | contains("[review-retro]")) and (.isCrossRepository | not))]' \
+              >.review-retro/retro-prs.json
           jq -r '.pr_number // empty' .review-retro/records/*.json | sort -un |
             while read -r number; do
               # shellcheck disable=SC2016 # GraphQL variables, not the shell's.
@@ -124,8 +131,6 @@ jobs:
         id: retro
         # SHA-pinned (secrets); the tag comment tracks the version.
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
-        env:
-          ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-5
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
@@ -160,11 +165,11 @@ jobs:
             --model "claude-opus-5-5"
             --permission-mode dontAsk
             --tools "Read,Glob,Grep,Edit,Write"
-            --allowedTools "Edit(./plugins/review/**),Edit(./tools/review/**)"
-            --disallowedTools "Read(./.git/**),Read(//proc/**),Read(//sys/**)"
+            --allowedTools "StructuredOutput,Edit(./plugins/review/**),Edit(./tools/review/**)"
+            --disallowedTools "Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(//sys/**)"
             --setting-sources user
             --strict-mcp-config
-            --json-schema '{"type":"object","additionalProperties":false,"required":["summary","body"],"properties":{"summary":{"type":"string","maxLength":100},"body":{"type":"string"}}}'
+            --json-schema '{"type":"object","additionalProperties":false,"required":["summary","body"],"properties":{"summary":{"type":"string","maxLength":50},"body":{"type":"string"}}}'
 
       - name: Take the diff
         id: diff
