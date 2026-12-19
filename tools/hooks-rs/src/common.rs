@@ -485,6 +485,11 @@ impl Config {
     pub fn load(dir: impl AsRef<Path>) -> Config {
         let text =
             std::fs::read_to_string(dir.as_ref().join(".claude/project.env")).unwrap_or_default();
+        Config::parse(&text)
+    }
+
+    /// The profile whose text is `text`.
+    pub fn parse(text: &str) -> Config {
         let mut values = HashMap::new();
         for line in text.lines() {
             let line = line.trim();
@@ -537,6 +542,11 @@ impl Config {
 
     /// A key the file leaves out falls back to the environment, as sourcing does, except a
     /// command: the session that runs the hook could set it.
+    /// The profile's own value of `key`, the environment not consulted.
+    pub fn own(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+
     pub fn get(&self, key: &str) -> String {
         let value = self.0.get(key).cloned();
         if COMMAND_KEYS.contains(&key) {

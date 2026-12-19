@@ -361,6 +361,85 @@ fn fails_a_head_with_only_not_reviewed_passes() {
     );
 }
 
+/// A PR the review left as small, unreviewed, with the default branch's profile serving `profile`.
+fn small_pr(test: &str, description: &str, profile: Option<&str>) -> ReadyCheck {
+    let mut fixture = ReadyCheck::new(test).with_status("PENDING", description);
+    fixture.pr["reviews"] = json!([]);
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    fixture = fixture.with_checks(json!([
+        {"__typename": "StatusContext", "context": "claude-review", "state": "PENDING"}
+    ]));
+    if let Some(profile) = profile {
+        let served = fixture.tmp.path().join("gh/profile.json");
+        std::fs::write(served, json!({"text": profile}).to_string()).expect("the profile");
+    }
+    fixture
+}
+
+const SMALL: &str = "Not reviewed (small): 2 changed lines";
+
+#[test]
+fn passes_a_small_pr_when_the_default_branch_sets_the_key() {
+    let fixture = small_pr("rc-small", SMALL, Some("REVIEW_SMALL_PR_LINES=\"10\"\n"));
+    let out = fixture.check();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains(
+            "PASS claude-review: PENDING (Not reviewed (small): 2 changed lines); passed as a small PR"
+        ),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn fails_a_small_pr_without_the_key() {
+    let cases = [
+        None,
+        Some("GIT_TRUNK=main\n"),
+        Some("REVIEW_SMALL_PR_LINES=0\n"),
+        Some("REVIEW_SMALL_PR_LINES=\"\"\n"),
+    ];
+    for (case, profile) in cases.into_iter().enumerate() {
+        let fixture = small_pr(&format!("rc-small-off-{case}"), SMALL, profile);
+        // The PR's own tree sets it, which must not count.
+        let own = fixture.tmp.path().join("repo/.claude");
+        std::fs::create_dir_all(&own).expect("the tree's profile folder");
+        std::fs::write(own.join("project.env"), "REVIEW_SMALL_PR_LINES=10\n").expect("the profile");
+        for check in ["claude-review", "review", "importants", "merge-state"] {
+            let rows = fixture.rows(check);
+            assert!(rows[0].starts_with("FAIL "), "{profile:?}: {rows:?}");
+        }
+    }
+}
+
+#[test]
+fn passes_no_other_pending_status_with_the_key() {
+    for (case, description) in [
+        "Not reviewed: this PR used its 5 review rounds; comment @claude review to run another",
+        "base changed from main; comment @claude review full",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let test = format!("rc-small-other-{case}");
+        let fixture = small_pr(&test, description, Some("REVIEW_SMALL_PR_LINES=10\n"));
+        let rows = fixture.rows("claude-review");
+        assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+    }
+}
+
+#[test]
+fn still_fails_an_unresolved_thread_on_a_small_pr() {
+    let mut fixture = small_pr("rc-small-thread", SMALL, Some("REVIEW_SMALL_PR_LINES=10\n"));
+    fixture.state["data"]["repository"]["pullRequest"]["reviewThreads"] =
+        json!({"totalCount": 1, "nodes": [{"isResolved": false}]});
+    assert_eq!(
+        fixture.rows("threads"),
+        ["FAIL threads: 1 of 1 threads unresolved"]
+    );
+}
+
 #[test]
 fn fails_a_successful_status_whose_description_counts_nothing() {
     let fixture = ReadyCheck::new("rc-wording").with_status("SUCCESS", "all good");
