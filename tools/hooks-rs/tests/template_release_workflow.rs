@@ -74,6 +74,31 @@ fn an_unreleased_binary_change_is_refused() {
 }
 
 #[test]
+fn a_crate_change_next_version_does_not_count_is_refused() {
+    let (_tmp, repo) = released("template-release-refactor");
+    change(&repo, "tools/hooks-rs/src/a.rs", "refactor: the binary");
+
+    let out = check(&repo, "refs/heads/main", "template-v1.2.3");
+
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("since v1.0.0"), "{}", out.text());
+}
+
+#[test]
+fn a_next_version_error_stops_the_tag() {
+    let (_tmp, repo) = released("template-release-error");
+    // next-version stops on a release tag it cannot read, unless that tag is on HEAD.
+    change(&repo, "docs/a.md", "docs: a page");
+    git(&repo, &["tag", "v1.0.1-rc.1"]);
+    change(&repo, "docs/b.md", "docs: another page");
+
+    let out = check(&repo, "refs/heads/main", "template-v1.2.3");
+
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("is not vX.Y.Z"), "{}", out.text());
+}
+
+#[test]
 fn another_branch_or_another_tag_shape_is_refused() {
     let (_tmp, repo) = released("template-release-shape");
     let main = "refs/heads/main";

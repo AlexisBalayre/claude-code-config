@@ -14,10 +14,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: template-release
-  cancel-in-progress: false
-
 jobs:
   check:
     name: Check
@@ -53,6 +49,13 @@ jobs:
           next=$(tools/hooks-rs/target/debug/claude-hooks next-version)
           if [ -n "$next" ]; then
             echo "ERROR: release the claude-hooks binary $next first (the Release workflow)." >&2
+            exit 1
+          fi
+          # next-version reads commit subjects, so a refactor of the crate passes it: compare what
+          # the binary is built from.
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')
+          if ! git diff --quiet "$last" HEAD -- tools/hooks-rs/{Cargo.toml,Cargo.lock,rust-toolchain.toml,build.rs,src}; then
+            echo "ERROR: the crate changed since $last: run the Release workflow with a version first." >&2
             exit 1
           fi
 
