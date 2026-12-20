@@ -158,13 +158,14 @@ describe("the retro's gate", () => {
 });
 
 describe("the retro's evidence", () => {
-  // The second cutoff is half a day after record 5, within the day the step reaches back.
+  // The second cutoff is half a day after record 5: a day back takes it in, and leaves out record 4.
   it.each([
-    ["0", ["2.json", "5.json", "6.json"], ["10.json", "11.json"]],
+    ["0", ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"]],
     [String(Number(epoch(5)) + 43_200), ["5.json", "6.json"], ["11.json"]],
   ])("holds the records of a retro dated %s, their PRs and the earlier retros", (since, records, prs) => {
     const repo = checkout([
       [2, 10],
+      [4, 12],
       [5, 11],
       [6, null],
     ]);
