@@ -353,7 +353,7 @@ fn the_hooks_workflow_leaves_the_guards_pages_out() {
 // The crate's tests run setup.sh, read the settings, the shipped list, the move-to-the-plugins
 // page, the adopter guide and the Hooks, review, PR size, Quality and Template release workflows
 // as they run, and compile in files of plugins/guards/worker/ and the review package's
-// kept-verdict line, so a change to one of these alone can turn them red.
+// kept-verdict line and summary comment, so a change to one of these alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [

@@ -2,6 +2,7 @@
 //! store, and git does not rehash an object it walks to there, so `Pinned` reads a repository of
 //! the lead's own.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -269,16 +270,7 @@ impl Pinned {
             let tag = format!("refs/tags/{wanted}");
             // An annotated tag is listed twice, and the `^{}` line names its commit.
             let peeled = format!("{tag}^{{}}");
-            let listed = self
-                .command()
-                .arg("-C")
-                .arg(&self.main)
-                .args(&options)
-                .args(["ls-remote", "--", source, &tag, &peeled])
-                .output()
-                .ok()
-                .filter(|out| out.status.success())?;
-            let listed = String::from_utf8_lossy(&listed.stdout);
+            let listed = self.ls_remote(&options, source, &[&tag, &peeled])?;
             let named = |name: &str| {
                 listed.lines().find_map(|line| {
                     let (id, found) = line.split_once('\t')?;
@@ -288,6 +280,47 @@ impl Pinned {
             named(&peeled).or_else(|| named(&tag))?
         };
         self.fetch(&options, &["--", source], &id).then_some(id)
+    }
+
+    /// Each tag of the repository `source` names whose name starts with `v`, with the commit it
+    /// names, or None when `source` cannot be listed.
+    pub fn version_tags(&self, source: &str) -> Option<BTreeMap<String, String>> {
+        crate::common::refuse_worktree_config(&self.common).ok()?;
+        let listed = self.ls_remote(&self.origin_options(), source, &["refs/tags/v*"])?;
+        let mut tags = BTreeMap::new();
+        for line in listed.lines() {
+            let Some((id, name)) = line.split_once('\t') else {
+                continue;
+            };
+            let Some(name) = name.strip_prefix("refs/tags/") else {
+                continue;
+            };
+            // The `^{}` line of an annotated tag names its commit, and the other the tag.
+            match name.strip_suffix("^{}") {
+                Some(name) => {
+                    tags.insert(name.to_owned(), id.to_owned());
+                }
+                None => {
+                    tags.entry(name.to_owned()).or_insert_with(|| id.to_owned());
+                }
+            }
+        }
+        Some(tags)
+    }
+
+    /// The stdout of `git ls-remote` on `source`, run from the main checkout.
+    fn ls_remote(&self, options: &[String], source: &str, patterns: &[&str]) -> Option<String> {
+        let out = self
+            .command()
+            .arg("-C")
+            .arg(&self.main)
+            .args(options)
+            .args(["ls-remote", "--", source])
+            .args(patterns)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     /// Copy the commit `id` from origin, or from the repository when origin does not give it.

@@ -77,11 +77,26 @@ fn an_unreleased_binary_change_is_refused() {
 fn a_crate_change_next_version_does_not_count_is_refused() {
     let (_tmp, repo) = released("template-release-refactor");
     change(&repo, "tools/hooks-rs/src/a.rs", "refactor: the binary");
+    // A template release on HEAD is not the binary's last one.
+    git(&repo, &["tag", "template-v1.2.2"]);
 
     let out = check(&repo, "refs/heads/main", "template-v1.2.3");
 
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(out.stderr.contains("since v1.0.0"), "{}", out.text());
+}
+
+#[test]
+fn a_repository_with_no_release_tag_is_refused() {
+    let (_tmp, repo) = released("template-release-untagged");
+    git(&repo, &["tag", "-d", "v1.0.0"]);
+    // A commit next-version counts no release for, so the step reaches its own look for the tag.
+    git(&repo, &["commit", "--amend", "-q", "-m", "docs: a binary"]);
+
+    let out = check(&repo, "refs/heads/main", "template-v1.2.3");
+
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("No names found"), "{}", out.text());
 }
 
 #[test]

@@ -52,8 +52,9 @@ fn asks_for_the_newest_hundred_comments_and_who_wrote_them() {
     fixture.check();
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
-        calls
-            .contains("comments(last:100){nodes{body authorAssociation author{__typename login}}}"),
+        calls.contains(
+            "comments(last:100){nodes{body authorAssociation author{__typename login} editor{login}}}"
+        ),
         "{calls}"
     );
 }
