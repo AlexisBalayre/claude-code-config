@@ -1,0 +1,174 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T20:15:28.018Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50673263531",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50673263531",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b9257166a236a411ee2ecabfb9adc6b9951b7889",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "16-17",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "guards-docs-carve-out-unreachable",
+      "description": "The \"(its `docs/` excepted)\" carve-out never takes effect for a mergeable PR. `check-plugins` demands a guards version bump for any change under `plugins/guards/`, docs included, and that bump lands in `plugins/guards/.claude-plugin/plugin.json`, which the carve-out still counts as a crate input. So every hook-doc edit still runs the Hooks workflow and verify's cargo gates. A worker told it needs no lead runs verify in its sandbox, which has no cargo registry, and gets a red verify.",
+      "body": "**The `docs/` carve-out can't apply to a PR that passes CI.**\n\nThis PR excludes `plugins/guards/docs/**` from the crate gates, so a branch that only edits docs shouldn't need the Hooks workflow or the lead. But `check-plugins` treats any change under `plugins/guards/` as touching the plugin, docs included. In `problems()` (`tools/hooks-rs/src/check_plugins.rs`, roughly L276-285), the check `touched = changed.iter().any(|path| path.starts_with(&folder) || …)` doesn't exclude `docs/`. It then reports `plugins/guards changed: raise its version…`, and `quality.yml` runs it on every PR.\n\nSo a mergeable docs edit always also edits `plugins/guards/.claude-plugin/plugin.json`. That file still matches the crate inputs in two places:\n- `plugins/guards/**` here.\n- `\"plugins/guards\"` in verify's `outside` list.\n\nThe lead's docs-only shortcut doesn't rescue it either: `unread_doc` accepts only `docs/*.md`.\n\n**Every place that states or relies on the carve-out:**\n- `.github/workflows/hooks-rs.yml:16-17`: the Hooks workflow still runs on every docs PR.\n- `tools/hooks-rs/src/verify.rs:157-158` (`\":(exclude)plugins/guards/docs\"`): verify still runs fmt, clippy and the tests, because the manifest changed.\n- `plugins/guards/worker/worker-prompt.md`, the \"Verify and push\" bullet (\"`plugins/guards/` (its `docs/` excepted)\"): a docs-only worker runs verify itself, and that goes red in the sandbox, where cargo can't run.\n- `.claude/skills/lead/SKILL.md` §4 and `plugins/guards/docs/README.md:43` state the same exception.\n- Tests `the_hooks_workflow_leaves_the_guards_pages_out` and `runs_no_crate_gate_when_the_range_leaves_the_crate_alone` in `tools/hooks-rs/tests/verify.rs` commit a docs file without the manifest bump, a range that can't pass CI.\n\nA side effect of the same root cause: nearly every crate PR now has to bump guards, because `ci-and-agent-config` requires updating the command doc whenever a hook changes. Parallel PRs that bump to the same version then collide after merge.\n\n**Fix, one of two:**\n- Leave `docs/` (and `worker/`, which Claude Code doesn't load either) out of `touched` in `check_plugins.rs`.\n- Or also exclude `plugins/guards/.claude-plugin/**` in this workflow and in verify's list, and update the prose to match.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b9257166a236a411ee2ecabfb9adc6b9951b7889/.github/workflows/hooks-rs.yml#L16-L17",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "12",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "never-small-negative-case-untested",
+      "description": "Test adequacy: the `NEVER_SMALL` alternation `(vendor\\/claude-code-config\\/)?plugins\\/(guards|lead-board|review)` is a filter. The suite never checks that another plugin's small PR is still skipped.",
+      "body": "**Test adequacy: the negative case of the new `NEVER_SMALL` filter isn't tested.**\n\nIn `tools/review/test/integration/small-pr-skip.test.ts`:\n- The `it.each` at L173-188 lists only paths that must be reviewed.\n- Every case that expects a skip (the default change at L78, and \"skips a small PR outside the project's never-small paths\" at L231) writes only `src/a.ts`.\n\nTwo mutants pass the whole suite:\n- **`plugins\\/(guards|lead-board|review)` → `plugins\\/`.** Every small PR under `plugins/core` would then always get a review.\n- **Dropping `(vendor\\/claude-code-config\\/)?`.** The regex has no anchor, so `plugins/guards/` still matches inside the vendored path.\n\nAdd a negative `it.each` next to L173, built like the skip case at L135. For example, `plugins/core/skills/x/SKILL.md` and `vendor/claude-code-config/plugins/core/README.md` should be skipped.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b9257166a236a411ee2ecabfb9adc6b9951b7889/tools/review/src/opt-ins.utils.ts#L9-L12",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "156-170",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "vendored-templates-ungated",
+      "description": "In a project made from the template, `build.rs` compiles the worker templates from `vendor/claude-code-config/plugins/guards/worker/`, but neither verify's crate-input list nor `.github/workflows/hooks-rs.yml` names that path. A template-sync PR that changes only those templates skips the crate gates, which `.claude/worker` was covered by before this move. The review's `NEVER_SMALL` already got the vendor prefix; these two lists did not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/skills/resolve-merge-conflicts/SKILL.md",
+      "line": "33",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "lead-verify-path-list-narrow",
+      "description": "The list of branches whose verify the lead must run names only `plugins/guards/worker/`. Verify and the Hooks workflow treat all of `plugins/guards/` except `docs/` as crate input (for example `hooks/hooks.json`, `PIN` and `scripts/`), and the worker prompt and lead skill say so. Use the worker prompt's wording here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/lead.md",
+      "line": "10",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "lead-doc-omits-vendor-fallback",
+      "description": "lead.md says `lead` loads the board only from `plugins/lead-board`. But `lead.rs`, through `plugin_dir`, also falls back to `vendor/claude-code-config/plugins/lead-board`, as `plugins/lead-board/README.md` and `docs/explanation/security-model.md` state. The subcommand's own reference leaves out the vendor path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "234",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "spot-checks-row-points-at-deleted-file",
+      "description": "README.md's \"Fine-tuning per project\" row tells readers to edit `.claude/spot-checks.tsv`, which this PR deletes and no longer ships. Say the project creates its own file and link `plugins/guards/docs/commands/convention-spot-check.md`. The `convention-spot-check` row and tree comment in `.claude/README.md` have the same gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/lead.md",
+      "line": "11",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "lead-board-mod-vs-plugin-term",
+      "description": "`lead.md` line 10 now calls `lead-board` a plugin, while line 11, `board.md:21` and the lead skill (§7 and Handoff) still call it \"the `lead-board` mod\". Two terms for one component in adjacent lines can read as two things. Use \"plugin\" throughout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3010",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "template-resolution-tested-for-one-file",
+      "description": "The proof test `a_guards_plugins_worker_template_wins_over_the_built_in_one_not_over_the_checkouts` pins plugin/vendor resolution only for `worker-prompt.md`. Neither `workers.tmux.conf` (read through `bind`) nor `worker-settings.json` has a test showing the `plugins/` or vendored copy wins. Parametrising the test over all three files would cover them.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "170-171",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Moving .claude/worker/ and .claude/mods/lead-board/ to plugins/ (vendor/claude-code-config/plugins/ in a template-synced project) takes them out of ALWAYS_REVIEWED, the review's list of paths no GENERATED_PATHS_REGEX may drop from the diff. The PR widened NEVER_SMALL for these paths but not this sibling list.",
+      "refutation": "`reviewableChanges` feeds only the size count. `review-preflight.script.ts:314-320` uses it to write the `Changed lines:` and `Skipped files:` lines. Nothing filters the diff reviewers receive, and the review skill says skipped files \"leave the count only and stay in review\". The only other caller, `smallPrLines`, checks `NEVER_SMALL` first, and the PR widened that to cover the moved paths. So the files are never dropped from review."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 9.736929000000002,
+  "duration_ms": 673489,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 20507,
+    "cache_read": 344321,
+    "cache_creation": 65515,
+    "total": 430357
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 406,
+      "output": 142224,
+      "cache_read": 15885991,
+      "cache_creation": 591068,
+      "cost_usd": 9.175187200000005
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 64,
+      "output": 15141,
+      "cache_read": 597913,
+      "cache_creation": 140165,
+      "cost_usd": 0.5617418
+    }
+  ],
+  "permission_denials": []
+}
