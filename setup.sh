@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install the git hooks and fetch the hooks binary: bash setup.sh, once per clone and after a
-# pull that changes tools/hooks-rs (every worktree shares the git hooks, and claude-hooks
-# worktree-create copies the binary into each worktree).
+# pull that changes tools/hooks-rs or .claude/template.lock (every worktree shares the git hooks,
+# and claude-hooks worktree-create copies the binary into each worktree).
 # Each git hook runs the main checkout's binary (the parent of a .git common dir, when git names
 # that parent as its checkout), from a worktree too, so a binary rebuilt in a worktree changes
 # nothing there. Without such a checkout (a separate git dir, a bare repository whatever its name,
@@ -10,8 +10,9 @@
 # A downloaded binary runs only when the release's SHA256SUMS lists it, and setup exits otherwise;
 # a release up to v2.0.0 has none and passes with a warning. With HOOKS_TAG in
 # .claude/template.lock, which `claude-hooks template-sync` writes, that release is fetched in
-# place of the latest one, its binary must have the lock's hash, and another one installed is
-# replaced.
+# place of the latest one, its binary must have the lock's hash, and it replaces another one
+# installed. A binary built from this checkout gives way only to one built from it too, and setup
+# goes on with it when the download is refused.
 # Run in the main checkout, it ends by printing the lead and workers shell functions; with
 # --shortcuts it writes them to .claude/bin/shortcuts.sh and sources that file from your shell's
 # startup file, once. From the main checkout it also prints the claudeMdExcludes line while
@@ -129,8 +130,10 @@ if [ "$have" -ne 0 ] || [ "$stale" -eq 1 ]; then
       ;;
   esac
   if [ -z "$error" ] && error=$(curl -fsSL -o "$BIN.part" "$from/$ASSET" 2>&1); then
-    listed "$from"
-    chmod +x "$BIN.part"
+    # With a current binary installed the fetch only applies the pin, so a refusal keeps that
+    # binary and setup goes on: `current` reads the removed download as missing.
+    (listed "$from") || [ "$have" -eq 0 ] || exit 1
+    [ ! -f "$BIN.part" ] || chmod +x "$BIN.part"
     got=0
     current "$BIN.part" || got=$?
     # A pinned binary as current as the installed one replaces it when they differ.

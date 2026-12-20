@@ -740,6 +740,8 @@ fn a_repository_that_cannot_be_pinned_is_not_synced() {
 const CURL: &str = r#"#!/bin/sh
 for url; do :; done
 echo "$url" >>"$T/curl.log"
+# A release asset shows only when curl follows redirects and fails on an error page.
+case $1 in -*f*L*) ;; *) exit 0 ;; esac
 cat "$T/sums" 2>/dev/null && exit 0
 cat "$T/error" >&2
 exit 22
@@ -777,12 +779,13 @@ fn the_lock_pins_the_newest_release_the_template_commit_contains() {
     repo.release();
     commit(&repo.template);
     git(&repo.template, &["tag", "v2.0.0"]);
-    let (arm, x86) = ("a".repeat(64), "b".repeat(64));
+    let (arm, x86, not_hex) = ("a".repeat(64), "b".repeat(64), "z".repeat(64));
     write(
         &repo.dir.path().join("sums"),
         &format!(
             "{arm}  claude-hooks-darwin-arm64\n{x86} *claude-hooks-linux-x86_64\n\
-             {arm}  notes.txt\nshort  claude-hooks-linux-aarch64\n"
+             {arm}  notes.txt\nshort  claude-hooks-linux-aarch64\n\
+             {arm}  claude-hooks-linux-x86_64.sig\n{not_hex}  claude-hooks-linux-riscv64\n"
         ),
     );
 
@@ -832,5 +835,36 @@ fn a_release_it_cannot_check_is_not_pinned() {
     write(&repo.dir.path().join("sums"), "nothing here\n");
     unpinned("lists no claude-hooks binary");
     git(&repo.template, &["tag", "-d", "v1.0.0"]);
+    // A floating major tag is no release.
+    git(&repo.template, &["tag", "v1"]);
     unpinned("no vX.Y.Z tag");
+
+    let env = repo.copy.join(".claude/project.env");
+    let text = std::fs::read_to_string(&env).unwrap();
+    write(&env, &text.replace("/latest/download", "/download/v1.0.0"));
+    commit(&repo.copy);
+    unpinned("does not end in /latest/download");
+}
+
+#[test]
+fn a_template_whose_tags_cannot_be_listed_stops_before_writing() {
+    let repo = fixture("sync-unlisted-tags", &[("tools/a", "a\n")]);
+    repo.take_releases();
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+    let git_but_for_the_list = format!(
+        "#!/bin/sh\ncase \"$*\" in *'refs/tags/v*'*) exit 128 ;; esac\nexec '{}' \"$@\"\n",
+        common::find_git().display()
+    );
+    executable(&repo.dir.path().join("bin/git"), &git_but_for_the_list);
+
+    let out = repo.sync_releases("template-v2");
+
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stderr.contains("cannot list the tags"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(said(&repo.copy, &["status", "--porcelain"]), "");
 }

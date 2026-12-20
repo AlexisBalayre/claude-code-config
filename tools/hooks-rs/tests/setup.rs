@@ -866,3 +866,29 @@ fn keeps_a_current_build_over_a_pinned_binary_from_other_sources() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(repo.kept().as_deref(), Some("seeded"), "{}", out.text());
 }
+
+#[test]
+fn a_refused_download_does_not_fail_setup_over_a_current_build() {
+    // name, $FAKE_SUMS, the reason.
+    for (name, sums, why) in [
+        ("lock", "", "does not match .claude/template.lock"),
+        ("unfetched", "fail", "could not fetch SHA256SUMS"),
+    ] {
+        let repo = latest(&format!("setup-pin-build-{name}"), Some(0));
+        lock(&repo, &platform(), &"0".repeat(64));
+        let out = run(repo.command("0", "fail").env("FAKE_SUMS", sums), "");
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+        assert!(out.stderr.contains(why), "{name}: {}", out.text());
+        assert!(!repo.path("ran").exists(), "{name}: the download ran");
+        assert_eq!(repo.kept().as_deref(), Some("seeded"), "{name}");
+    }
+}
+
+#[test]
+fn leaves_a_current_build_alone_when_the_lock_has_no_hash_for_this_platform() {
+    let repo = latest("setup-pin-other-platform", Some(0));
+    lock(&repo, "plan9-mips", &"0".repeat(64));
+    let out = repo.setup("0", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!repo.path("curl.log").exists(), "{}", out.text());
+}
