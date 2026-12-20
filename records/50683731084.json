@@ -1,0 +1,224 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T21:52:26.185Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50683731084",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50683731084",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f5d908f4af54082a045610bae2d3629aa4923e71",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/build.rs",
+      "line": "18-22",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "crate-build-needs-plugins-dir",
+      "description": "build.rs panics when neither plugins/guards/worker nor vendor/claude-code-config/plugins/guards/worker exists. The README Quickstart copy (`cp -R .claude ... docs setup.sh` plus `.github tools`) holds neither, so the crate no longer builds there: setup.sh's cargo fallback fails and verify's crate gates turn red.",
+      "body": "**The crate no longer builds in the tree the README Quickstart produces.**\n\nThe build script now looks for the worker templates only under `plugins/` or `vendor/claude-code-config/plugins/`, and panics if it finds neither:\n\n```rust\nlet root = std::path::Path::new(&dir).join(\"../..\");\nlet worker = plugin_dir(&root, \"guards/worker\", \"worker-prompt.md\")\n    .expect(\"the worker templates in plugins/guards/worker\");\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f5d908f4af54082a045610bae2d3629aa4923e71/tools/hooks-rs/build.rs#L18-L22\n\nThe README Quickstart still tells users to copy a set of folders that has neither:\n\n```bash\ncp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/\n# optional: the CI review pipeline\ncp -R .github tools ../your-repo/\n```\nhttps://github.com/AlexisBalayre/claude-code-config/blob/f5d908f4af54082a045610bae2d3629aa4923e71/README.md#L153-L160\n\nBefore this PR, `worker_launch.rs` read the templates with `include_str!(\"../../../.claude/worker/...\")`. That path is inside the `.claude` copy, so this tree compiled. The crate still treats the tree as supported: `tests/guards_plugin.rs` says \"a `cp -R` copy takes `.claude/`, `docs/` and `tools/` but not `plugins/`\" and skips its checks there.\n\n**Where it breaks:**\n- **`setup.sh`.** When no release asset matches the platform or the checkout's crate, setup falls back to `cargo install --path .` in `tools/hooks-rs`, and that build panics.\n- **`verify.rs` `gates()`.** It runs `cargo clippy` and `cargo test` whenever `tools/hooks-rs/Cargo.toml` exists and the range touches the crate or an `outside` path such as `.claude/settings.json`. Both commands fail at the build script, so verify goes red and pre-push refuses the push.\n- **`lead.rs` L81.** It now finds the board only through `plugin_dir`. The board used to be in `.claude/mods/lead-board`, which the copy included, so this tree now starts the lead with no board and prints no warning.\n\nThe PR's own Done item asks that \"the README install steps work in a fresh project\".\n\n**Fix:** either make the Quickstart copy `plugins/guards` and `plugins/lead-board` too, or stop build.rs requiring a folder that tree lacks (and update the `guards_plugin.rs` tree list to match).",
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "234",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-spot-checks-reference",
+      "description": "The \"Fine-tuning per project\" table still says to edit `.claude/spot-checks.tsv`, but this PR deletes the template copy of that file. The hook still reads a project's own copy, so nothing breaks at runtime. The problem is that the file format used to be explained in the deleted file's header and now lives only in `plugins/guards/docs/commands/convention-spot-check.md`, which this row doesn't link to. The same cause reaches `.claude/skills/adapt-to-project/SKILL.md:61`, which the PR doesn't touch: \"`.claude/spot-checks.tsv`: add only cheap, near-zero-false-positive structural checks...\". An agent adapting a fresh copy is now told to edit a file that isn't there, with no pointer to the format. Both places should link the convention-spot-check doc.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/lead.md",
+      "line": "10",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "lead-doc-omits-vendor-fallback",
+      "description": "This doc names only `plugins/lead-board` as where `claude-hooks lead` finds the board. Since `lead.rs:81` uses `plugin_dir`, it also falls back to `vendor/claude-code-config/plugins/lead-board`, as `plugins/lead-board/README.md` and `docs/explanation/security-model.md` both say. An adopter reading this doc would not learn about the vendored copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/lead.md",
+      "line": "11",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "lead-board-mod-vs-plugin-term",
+      "description": "`lead.md` line 10 calls `lead-board` a plugin. The next paragraph, `board.md`, `plugins/lead-board/README.md` and the lead skill still call it \"the `lead-board` mod\". Use one term throughout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "87",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "adr-0001-consequence-contradicts-docs-exemption",
+      "description": "ADR 0001's Consequences bullet (line 87) still says \"Every PR that changes a plugin must raise its version\", which now contradicts the Release bullet at line 45 that exempts a plugin's `docs/` pages. Add \"(its `docs/` pages excepted)\" to line 87 as well.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "45",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/adr/README.md §append-only",
+      "description": "The Release bullet of an accepted ADR is narrowed in place, but `docs/adr/README.md` says ADRs are append-only and a changed decision gets a superseding ADR. The edit is small and matches the code, so a one-line amendment note may be enough. Still, it bends the project's ADR rule.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/skills/resolve-merge-conflicts/SKILL.md",
+      "line": "33",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "lead-verify-scope-too-narrow",
+      "description": "This skill tells a worker to ask the lead for verify only when the branch touches `plugins/guards/worker/`. The worker prompt, the lead skill §4 and the crate's verify gate all use the wider scope: everything under `plugins/guards/` except `docs/`. A resolution that touches `plugins/guards/hooks/hooks.json`, `scripts/` or `PIN` would therefore have the worker run verify itself, and the cargo gates would go red in its sandbox. The worker prompt's own rule overrides this in practice.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "14-17",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "vendor-worker-path-not-a-crate-input",
+      "description": "`build.rs` now takes the compiled-in templates from `plugin_dir(&root, \"guards/worker\", \"worker-prompt.md\")`, which falls back to `vendor/claude-code-config/plugins/guards/worker`. That is the path an adopter's `tools/hooks-rs`, kept in place by `TEMPLATE_HOME`, builds from. Neither the Hooks path filter nor verify's `outside` list (`tools/hooks-rs/src/verify.rs:155-170`) names that vendor path. So in an adopter repo, a change to only the vendored templates doesn't trigger the crate gates. This repository has no `vendor/`, so the gap only matters downstream.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "81",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "edited-board-override-silently-dropped",
+      "description": "`lead` now looks for the board only through `plugin_dir(&main, \"lead-board\", \".claude-plugin/plugin.json\")`, that is `plugins/lead-board`, then `vendor/claude-code-config/plugins/lead-board`. It no longer reads `.claude/mods/lead-board`. Worker templates are treated differently: `.claude/worker/` stays a project override. In a template-synced project that edited its mod, `template-sync` keeps the edited `.claude/mods/lead-board/*` files (\"kept ...: the template removed it, and you changed it\"). `lead` then quietly loads the vendored stock board in their place, so the local edits stop taking effect with no message. The fix is either a one-line warning in `lead` when `.claude/mods/lead-board/.claude-plugin/plugin.json` exists, or keeping it as the first lookup, the same way `template()` keeps `.claude/worker`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "967-978",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "template-error-omits-source-path",
+      "description": "With three possible template folders, the refusals \"worker-prompt.md holds ...\" and \"worker-settings.json: <serde error>\" don't name which copy was read (.claude/worker, plugins/guards/worker or vendor/...), so a user can't tell which file to fix. Have `template()` return the path it read so these messages can name it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3010",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "template-plugins-vs-vendor-untested",
+      "description": "The template-precedence test never has both `plugins/guards/worker/` and `vendor/claude-code-config/plugins/guards/worker/` present. `PLUGINS` order is pinned in `tests/plugin_dirs.rs`, so a reorder is caught, but a `template()` that stopped using `PLUGINS` would not be. Add a case with both folders that expects the checkout's own prompt to win.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/small-pr-skip.test.ts",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "never-small-edge-cases-untested",
+      "description": "The never-small list now matches `vendor/claude-code-config/plugins/review/`, but the test never checks that path. Add `vendor/claude-code-config/plugins/review/agents/x.md` to the `it.each` list. Separately, `tests/check_plugins.rs` has no near-miss case such as `plugins/guards/docsx/README.md`, which must still require a new version.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1349",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "worker-plugin-dirs-skip-vendor",
+      "description": "Workers look for the review and core plugins only under the main checkout's `plugins/`, never under `vendor/claude-code-config/plugins/`. In a template-synced project, workers therefore start with no `--plugin-dir`, and the `review:review-*` agents and core skills don't resolve. This PR moved `template()` and `lead` onto the vendor fallback but left this lookup alone. Route it through `plugin_dir(&main, name, \".claude-plugin/plugin.json\")`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "perf",
+      "description": "perf was not spawned: no non-test source on a hot path changed. The change moves files and adjusts path lookups that run once per launch or build."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 8.2037151,
+  "duration_ms": 561066,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 24610,
+    "cache_read": 489462,
+    "cache_creation": 81191,
+    "total": 595279
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 334,
+      "output": 120294,
+      "cache_read": 11368578,
+      "cache_creation": 576741,
+      "cost_usd": 7.808209600000001
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 9851,
+      "cache_read": 372065,
+      "cache_creation": 103882,
+      "cost_usd": 0.39550550000000007
+    }
+  ],
+  "permission_denials": []
+}
