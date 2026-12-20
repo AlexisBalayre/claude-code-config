@@ -3887,6 +3887,37 @@ fn a_checkouts_own_worker_template_wins_over_the_built_in_one() {
 }
 
 #[test]
+fn a_prompt_holding_each_placeholder_the_binary_fills_still_launches() {
+    let fixture = Fixture::new("known-placeholders");
+    write(
+        &fixture.repo.join(".claude/worker/worker-prompt.md"),
+        "@AGENT_WORK@ @WORKER@ @LEAD@ @TICKET@ @TICKET_NAME@ @TICKET_COMMENT@ @ISSUE@ @WORKTREE@ @REPO@\n",
+    );
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let prompt = written(&fixture, "w5-1.prompt.md");
+    assert!(!prompt.contains('@'), "{prompt}");
+}
+
+#[test]
+fn a_prompt_placeholder_the_binary_cannot_fill_refuses_before_any_worktree() {
+    let fixture = Fixture::new("unknown-placeholder");
+    write(
+        &fixture.repo.join(".claude/worker/worker-prompt.md"),
+        "@WORKER@ reads @NEW_THING@, not someone@example.com or `@types/node`.\n",
+    );
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.text().contains("holds @NEW_THING@, which") && out.text().contains("`bash setup.sh`"),
+        "{}",
+        out.text()
+    );
+    assert!(!fixture.repo.join(".worktrees/issue-1").exists());
+    assert_eq!(fixture.started_in(), "", "claude started");
+}
+
+#[test]
 fn a_template_that_exists_but_cannot_be_read_refuses_instead_of_falling_back() {
     let fixture = Fixture::new("unreadable-template");
     let path = fixture.repo.join(".claude/worker/worker-prompt.md");

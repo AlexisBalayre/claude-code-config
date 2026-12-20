@@ -5,6 +5,7 @@ use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
+use regex_lite::Regex;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs::{File, Permissions};
@@ -18,6 +19,20 @@ const USAGE: &str =
     "usage: claude-hooks worker-launch [--queue] <handle>-<N> [--title <text>] [claude args...]";
 
 const SESSION: &str = "workers";
+
+// What a launch fills in `worker-prompt.md`. The checkout's template can be newer than this
+// binary and hold a name it does not know.
+const PROMPT_PLACEHOLDERS: [&str; 9] = [
+    "@AGENT_WORK@",
+    "@WORKER@",
+    "@LEAD@",
+    "@TICKET@",
+    "@TICKET_NAME@",
+    "@TICKET_COMMENT@",
+    "@ISSUE@",
+    "@WORKTREE@",
+    "@REPO@",
+];
 
 // A settings.json is a few kilobytes.
 const SETTINGS_LIMIT: u64 = 1 << 20;
@@ -928,6 +943,19 @@ pub fn run(args: &[String]) {
         "worker-prompt.md",
         include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md")),
     );
+    // The template, not the filled prompt, where a value may itself read as a placeholder.
+    let unknown: BTreeSet<&str> = Regex::new("@[A-Z_]+@")
+        .expect("a valid pattern")
+        .find_iter(&prompt)
+        .map(|found| found.as_str())
+        .filter(|name| !PROMPT_PLACEHOLDERS.contains(name))
+        .collect();
+    if !unknown.is_empty() {
+        let names = Vec::from_iter(unknown).join(", ");
+        refuse(&format!(
+            "worker-prompt.md holds {names}, which this binary cannot fill; run `bash setup.sh` to update the binary"
+        ))
+    }
     let settings = read(
         "worker-settings.json",
         include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
