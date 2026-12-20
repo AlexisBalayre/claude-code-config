@@ -1,0 +1,141 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T19:04:12.746Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50666650011",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50666650011",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d62c2dc3b0bcfbb570e5bc4623d832c57c8eef80",
+  "source": "pr",
+  "pr_number": 452,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "75f7ce9f0d4ec682679390151dc23c01f9ad0aed",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "389-399",
+      "description": "The small-PR stand-in passes the `claude-review`, `review` and `importants` lines whenever the head's status is still the pending small one. It never checks whether the bot has already posted a review on the PR. So when a partial round (quick or area-restricted, which never sets the status) or a round whose record failed to persist leaves that status in place, its importants are bypassed.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "335-339",
+      "description": "Test adequacy: the `.and_then(|value| value.split('#').next())` comment strip in `small_skip_set` (ready_check.rs, in the `small_skip_set` fn) is covered by no test that would fail if it were removed.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "231-234",
+      "description": "Test adequacy: the board's `small_skip` closure and `OnceLock` (board.rs 231-234, plus `small_skip: OnceLock::new()` at 642) are tested nowhere. The mutant `&|| false`, or never calling `small_skip_set`, leaves every board test green.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "11",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "never-small-misses-review-instructions",
+      "description": "The never-small list still misses files the review reads as instructions from the base: root `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `docs/conventions/`, `docs/adr/` and `docs/explanation/security-model.md` (restored by `tools/review/bin/strip-pr-context.sh` and the workflow's AGENTS.md step, cited by the `plugins/review` reviewers). A sub-threshold PR editing only them gets `Not reviewed (small)` and, once merged, steers every later review. Consider adding `^(AGENTS|CLAUDE|CLAUDE\\.local)\\.md$` and `^docs\\/(conventions|adr)\\/`, kept in step with `strip-pr-context.sh`'s list.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/small-pr-skip.test.ts",
+      "line": "173-185",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "never-small-anchor-untested",
+      "description": "No negative case pins the new `NEVER_SMALL` anchors: widening `(^|/)\\.gitattributes$` to a bare `\\.gitattributes$`, or dropping the trailing `/` after `tools\\/review`, would pass the suite. Add \"is still skipped\" cases for lookalikes such as `src/x.gitattributes`, `tools/reviewer/x.ts` and `plugins/reviews/x.md`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "427-435",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "round-filter-untested",
+      "description": "The new round check is only tested with a real bot round; nothing tests that an empty-body inline-comment review from `github-actions`, or a human review, does not count as a round. Simplifying the `rounds` filter to \"any review\" would keep the suite green; a small_pr case with such a review expecting `claude-review` PASS would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/ready-check.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "ready-check-round-wording",
+      "description": "The added clause \"on a PR with no review round posted\" does not say what counts as a round: `ready_check.rs` counts only `github-actions` reviews whose body opens with `## Claude code review`, so a human review does not disable the small stand-in. Naming the bot's headed review would remove the ambiguity.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not read `docs/conventions/core.md`, `docs/conventions/testing.md` or `docs/how-to/use-the-ci-review.md` in full despite the brief; the orchestrator grepped `docs/` for a stale never-small path list and found none."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7559500000000003,
+  "duration_ms": 147492,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 9610,
+    "cache_read": 229230,
+    "cache_creation": 52688,
+    "total": 291538
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 72,
+      "output": 25136,
+      "cache_read": 1063655,
+      "cache_creation": 133503,
+      "cost_usd": 1.541318
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 6448,
+      "cache_read": 236590,
+      "cache_creation": 50578,
+      "cost_usd": 0.21463200000000002
+    }
+  ],
+  "permission_denials": []
+}
