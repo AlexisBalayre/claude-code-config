@@ -1,0 +1,265 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-20T23:40:53.493Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50694892371",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50694892371",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7924ac424ee2b7efeb1c97e13f56b2a9e9ea844b",
+  "source": "pr",
+  "pr_number": 467,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_expand.rs",
+      "line": "211, 223-228",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-bind-command-word-reset",
+      "description": "Test adequacy: the guard that `$x` never stands as the command word is only pinned for the first word of the body.",
+      "body": "**Test adequacy.** `bind` keeps `$x` from being bound as the command word (the guard near line 211), and resets `first = true` after an unquoted `\\n`, `;`, `|` or `&` (lines 223-228). The suite only pins the first-word case.\n\nEvery test that puts `$f` after a separator binds it to `rm` (`for f in rm; do echo a | $f x; done`, `for f in rm; do \"$f\" x; done`, and the nested-loop case), which `read_only` refuses on its own once substituted. The only known-read item, `for f in ls; do $f; done`, sits at the first word and exercises the initial `first = true`, not the reset.\n\nMutant: drop `first = true` from the separator arm. `for f in ls; do echo a | $f; done` then rewrites to `echo a | ls`, which is allowed, where the correct code sends it to the grant route. The suite stays green. The validator confirmed that nothing else in `bind` refuses `$x` at a command word, so the mutant is not equivalent.\n\nThis guard is part of the hardening that keeps a loop item out of command position. Add refusal cases whose item is itself a known read, for example:\n\n```rust\n\"for f in ls; do echo a; $f; done\",\n\"for f in ls; do echo a | $f; done\",\n\"for f in ls; do true && $f; done\",\n\"for f in ls; do echo a\\n$f; done\",\n\"for f in ls; do \\\"$f\\\"; done\",\n```\n\nin `tools/hooks-rs/tests/worker_permission_expansions.rs`, per `docs/conventions/testing.md` (each refusal test fails for one reason). Permalink: <https://github.com/AlexisBalayre/claude-code-config/blob/7924ac424ee2b7efeb1c97e13f56b2a9e9ea844b/tools/hooks-rs/src/worker_expand.rs#L211-L228>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "604",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-adequacy-script-read-late-options",
+      "description": "Test adequacy: options that come after the script or after a file are not pinned.",
+      "body": "**Test adequacy.** GNU `sed` permutes its arguments, so `sed -n 1p a -i` writes in place. `script_read` refuses it because its `options` filter (`args.iter().filter(|arg| is_option(arg))`, line 604) scans every word of `args`, with no position limit.\n\nNo test pins that. Every sed and awk refusal in `worker_permission_expansions.rs` (sed 239-298, awk 328-381), `worker_secrets.rs` and `worker_permission_own.rs` puts the flag before the script. A mutant that scans only the words before the script (a `take_while`, or checking leading flags only) keeps the suite green and lets `sed -n 1p a -i` through. That is exactly the \"unsafe neighbour\" ticket #395 asks each new known read to refuse.\n\nAdd to `a_sed_that_can_write_run_or_read_another_file_takes_the_grant_route`, and a similar late-flag case to the awk list:\n\n```rust\n\"sed -n 1p src/a.rs -i\",\n\"sed -n 1p src/a.rs --in-place=.bak\",\n\"sed -n 1p src/a.rs -f p.sed\",\n\"sed -n 1p src/a.rs -s\",\n```\n\nPermalink: <https://github.com/AlexisBalayre/claude-code-config/blob/7924ac424ee2b7efeb1c97e13f56b2a9e9ea844b/tools/hooks-rs/src/worker_reads.rs#L604>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "595",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "script-read-dollar-in-writes-check",
+      "description": "`script_read`'s regex class admits `$`, `(` and `)`, and `unreviewed_script::writes` (line 81) feeds it `shell_words` text that keeps `$(...)` and `$_` unexpanded, so `sed -n \"/$(cat p)/p\" f; bash reviewed.sh` counts as no write, contradicting the new security-model row that \"any other still is\" a write. Only the unreviewed-script accident check is affected; the module calls itself no sandbox and the main allow path refuses `$` outside single quotes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_expand.rs",
+      "line": "170-211",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "bind-command-word-claim",
+      "description": "`bind` resets its command-word flag only at an unquoted newline, `;`, `|` or `&`, so `$x` still binds as the command after a leading `2>/dev/null` or inside `\"$(` (for example `for f in cat; do echo \"$($f src/a.rs)\"; done` is allowed). The doc says `$x` is never bound as the command. No exploit found since the judged text is what runs; narrow the doc claim or reset `first` on those.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/hooks/commands/worker-permission.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs-accuracy-forms-rewritten",
+      "description": "The new paragraph says three forms are rewritten in `worker_expand.rs`, but only two are (the `for` loop and the double-quoted `$(...)`); `sed` and `awk` are known reads judged in `worker_reads.rs`. It also lists the 32-word, 8-loop and 20,000-byte limits but omits the 8-substitution cap, the refusal of text already holding the marker and of an empty `$()`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_expand.rs",
+      "line": "148",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-reference-closed",
+      "description": "The doc comment on `unquoted` says a `$(` in double quotes that `closed` refuses, but the code calls `substitution_end`, which is deliberately looser (allows `$` before a letter).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_expand.rs",
+      "line": "60",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment on `fn marker` only restates `format!(\"{MARK}{at}END\")`, a paraphrase core.md §Comments forbids; the `MARK` doc already carries the why. The one-line docs on `is_option` and `script_of` in `worker_reads.rs` are the same in weaker form.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_expansions.rs",
+      "line": "624-673",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-harness",
+      "description": "The new `Reads` struct (`new`, `ask`, `assert_allowed`, `assert_grant_route`) copies the one in `tests/worker_permission_reads.rs` lines 9-61; move it into `tests/common/mod.rs` or reuse `Lead::assert_grant_route` (about -45 lines). Check first that `Lead::bash` sets the same env vars.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_expansions.rs",
+      "line": "693-1000",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-test-cases",
+      "description": "Many refusal cases hit one path: sed options `-i`, `-ni`, `-i.bak`, `--in-place`, `-s`, `-z`, `--quiet`, `--sandbox` and `--` all fail the same cluster check, as do the awk option, redirect and pipe cases and two nested-loop variants (line 748 duplicates 743). Keep one per distinct reason (about -35 to -40 lines); line 1009 `for a in .claude; do ls $a; done` also does not pin `names_settings(looped)` since `names_settings(flat)` already sees `.claude`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_expand.rs",
+      "line": "142-160, 281-294",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-scanners",
+      "description": "`substitution_end` is `closed` plus one arm that allows `$` before a letter; one scanner with a flag would drop about 14 lines and keep a single copy of the single-quote and `)` scan.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "417",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "dead-check-single-caller-helper",
+      "description": "In `!prints || !marked(words[0]).is_empty()` the second operand is dead, since `prints` is only true for exactly `echo` or `printf`, which hold no marker. In `worker_expand.rs`, `marker()` has one caller (inline it) and `MARK` is `pub(crate)` though only `marked` is used outside the file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_expand.rs",
+      "line": "7-12, 96-98",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-limits",
+      "description": "The documented 8-loop and 20,000-byte limits have no test (only the 32-item and 8-substitution limits do), so raising either constant passes the suite. Separately `simplicity` notes they may be redundant given nested loops are refused, but they are documented, so keep them and test them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "330",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-judged-count",
+      "description": "No test fails if `all_read && judged == inner.len()` loses the `judged == inner.len()` half; either it is unreachable or `echo hi # \"$(rm x)\"` and `echo hi 2>\"$(rm x)\"` need refusal tests.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "618",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-awk-separator",
+      "description": "The awk `-F` separator `;` has no allow test, so removing it from `,:;|` passes the suite; add `awk -F';' '{print $1}' src/a.rs`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "595",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-script-edge-cases",
+      "description": "A newline inside a sed or awk script and an unquoted glob character in the script word (`sed -n /m*in/p src/a.rs`) are traced to refusals but untested; add them to the refusal lists.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The review manifest at origin/main:.claude/review-manifest.md holds only headings and comments, so it was treated as absent and no manifest rules were applied."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not read docs/conventions/testing.md or the ADRs, so test-file conventions and ADR conflicts were not checked by it. The qa reviewer covered testing.md for the tests."
+    },
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer could not read `names_settings` or `Lead::bash` because of the CI Bash restrictions, so it made no finding on the second `names_settings` call and left its duplicate-harness cut conditional on an env-var check."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    },
+    {
+      "component": "orchestrator",
+      "description": "no advisor call before consolidating 2 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.6492677,
+  "duration_ms": 593639,
+  "num_turns": 16,
+  "tokens": {
+    "input": 14,
+    "output": 12798,
+    "cache_read": 335743,
+    "cache_creation": 54887,
+    "total": 403442
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 74,
+      "output": 39695,
+      "cache_read": 793376,
+      "cache_creation": 253286,
+      "cost_usd": 1.1919810999999998
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 130,
+      "output": 187814,
+      "cache_read": 3250258,
+      "cache_creation": 410087,
+      "cost_usd": 6.457286600000001
+    }
+  ],
+  "permission_denials": []
+}
