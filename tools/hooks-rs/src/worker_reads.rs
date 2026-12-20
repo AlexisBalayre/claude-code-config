@@ -1,7 +1,10 @@
 //! The calls the permission hook knows to change no file, and the one write it knows to be the
 //! worker's own: its status line.
 
-use crate::common::{git_command, neutral_config, refuse_worktree_config};
+use crate::common::{git_command, neutral_config, refuse_worktree_config, Config};
+use crate::unreviewed_script::main_checkout;
+use crate::worker_launch::{denied_reads, launch_denies};
+use crate::worker_merge::hidden_pattern;
 use regex_lite::Regex;
 use std::collections::{HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -93,20 +96,91 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
     Some(commands)
 }
 
+/// `WORKER_READ_ROOTS`: what a known read may name beside the worktree.
+pub(crate) struct Roots {
+    open: Vec<PathBuf>,
+    /// Every path the launch denies, and the paths the project reopens to the sandbox, which a
+    /// broad root would hold.
+    stores: Vec<PathBuf>,
+}
+
+impl Roots {
+    /// The space-separated absolute or `~/` paths of `WORKER_READ_ROOTS` in `config`. A relative
+    /// or missing one is dropped, and all of them when what the launch denies cannot be listed
+    /// (it needs the main checkout and the absolute state directory `work`), or
+    /// `WORKER_ALLOWED_READS` holds a glob or a relative path, which names no path to refuse.
+    pub(crate) fn new(config: &Config, work: Option<&Path>) -> Roots {
+        let [value, reopened] =
+            ["WORKER_READ_ROOTS", "WORKER_ALLOWED_READS"].map(|key| config.get(key));
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let real = |path: &str| {
+            let path = match path.strip_prefix("~/") {
+                Some(rest) => home.as_ref()?.join(rest),
+                None => PathBuf::from(path),
+            };
+            path.is_absolute().then(|| path.canonicalize().ok())?
+        };
+        let unnamed = reopened.split_whitespace().any(|path| {
+            path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
+        });
+        let open: Vec<PathBuf> = value.split_whitespace().filter_map(real).collect();
+        let launched = main_checkout()
+            .zip(work.filter(|work| work.is_absolute()))
+            .map(|(main, work)| launch_denies(&main, work, &config.get("WORKER_MCP_CONFIG")));
+        match (!unnamed && !open.is_empty()).then(|| denied_reads().ok().zip(launched)) {
+            Some(Some((denied, launched))) => Roots {
+                open,
+                stores: denied
+                    .iter()
+                    .chain(&launched)
+                    .map(String::as_str)
+                    .chain(reopened.split_whitespace())
+                    .filter_map(real)
+                    .collect(),
+            },
+            _ => Roots {
+                open: Vec::new(),
+                stores: Vec::new(),
+            },
+        }
+    }
+
+    /// Whether the real path `path` lies in a root and in no credential store, in any letter
+    /// case, with no name below that root that the sandbox hides.
+    fn hold(&self, path: &Path) -> bool {
+        let folded = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let Ok(hidden) = Regex::new(&format!("(?i){}", hidden_pattern())) else {
+            return false;
+        };
+        self.open.iter().any(|top| {
+            path.strip_prefix(top).is_ok_and(|rest| {
+                !rest
+                    .iter()
+                    .any(|name| hidden.is_match(&name.to_string_lossy()))
+            })
+        }) && !self
+            .stores
+            .iter()
+            .any(|store| folded(path).starts_with(folded(store)))
+    }
+}
+
 /// A call whose every command is a known read.
 pub(crate) struct Reads {
     /// The directories it may run git in.
     pub(crate) git_dirs: Vec<PathBuf>,
-    /// Whether every file it names lies in the worktree or is a handoff of the worker's own.
+    /// Whether every file it names lies in the worktree or a read root, or is a handoff of the
+    /// worker's own.
     pub(crate) contained: bool,
 }
 
 /// The call as known reads, run from `cwd` in the worktree `root` by `worker`, whose handoffs
-/// are in the state directory `work`.
+/// are in the state directory `work`. No git command and no `ls` with an unlisted option reads in `roots`.
 pub(crate) fn known_reads(
     command: &str,
     cwd: &str,
     root: &str,
+    roots: &Roots,
     work: Option<&Path>,
     worker: &str,
 ) -> Option<Reads> {
@@ -157,11 +231,13 @@ pub(crate) fn known_reads(
             }
             // git opens some option values from the top of the checkout, not from where it runs.
             let top = (words.first() == Some(&"git")).then(|| PathBuf::from(root));
+            // Given two directories outside the checkout, git prints every file in them.
+            let roots = (top.is_none() && lists_named_only(&words)).then_some(roots);
             contained &= !searches(&words)
                 && file_operands(&words).iter().all(|(word, whole)| {
                     dirs.iter().chain(&top).all(|at| {
                         let path = at.join(word);
-                        !(*whole && path.is_dir()) && readable(&path, root, work, worker)
+                        !(*whole && path.is_dir()) && readable(&path, root, roots, work, worker)
                     })
                 });
             read_only(&words)
@@ -193,6 +269,38 @@ fn searches(command: &[&str]) -> bool {
             arg.starts_with("--no-i") || args.contains(&"grep") && arg.starts_with("--u")
         }),
         _ => false,
+    }
+}
+
+/// Whether the command lists only what its words name. An `ls` does when every option is one
+/// that neither walks down a directory nor follows a link: `ls` is often an alias of eza or
+/// lsd, whose `-R`, `-L`, `-T` and `--tree` list names that no word gives.
+fn lists_named_only(command: &[&str]) -> bool {
+    const LONG: [&str; 20] = [
+        "all",
+        "almost-all",
+        "author",
+        "classify",
+        "color",
+        "directory",
+        "file-type",
+        "format",
+        "group-directories-first",
+        "human-readable",
+        "inode",
+        "kibibytes",
+        "literal",
+        "no-group",
+        "numeric-uid-gid",
+        "quote-name",
+        "reverse",
+        "si",
+        "size",
+        "sort",
+    ];
+    match command {
+        ["ls", args @ ..] => listed_options(args, "1AaBbCcdFfGgHhiklmnopqrSstUuvx", "", &LONG),
+        _ => true,
     }
 }
 
@@ -255,10 +363,17 @@ fn same_to_all(path: &Path) -> bool {
     true
 }
 
-/// Whether what `path` names, after links, lies in the worktree `root` or is a handoff of
-/// `worker`, and is no file with a second hard link, which could be any file of the user's. A
-/// path that names nothing is judged by the deepest part of it that exists.
-fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool {
+/// Whether what `path` names, after links, lies in the worktree `root` or in `roots`, or is a
+/// handoff of `worker`, and is no file with a second hard link, which could be any file of the
+/// user's. A path that names nothing is judged by the deepest part of it that exists, and lies
+/// in no root: what appears there later can be a name `hold` refuses.
+fn readable(
+    path: &Path,
+    root: &str,
+    roots: Option<&Roots>,
+    work: Option<&Path>,
+    worker: &str,
+) -> bool {
     let Some(found) = path.ancestors().find(|at| at.symlink_metadata().is_ok()) else {
         return false;
     };
@@ -280,7 +395,8 @@ fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool 
     let linked = real
         .metadata()
         .map_or(true, |meta| !meta.is_dir() && meta.nlink() > 1);
-    same_to_all(path) && !climbs && !linked && (inside || found == path && own())
+    let shared = || roots.is_some_and(|roots| roots.hold(&real));
+    same_to_all(path) && !climbs && !linked && (inside || found == path && (shared() || own()))
 }
 
 /// Whether git, run in `dir`, reads the config of the session's own repository, takes the
