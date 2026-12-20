@@ -1,0 +1,150 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-20T22:59:34.584Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50691487034",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50691487034",
+  "actor": "AlexisBalayre",
+  "commit_sha": "caceddebdd02d38aae926dc5d93233295e2403c2",
+  "source": "pr",
+  "pr_number": 466,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff floor; logic in a new 33-line shell script."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Mostly docs changes needing accuracy checks against the repo."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two importants in a small script, no trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "30-32",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "upstream-sync-rerun-branch-collision",
+      "description": "If verify, push or gh pr create fails after the merge commit, set -e exits on the new branch and a rerun fails at git checkout -b because the branch name depends only on upstream's sha; the doc gives recovery only for a conflict.",
+      "body": "Under `set -euo pipefail`, a failing `.claude/bin/claude-hooks verify` (line 30), `git push` (31) or `gh pr create` (32) exits right after the merge commit, leaving the user on `chore/upstream-sync-<sha>`. `docs/how-to/upstream-sync.md` (line 30) documents recovery only for a conflict. A red `verify` right after an upstream merge is a likely case.\n\nRerunning the script cannot recover: the tree is clean and `FETCH_HEAD` is still not an ancestor of `origin/$trunk`, so it reaches `git checkout -q -b \"$branch\" \"origin/$trunk\"` (line 25) and fails with `a branch named ... already exists`, since the branch name depends only on upstream's sha. The same collision follows a conflict run the user aborted with `git merge --abort`, or any rerun while an earlier sync PR for the same upstream sha is open.\n\nBefore line 25, check `git rev-parse --verify --quiet \"refs/heads/$branch\"` and `die` with the finish-it steps (verify, `git push -u origin <branch>`, `gh pr create --draft`), and add the verify-red case to the doc's recovery paragraph.",
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "15-16",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "merge-base-failure-misreported",
+      "description": "Every `git merge-base` failure is reported as 'shares no history: use claude-hooks template-sync', so a shallow clone of a real fork is steered to the wrong sync path.",
+      "body": "`git merge-base \"origin/$trunk\" FETCH_HEAD >/dev/null || die \"... shares no history ... use claude-hooks template-sync.\"` treats any failure as unrelated histories. In a shallow clone of a fork or mirror, the shared commits sit behind the shallow boundary and `git fetch upstream main` does not deepen it, so `merge-base` finds no ancestor and the script tells a repository that does share history to use `template-sync`. The new docs say the two paths are exclusive and \"a repository does not move between them\" (`docs/how-to/sync-template-releases.md`), so the message sends the user the wrong way. The missing-`origin/$trunk` case is weaker, because line 13 would usually fail first with git's own error.\n\nRefuse a shallow repository with its own message first, for example `[ \"$(git rev-parse --is-shallow-repository)\" = false ] || die \"this clone is shallow: run git fetch --unshallow origin, then rerun.\"`, and treat only exit status 1 from `merge-base` as no shared history.",
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "9",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "git-trunk-env-only",
+      "description": "`trunk=${GIT_TRUNK:-main}` reads only the environment, while the docs and the rest of the project take GIT_TRUNK from .claude/project.env, so a fork that sets it only there branches from `main`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "30",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "verify-runs-merged-config",
+      "description": "verify runs the merged .claude/project.env commands before the user reads the diff, and docs/how-to/upstream-sync.md lacks the warning that sync-template-releases.md gives about reading setup.sh and project.env first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/README.md",
+      "line": "33-34",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "how-to-index-order",
+      "description": "The new how-to index lines break the alphabetical order of the list: sync-template-releases belongs before test-the-hooks-crate and upstream-sync after it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "no advisor call before consolidating 2 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.765328,
+  "duration_ms": 128493,
+  "num_turns": 6,
+  "tokens": {
+    "input": 8,
+    "output": 4659,
+    "cache_read": 171966,
+    "cache_creation": 43693,
+    "total": 220326
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 24,
+      "output": 9207,
+      "cache_read": 304243,
+      "cache_creation": 83174,
+      "cost_usd": 0.3960168
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 14,
+      "output": 9777,
+      "cache_read": 118501,
+      "cache_creation": 30003,
+      "cost_usd": 0.3693112
+    }
+  ],
+  "permission_denials": []
+}
