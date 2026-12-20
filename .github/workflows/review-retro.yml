@@ -53,7 +53,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.ref_name }}
         run: |
           # Anyone can title a fork's PR [review-retro]: only a branch of this repository counts.
-          retros=$(gh pr list --repo "$GITHUB_REPOSITORY" --state all --search 'review-retro in:title' \
+          retros=$(gh pr list --repo "$GITHUB_REPOSITORY" --state all --search 'review-retro in:title sort:created-desc' \
             --limit 100 --json title,state,createdAt,isCrossRepository |
             jq '[.[] | select((.title | contains("[review-retro]")) and (.isCrossRepository | not))]')
           since=$(jq '[.[].createdAt | fromdateiso8601] | max // 0' <<<"$retros")
@@ -98,13 +98,13 @@ jobs:
         run: |
           mkdir -p .review-retro/records .review-retro/prs
           ref=refs/remotes/origin/ci/review-metrics
-          # An hour before the last retro PR: its run read the records well before it opened that PR.
+          # A day before the last retro PR: a retro reads the records well before it opens that PR.
           # Never below 0, which git reads as later than every commit.
-          cutoff=$((SINCE > 3600 ? SINCE - 3600 : 0))
+          cutoff=$((SINCE > 86400 ? SINCE - 86400 : 0))
           # Not --since: it matches nothing from "@0", the cutoff before the first retro PR.
           git log --max-age="$cutoff" --diff-filter=A --name-only --format= "$ref" -- records |
             while read -r path; do git show "$ref:$path" >".review-retro/$path"; done
-          gh pr list --repo "$GITHUB_REPOSITORY" --state all --search 'review-retro in:title' \
+          gh pr list --repo "$GITHUB_REPOSITORY" --state all --search 'review-retro in:title sort:created-desc' \
             --limit 100 --json number,title,state,body,isCrossRepository |
             jq '[.[] | select((.title | contains("[review-retro]")) and (.isCrossRepository | not))]' \
               >.review-retro/retro-prs.json
@@ -221,7 +221,8 @@ jobs:
             echo "ERROR: the patch leaves plugins/review and tools/review: $outside" >&2
             exit 1
           fi
-          branch="feature/review-retro-$GITHUB_RUN_ID"
+          # A re-run keeps the run id, and its new commit cannot follow the one an earlier attempt pushed.
+          branch="feature/review-retro-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           # The tag is how the next run, and the skill, find the last retro.
           title="chore(review): $(jq -r '.summary | split("\n")[0]' <<<"$VERDICT") [review-retro]"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

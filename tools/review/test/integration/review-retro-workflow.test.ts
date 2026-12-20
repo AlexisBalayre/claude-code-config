@@ -79,14 +79,14 @@ function step(name: string, cwd: string, env: Record<string, string>, prs: Pr[] 
     ),
   );
   write(join(stub, "runs.json"), JSON.stringify(runs.map((day) => ({ createdAt: date(day) }))));
-  // As the real `gh`: only the `--json` fields come back. Without the two filters asked for here,
-  // it would answer with other PRs and runs.
+  // As the real `gh`: only the `--json` fields come back. Without the filters and the order asked
+  // for here, it would answer with other PRs and runs.
   writeFileSync(
     join(stub, "gh"),
     `#!/bin/sh
 fields=$(printf '%s\\n' "$@" | sed -n '/^--json$/{n;p;}')
 case "$1 $2 $*" in
-  "pr list "*"--state all "*) jq "map({$fields})" "${stub}/prs.json" ;;
+  "pr list "*"--state all "*"sort:created-desc "*) jq "map({$fields})" "${stub}/prs.json" ;;
   "run list "*"--status success "*) cat "${stub}/runs.json" ;;
   "api graphql "*) echo '{}' ;;
   "pr create "*) echo "$@" >"${stub}/created" ;;
@@ -141,6 +141,11 @@ describe("the retro's gate", () => {
     expect(jobs.retro).toContain("uses: anthropics/");
   });
 
+  // `step` runs every script under pipefail: only this holds the workflow to the same.
+  it("runs its steps under pipefail", () => {
+    expect(CODE).toMatch(/^defaults:\n {2}run:\n {4}shell: bash\n/m);
+  });
+
   it("opens for the repository owner and the schedule only", () => {
     expect(jobs.gate).toContain(
       `    if: >-
@@ -153,10 +158,10 @@ describe("the retro's gate", () => {
 });
 
 describe("the retro's evidence", () => {
-  // The second cutoff is half an hour after record 5, within the hour the step reaches back.
+  // The second cutoff is half a day after record 5, within the day the step reaches back.
   it.each([
     ["0", ["2.json", "5.json", "6.json"], ["10.json", "11.json"]],
-    [String(Number(epoch(5)) + 1800), ["5.json", "6.json"], ["11.json"]],
+    [String(Number(epoch(5)) + 43_200), ["5.json", "6.json"], ["11.json"]],
   ])("holds the records of a retro dated %s, their PRs and the earlier retros", (since, records, prs) => {
     const repo = checkout([
       [2, 10],
@@ -254,6 +259,7 @@ describe("the retro's pull request", () => {
     const result = step("Open the pull request", repo, {
       RUNNER_TEMP: temp,
       GITHUB_RUN_ID: "7",
+      GITHUB_RUN_ATTEMPT: "2",
       GITHUB_REPOSITORY: "o/r",
       DEFAULT_BRANCH: "main",
       VERDICT: JSON.stringify({ summary: "tighten a brief", body: "why" }),
@@ -264,13 +270,19 @@ describe("the retro's pull request", () => {
   it.each(["plugins/review/a.md", "tools/review/a.ts"])("is opened, tagged, on a new branch for %s", (path) => {
     const result = openPr((repo) => write(join(repo, path), "x\n"));
     expect(result.status, result.stderr).toBe(0);
-    expect(result.pushed).toBe("feature/review-retro-7");
+    // Named for the attempt: a re-run cannot push over the branch an earlier one left.
+    expect(result.pushed).toBe("feature/review-retro-7-2");
     expect(result.created).toContain(
-      "--base main --head feature/review-retro-7 --title chore(review): tighten a brief [review-retro] --body-file ",
+      "--base main --head feature/review-retro-7-2 --title chore(review): tighten a brief [review-retro] --body-file ",
     );
   });
 
-  it.each([".github/workflows/a.yml", "docs/plugins/review/a.md"])("is refused for a patch to %s", (path) => {
+  it.each([
+    ".github/workflows/a.yml",
+    "docs/plugins/review/a.md",
+    "tools/reviewer/a.ts",
+    "plugins/other/a.md",
+  ])("is refused for a patch to %s", (path) => {
     const result = openPr((repo) => write(join(repo, path), "x\n"));
     expect(result.stderr).toContain("the patch leaves");
     expect([result.pushed, result.created]).toEqual(["", ""]);
