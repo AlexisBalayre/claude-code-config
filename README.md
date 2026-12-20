@@ -71,15 +71,16 @@ The multi-agent PR review runs end to end in GitHub Actions:
 **[`claude-code-review.yml`](.github/workflows/claude-code-review.yml)** wires a deterministic
 preflight (PR-head checkout, full-vs-incremental mode), the `/review:pr-ci-review` orchestrator (which
 spawns the `review-*` agents and emits a structured record), and a poster script that renders
-the record to the PR — inline comments for blocking findings, collapsed sections for the rest,
-and a commit status so an unreviewed diff is never mistaken for a clean one. The model itself
+the record to the PR (inline comments for blocking findings, one summary comment edited each
+round with the rest in collapsed sections), and a commit status so an unreviewed diff is never mistaken for a clean one. The model itself
 has **no write channel** to the PR: managed settings that no file in the PR can widen limit it
 to read-only tools and a sandboxed shell, which is both the prompt-injection defense and the
 delivery guarantee (a dead run still posts "not reviewed").
 The deterministic half lives in **[`tools/review/`](tools/review/)** (preflight, schema,
 poster, metrics — with the design and threat model in its README); each run's record is
 appended to a `ci/review-metrics` orphan branch that the `/review-retro` skill mines to
-improve the pipeline itself.
+improve the pipeline itself, by hand or weekly from
+[`review-retro.yml`](.github/workflows/review-retro.yml), which only opens a PR.
 
 A repository that did not copy the template can call the workflow from its own: see
 [Use the CI review from another repository](docs/how-to/use-the-ci-review.md).
@@ -121,8 +122,16 @@ the request, so `@claude review, thanks` is a plain review.
 | `@claude review` | the changes since the last complete review; the whole PR when there is none, when it reviewed this same head, or after a rebase or a merge of anything but the base |
 | `@claude review full` | the whole PR diff |
 | `@claude review quick` | correctness, plus security when a trust boundary is touched, one instance each |
-| `@claude review deep` | every area, gate or not (`spec` still needs an issue the PR closes); one more instance of each size-scaled area (up to 3); maintainability on Opus; the orchestrator at high effort |
-| `@claude review security docs` | only the named areas (`correctness`, `security`, `context`, `conventions`, `maintainability`, `docs`), plus `spec` when the PR closes an issue |
+| `@claude review deep` | every area the change touches; two `correctness` and two `security` instances; `simplicity` on Opus; the orchestrator at high effort |
+| `@claude review security qa` | only the named areas (`correctness`, `security`, `qa`, `perf`, `quality`, `simplicity`) |
+
+**Models and limits.** The orchestrator runs Sonnet with an Opus advisor, which it calls once before
+consolidating when a reviewer reports an important finding or two disagree. It picks each reviewer's
+model and effort from the diff. Unless the diff is docs-only or tests-only, `security` runs on Opus
+at high effort and `correctness` on Opus at medium or high. Each area gets one instance;
+`correctness` and `security` get a second past about 800 changed lines or 15 files. A docs-only or
+tests-only diff gets one instance per area, and a tests-only one no `security`, unless the comment
+asks for a depth or areas. The validator runs on Sonnet at medium effort, raised for risky code.
 
 A quick or area-restricted review is partial: the next review diffs from the last complete one,
 so what it skipped is covered then; comment `@claude review` for a complete pass now. A partial

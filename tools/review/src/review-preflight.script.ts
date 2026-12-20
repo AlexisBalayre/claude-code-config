@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges, parseHeadReview } from "./kept-verdict.utils";
+import { smallPrLines } from "./opt-ins.utils";
 import {
   budgetDecision,
   decideMode,
+  diffType,
   generatedPathsRegex,
   isPartialReview,
   newestCleanRecord,
@@ -16,7 +18,7 @@ import {
   workflowPath,
 } from "./preflight.utils";
 import { METRICS_REF, storedRecords } from "./prior-records.utils";
-import { isRebaseOnly, replayOnTrunk } from "./rebase-only.utils";
+import { isRebaseOnly, replayOnTrunk, verdictLink } from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -90,6 +92,51 @@ function headReview(sha: string): HeadReview | null {
 
 function headReviewState(sha: string): string | null {
   return headReview(sha)?.state ?? null;
+}
+
+/** A `claude-review` status that leaves the head unreviewed, and says why. */
+function postPending(prNumber: string, sha: string, description: string): void {
+  gh(
+    "api",
+    "--method",
+    "POST",
+    `repos/${process.env.GITHUB_REPOSITORY}/statuses/${sha}`,
+    "-f",
+    "state=pending",
+    "-f",
+    "context=claude-review",
+    "-f",
+    `description=${description}`,
+    "-f",
+    `target_url=${verdictLink(process.env.GITHUB_REPOSITORY ?? "", process.env.GITHUB_RUN_ID ?? "", prNumber)}`,
+  );
+}
+
+/**
+ * Leaves a PR under `REVIEW_SMALL_PR_LINES` unreviewed, with a pending status
+ * that only `ready-check` accepts, and only with the key set. A head that holds
+ * a verdict keeps it, and any doubt reviews.
+ */
+function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): boolean {
+  const defaultBranch = process.env.REVIEW_DEFAULT_BRANCH;
+  if (!defaultBranch) return false;
+  try {
+    const diff = (format: string) => git("diff", format, "--no-ext-diff", "-z", "-M", mergeBase, "HEAD");
+    const lines = smallPrLines({
+      profile: git("show", `refs/remotes/origin/${defaultBranch}:.claude/project.env`),
+      rawZ: diff("--raw"),
+      numstatZ: diff("--numstat"),
+    });
+    if (lines === null) return false;
+    const state = headReviewState(headSha);
+    if (state === "success" || state === "failure") return false;
+    postPending(prNumber, headSha, `Not reviewed (small): ${lines} changed lines`);
+    process.stdout.write(`::notice::${lines} changed lines, under REVIEW_SMALL_PR_LINES; no model review of ${headSha}\n`);
+    return true;
+  } catch {
+    warn("could not size the PR against REVIEW_SMALL_PR_LINES; reviewing it");
+    return false;
+  }
 }
 
 function priorRecords(prNumber: string): PriorRecord[] {
@@ -172,20 +219,7 @@ function main(): void {
     defaultBranch &&
     blob(`${process.env.GITHUB_SHA}:${workflow}`) !== blob(`refs/remotes/origin/${defaultBranch}:${workflow}`)
   ) {
-    gh(
-      "api",
-      "--method",
-      "POST",
-      `repos/${process.env.GITHUB_REPOSITORY}/statuses/${headSha}`,
-      "-f",
-      "state=pending",
-      "-f",
-      "context=claude-review",
-      "-f",
-      "description=Not reviewed: this PR changes the review workflow, so it needs a human review",
-      "-f",
-      `target_url=https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-    );
+    postPending(prNumber, headSha, "Not reviewed: this PR changes the review workflow, so it needs a human review");
     process.stdout.write(`::notice::${workflow} differs from ${defaultBranch}'s copy; the review cannot run on this PR\n`);
     out("skip", "true");
     return;
@@ -210,12 +244,19 @@ function main(): void {
   // The checkout's refs date from the start of the run; refresh so a record the
   // previous run persisted minutes ago is visible. Absence tolerated: no ref
   // means no prior record, which resolves to a full review, never a halt.
-  gitOk(...GH_CREDENTIAL, "fetch", "origin", "ci/review-metrics") ||
-    warn("could not fetch ci/review-metrics; resolving mode as full");
+  const fetched = gitOk(...GH_CREDENTIAL, "fetch", "origin", "ci/review-metrics");
+  if (!fetched) warn("could not fetch ci/review-metrics; resolving mode as full");
   const records = priorRecords(prNumber);
 
   if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, records)) {
     process.stdout.write(`::notice::${headSha} changes only the lines of the previous head's minors; its claude-review verdict was kept\n`);
+    out("skip", "true");
+    return;
+  }
+
+  // Only on a PR with no round, whose importants a skip would drop, and never
+  // on a request; an unfetched ref cannot say there was none.
+  if (trigger !== "comment" && fetched && records.length === 0 && skipSmallPr(prNumber, headSha, mergeBase)) {
     out("skip", "true");
     return;
   }
@@ -260,20 +301,7 @@ function main(): void {
     return;
   }
   if (spend === "hold") {
-    gh(
-      "api",
-      "--method",
-      "POST",
-      `repos/${process.env.GITHUB_REPOSITORY}/statuses/${headSha}`,
-      "-f",
-      "state=pending",
-      "-f",
-      "context=claude-review",
-      "-f",
-      `description=Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`,
-      "-f",
-      `target_url=https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
-    );
+    postPending(prNumber, headSha, `Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`);
     process.stdout.write(`::notice::${budget} review rounds spent on this PR; skipping the paid review of ${headSha}\n`);
     out("skip", "true");
     return;
@@ -284,12 +312,12 @@ function main(): void {
     const profile = gitOk("cat-file", "-e", `refs/remotes/origin/${baseRef}:.claude/project.env`)
       ? git("show", `refs/remotes/origin/${baseRef}:.claude/project.env`)
       : "";
-    const delta = reviewableChanges(
-      git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",
-        decision.kind === "incremental" ? decision.fromSha : mergeBase, "HEAD"),
-      generatedPathsRegex(profile),
-    );
+    const numstat = git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",
+      decision.kind === "incremental" ? decision.fromSha : mergeBase, "HEAD");
+    const delta = reviewableChanges(numstat, generatedPathsRegex(profile));
     out("changed_line", `Changed lines: ${delta.lines} across ${delta.files} reviewable files`);
+    // Over every path, the skipped ones too: a lockfile beside docs is not docs-only.
+    out("diff_type", diffType(numstat));
     if (delta.skipped.length > 0) out("skipped_line", skippedLine(delta.skipped));
   } catch {
     warn("could not size the reviewable change; the review falls back to the whole diff");

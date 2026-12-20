@@ -93,7 +93,7 @@ describe("two reviewers that report one problem", () => {
 
   it("are recorded as one finding", () => {
     const record = JSON.parse(runScript("review-metrics.script.ts", {}).record);
-    expect(record.schema_version).toBe(10);
+    expect(record.schema_version).toBe(11);
     expect(record.findings).toEqual([finding("correctness", "important")]);
   });
 });
