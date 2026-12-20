@@ -1,7 +1,7 @@
 // `build.rs` includes this file, so it holds no `use` and no inner doc comment.
 
-/// Where this repository's plugins may be: plugins/, else vendor/, where `template-sync` puts it in
-/// a project made from the template.
+/// Where this repository's plugins may be: plugins/, else vendor/, where `template-sync` puts a
+/// plugin file in a project made from the template unless its `HOME` keeps that file's path.
 pub const PLUGINS: [&str; 2] = ["plugins", "vendor/claude-code-config/plugins"];
 
 /// The plugin folder `dir` under `root` that holds `file`, in the first of [`PLUGINS`] that has it.

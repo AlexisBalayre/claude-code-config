@@ -15,7 +15,7 @@ use std::process::{exit, Command, Stdio};
 const REPO: &str = "https://github.com/AlexisBalayre/claude-code-config";
 /// Where `TEMPLATE_HOME` is empty: what something runs or reads at its template path.
 const HOME: &str = ".claude .github tools setup.sh .gitignore .env.example AGENTS.md CLAUDE.md \
-                    docs/conventions docs/workflow.md";
+                    docs/conventions docs/workflow.md plugins/guards/worker plugins/lead-board";
 const VENDOR: &str = "vendor/claude-code-config";
 const LOCK: &str = ".claude/template.lock";
 const SETTINGS: &str = ".claude/settings.json";
