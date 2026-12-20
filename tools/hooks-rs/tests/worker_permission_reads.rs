@@ -824,6 +824,9 @@ fn a_read_of_a_file_in_a_read_root_is_allowed() {
         "head -1 {tmp}/home/shared/c.rs | wc -c",
         "ls {tmp}/outside",
         "ls -lr --reverse {tmp}/outside",
+        "ls -- {tmp}/outside",
+        // Only an `ls` has its options judged: another program may carry a -R or -L.
+        "grep -L k {tmp}/outside/b.rs",
         "ls -RL src",
         "diff src/a.rs {tmp}/outside/b.rs",
     ]);
@@ -852,6 +855,10 @@ fn a_read_beside_or_out_of_a_read_root_takes_the_grant_route() {
         "ls -laL {tmp}/outside",
         "ls --recurs {tmp}/outside",
         "ls --dereference away",
+        // An alias of eza or lsd walks with these.
+        "ls --tree {tmp}/outside",
+        "ls -T {tmp}/outside",
+        "ls --level=2 {tmp}/outside",
         "diff {tmp}/outside {tmp}/outside",
         "grep -r k {tmp}/outside",
         "cd {tmp}/outside && cat b.rs",
@@ -915,6 +922,44 @@ fn the_mcp_config_file_under_a_read_root_takes_the_grant_route() {
         .ask_env("cat {tmp}/home/notes", &lost)
         .id()
         .is_empty());
+}
+
+#[test]
+fn a_root_that_holds_the_launch_files_refuses_them_and_nothing_else() {
+    let rooted = Rooted::new("wpk-roots-launch", |tmp| tmp.into());
+    for name in [
+        "other/notes",
+        "other/mcp.json",
+        "state/private/names",
+        "state/launch/w.mcp.json",
+    ] {
+        rooted.write(name);
+    }
+    // `other/` is the main checkout, which holds no worktree of the worker's.
+    let main = ("AGENT_GIT_COMMON_DIR", "{tmp}/other/.git");
+    let ask = |command, key: &str| {
+        let mcp = ("WORKER_MCP_CONFIG", key);
+        rooted.ask_env(command, &[main, mcp])
+    };
+    // With no config file named, or inline JSON, the checkout itself is no store.
+    for key in ["", r#"{"mcpServers":{}}"#] {
+        assert_eq!(ask("cat {tmp}/other/notes", key).behavior, "allow", "{key}");
+        assert_eq!(
+            ask("cat {tmp}/other/mcp.json", key).behavior,
+            "allow",
+            "{key}"
+        );
+    }
+    // The config file, named from the main checkout, and what the launch keeps in the state.
+    assert_eq!(ask("cat {tmp}/other/notes", "mcp.json").behavior, "allow");
+    for command in [
+        "cat {tmp}/other/mcp.json",
+        "cat {tmp}/state/private/names",
+        "cat {tmp}/state/launch/w.mcp.json",
+        "ls {tmp}/state/launch",
+    ] {
+        assert!(!ask(command, "mcp.json").id().is_empty(), "{command}");
+    }
 }
 
 #[test]

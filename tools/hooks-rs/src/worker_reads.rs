@@ -1,9 +1,9 @@
 //! The calls the permission hook knows to change no file, and the one write it knows to be the
 //! worker's own: its status line.
 
-use crate::common::{git_command, neutral_config, refuse_worktree_config};
+use crate::common::{git_command, neutral_config, refuse_worktree_config, Config};
 use crate::unreviewed_script::main_checkout;
-use crate::worker_launch::denied_reads;
+use crate::worker_launch::{denied_reads, launch_denies};
 use crate::worker_merge::hidden_pattern;
 use regex_lite::Regex;
 use std::collections::{HashSet, VecDeque};
@@ -99,17 +99,19 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
 /// `WORKER_READ_ROOTS`: what a known read may name beside the worktree.
 pub(crate) struct Roots {
     open: Vec<PathBuf>,
-    /// The credential stores the sandbox hides, the MCP config file and the paths the project
-    /// reopens to the sandbox, which a broad root would hold.
+    /// Every path the launch denies, and the paths the project reopens to the sandbox, which a
+    /// broad root would hold.
     stores: Vec<PathBuf>,
 }
 
 impl Roots {
-    /// The space-separated absolute or `~/` paths of `value`. A relative or missing one is
-    /// dropped, and all of them when the credential stores or the main checkout cannot be found,
-    /// or `reopened`, `WORKER_ALLOWED_READS`, holds a glob or a relative path, which names no
-    /// path to refuse. `mcp` is `WORKER_MCP_CONFIG`.
-    pub(crate) fn new(value: &str, reopened: &str, mcp: &str) -> Roots {
+    /// The space-separated absolute or `~/` paths of `WORKER_READ_ROOTS` in `config`. A relative
+    /// or missing one is dropped, and all of them when what the launch denies cannot be listed
+    /// (it needs the main checkout and the absolute state directory `work`), or
+    /// `WORKER_ALLOWED_READS` holds a glob or a relative path, which names no path to refuse.
+    pub(crate) fn new(config: &Config, work: Option<&Path>) -> Roots {
+        let [value, reopened] =
+            ["WORKER_READ_ROOTS", "WORKER_ALLOWED_READS"].map(|key| config.get(key));
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let real = |path: &str| {
             let path = match path.strip_prefix("~/") {
@@ -122,19 +124,18 @@ impl Roots {
             path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
         });
         let open: Vec<PathBuf> = value.split_whitespace().filter_map(real).collect();
-        // The launch names the file from the main checkout and denies it, since it can hold
-        // tokens. Inline JSON joins to a path that is missing.
-        let mcp = mcp.trim();
-        let file = main_checkout().map(|main| main.join(mcp));
-        match (!unnamed && !open.is_empty()).then(|| denied_reads().ok().zip(file)) {
-            Some(Some((denied, file))) => Roots {
+        let launched = main_checkout()
+            .zip(work.filter(|work| work.is_absolute()))
+            .map(|(main, work)| launch_denies(&main, work, &config.get("WORKER_MCP_CONFIG")));
+        match (!unnamed && !open.is_empty()).then(|| denied_reads().ok().zip(launched)) {
+            Some(Some((denied, launched))) => Roots {
                 open,
                 stores: denied
                     .iter()
+                    .chain(&launched)
                     .map(String::as_str)
                     .chain(reopened.split_whitespace())
                     .filter_map(real)
-                    .chain(file.canonicalize().ok().filter(|_| !mcp.is_empty()))
                     .collect(),
             },
             _ => Roots {
@@ -174,7 +175,7 @@ pub(crate) struct Reads {
 }
 
 /// The call as known reads, run from `cwd` in the worktree `root` by `worker`, whose handoffs
-/// are in the state directory `work`. No git command and no `ls` that walks reads in `roots`.
+/// are in the state directory `work`. No git command and no `ls` with an unlisted option reads in `roots`.
 pub(crate) fn known_reads(
     command: &str,
     cwd: &str,
@@ -231,7 +232,7 @@ pub(crate) fn known_reads(
             // git opens some option values from the top of the checkout, not from where it runs.
             let top = (words.first() == Some(&"git")).then(|| PathBuf::from(root));
             // Given two directories outside the checkout, git prints every file in them.
-            let roots = (top.is_none() && !walks(&words)).then_some(roots);
+            let roots = (top.is_none() && lists_named_only(&words)).then_some(roots);
             contained &= !searches(&words)
                 && file_operands(&words).iter().all(|(word, whole)| {
                     dirs.iter().chain(&top).all(|at| {
@@ -271,21 +272,36 @@ fn searches(command: &[&str]) -> bool {
     }
 }
 
-/// Whether an `ls` walks down its operands or follows the links it meets, and so lists names
-/// that no word gives. GNU ls takes any prefix of a long option.
-fn walks(command: &[&str]) -> bool {
-    let ["ls", args @ ..] = command else {
-        return false;
-    };
-    args.iter().any(|arg| match arg.strip_prefix("--") {
-        Some(long) => {
-            !long.is_empty()
-                && ["recursive", "dereference"]
-                    .iter()
-                    .any(|option| option.starts_with(long))
-        }
-        None => arg.starts_with('-') && arg.contains(['R', 'L']),
-    })
+/// Whether the command lists only what its words name. An `ls` does when every option is one
+/// that neither walks down a directory nor follows a link: `ls` is often an alias of eza or
+/// lsd, whose `-R`, `-L`, `-T` and `--tree` list names that no word gives.
+fn lists_named_only(command: &[&str]) -> bool {
+    const LONG: [&str; 20] = [
+        "all",
+        "almost-all",
+        "author",
+        "classify",
+        "color",
+        "directory",
+        "file-type",
+        "format",
+        "group-directories-first",
+        "human-readable",
+        "inode",
+        "kibibytes",
+        "literal",
+        "no-group",
+        "numeric-uid-gid",
+        "quote-name",
+        "reverse",
+        "si",
+        "size",
+        "sort",
+    ];
+    match command {
+        ["ls", args @ ..] => listed_options(args, "1AaBbCcdFfGgHhiklmnopqrSstUuvx", "", &LONG),
+        _ => true,
+    }
 }
 
 /// The words of a command that it could open as a file, the value of a `--name=value` option

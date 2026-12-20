@@ -215,6 +215,26 @@ const MOVED_READS: [(&str, &[&str]); 20] = [
     ("KUBECONFIG", &[""]),
 ];
 
+/// What the launch denies beside `denied_reads()`: `private/` and `launch/` of the state
+/// directory `work`, whole, and the `WORKER_MCP_CONFIG` file `mcp`, named from the main checkout
+/// `main`, with what it links to. Inline JSON or an empty `mcp` names no file.
+pub(crate) fn launch_denies(main: &Path, work: &Path, mcp: &str) -> Vec<String> {
+    let shown = |path: &Path| path.display().to_string();
+    let mut denied = vec![shown(&work.join("private")), shown(&work.join("launch"))];
+    let mcp = mcp.trim();
+    if !mcp.is_empty() && !mcp.starts_with('{') {
+        // By components, which drops a `./` that no rule would match.
+        let path: PathBuf = main.join(mcp).components().collect();
+        denied.push(shown(&path));
+        if let Ok(real) = path.canonicalize() {
+            if real != path {
+                denied.push(shown(&real));
+            }
+        }
+    }
+    denied
+}
+
 /// `DENIED_READS`, `HIDDEN_NAMES` and the paths the launcher's environment moves a store to. A
 /// relative path that environment names is an error: the worker would resolve it against another directory than a deny of it. One that
 /// names `/dev/null` holds no store, and a deny of it may break a command that reads it.
@@ -772,8 +792,7 @@ pub fn run(args: &[String]) {
     // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
     // missing file stops the launch: falling back to no server would hide the mistake. The file
     // is read once, and claude gets a copy of the text that was checked.
-    // The file can hold tokens: the worker is denied it, and what it links to.
-    let mut mcp_files = Vec::new();
+    // The file can hold tokens: the worker is denied it, and what it links to (`launch_denies`).
     let mcp_config = match config.get("WORKER_MCP_CONFIG").trim() {
         "" => r#"{"mcpServers":{}}"#.to_owned(),
         value if value.starts_with('{') => value.to_owned(),
@@ -784,14 +803,6 @@ pub fn run(args: &[String]) {
                     "WORKER_MCP_CONFIG names {}, which is no file",
                     path.display()
                 ));
-            }
-            // By components, which drops a `./` that no rule would match.
-            let path: PathBuf = path.components().collect();
-            mcp_files.push(path.display().to_string());
-            if let Ok(real) = path.canonicalize() {
-                if real != path {
-                    mcp_files.push(real.display().to_string());
-                }
             }
             std::fs::read_to_string(&path).unwrap_or_default()
         }
@@ -864,8 +875,11 @@ pub fn run(args: &[String]) {
     // holds each worker's copy of the MCP config, which can hold tokens. Both are denied whole:
     // on Linux a rename over a file denied by itself removes that deny from a running worker.
     let mut denied_reads = denied_reads;
-    denied_reads.extend([format!("{work}/private"), format!("{work}/launch")]);
-    denied_reads.extend(mcp_files);
+    denied_reads.extend(launch_denies(
+        &main,
+        Path::new(&work),
+        &config.get("WORKER_MCP_CONFIG"),
+    ));
     // The relative names above reach the worker's own worktree alone. `.worktrees/*` covers a
     // worktree made after this launch too. No `**` under the root: it would reach into `.git/`,
     // where a ref named `credentials-x` must stay readable.
