@@ -11,6 +11,8 @@ Install: `claude plugin install review@claude-code-config --marketplace AlexisBa
 | `review-validator` | Refutes findings that do not hold against the code |
 | `bugs-hunt` | Run by hand: points four reviewers and the validator at one area of trunk code and files what holds, through `core:file-ticket` (install `core` too) |
 
+`pr-ci-review` picks each reviewer's model and effort from the diff, with a floor on a diff that is not docs-only or tests-only (`security` on Opus at high effort, `correctness` on Opus at medium or high), runs at most two instances of an area, and calls the advisor once when findings need a second opinion. A manifest's own model and effort are where a run starts, and what `bugs-hunt` uses: the validator's is Sonnet at medium.
+
 The reviewers read the project's own `.claude/project.env` and `docs/`: that is where a project changes what they enforce.
 
 `pr-ci-review` carries `allowed-tools` grants for git and GitHub CLI reads, and it reads untrusted PR text. Run it only under a locked CI configuration like the template's `claude-code-review.yml`, whose managed settings refuse the calls those grants would otherwise let through, never in a session that holds your credentials. `review-retro`, which tunes this template's own pipeline, is not in the plugin.

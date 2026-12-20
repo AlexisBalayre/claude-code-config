@@ -1,14 +1,18 @@
 #!/bin/bash
 # Install the git hooks and fetch the hooks binary: bash setup.sh, once per clone and after a
-# pull that changes tools/hooks-rs (every worktree shares the git hooks, and claude-hooks
-# worktree-create copies the binary into each worktree).
+# pull that changes tools/hooks-rs or .claude/template.lock (every worktree shares the git hooks,
+# and claude-hooks worktree-create copies the binary into each worktree).
 # Each git hook runs the main checkout's binary (the parent of a .git common dir, when git names
 # that parent as its checkout), from a worktree too, so a binary rebuilt in a worktree changes
 # nothing there. Without such a checkout (a separate git dir, a bare repository whatever its name,
 # a core.worktree elsewhere, a submodule) it runs the binary of the checkout it fires in.
 # It refuses the commit or push when that binary is missing.
 # A downloaded binary runs only when the release's SHA256SUMS lists it, and setup exits otherwise;
-# a release up to v2.0.0 has none and passes with a warning.
+# a release up to v2.0.0 has none and passes with a warning. With HOOKS_TAG in
+# .claude/template.lock, which `claude-hooks template-sync` writes, that release is fetched in
+# place of the latest one, its binary must have the lock's hash, and it replaces another one
+# installed. A binary built from this checkout gives way only to one built from it too, and setup
+# goes on with it when the download is refused.
 # Run in the main checkout, it ends by printing the lead and workers shell functions; with
 # --shortcuts it writes them to .claude/bin/shortcuts.sh and sources that file from your shell's
 # startup file, once. From the main checkout it also prints the claudeMdExcludes line while
@@ -66,9 +70,20 @@ current() {
 have=0
 current "$BIN" || have=$?
 # Release assets are named by `uname -s` lowercased and `uname -m`.
-ASSET="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+PLATFORM="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+ASSET="claude-hooks-$PLATFORM"
+# The release `claude-hooks template-sync` pinned, and its hash for this platform.
+locked() { [ ! -f .claude/template.lock ] || sed -n "s/^$1=//p" .claude/template.lock; }
+tag=$(locked HOOKS_TAG)
+pin=$(locked "HOOKS_SHA256_$PLATFORM")
+# 1 when the lock pins a binary for this platform and the installed one is another.
+stale=0
+if [ -n "$tag" ] && [ -n "$pin" ] && [ -f "$BIN" ] && [ "$($HASH <"$BIN" | cut -d' ' -f1)" != "$pin" ]; then
+  stale=1
+fi
 # Exit unless SHA256SUMS at $1, a release's download URL ending in its tag, lists $BIN.part; a
-# release up to v2.0.0 has none and passes with a warning.
+# release up to v2.0.0 has none and passes with a warning. With a tag in the lock, $BIN.part must
+# have the lock's hash too.
 listed() {
   local sums why="" want
   want=$($HASH <"$BIN.part" | cut -d' ' -f1)
@@ -89,12 +104,15 @@ listed() {
       *) echo "$sums" >&2; why="could not fetch SHA256SUMS" ;;
     esac
   fi
+  if [ -z "$why" ] && [ -n "$tag" ] && [ "$want" != "$pin" ]; then
+    why="$ASSET does not match .claude/template.lock"
+  fi
   [ -z "$why" ] && return
   rm -f "$BIN.part"
   echo "Error: $why at $1: refusing the download, $BIN is unchanged" >&2
   exit 1
 }
-if [ "$have" -ne 0 ]; then
+if [ "$have" -ne 0 ] || [ "$stale" -eq 1 ]; then
   mkdir -p .claude/bin
   from=${HOOKS_RELEASE_URL:?set in .claude/project.env}
   error=
@@ -102,7 +120,9 @@ if [ "$have" -ne 0 ]; then
   case $from in
     */latest/download)
       releases=${from%/latest/download}
-      if latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest" 2>&1); then
+      if [ -n "$tag" ]; then
+        from=$releases/download/$tag
+      elif latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest" 2>&1); then
         from=$releases/download/${latest##*/}
       else
         error=$latest
@@ -110,11 +130,14 @@ if [ "$have" -ne 0 ]; then
       ;;
   esac
   if [ -z "$error" ] && error=$(curl -fsSL -o "$BIN.part" "$from/$ASSET" 2>&1); then
-    listed "$from"
-    chmod +x "$BIN.part"
+    # With a current binary installed the fetch only applies the pin, so a refusal keeps that
+    # binary and setup goes on: `current` reads the removed download as missing.
+    (listed "$from") || [ "$have" -eq 0 ] || exit 1
+    [ ! -f "$BIN.part" ] || chmod +x "$BIN.part"
     got=0
     current "$BIN.part" || got=$?
-    if [ "$got" -lt "$have" ]; then
+    # A pinned binary as current as the installed one replaces it when they differ.
+    if [ "$got" -lt $((have + stale)) ]; then
       mv "$BIN.part" "$BIN"
       have=$got
       echo "Fetched $ASSET into $BIN"

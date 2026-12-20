@@ -1,4 +1,4 @@
-use crate::common::git;
+use crate::common::{git, Config};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind};
@@ -16,8 +16,9 @@ pub(crate) const PR_FIELDS: &str =
 const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObjectID!){\
 repository(owner:$owner,name:$name){\
 pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} \
-comments(last:100){nodes{body authorAssociation author{__typename login}}}}\
-object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}\
+comments(last:100){nodes{body authorAssociation author{__typename login} editor{login}}} \
+opening:comments(first:100){nodes{body author{__typename login} editor{login}}}}\
+object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description targetUrl}}\
 statusCheckRollup{contexts(first:100){totalCount nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt \
 checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state}}}}}}}}";
@@ -297,6 +298,28 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
     Err(refused)
 }
 
+/// The round a summary comment records on its second line, as `(number, time, commit id)`. The
+/// poster edits one comment a round, so one anyone else wrote or last edited counts for nothing.
+fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
+    let bot = |actor: &Value| actor["login"] == "github-actions";
+    let author = &comment["author"];
+    let edited_by_other = !comment["editor"].is_null() && !bot(&comment["editor"]);
+    if author["__typename"] != "Bot" || !bot(author) || edited_by_other {
+        return None;
+    }
+    let mut lines = comment["body"].as_str()?.lines();
+    if lines.next()? != "<!-- claude-review-summary -->" {
+        return None;
+    }
+    let record = lines
+        .next()?
+        .strip_prefix("<!-- review-round:")?
+        .strip_suffix(" -->")?;
+    let record: Value = serde_json::from_str(record).ok()?;
+    let text = |key: &str| record[key].as_str().map(str::to_owned);
+    Some((record["round"].as_u64()?, text("at")?, text("sha")?))
+}
+
 /// One PR's verdict: a `(level, check, detail)` per printed line, and the counts behind them.
 pub(crate) struct Report {
     pub rows: Vec<(&'static str, &'static str, String)>,
@@ -311,7 +334,7 @@ pub(crate) struct Report {
     /// Every check was read and none is red or pending.
     pub green: bool,
     pub rounds: usize,
-    /// The newest review round, as `(submittedAt, commit id)`.
+    /// The newest review round, as `(time, commit id)`.
     pub newest: Option<(String, String)>,
     /// The head's status keeps the verdict of the newest round's commit, so the head needs no review of its own.
     pub kept: bool,
@@ -319,8 +342,34 @@ pub(crate) struct Report {
     pub importants: Option<u64>,
 }
 
-/// Judge one PR from its `PR_FIELDS` JSON and its `HEAD_STATE` reply.
-pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
+/// Whether the default branch's profile turns the review's small-PR skip on. Read through the
+/// contents API with no `ref`, which answers from the default branch: neither the PR's copy
+/// nor a local ref, which a worker can move, counts. A failed read leaves it off.
+pub(crate) fn small_skip_set() -> bool {
+    let reply = gh_json(&[
+        "api",
+        "repos/{owner}/{repo}/contents/.claude/project.env",
+        "--jq",
+        r#"{text: (.content | gsub("\n"; "") | @base64d)}"#,
+    ]);
+    let Ok(reply) = reply else { return false };
+    let profile = Config::parse(reply["text"].as_str().unwrap_or_default());
+    // A comment after the value, which the shell and the preflight drop, is dropped here too.
+    profile
+        .own("REVIEW_SMALL_PR_LINES")
+        .and_then(|value| value.split('#').next())
+        .and_then(|value| value.trim().trim_matches(['"', '\'']).parse::<u64>().ok())
+        .is_some_and(|lines| lines > 0)
+}
+
+/// Judge one PR from its `PR_FIELDS` JSON and its `HEAD_STATE` reply. `small_skip` is asked
+/// only about a head the review left as small.
+pub(crate) fn evaluate(
+    pr: &Value,
+    state: &Value,
+    waived: &[String],
+    small_skip: &dyn Fn() -> bool,
+) -> Report {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let (head, branch) = (text(&pr["headRefOid"]), text(&pr["headRefName"]));
     let (title, body) = (text(&pr["title"]), text(&pr["body"]));
@@ -360,7 +409,46 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     let by_human = human.as_ref().ok().map(|login| {
         format!("; passed by a human approval, the /approve comment of {login} on the head")
     });
-    let judge = |check, pass: bool, detail: String| match &by_human {
+    // A round is counted by the record of the poster's summary comment, or, when the comment
+    // could not be written, by a bot review whose body opens with the poster's heading: the
+    // reviews that only carry inline comments do not open with it. The comment can be older than
+    // the last 100 comments, or newer than the first 100, so both ends are read.
+    let mut rounds: Vec<(String, String)> = pr["reviews"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|review| {
+            ["github-actions", "github-actions[bot]"]
+                .contains(&text(&review["author"]["login"]).as_str())
+                && text(&review["body"]).starts_with("## Claude code review")
+        })
+        .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
+        .collect();
+    let records: Vec<_> = ["opening", "comments"]
+        .iter()
+        .filter_map(|end| state["pullRequest"][end]["nodes"].as_array())
+        .flatten()
+        .filter_map(summary_round)
+        .collect();
+    let recorded = records.iter().map(|record| record.0).max().unwrap_or(0);
+    let round_count = rounds.len() + recorded as usize;
+    rounds.extend(records.into_iter().map(|(_, at, sha)| (at, sha)));
+    rounds.sort_by(|a, b| a.0.cmp(&b.0));
+    // What lets the review's three lines pass without a green status.
+    let stand_in = by_human.or_else(|| {
+        // A round's importants outlive its record on ci/review-metrics, which can fail to
+        // persist, so a posted round rules the skip out. Two PRs can share a head, so only
+        // the status posted for this one counts.
+        let small = rounds.is_empty()
+            && status["state"] == "PENDING"
+            && description.starts_with("Not reviewed (small): ")
+            && text(&status["targetUrl"]).ends_with(&format!("?pr={}", pr["number"]))
+            && small_skip();
+        small.then(|| {
+            "; passed as a small PR, which REVIEW_SMALL_PR_LINES leaves unreviewed".to_owned()
+        })
+    });
+    let judge = |check, pass: bool, detail: String| match &stand_in {
         Some(verdict) => ("PASS", check, detail + verdict),
         None => (level(pass), check, detail),
     };
@@ -371,7 +459,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     let listed = contexts["nodes"].as_array().map_or(&[][..], Vec::as_slice);
     for context in listed {
         if context["__typename"] == "StatusContext" {
-            let stood_in = by_human.is_some() && context["context"] == "claude-review";
+            let stood_in = stand_in.is_some() && context["context"] == "claude-review";
             red_statuses += usize::from(context["state"] != "SUCCESS" && !stood_in);
         } else {
             let workflow = &context["checkSuite"]["workflowRun"]["workflow"]["name"];
@@ -455,20 +543,6 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
     }
     rows.push(judge("claude-review", reviewed, detail));
 
-    // An inline comment the poster had to send on its own shows up as a review too, with an
-    // empty body, so a round is a bot review whose body opens with the poster's heading.
-    let mut rounds: Vec<(String, String)> = pr["reviews"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|review| {
-            ["github-actions", "github-actions[bot]"]
-                .contains(&text(&review["author"]["login"]).as_str())
-                && text(&review["body"]).starts_with("## Claude code review")
-        })
-        .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
-        .collect();
-    rounds.sort_by(|a, b| a.0.cmp(&b.0));
     let newest = rounds.last().cloned();
     let kept = newest
         .as_ref()
@@ -492,7 +566,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
             (false, why)
         }
     };
-    if !on_head && !reviewed && by_human.is_none() {
+    if !on_head && !reviewed && stand_in.is_none() {
         detail += &format!("; to pass on your own verdict, comment: /approve {head}");
     }
     rows.push(judge("review", on_head, detail));
@@ -567,7 +641,7 @@ pub(crate) fn evaluate(pr: &Value, state: &Value, waived: &[String]) -> Report {
         threads: (open, total),
         checks: runs.len(),
         green,
-        rounds: rounds.len(),
+        rounds: round_count,
         newest,
         kept,
         importants,
@@ -646,7 +720,7 @@ pub fn run(args: &[String]) {
         eprintln!("ready-check: {error}");
         exit(2)
     });
-    let rows = evaluate(&pr, &state, &waived_branches()).rows;
+    let rows = evaluate(&pr, &state, &waived_branches(), &small_skip_set).rows;
     for (level, check, detail) in &rows {
         println!("{}", clean(&format!("{level} {check}: {detail}")));
     }

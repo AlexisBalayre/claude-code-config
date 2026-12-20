@@ -98,7 +98,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Sweep the sibling sites. | A defect found at one call site often sits at the others. Check them before pushing the fix. | |
 | Mark a PR ready at the first clean round. | Rounds run after the first round with no important finding cost a large share of review spend and rarely change the outcome. Don't push only for minors. | `REVIEW.md` |
 | Disable background tasks in CI. | The action keeps the first result; background subagents leave it hollow. Set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. | |
-| "Zero unresolved threads" proves nothing. | Findings without an anchor land in the review body. Read the latest review body. | |
+| "Zero unresolved threads" proves nothing. | Findings without an anchor land in the review's summary comment, or in a review body when the comment could not be written. Read it. | |
 
 ## Verification gates
 
