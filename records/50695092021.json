@@ -1,0 +1,83 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-20T23:33:04.486Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50695092021",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50695092021",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cec7425fcc62bf61fe9f163fc244ed41d1e7dd1f",
+  "source": "pr",
+  "pr_number": 466,
+  "action": "review",
+  "reviewers_spawned": [],
+  "reviewers_returned": [],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "caceddebdd02d38aae926dc5d93233295e2403c2",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "30-32",
+      "description": "If verify, push or gh pr create fails after the merge commit, set -e exits on the new branch and a rerun fails at git checkout -b because the branch name depends only on upstream's sha; the doc gives recovery only for a conflict.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "15-16",
+      "description": "Every `git merge-base` failure is reported as 'shares no history: use claude-hooks template-sync', so a shallow clone of a real fork is steered to the wrong sync path.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "No reviewer spawned: the 20-line delta only adds the fixes for both prior importants (a shallow-clone refusal with merge-base status 1 vs other, and an existing-branch refusal naming the finish steps, with matching doc text). I read the delta and the full script and found no new defect."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.16211270000000003,
+  "duration_ms": 11935,
+  "num_turns": 7,
+  "tokens": {
+    "input": 8,
+    "output": 1599,
+    "cache_read": 150987,
+    "cache_creation": 32752,
+    "total": 185346
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 8,
+      "output": 1599,
+      "cache_read": 150987,
+      "cache_creation": 32752,
+      "cost_usd": 0.16211270000000003
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show refs/remotes/origin/ci/review-metrics:records/50691487034.json | python3 -c \"\nimport json,sys\nd=json.load(sys.stdin)\nfor f in d['findings']: print(f['file'],f['line'],f['tag'],f['description'"
+    }
+  ]
+}
