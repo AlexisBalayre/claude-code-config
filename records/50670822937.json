@@ -1,0 +1,74 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T19:41:17.891Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50670822937",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50670822937",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bea73381e7e47b26c72b30a8b596c042d89a2b2f",
+  "source": "pr",
+  "pr_number": 462,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "f71696b21e55ebe3bbc943fdfee49cae3266215e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": "160-183",
+      "description": "Test adequacy: the evidence-cutoff test only pins the cutoff from below. A wider window still passes it. The mutant is `cutoff=$((SINCE > 86400 ? SINCE - 259200 : 0))`, which reaches back 3 days instead of 1.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.4478185,
+  "duration_ms": 40080,
+  "num_turns": 8,
+  "tokens": {
+    "input": 12,
+    "output": 3001,
+    "cache_read": 209395,
+    "cache_creation": 37677,
+    "total": 250085
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 12,
+      "output": 3001,
+      "cache_read": 209395,
+      "cache_creation": 37677,
+      "cost_usd": 0.40336299999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 1089,
+      "cache_read": 16310,
+      "cache_creation": 12769,
+      "cost_usd": 0.044455499999999995
+    }
+  ],
+  "permission_denials": []
+}
