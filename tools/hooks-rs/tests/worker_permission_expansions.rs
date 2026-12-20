@@ -43,15 +43,15 @@ impl Reads {
     }
 
     fn assert_grant_route(&self, commands: &[&str]) {
-        for command in commands {
-            let verdict = self.ask(command);
-            assert!(
-                !verdict.id().is_empty(),
-                "command: {command:?}: want a request, got {} {}",
-                verdict.behavior,
-                verdict.message
-            );
-        }
+        let allowed: Vec<&str> = commands
+            .iter()
+            .copied()
+            .filter(|command| self.ask(command).id().is_empty())
+            .collect();
+        assert!(
+            allowed.is_empty(),
+            "want a request, got an allow for: {allowed:#?}"
+        );
     }
 }
 
