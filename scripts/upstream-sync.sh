@@ -10,10 +10,17 @@ trunk=${GIT_TRUNK:-main}
 die() { echo "ERROR: $1" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || die "the working tree is not clean."
+[ "$(git rev-parse --is-shallow-repository)" = false ] ||
+  die "this is a shallow clone, which hides the shared history: run git fetch --unshallow."
 git fetch --quiet origin "$trunk"
 git fetch --quiet "$upstream" main
-git merge-base "origin/$trunk" FETCH_HEAD >/dev/null ||
-  die "$upstream shares no history with this repository: use claude-hooks template-sync."
+base=0
+git merge-base "origin/$trunk" FETCH_HEAD >/dev/null || base=$?
+case $base in
+  0) ;;
+  1) die "$upstream shares no history with this repository: use claude-hooks template-sync." ;;
+  *) die "git merge-base failed (status $base)." ;;
+esac
 if git merge-base --is-ancestor FETCH_HEAD "origin/$trunk"; then
   echo "Already up to date with $upstream."
   exit 0
@@ -22,6 +29,11 @@ fi
 sha=$(git rev-parse --short FETCH_HEAD)
 branch=chore/upstream-sync-$sha
 title="chore: merge upstream main at $sha"
+# An earlier run that stopped (a conflict, a red verify, a failed push) left this branch.
+if git show-ref --verify --quiet "refs/heads/$branch" ||
+  git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+  die "$branch exists from an earlier run: finish it (.claude/bin/claude-hooks verify, git push -u origin $branch, gh pr create --draft) or delete it, then rerun."
+fi
 git checkout -q -b "$branch" "origin/$trunk"
 if ! git merge --no-ff -m "$title" FETCH_HEAD; then
   die "resolve the conflicts and run git commit; then run .claude/bin/claude-hooks verify, git push -u origin $branch and gh pr create --draft."

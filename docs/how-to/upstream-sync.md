@@ -20,7 +20,7 @@ From your own terminal, not a Claude Code session, on a clean checkout:
 scripts/upstream-sync.sh
 ```
 
-It stops, and changes nothing, on a dirty tree or when your copy already holds upstream's `main`. Otherwise it:
+It stops, and changes nothing, on a dirty tree, a shallow clone (run `git fetch --unshallow`), a branch of an earlier run that still exists, or when your copy already holds upstream's `main`. Otherwise it:
 
 1. fetches your trunk and upstream's `main`, and branches `chore/upstream-sync-<sha>` from your trunk (`GIT_TRUNK`, default `main`);
 2. merges upstream's `main` with `--no-ff`;
@@ -28,6 +28,8 @@ It stops, and changes nothing, on a dirty tree or when your copy already holds u
 4. pushes the branch and opens a draft PR with `gh`.
 
 On a conflict it stops with the merge open. Resolve the files, run `git commit`, then run the last two steps yourself: `.claude/bin/claude-hooks verify`, `git push -u origin <branch>`, and `gh pr create --draft`.
+
+A red verify or a failed push stops it with the merge committed on the branch. Fix the cause and run the same last steps. A rerun does not start over: it refuses while that branch exists, and names these steps. Delete the branch to begin again.
 
 ## 3. Merge with a merge commit
 
