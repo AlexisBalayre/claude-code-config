@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import type { ReviewSummary } from "./review-metrics.schemas";
+import type { ProcessIssue, ReviewSummary } from "./review-metrics.schemas";
 
 /**
  * Whether a round's record covers every reviewer it spawned. A reviewer spawned
@@ -76,4 +76,43 @@ export function noVerdictReason(
     return "Not reviewed: no reviewer was spawned; re-run";
   }
   return incompleteReason(summary);
+}
+
+/** The least a reviewer of a diff that is not docs-only or tests-only may run on. */
+const FLOORS = {
+  security: { efforts: ["high"], says: "Opus high" },
+  correctness: { efforts: ["medium", "high"], says: "Opus medium" },
+};
+
+/**
+ * Where the orchestrator left the tier and advisor rules (SKILL.md §4 and §6).
+ * The record lists them as process issues and the round keeps its verdict: the
+ * review is billed and its findings hold. `diffType` is the preflight's, since
+ * the floor cannot rest on the model's own reading of the diff.
+ */
+export function pipelineIssues(summary: ReviewSummary, diffType: string, advisorCalls: number | null): ProcessIssue[] {
+  const found: string[] = [];
+  if (summary.reviewers_spawned.length > 0) {
+    const expected = diffType || "mixed";
+    if (summary.diff_type && summary.diff_type !== expected) {
+      found.push(`diff_type says ${summary.diff_type} where the preflight's Diff type line said ${expected}`);
+    }
+    const tiers = summary.reviewer_tiers ?? [];
+    const listed = tiers.map((tier) => tier.area).filter((area) => area !== "validator").sort().join(",");
+    const spawned = [...summary.reviewers_spawned].sort().join(",");
+    if (tiers.length === 0) found.push("reviewer_tiers is missing");
+    else if (listed !== spawned) found.push(`reviewer_tiers lists [${listed}] where reviewers_spawned lists [${spawned}]`);
+    for (const { area, model, effort, reason } of expected === "mixed" ? tiers : []) {
+      if (area !== "security" && area !== "correctness") continue;
+      const floor = FLOORS[area];
+      if (model !== "opus" || !floor.efforts.includes(effort)) {
+        found.push(`${area} ran on ${model} at ${effort}, below the ${floor.says} floor for a mixed diff: ${reason}`);
+      }
+    }
+  }
+  const importants = summary.findings.filter((f) => f.tag === "important").length + summary.refuted_findings.length;
+  if (advisorCalls === 0 && importants > 0) {
+    found.push(`no advisor call before consolidating ${importants} important finding(s)`);
+  }
+  return found.map((description) => ({ component: "orchestrator", description }));
 }

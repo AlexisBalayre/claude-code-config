@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { incompleteReason, noVerdictReason } from "@src/review-completeness.utils";
+import { incompleteReason, noVerdictReason, pipelineIssues } from "@src/review-completeness.utils";
 import type { ReviewSummary } from "@src/review-metrics.schemas";
 import { describe, expect, it } from "vitest";
 
@@ -157,5 +157,100 @@ describe("noVerdictReason", () => {
     expect(noVerdictReason(null, "success")).toBe(
       "Not reviewed: the run left no structured output that matches the schema; re-run",
     );
+  });
+});
+
+describe("pipelineIssues", () => {
+  type Tier = NonNullable<ReviewSummary["reviewer_tiers"]>[number];
+  const tier = (area: Tier["area"], model: Tier["model"], effort: Tier["effort"]): Tier => ({
+    area,
+    model,
+    effort,
+    reason: "r",
+  });
+  const atFloor = [tier("correctness", "opus", "medium"), tier("security", "opus", "high"), tier("qa", "sonnet", "low")];
+  const round = (overrides: Partial<ReviewSummary> = {}) =>
+    summary({
+      reviewers_spawned: ["correctness", "security", "qa"],
+      reviewers_returned: ["correctness", "security", "qa"],
+      reviewer_tiers: [...atFloor, tier("validator", "sonnet", "medium")],
+      ...overrides,
+    });
+  const said = (...args: Parameters<typeof pipelineIssues>) => pipelineIssues(...args).map((i) => i.description);
+  const important = {
+    file: "a.ts",
+    line: "1",
+    area: "correctness" as const,
+    confidence: "high" as const,
+    tag: "important" as const,
+    rule: null,
+    description: "d",
+    body: null,
+    suggestion: null,
+  };
+
+  it("lists nothing for a round at the floor", () => {
+    expect(pipelineIssues(round({ diff_type: "mixed" }), "mixed", 0)).toEqual([]);
+  });
+
+  it.each([
+    ["correctness", "sonnet", "high", "Opus medium"],
+    ["correctness", "opus", "low", "Opus medium"],
+    ["security", "sonnet", "high", "Opus high"],
+    ["security", "opus", "medium", "Opus high"],
+  ] as const)("lists %s on %s at %s", (area, model, effort, floor) => {
+    const tiers = atFloor.map((entry) => (entry.area === area ? tier(area, model, effort) : entry));
+    expect(pipelineIssues(round({ reviewer_tiers: tiers }), "mixed", null)).toEqual([
+      {
+        component: "orchestrator",
+        description: `${area} ran on ${model} at ${effort}, below the ${floor} floor for a mixed diff: r`,
+      },
+    ]);
+  });
+
+  it("holds every instance of an area to the floor", () => {
+    const two = round({
+      reviewers_spawned: ["correctness", "correctness"],
+      reviewers_returned: ["correctness", "correctness"],
+      reviewer_tiers: [tier("correctness", "opus", "high"), tier("correctness", "sonnet", "high")],
+    });
+    expect(said(two, "mixed", null)).toHaveLength(1);
+  });
+
+  const lowered = atFloor.map((entry) => ({ ...entry, model: "sonnet" as const, effort: "low" as const }));
+
+  it.each(["docs-only", "tests-only"] as const)("lifts the floor on a %s diff", (diffType) => {
+    expect(said(round({ reviewer_tiers: lowered, diff_type: diffType }), diffType, null)).toEqual([]);
+  });
+
+  it("takes the preflight's diff type over the model's, and mixed with none", () => {
+    expect(said(round({ reviewer_tiers: lowered, diff_type: "docs-only" }), "", null)).toEqual([
+      "diff_type says docs-only where the preflight's Diff type line said mixed",
+      expect.stringContaining("correctness ran on sonnet at low"),
+      expect.stringContaining("security ran on sonnet at low"),
+    ]);
+  });
+
+  it("lists a round with no tier list, or one that does not match the roster", () => {
+    expect(said(round({ reviewer_tiers: undefined }), "mixed", null)).toEqual(["reviewer_tiers is missing"]);
+    expect(said(round({ reviewer_tiers: atFloor.slice(0, 2) }), "mixed", null)).toEqual([
+      "reviewer_tiers lists [correctness,security] where reviewers_spawned lists [correctness,qa,security]",
+    ]);
+  });
+
+  it("asks nothing of a round that spawned no reviewer", () => {
+    const none = summary({ reviewers_spawned: [], reviewers_returned: [], review_mode: "incremental" });
+    expect(pipelineIssues(none, "mixed", 0)).toEqual([]);
+  });
+
+  it("counts the importants no advisor call preceded, the refuted ones too", () => {
+    const { body: _body, suggestion: _suggestion, rule: _rule, ...refuted } = important;
+    const found = round({
+      findings: [important, { ...important, tag: "nit" }],
+      refuted_findings: [{ ...refuted, refutation: "no" }],
+    });
+    expect(said(found, "mixed", 0)).toEqual(["no advisor call before consolidating 2 important finding(s)"]);
+    expect(said(found, "mixed", 1)).toEqual([]);
+    expect(said(found, "mixed", null)).toEqual([]);
   });
 });

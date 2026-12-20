@@ -2,8 +2,8 @@
 name: review-validator
 description: The adversarial validator of pr-ci-review: refutes findings that do not hold against the code.
 tools: Read, Glob, Grep, Bash
-model: opus
-effort: high
+model: sonnet
+effort: medium
 ---
 
 # Validation gate
