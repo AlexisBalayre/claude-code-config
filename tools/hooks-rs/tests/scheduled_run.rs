@@ -1,7 +1,7 @@
 mod common;
 
 use common::{executable, hook, path_with, run, write, Output, TempDir};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const GOOD: &str =
     r#"{"type":"result","subtype":"success","is_error":false,"result":"two breaks"}"#;
@@ -16,8 +16,11 @@ impl Job {
         executable(
             &job.path("bin/claude"),
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$JOB/args\"\npwd > \"$JOB/cwd\"\n\
-             cat > \"$JOB/stdin\"\ncat input.txt > \"$JOB/read\"\ncat \"$JOB/reply\"\n\
-             exit \"$(cat \"$JOB/claude-exit\")\"\n",
+             ls -A > \"$JOB/around\"\n\
+             echo \"${CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD-unset}\" > \"$JOB/env\"\n\
+             cat > \"$JOB/stdin\"\nwhile [ $# -gt 0 ]; do\n\
+             if [ \"$1\" = --add-dir ]; then cat \"$2/input.txt\" > \"$JOB/read\"; fi\n\
+             shift\ndone\ncat \"$JOB/reply\"\nexit \"$(cat \"$JOB/claude-exit\")\"\n",
         );
         executable(
             &job.path("snapshot"),
@@ -55,7 +58,8 @@ impl Job {
         command
             .env("PATH", path_with(&[&self.path("bin")]))
             .env("JOB", self.0.path())
-            .env("TMPDIR", self.0.path());
+            .env("TMPDIR", self.0.path())
+            .env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1");
         for (flag, value) in [
             ("--state", self.path("state")),
             ("--prompt", self.path("prompt.md")),
@@ -120,7 +124,12 @@ fn a_good_run_publishes_its_output_and_moves_the_window() {
 fn claude_runs_on_the_snapshot_with_no_tool_that_writes() {
     let job = Job::new();
     write(&job.path("state/inputs/stale"), "left by a killed run");
+    write(&job.path("state/cwd/CLAUDE.md"), "left by a killed run");
     assert_eq!(job.run().code, 0);
+    // Under the state directory, not the temp directory that others can write.
+    let state = job.path("state").canonicalize().expect("the state");
+    let (inputs, cwd) = (state.join("inputs"), state.join("cwd"));
+    let added = inputs.to_str().expect("utf-8");
     let args = job.read("args");
     let args: Vec<&str> = args.lines().collect();
     assert_eq!(
@@ -136,6 +145,8 @@ fn claude_runs_on_the_snapshot_with_no_tool_that_writes() {
             "dontAsk",
             "--output-format",
             "json",
+            "--add-dir",
+            added,
             "--max-budget-usd",
             "0.50",
         ]
@@ -145,16 +156,46 @@ fn claude_runs_on_the_snapshot_with_no_tool_that_writes() {
     assert!(job
         .read("stdin")
         .contains(&format!("from {since} to {until}")));
+    assert!(job.read("stdin").contains(&format!("files in {added}.")));
     assert_eq!(job.read("read"), "data\n");
-    // Under the state directory, not the temp directory that others can write.
-    let inputs = job.read("cwd");
-    assert!(inputs.trim_end().ends_with("state/inputs"), "{inputs}");
-    assert!(!Path::new(inputs.trim_end()).exists(), "{inputs} is left");
+    // claude starts where no file of the snapshot can be taken for its project.
+    assert_eq!(job.read("cwd"), format!("{}\n", cwd.display()));
+    assert_eq!(job.read("around"), "");
+    assert_eq!(job.read("env"), "unset\n");
+    assert!(!inputs.exists() && !cwd.exists(), "a directory is left");
     assert!(
         job.read("mode").starts_with("drwx------"),
         "{}",
         job.read("mode")
     );
+}
+
+#[test]
+fn a_snapshot_that_holds_a_link_or_claude_configuration_is_refused() {
+    for (nested, found) in [
+        ("ln -s \"$JOB/prompt.md\" \"$3/link\"", "symbolic link"),
+        (
+            "mkdir \"$3/dir\" && ln -s / \"$3/dir/link\"",
+            "symbolic link",
+        ),
+        (
+            "rm \"$3/input.txt\" && rmdir \"$3\" && ln -s \"$JOB\" \"$3\"",
+            "symbolic link",
+        ),
+        ("mkdir \"$3/.claude\"", "Claude configuration"),
+        ("mkdir -p \"$3/repo/.Claude\"", "Claude configuration"),
+    ] {
+        let job = Job::new();
+        write(&job.path("state/window"), "1000\n");
+        write(&job.path("nested"), nested);
+        let out = job.run();
+        assert_eq!(out.code, 1, "{nested}: {}", out.stderr);
+        assert!(out.stderr.contains(found), "{nested}: {}", out.stderr);
+        assert_eq!(job.read("args"), "", "{nested}: claude ran");
+        assert_eq!(job.read("state/window"), "1000\n", "{nested}");
+        assert_eq!(job.state(), ["window"], "{nested}");
+        assert!(job.path("prompt.md").exists(), "{nested}: followed");
+    }
 }
 
 #[test]
@@ -307,14 +348,16 @@ fn a_window_that_cannot_be_read_stops_the_run() {
 
 #[test]
 fn a_missing_or_unknown_flag_prints_the_usage() {
-    // The last has every required flag, so only the unknown one can refuse it.
-    let typo = "--state s --prompt p --snapshot x --max-budget-usd 1 --chek c";
-    let typo: Vec<&str> = typo.split(' ').collect();
+    // The last two have every required flag, so only the unknown one can refuse them.
+    let full = "--state s --prompt p --snapshot x --max-budget-usd 1";
+    let typo: Vec<&str> = full.split(' ').chain(["--chek", "c"]).collect();
+    let model: Vec<&str> = full.split(' ').chain(["--model", "m"]).collect();
     for args in [
         &["--state", "s", "--prompt", "p", "--snapshot", "x"][..],
         &["--tools", "Bash"],
         &["--state"],
         &typo,
+        &model,
     ] {
         let out = run(hook("scheduled-run").args(args), "");
         assert_eq!(out.code, 2, "{args:?}");

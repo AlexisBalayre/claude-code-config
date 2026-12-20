@@ -12,14 +12,13 @@ use std::process::{exit, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: claude-hooks scheduled-run --state <dir> --prompt <file> \
-    --snapshot <program> --max-budget-usd <usd> [--check <program>] [--model <model>]";
-const FLAGS: [&str; 6] = [
+    --snapshot <program> --max-budget-usd <usd> [--check <program>]";
+const FLAGS: [&str; 5] = [
     "--state",
     "--prompt",
     "--snapshot",
     "--max-budget-usd",
     "--check",
-    "--model",
 ];
 // With --restricted and these tools, the model can change nothing: the harness writes the output.
 const CLAUDE_ARGS: [&str; 10] = [
@@ -85,7 +84,43 @@ fn accept(exited_ok: bool, stdout: &[u8]) -> Result<String, Bad> {
     Err(Bad { why, text })
 }
 
-fn ask(claude: &mut Command, prompt: &str, since: u64, until: u64) -> Result<String, Bad> {
+/// Remove what a killed run left at `dir`, then create it empty. The lock says no run uses it.
+fn fresh(dir: &Path) {
+    if dir.symlink_metadata().is_ok() {
+        or_stop(fs::remove_dir_all(dir), dir);
+    }
+    or_stop(DirBuilder::new().mode(0o700).create(dir), dir);
+}
+
+/// What at or under `path` must not reach claude: a file tool could follow a symbolic link out of
+/// the inputs, and claude loads skills and plugin settings from an added directory's `.claude/`.
+fn forbidden(path: &Path) -> std::io::Result<Option<String>> {
+    let kind = fs::symlink_metadata(path)?.file_type();
+    if kind.is_symlink() {
+        return Ok(Some(format!("a symbolic link, {}", path.display())));
+    }
+    // A file system that folds case opens `.Claude` as `.claude`.
+    let name = path.file_name();
+    if name.is_some_and(|name| name.eq_ignore_ascii_case(".claude")) {
+        return Ok(Some(format!("Claude configuration, {}", path.display())));
+    }
+    if kind.is_dir() {
+        for entry in fs::read_dir(path)? {
+            if let Some(found) = forbidden(&entry?.path())? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn ask(
+    claude: &mut Command,
+    prompt: &str,
+    since: u64,
+    until: u64,
+    inputs: &Path,
+) -> Result<String, Bad> {
     let failed = |error: std::io::Error| Bad {
         why: format!("claude did not run: {error}"),
         text: String::new(),
@@ -100,7 +135,8 @@ fn ask(claude: &mut Command, prompt: &str, since: u64, until: u64) -> Result<Str
         let _ = write!(
             stdin,
             "{prompt}\n\nThe window runs from {since} to {until}, in Unix seconds. \
-             The inputs are the files in the current directory.\n"
+             The inputs are the files in {}.\n",
+            inputs.display()
         );
     }
     let out = child.wait_with_output().map_err(failed)?;
@@ -185,17 +221,21 @@ pub fn run(args: &[String]) {
     }
 
     // In the state directory: under cron the temp directory is often /tmp, where a sandboxed
-    // session could swap the inputs. A killed run leaves them, and the lock says none uses them.
-    let inputs = state.join("inputs");
-    if inputs.symlink_metadata().is_ok() {
-        or_stop(fs::remove_dir_all(&inputs), &inputs);
-    }
-    or_stop(DirBuilder::new().mode(0o700).create(&inputs), &inputs);
+    // session could swap the inputs. claude starts in an empty directory and only adds them, so
+    // the snapshot's copies are not its project: no CLAUDE.md among them is loaded.
+    let (inputs, cwd) = (state.join("inputs"), state.join("cwd"));
+    fresh(&inputs);
+    fresh(&cwd);
     let mut snapshot = Command::new(snapshot);
     snapshot
         .args([since.to_string(), until.to_string()])
         .arg(&inputs);
     let answer = succeeds(&mut snapshot, "snapshot")
+        .and_then(|()| match forbidden(&inputs) {
+            Ok(None) => Ok(()),
+            Ok(Some(found)) => Err(format!("the inputs hold {found}")),
+            Err(error) => Err(format!("the inputs cannot be read: {error}")),
+        })
         .map_err(|why| Bad {
             why,
             text: String::new(),
@@ -203,15 +243,18 @@ pub fn run(args: &[String]) {
         .and_then(|()| {
             let mut claude = Command::new("claude");
             claude
-                .current_dir(&inputs)
+                .current_dir(&cwd)
+                // Set, it would load a CLAUDE.md from the added inputs.
+                .env_remove("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")
                 .args(CLAUDE_ARGS)
+                .arg("--add-dir")
+                .arg(&inputs)
                 .args(["--max-budget-usd", budget]);
-            if let Some(model) = flags.get("--model") {
-                claude.args(["--model", model]);
-            }
-            ask(&mut claude, &prompt, since, until)
+            ask(&mut claude, &prompt, since, until, &inputs)
         });
-    let _ = fs::remove_dir_all(&inputs);
+    for dir in [&inputs, &cwd] {
+        let _ = fs::remove_dir_all(dir);
+    }
 
     let check = flags.get("--check").copied();
     match answer.and_then(|text| publish(&state, check, text, since, until)) {
