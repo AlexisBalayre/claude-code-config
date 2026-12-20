@@ -1,0 +1,88 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-20T22:11:41.606Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50686655347",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50686655347",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c7dfce8c90f4dc29c842c34a93526ec8db6fae8f",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [],
+  "reviewers_returned": [],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "f5d908f4af54082a045610bae2d3629aa4923e71",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/build.rs",
+      "line": "18-22",
+      "description": "build.rs panics when neither plugins/guards/worker nor vendor/claude-code-config/plugins/guards/worker exists. The README Quickstart copy holds neither, so the crate no longer builds there: setup.sh's cargo fallback fails and verify's crate gates turn red.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "33",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-comment-count",
+      "description": "The doc comment on `is_a_copy` still opens \"Three kinds of tree hold these tests\" but the delta made the list four bullets long; update the count.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "No reviewer spawned: the 36-line delta only makes the README Quickstart copy plugins/guards and plugins/lead-board, adds a test pinning that line, and widens a test skip. I read it directly against the single prior important and confirmed the fix. Perf, security, simplicity and requirements do not run on this incremental round or touch no trust boundary."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.24746830000000003,
+  "duration_ms": 15289,
+  "num_turns": 8,
+  "tokens": {
+    "input": 10,
+    "output": 1853,
+    "cache_read": 191303,
+    "cache_creation": 52447,
+    "total": 245613
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 1853,
+      "cache_read": 191303,
+      "cache_creation": 52447,
+      "cost_usd": 0.24746830000000003
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show refs/remotes/origin/ci/review-metrics:records/50683731084.json | python3 -c \"\nimport json,sys\nd=json.load(sys.stdin)\nprint(d['prior_importants'])\nfor f in d['findings']:\n  if f['tag']=='impor"
+    }
+  ]
+}
