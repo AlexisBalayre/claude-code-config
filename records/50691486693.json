@@ -1,0 +1,188 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-20T23:04:43.076Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50691486693",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50691486693",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6a7923f8edf41add0b646ca95a380e7b714f7263",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/build.rs",
+      "line": "18-22",
+      "description": "build.rs panics when neither plugins/guards/worker nor vendor/claude-code-config/plugins/guards/worker exists. The README Quickstart copy holds neither, so the crate no longer builds there: setup.sh's cargo fallback fails and verify's crate gates turn red.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/plugin_dirs.rs",
+      "line": "5",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "root-first-plugin-lookup-goes-stale-after-template-sync",
+      "description": "A project that holds a root plugins/ folder (the new Quickstart cp, or a 'Use this template' copy) keeps that folder at its first version. template-sync puts every later template update under vendor/claude-code-config/plugins/, and PLUGINS always picks the root copy first. So after a sync, worker launches use old worker templates, including old worker-settings.json sandbox denies, and the lead loads an old lead-board, even though the newer copy sits in vendor/.",
+      "body": "**Root cause.** The binary now reads `plugins/guards/worker/` and `plugins/lead-board/` at their template path. `PLUGINS` checks root `plugins/` first and `vendor/claude-code-config/plugins/` second ([plugin_dirs.rs#L5](https://github.com/AlexisBalayre/claude-code-config/blob/6a7923f8edf41add0b646ca95a380e7b714f7263/tools/hooks-rs/src/plugin_dirs.rs#L5)). But `template-sync` writes a template path in place only if it is in `HOME` (`.claude .github tools setup.sh ...`). `plugins` is not in that list, so every plugin file goes under `vendor/` ([template_sync.rs#L17-L18](https://github.com/AlexisBalayre/claude-code-config/blob/6a7923f8edf41add0b646ca95a380e7b714f7263/tools/hooks-rs/src/template_sync.rs#L17-L18), [#L574-L581](https://github.com/AlexisBalayre/claude-code-config/blob/6a7923f8edf41add0b646ca95a380e7b714f7263/tools/hooks-rs/src/template_sync.rs#L574-L581)). `HOME`'s own doc says it holds what something runs or reads at its template path, and these folders now meet that definition.\n\n**Who has a root `plugins/` folder.** The Quickstart now runs `cp -R plugins/guards plugins/lead-board ../your-repo/plugins/` ([README.md#L166-L167](https://github.com/AlexisBalayre/claude-code-config/blob/6a7923f8edf41add0b646ca95a380e7b714f7263/README.md#L166-L167)). A 'Use this template' copy has all of `plugins/`, and adapt-to-project keeps everything in `plugins/` except `plugins/core`. `template-sync` is documented for such copies (a hand-written `TEMPLATE_TAG` lock), but never updates the root copy: it writes a full vendored copy, and later runs update only that.\n\n**Before this PR** the templates lived in `.claude/worker/`, which is in `HOME`, so a sync updated them in place.\n\n**Every reader that hits it:**\n- `template()` in [worker_launch.rs#L462-L476](https://github.com/AlexisBalayre/claude-code-config/blob/6a7923f8edf41add0b646ca95a380e7b714f7263/tools/hooks-rs/src/worker_launch.rs#L462-L476): the old root `worker-prompt.md`, `worker-settings.json` and `workers.tmux.conf` win over the newer vendored copy and the built-in one. A synced fix to the worker sandbox settings never reaches a worker, and nothing reports it.\n- `lead()` in [lead.rs#L81](https://github.com/AlexisBalayre/claude-code-config/blob/6a7923f8edf41add0b646ca95a380e7b714f7263/tools/hooks-rs/src/lead.rs#L81): `--plugin-dir` gets the old root `plugins/lead-board`, which then drives a newer `claude-hooks board`.\n- [build.rs#L19-L20](https://github.com/AlexisBalayre/claude-code-config/blob/6a7923f8edf41add0b646ca95a380e7b714f7263/tools/hooks-rs/build.rs#L19-L20): a project that builds the crate itself compiles the old root templates in as the built-in copy.\n- The docs promise the opposite: `plugins/guards/docs/commands/worker-launch.md` says a synced edit reaches the next worker without a rebuild.\n\nThe tests (`a_checkouts_own_plugins_win_over_the_vendored_ones`, `lead_loads_the_vendored_board_mod_unless_the_checkout_has_its_own`) pin the root-first order but never cover a root copy that template-sync left behind. The Merge danger line only declares an edited `.claude/worker/` going stale, not this.\n\n**Fix direction.** Use one closed rule: anything the binary reads at its template path gets synced to that path. Add `plugins/guards/worker` and `plugins/lead-board` to template-sync's `HOME`, so the copy the lookup prefers is the one sync updates. Alternatively have the Quickstart copy into `vendor/claude-code-config/plugins/` and look up vendor first. Either way the root and synced copies must not be able to drift apart.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "33",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-comment-count",
+      "description": "The doc comment on `is_a_copy` still opens \"Three kinds of tree hold these tests\" but the list is now four bullets long; update the count.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "34",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-moved-path",
+      "description": "This page still lists `.claude/hooks/README.md` and `.claude/hooks/commands/source-check.md` as `setup.sh` hits to fix in a kept copy, but this PR moved both to `plugins/guards/docs/`, so a copy from the new Quickstart no longer holds them and the page's own grep hint misses them; reword to the plugin's docs pages.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/build.rs",
+      "line": "19",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-build-fallback",
+      "description": "build.rs's vendor fallback and its panic when neither template location exists are covered only through the shared `plugin_dir` unit test; no test builds the crate from a tree holding the plugins only under vendor/.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3010",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "lookup-order-untested-in-template",
+      "description": "`a_guards_plugins_worker_template_wins_over_the_built_in_one_not_over_the_checkouts` never puts plugins/ and vendor/ side by side, so a local reordering inside `template()` would pass; add an own `plugins/guards/worker/worker-prompt.md` to the vendored fixture and assert it wins.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Diff is 87 files but ~70 are zero-line renames (569 changed lines of real change), so I ran one correctness and one security instance, each over the whole change, rather than the two the size gate would give."
+    },
+    {
+      "component": "platform",
+      "description": "The security reviewer's bare `git diff <base>..HEAD -- <path>` failed under bwrap (`.git/config.worktree.lock` missing); it read the change through `gh pr diff 461` instead."
+    },
+    {
+      "component": "security",
+      "description": "The reviewer could not confirm statically whether Claude Code's built-in sandbox write-deny list covered `.claude/worker` or `.claude/mods` for a sandboxed main-checkout session, so the effect of losing that protection stays unverified. The PR's Merge danger section already declares the loss."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Three simplicity nits were dropped at consolidation: the PLUGINS tiers in template() are declared intent (commit 0cb21f2), the Quickstart grep test is declared in the PR body, and the two lead.rs test-overlap cuts duplicate coverage the QA reviewer judged load-bearing."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.281744499999999,
+  "duration_ms": 435295,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 11349,
+    "cache_read": 410035,
+    "cache_creation": 59686,
+    "total": 481086
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 94,
+      "output": 30964,
+      "cache_read": 1528041,
+      "cache_creation": 273101,
+      "cost_usd": 1.2321491000000002
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 67991,
+      "output": 56146,
+      "cache_read": 3394682,
+      "cache_creation": 195155,
+      "cost_usd": 3.0495954000000003
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 461 --patch -- .claude/README.md .claude/agents/README.md .claude/project.env .claude/skills README.md docs .github .claude-plugin"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 461 | grep -vE \"^(index|similarity)\" | awk '/^diff --git a\\/plugins\\/guards\\/docs\\/commands|^diff --git a\\/\\.claude\\/hooks\\/commands/{skip=1} /^diff --git/{ if ($0 !~ /docs\\/commands|hooks\\"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 461 -- tools/hooks-rs/src tools/hooks-rs/build.rs"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 461 -- tools/hooks-rs"
+    },
+    {
+      "tool": "Bash",
+      "input": "git show HEAD --stat --format=%H | head -5; git ls-tree -r --name-only HEAD .claude | grep -E '^\\.claude/(hooks|worker|mods|spot-checks)' | head -30; echo ---; git ls-tree -r --name-only HEAD .claude "
+    },
+    {
+      "tool": "Bash",
+      "input": "git ls-tree -r --name-only HEAD plugins/lead-board plugins/guards/worker; cat .claude-plugin/marketplace.json 2>/dev/null | head -50; git show HEAD:.claude-plugin/marketplace.json | head -60"
+    },
+    {
+      "tool": "Bash",
+      "input": "git show HEAD:.claude/project.env | sed -n 80,100p; git show HEAD:plugins/guards/docs/commands/template-sync.md; git ls-tree -r HEAD --name-only | grep -n 'template.lock'; git grep -n \"template.lock\\|"
+    }
+  ]
+}
