@@ -326,7 +326,7 @@ describe("bodyLines", () => {
       [finding({ file: "gone.ts" })],
       1,
     ).join("\n");
-    expect(rendered).toContain("1 important finding on the diff below.");
+    expect(rendered).toContain("1 important finding on the diff.");
     expect(rendered).toContain("1 important finding with no line in this diff to anchor to:");
     expect(rendered).toContain("`gone.ts:10`");
   });

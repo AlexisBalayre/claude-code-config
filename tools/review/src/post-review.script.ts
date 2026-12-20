@@ -15,20 +15,26 @@ import {
 } from "./review-body.utils";
 import { noVerdictReason } from "./review-completeness.utils";
 import { type Finding, postedRecordSchema, type ReviewSummary, reviewSummarySchema } from "./review-metrics.schemas";
+import { type Round, SUMMARY_FILTER, summaryBody, summaryComment } from "./summary-comment.utils";
 
 /**
  * Writes the round's verdict to the pull request. By design this is the
  * review's only writer: the model reports findings and never touches GitHub, so
  * a run that halts at a gate, loses a command to a permission prompt, or dies
  * mid-flight cannot leave an untouched PR that reads as a clean review (a
- * failure mode this design exists to prevent). Every round leaves
- * one review: the important findings anchored to the code, a clean bill, or the
- * reason there is neither. It also pins a `claude-review` commit status to the
+ * failure mode this design exists to prevent). Every round writes
+ * one summary comment, edited in place: what it found, a clean bill, or the
+ * reason there is neither. A review is posted only to carry the inline comments
+ * of the important findings, or the whole verdict when the comment cannot be
+ * written. It also pins a `claude-review` commit status to the
  * head SHA, so an unreviewed diff is visible on the PR's check list
  * rather than only in the Actions tab.
  */
 
 const REVIEW_HEADING = "## Claude code review";
+// GitHub requires a body on a `COMMENT` review. It must not open with the
+// heading, by which `ready-check` counts a review as a round.
+const INLINE_REVIEW_BODY = "Important findings of this round, on the diff.";
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -167,10 +173,30 @@ function postReview(repository: string, prNumber: number, body: string, comments
 }
 
 /**
+ * Edits the pull request's summary comment, or creates it, also when the edit is
+ * refused. Comments that cannot be listed throw: a second summary comment would
+ * restart the round count.
+ */
+function writeSummary(repository: string, prNumber: number, round: Round): void {
+  const comments = `repos/${repository}/issues/${prNumber}/comments`;
+  const previous = summaryComment(gh(["api", "--paginate", comments, "--jq", SUMMARY_FILTER]));
+  const input = JSON.stringify({ body: summaryBody(previous?.body ?? null, round) });
+  if (previous) {
+    try {
+      gh(["api", "--method", "PATCH", `repos/${repository}/issues/comments/${previous.id}`, "--input", "-"], input);
+      return;
+    } catch {
+      warn("could not edit the summary comment; posting a new one");
+    }
+  }
+  gh(["api", "--method", "POST", comments, "--input", "-"], input);
+}
+
+/**
  * The observable outcome: a status on the head SHA that a
  * cancelled, skipped, or dead run leaves red, visible on the PR itself. Not a
  * required check here, though an adopting repo may make it one; its own failure only warns,
- * because the review comment is the primary contract and this the signal.
+ * because the summary comment is the primary contract and this the signal.
  */
 function setCommitStatus(
   repository: string,
@@ -238,40 +264,50 @@ function main(): void {
     summary && !noVerdict ? prepare(summary, env.REVIEW_MERGE_BASE ?? "") : { anchored: [], unanchored: [] };
 
   const runUrl = `https://github.com/${repository}/actions/runs/${runId}`;
-  const body = (findings: Finding[], anchoredCount: number) =>
-    [
-      REVIEW_HEADING,
-      "",
-      ...bodyLines(summary, noVerdict, findings, anchoredCount, positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS)),
-      "",
-      `<sub>[review run](${runUrl})</sub>`,
-    ].join("\n");
+  // A quick or area-restricted pass is no merge signal: it keeps the last full
+  // verdict in the comment and never sets the status.
+  const partial = env.REVIEW_PARTIAL === "true";
+  const sha = env.REVIEW_COMMIT_SHA ?? "";
 
   let posted = 0;
   let reviewPosted = false;
   try {
-    try {
-      postReview(repository, prNumber, body(unanchored, anchored.length), anchored);
-      posted = anchored.length;
-    } catch {
-      // The reviews endpoint is all-or-nothing on positions, so one anchor GitHub
-      // disagrees with (the head moved after our checkout) would cost every
-      // comment. Individually, only the bad one is lost, and it lands in the body.
-      warn("batch review post failed; falling back to individual comments");
-      const { accepted, rejected } = postEach(repository, prNumber, env.REVIEW_COMMIT_SHA ?? "", anchored);
+    let accepted = anchored.length;
+    let rejected: Finding[] = [];
+    if (anchored.length > 0) {
+      try {
+        postReview(repository, prNumber, INLINE_REVIEW_BODY, anchored);
+      } catch {
+        // The reviews endpoint is all-or-nothing on positions, so one anchor GitHub
+        // disagrees with (the head moved after our checkout) would cost every
+        // comment. Individually, only the bad one is lost, and it lands in the body.
+        warn("batch review post failed; falling back to individual comments");
+        ({ accepted, rejected } = postEach(repository, prNumber, sha, anchored));
+      }
       posted = accepted;
-      postReview(repository, prNumber, body([...unanchored, ...rejected], accepted), []);
+    }
+    const lines = bodyLines(
+      summary,
+      noVerdict,
+      [...unanchored, ...rejected],
+      accepted,
+      positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS),
+    );
+    const notFull = partial ? "partial" : noVerdict ? "no verdict" : null;
+    try {
+      writeSummary(repository, prNumber, { heading: REVIEW_HEADING, lines, runUrl, sha, at: new Date(), notFull });
+    } catch {
+      warn("could not write the summary comment; posting the verdict as a review");
+      const body = [REVIEW_HEADING, "", ...lines, "", `<sub>[review run](${runUrl})</sub>`].join("\n");
+      postReview(repository, prNumber, body, []);
     }
     reviewPosted = true;
-    process.stdout.write(`posted a review on #${prNumber} with ${posted} inline comment(s)\n`);
+    process.stdout.write(`posted the review of #${prNumber} with ${posted} inline comment(s)\n`);
   } finally {
     const importants = anchored.length + unanchored.length + (noVerdict ? 0 : openPriors(summary).length);
     const failure = noVerdict ?? (reviewPosted ? null : "the review could not be posted");
-    // A quick or area-restricted pass is no merge signal, so it never sets the
-    // status: that speaks for the head's full review alone. A partial success
+    // The status speaks for the head's full review alone. A partial success
     // would turn a failed full review green, a partial failure a passed one red.
-    const partial = env.REVIEW_PARTIAL === "true";
-    const sha = env.REVIEW_COMMIT_SHA ?? "";
     if (sha) {
       const outcome = outcomeDescription(importants);
       if (partial) process.stdout.write("partial pass; leaving the claude-review status to the full review\n");

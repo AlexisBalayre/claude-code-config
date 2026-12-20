@@ -6,8 +6,7 @@ name: Hooks
 # the tests read: they run setup.sh, read the settings, the guards plugin, this
 # workflow, the review, PR size, Quality and Template release workflows and the
 # adopter guide, and compile in files of .claude/worker/ and the review package's
-# kept-verdict line.
-# claude-hooks verify lists the same.
+# kept-verdict line and summary comment. claude-hooks verify lists the same.
 on:
   pull_request:
     paths:
@@ -25,6 +24,7 @@ on:
       - .github/workflows/template-release.yml
       - docs/how-to/adopt-the-plugins.md
       - tools/review/test/fixtures/kept-verdict.txt
+      - tools/review/test/fixtures/summary-comment.txt
 
 permissions:
   contents: read
