@@ -510,6 +510,7 @@ case "$1 $2" in
   "pr view") file=pr-view-$3.json ;;
   "pr list") file=pr-list.json ;;
   "api graphql") for arg in "$@"; do case "$arg" in n=*) file=graphql-${{arg#n=}}.json ;; esac; done ;;
+  "api repos/{{owner}}/{{repo}}/contents/.claude/project.env") file=profile.json ;;
 esac
 [ -f "$file" ] || {{ echo "no fixture for gh $1 $2" >&2; exit 1; }}
 cat "$file"

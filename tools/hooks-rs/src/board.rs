@@ -1,6 +1,8 @@
 use crate::common::{admin_dir, agent_work, git, Config};
 use crate::pinned::{self, Merge, Pinned};
-use crate::ready_check::{clean, evaluate, gh_json, head_state, sha7, waived_branches, PR_FIELDS};
+use crate::ready_check::{
+    clean, evaluate, gh_json, head_state, sha7, small_skip_set, waived_branches, PR_FIELDS,
+};
 use crate::worker_permission::fresh;
 use crate::worker_tree;
 use regex_lite::Regex;
@@ -10,6 +12,7 @@ use std::fmt::{Display, Formatter};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::{exit, Stdio};
+use std::sync::OnceLock;
 
 // Enough to keep a dozen PRs to a few seconds, and far under GitHub's cap on one user's
 // concurrent requests.
@@ -197,6 +200,8 @@ struct Board {
     trunk: String,
     statuses: Statuses,
     waived: Vec<String>,
+    /// `small_skip_set`, read once, for the first PR that asks.
+    small_skip: OnceLock<bool>,
 }
 
 impl Board {
@@ -223,7 +228,10 @@ impl Board {
             },
         );
         let pr = &pr;
-        let report = evaluate(pr, state.as_ref().unwrap_or(&Value::Null), &self.waived);
+        let state_read = state.as_ref().unwrap_or(&Value::Null);
+        let report = evaluate(pr, state_read, &self.waived, &|| {
+            *self.small_skip.get_or_init(small_skip_set)
+        });
         let failing: Vec<&str> = report
             .rows
             .iter()
@@ -631,6 +639,7 @@ pub fn run(args: &[String]) {
         trunk: trunk_id,
         statuses: Statuses::read(&work.join("handoffs")),
         waived: waived_branches(),
+        small_skip: OnceLock::new(),
     };
 
     // A row waits on a gh read above all, so each batch of PRs is read at once.

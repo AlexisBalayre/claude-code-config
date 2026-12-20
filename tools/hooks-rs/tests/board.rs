@@ -47,13 +47,14 @@ fn add_worktree(fixture: &LeadRepo, name: &str) {
 fn prints_a_ready_pr_as_one_row() {
     let fixture = LeadRepo::new("board-row");
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
-    // A watch that beat just now: the board adds no WATCH line.
+    // A watch that beat just now, on a one-day cycle so that a slow run cannot age it past
+    // three cycles: the board adds no WATCH line.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     write(
         &fixture.tmp.path().join("work/watch.beat"),
-        &format!("{now}\n"),
+        &format!("{now} 86400\n"),
     );
     let out = fixture.board(&[]);
     let trunk = git_stdout(&fixture.repo, &["rev-parse", "--short=7", "main"]);
@@ -447,6 +448,29 @@ fn marks_a_reviewed_head_with_a_failed_status_as_no_verdict() {
         row.contains("| review r1 (no verdict) | ready FAIL [claude-review,importants] |"),
         "{row}"
     );
+}
+
+#[test]
+fn passes_a_small_pr_only_while_the_default_branch_sets_the_key() {
+    let mut state = head_state("PENDING", "Not reviewed (small): 2 changed lines", &[]);
+    state["data"]["repository"]["object"]["status"]["context"]["targetUrl"] =
+        json!("https://github.com/o/r/actions/runs/1?pr=1");
+    let fixture = LeadRepo::new("board-small");
+    let mut pr = ready_pr(1, &fixture.head);
+    pr["reviews"] = json!([]);
+    fixture.serve(&[pr], &state);
+    let row = fixture.row("#1 ");
+    assert!(
+        row.contains("ready FAIL [claude-review,review,importants]"),
+        "{row}"
+    );
+    let profile = json!({"text": "REVIEW_SMALL_PR_LINES=10\n"});
+    write(
+        &fixture.tmp.path().join("gh/profile.json"),
+        &profile.to_string(),
+    );
+    let row = fixture.row("#1 ");
+    assert!(row.contains("| ready PASS |"), "{row}");
 }
 
 #[test]
