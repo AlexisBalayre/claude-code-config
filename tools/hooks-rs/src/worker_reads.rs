@@ -174,7 +174,7 @@ pub(crate) struct Reads {
 }
 
 /// The call as known reads, run from `cwd` in the worktree `root` by `worker`, whose handoffs
-/// are in the state directory `work`. No git command reads in `roots`.
+/// are in the state directory `work`. No git command and no `ls` that walks reads in `roots`.
 pub(crate) fn known_reads(
     command: &str,
     cwd: &str,
@@ -231,7 +231,7 @@ pub(crate) fn known_reads(
             // git opens some option values from the top of the checkout, not from where it runs.
             let top = (words.first() == Some(&"git")).then(|| PathBuf::from(root));
             // Given two directories outside the checkout, git prints every file in them.
-            let roots = top.is_none().then_some(roots);
+            let roots = (top.is_none() && !walks(&words)).then_some(roots);
             contained &= !searches(&words)
                 && file_operands(&words).iter().all(|(word, whole)| {
                     dirs.iter().chain(&top).all(|at| {
@@ -269,6 +269,23 @@ fn searches(command: &[&str]) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Whether an `ls` walks down its operands or follows the links it meets, and so lists names
+/// that no word gives. GNU ls takes any prefix of a long option.
+fn walks(command: &[&str]) -> bool {
+    let ["ls", args @ ..] = command else {
+        return false;
+    };
+    args.iter().any(|arg| match arg.strip_prefix("--") {
+        Some(long) => {
+            !long.is_empty()
+                && ["recursive", "dereference"]
+                    .iter()
+                    .any(|option| option.starts_with(long))
+        }
+        None => arg.starts_with('-') && arg.contains(['R', 'L']),
+    })
 }
 
 /// The words of a command that it could open as a file, the value of a `--name=value` option

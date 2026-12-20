@@ -823,6 +823,8 @@ fn a_read_of_a_file_in_a_read_root_is_allowed() {
         "grep -n main {tmp}/outside/b.rs src/a.rs",
         "head -1 {tmp}/home/shared/c.rs | wc -c",
         "ls {tmp}/outside",
+        "ls -lr --reverse {tmp}/outside",
+        "ls -RL src",
         "diff src/a.rs {tmp}/outside/b.rs",
     ]);
 }
@@ -845,6 +847,11 @@ fn a_read_beside_or_out_of_a_read_root_takes_the_grant_route() {
         // What appears there later can be a name the hook refuses.
         "cat {tmp}/outside/missing.rs",
         "tail -F {tmp}/outside/.env",
+        // These list names that no word gives, hidden ones and those behind a link.
+        "ls -R {tmp}/outside",
+        "ls -laL {tmp}/outside",
+        "ls --recurs {tmp}/outside",
+        "ls --dereference away",
         "diff {tmp}/outside {tmp}/outside",
         "grep -r k {tmp}/outside",
         "cd {tmp}/outside && cat b.rs",
