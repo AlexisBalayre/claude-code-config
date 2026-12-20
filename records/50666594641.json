@@ -1,0 +1,156 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T19:04:35.373Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50666594641",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50666594641",
+  "actor": "AlexisBalayre",
+  "commit_sha": "06cf2be212a7b7ce7cc57e119b0b83b9090c0f1a",
+  "source": "pr",
+  "pr_number": 460,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/template-release.yml",
+      "line": "57-59",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "crate-source-pathspec-incomplete",
+      "description": "The comment says the check compares \"what the binary is built from\". But the pathspec `tools/hooks-rs/{Cargo.toml,Cargo.lock,rust-toolchain.toml,build.rs,src}` leaves out the `.claude/worker/` files the binary compiles in (`worker_launch.rs:454, 926, 930`), and next-version's `BINARY_PATHS` leaves them out too. A change to those files alone gets past both gates. The impact is small: the embedded copies are only fallbacks for missing checkout files, and the stamp in `stamp.rs` leaves out the same files. Either add `.claude/worker` to the pathspec or reword the comment to say it compares the stamped crate sources.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "76-85",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-describe-match",
+      "description": "Test adequacy: no test creates a `template-v*` tag, so the whole suite still passes if `--match 'v[0-9]*.[0-9]*.[0-9]*'` is removed from the `git describe` call. Add a test that puts a `template-v1.0.0` tag on HEAD after a `refactor:` change to the crate's `src`, and asserts that the stderr still says `since v1.0.0`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "76-85",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-crate-pathspec-members",
+      "description": "Test adequacy: only `src` in the crate pathspec is exercised. Dropping `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `build.rs` from the list still passes every test. So does widening it to all of `tools/hooks-rs`, so the intended exclusion of `tests/` is never asserted. Loop over the four refused files and add one allowed `tools/hooks-rs/tests/` change.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "28-42",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-no-binary-tag",
+      "description": "No test covers a repository with no `v*.*.*` tag. There, `git describe` fails and `-e` stops the script with git's own message rather than an `ERROR:` line, and this failure path is not pinned by any test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "148-157",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "releases-doc-omits-template-release",
+      "description": "§Releases still describes `release.yml` as the only tagging path. It does not mention the new `template-release.yml`, which pushes a `template-vX.Y.Z` tag with no GitHub release and refuses until the binary is released. A sentence there would tell readers it exists.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "21-25",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-helper",
+      "description": "`change()` nearly duplicates `commit_in(repo, file, message)` in `tests/next_version.rs:24`. Moving that helper into `tests/common` would let both files share it, saving about 5 lines here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "100-115",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-test-cases",
+      "description": "Several of the six shape cases exercise the same regex branch: `\"\"`, `v1.2.3` and `template-v1.2` all simply fail to match. Keeping `topic`, `v1.2.3`, `template-v1.2.3-rc1` and `x/template-v1.2.3` (which pins the `^` anchor) covers the same branches.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer said it read neither the `ci-and-agent-config` skill nor the `docs/conventions/` docs beyond what the diff and grep showed. Its audit against the written rules (core.md §Comments, testing.md) was therefore partial."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.385116399999999,
+  "duration_ms": 182664,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 13258,
+    "cache_read": 267445,
+    "cache_creation": 54374,
+    "total": 335089
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 104,
+      "output": 42159,
+      "cache_read": 1436405,
+      "cache_creation": 162984,
+      "cost_usd": 2.1089189999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 8986,
+      "cache_read": 176424,
+      "cache_creation": 67454,
+      "cost_usd": 0.27619740000000004
+    }
+  ],
+  "permission_denials": []
+}
