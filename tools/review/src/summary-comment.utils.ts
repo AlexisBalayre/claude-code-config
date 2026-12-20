@@ -51,8 +51,11 @@ export interface Round {
   runUrl: string;
   sha: string;
   at: Date;
-  /** A quick or area-restricted pass, which leaves the last full verdict in place. */
-  partial: boolean;
+  /**
+   * Why the round is no full verdict (a quick or area-restricted pass, or a
+   * round without one), which leaves the last full verdict in place.
+   */
+  notFull: "partial" | "no verdict" | null;
 }
 
 export function summaryBody(previous: string | null, round: Round): string {
@@ -72,8 +75,8 @@ export function summaryBody(previous: string | null, round: Round): string {
     `<!-- review-round:${JSON.stringify(record)} -->`,
     round.heading,
     "",
-    ...(round.partial
-      ? ["### Latest pass (partial)", "", ...block, "", ...fullPass(previous ?? "")]
+    ...(round.notFull
+      ? [`### Latest pass (${round.notFull})`, "", ...block, "", ...fullPass(previous ?? "")]
       : [FULL_OPEN, ...block, FULL_CLOSE]),
   ].join("\n");
 }

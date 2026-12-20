@@ -13,8 +13,8 @@ and the poster renders that record: `important` findings as inline comments anch
 diff, everything else (at most `REVIEW_MAX_MINORS`, default 5, nits and pre-existing by file and line, the rest counted; refuted findings) in collapsed sections of one
 summary comment the poster edits each round, plus a `claude-review` commit status on the head SHA.
 A review is posted only to carry the inline comments, with a one-line body, or the whole verdict when
-the comment cannot be written. A quick or area-restricted pass replaces the comment's "Latest pass"
-block and keeps the last full verdict. The comment's second line records the reviewed commit and the
+the comment cannot be written. A quick or area-restricted pass, or a round with no verdict, writes the
+comment's "Latest pass" block and keeps the last full verdict. The comment's second line records the reviewed commit and the
 round number, which `ready-check` and `board` read; they ignore a comment someone other than the bot
 wrote or last edited. Splitting the writer out of
 the model buys three guarantees a model-posted review cannot make:

@@ -95,6 +95,7 @@ jq -c "$2" "$dir/listed"
     status: result.status,
     head,
     calls,
+    postedCount: JSON.parse(readFileSync(join(dir, "posted.json"), "utf8")).comments_posted as number,
     created: sent(/--method POST repos\/owner\/repo\/issues\/1\/comments /),
     edited: sent(/--method PATCH repos\/owner\/repo\/issues\/comments\/7 /),
     reviews: sent(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /),
@@ -160,7 +161,7 @@ describe("the review's one summary comment", () => {
       runUrl: "https://example.test/run",
       sha: "abcdef1234567890abcdef1234567890abcdef12",
       at: new Date("2026-10-29T10:00:00.500Z"),
-      partial: false,
+      notFull: null,
     });
     const fixture = resolve(PACKAGE_DIR, "test/fixtures/summary-comment.txt");
     expect(`${body}\n`).toBe(readFileSync(fixture, "utf8"));
@@ -172,6 +173,26 @@ describe("the review's one summary comment", () => {
     expect(run.edited[0]).toContain("<!-- full-pass -->\nthe last full verdict\n<!-- /full-pass -->");
     expect(record(run.edited[0]).round).toBe(2);
     expect(run.calls.join("\n")).not.toContain("statuses/");
+  });
+
+  it("keeps the last full verdict through a round with no verdict", () => {
+    const run = post({ REVIEW_STEP_OUTCOME: "failure" }, [earlier]);
+    expect(run.edited[0]).toContain("### Latest pass (no verdict)");
+    expect(run.edited[0]).toContain("<!-- full-pass -->\nthe last full verdict\n<!-- /full-pass -->");
+    expect(record(run.edited[0]).round).toBe(2);
+  });
+
+  it("counts the inline comments GitHub took one by one when it refused the batch", () => {
+    const run = post(
+      { REVIEW_STRUCTURED_OUTPUT: verdict([finding("breaks"), finding("leaks")]) },
+      [],
+      "pulls/1/reviews|pulls/1/comments .*leaks",
+    );
+    const [onDiff, unanchored] = run.created[0].split("with no line in this diff to anchor to");
+    expect(onDiff).toContain("1 important finding on the diff");
+    expect(unanchored).toContain("leaks");
+    expect(unanchored).not.toContain("breaks");
+    expect(run.postedCount).toBe(1);
   });
 
   it("leaves the inline comments to a review whose body ready-check counts as no round", () => {

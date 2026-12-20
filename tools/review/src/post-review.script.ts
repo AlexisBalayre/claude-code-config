@@ -293,8 +293,9 @@ function main(): void {
       accepted,
       positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS),
     );
+    const notFull = partial ? "partial" : noVerdict ? "no verdict" : null;
     try {
-      writeSummary(repository, prNumber, { heading: REVIEW_HEADING, lines, runUrl, sha, at: new Date(), partial });
+      writeSummary(repository, prNumber, { heading: REVIEW_HEADING, lines, runUrl, sha, at: new Date(), notFull });
     } catch {
       warn("could not write the summary comment; posting the verdict as a review");
       const body = [REVIEW_HEADING, "", ...lines, "", `<sub>[review run](${runUrl})</sub>`].join("\n");
