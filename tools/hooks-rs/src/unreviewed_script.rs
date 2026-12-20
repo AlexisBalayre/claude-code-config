@@ -107,7 +107,7 @@ fn reviewed(file: &Path) -> bool {
     })
 }
 
-fn main_checkout() -> Option<PathBuf> {
+pub(crate) fn main_checkout() -> Option<PathBuf> {
     let common = std::env::var_os("AGENT_GIT_COMMON_DIR")?;
     let main = Path::new(&common)
         .parent()

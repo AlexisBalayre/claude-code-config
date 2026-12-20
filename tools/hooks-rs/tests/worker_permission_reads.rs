@@ -824,7 +824,6 @@ fn a_read_of_a_file_in_a_read_root_is_allowed() {
         "head -1 {tmp}/home/shared/c.rs | wc -c",
         "ls {tmp}/outside",
         "diff src/a.rs {tmp}/outside/b.rs",
-        "cat {tmp}/outside/missing.rs",
     ]);
 }
 
@@ -843,6 +842,9 @@ fn a_read_beside_or_out_of_a_read_root_takes_the_grant_route() {
         "cat {tmp}/outside/out",
         "cat {tmp}/outside/../elsewhere/x",
         "cat {tmp}/outside/one",
+        // What appears there later can be a name the hook refuses.
+        "cat {tmp}/outside/missing.rs",
+        "tail -F {tmp}/outside/.env",
         "diff {tmp}/outside {tmp}/outside",
         "grep -r k {tmp}/outside",
         "cd {tmp}/outside && cat b.rs",
@@ -881,9 +883,31 @@ fn a_credential_store_under_a_read_root_takes_the_grant_route() {
         "cat {tmp}/home/.ssh/id_ed25519",
         "cat {tmp}/home/.docker/config.json",
     ]);
-    if cfg!(target_os = "macos") {
-        rooted.assert_grant_route(&["cat {tmp}/home/.SSH/id_ed25519"]);
+    // Another directory where the filesystem tells case apart, the store itself where not.
+    rooted.write("home/.SSH/id_ed25519");
+    rooted.assert_grant_route(&["cat {tmp}/home/.SSH/id_ed25519"]);
+}
+
+#[test]
+fn the_mcp_config_file_under_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-mcp", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/tokens.json");
+    let link = rooted.0.lead.tmp.path().join("home/mcp.json");
+    std::os::unix::fs::symlink("tokens.json", link).expect("link the config");
+    // From the main checkout, as the launch reads it.
+    let file = [("WORKER_MCP_CONFIG", "../home/mcp.json")];
+    let ask = |command| rooted.ask_env(command, &file);
+    assert_eq!(ask("cat {tmp}/home/notes").behavior, "allow");
+    for command in ["cat {tmp}/home/mcp.json", "cat {tmp}/home/tokens.json"] {
+        assert!(!ask(command).id().is_empty(), "{command}");
     }
+    // With no main checkout to name it from, no root opens.
+    let lost = [("AGENT_GIT_COMMON_DIR", "")];
+    assert!(!rooted
+        .ask_env("cat {tmp}/home/notes", &lost)
+        .id()
+        .is_empty());
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! worker's own: its status line.
 
 use crate::common::{git_command, neutral_config, refuse_worktree_config};
+use crate::unreviewed_script::main_checkout;
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::hidden_pattern;
 use regex_lite::Regex;
@@ -98,16 +99,17 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
 /// `WORKER_READ_ROOTS`: what a known read may name beside the worktree.
 pub(crate) struct Roots {
     open: Vec<PathBuf>,
-    /// The credential stores the sandbox hides, and the paths the project reopens to it, which
-    /// a broad root would hold.
+    /// The credential stores the sandbox hides, the MCP config file and the paths the project
+    /// reopens to the sandbox, which a broad root would hold.
     stores: Vec<PathBuf>,
 }
 
 impl Roots {
     /// The space-separated absolute or `~/` paths of `value`. A relative or missing one is
-    /// dropped, and all of them when the credential stores cannot be listed or `reopened`,
-    /// `WORKER_ALLOWED_READS`, holds a glob or a relative path, which names no path to refuse.
-    pub(crate) fn new(value: &str, reopened: &str) -> Roots {
+    /// dropped, and all of them when the credential stores or the main checkout cannot be found,
+    /// or `reopened`, `WORKER_ALLOWED_READS`, holds a glob or a relative path, which names no
+    /// path to refuse. `mcp` is `WORKER_MCP_CONFIG`.
+    pub(crate) fn new(value: &str, reopened: &str, mcp: &str) -> Roots {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let real = |path: &str| {
             let path = match path.strip_prefix("~/") {
@@ -120,14 +122,19 @@ impl Roots {
             path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
         });
         let open: Vec<PathBuf> = value.split_whitespace().filter_map(real).collect();
-        match (!unnamed && !open.is_empty()).then(denied_reads) {
-            Some(Ok(denied)) => Roots {
+        // The launch names the file from the main checkout and denies it, since it can hold
+        // tokens. Inline JSON joins to a path that is missing.
+        let mcp = mcp.trim();
+        let file = main_checkout().map(|main| main.join(mcp));
+        match (!unnamed && !open.is_empty()).then(|| denied_reads().ok().zip(file)) {
+            Some(Some((denied, file))) => Roots {
                 open,
                 stores: denied
                     .iter()
                     .map(String::as_str)
                     .chain(reopened.split_whitespace())
                     .filter_map(real)
+                    .chain(file.canonicalize().ok().filter(|_| !mcp.is_empty()))
                     .collect(),
             },
             _ => Roots {
@@ -325,7 +332,8 @@ fn same_to_all(path: &Path) -> bool {
 
 /// Whether what `path` names, after links, lies in the worktree `root` or in `roots`, or is a
 /// handoff of `worker`, and is no file with a second hard link, which could be any file of the
-/// user's. A path that names nothing is judged by the deepest part of it that exists.
+/// user's. A path that names nothing is judged by the deepest part of it that exists, and lies
+/// in no root: what appears there later can be a name `hold` refuses.
 fn readable(
     path: &Path,
     root: &str,
@@ -355,7 +363,7 @@ fn readable(
         .metadata()
         .map_or(true, |meta| !meta.is_dir() && meta.nlink() > 1);
     let shared = || roots.is_some_and(|roots| roots.hold(&real));
-    same_to_all(path) && !climbs && !linked && (inside || shared() || found == path && own())
+    same_to_all(path) && !climbs && !linked && (inside || found == path && (shared() || own()))
 }
 
 /// Whether git, run in `dir`, reads the config of the session's own repository, takes the
