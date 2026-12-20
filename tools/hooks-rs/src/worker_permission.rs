@@ -1,7 +1,7 @@
 use crate::common::{agent_work, append_inbox, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
 use crate::unreviewed_script::{reviewed_skill, unreviewed_script};
-use crate::worker_reads::{known_reads, own_repository, read_only, status_append};
+use crate::worker_reads::{known_reads, own_repository, read_only, status_append, Roots};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -1155,7 +1155,8 @@ pub fn run() {
     // refused whatever it does.
     let root = project_dir();
     let work = agent_work(project_dir());
-    let reads = known_reads(command, cwd, &root, work.as_deref(), &worker);
+    let roots = Roots::new(&config, work.as_deref());
+    let reads = known_reads(command, cwd, &root, &roots, work.as_deref(), &worker);
     // A file tool runs no command, so only its path can aim it at the settings.
     let reads_only = tool != "Bash" || reads.is_some();
     let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
@@ -1257,8 +1258,8 @@ pub fn run() {
     }
 
     // A call of known reads changes no file, so the worker needs no one's go for it. One that
-    // names the settings still does, as does one that names a file outside the worktree and the
-    // worker's handoffs (a key or a token it could then post) or a git read outside the
+    // names the settings still does, as does one that names a file outside the worktree, the read
+    // roots and the worker's handoffs (a key or a token it could then post) or a git read outside the
     // session's own repository.
     if sandboxed
         && !names_settings(&format!("{cwd} {flat}"))
