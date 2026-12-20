@@ -443,6 +443,65 @@ fn apply(
     Ok(clean)
 }
 
+/// The lock lines that pin the `claude-hooks` release of the template commit `new`: the newest
+/// `vX.Y.Z` tag it contains, and the hash that release's SHA256SUMS gives each platform. Empty,
+/// with a warning, when there is no such release to pin.
+fn hooks_pin(store: &Pinned, repo: &str, new: &str, url: &str) -> Result<String, String> {
+    let unpinned = |why: &str| {
+        eprintln!("Warning: {why}: {LOCK} pins no claude-hooks binary");
+        Ok(String::new())
+    };
+    // The URL setup.sh takes a tag's assets from.
+    let Some(releases) = url.strip_suffix("/latest/download") else {
+        return unpinned("HOOKS_RELEASE_URL does not end in /latest/download");
+    };
+    let tags = store
+        .version_tags(repo)
+        .ok_or_else(|| format!("cannot list the tags of {repo}"))?;
+    let mut releasing: Vec<_> = tags
+        .iter()
+        .filter_map(|(tag, commit)| Some((crate::next_version::parse(tag)?, tag, commit)))
+        .collect();
+    releasing.sort();
+    let found = releasing
+        .iter()
+        .rev()
+        .find(|(_, _, commit)| store.is_ancestor(commit, new));
+    let Some((_, tag, _)) = found else {
+        return unpinned("the template has no vX.Y.Z tag at or before this commit");
+    };
+    let from = format!("{releases}/download/{tag}/SHA256SUMS");
+    let out = Command::new("curl")
+        .args(["-fsSL", "--", &from])
+        .output()
+        .map_err(|error| format!("curl: {error}"))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        if said.contains("error: 404") {
+            return unpinned(&format!("release {tag} has no SHA256SUMS"));
+        }
+        return Err(format!("could not fetch {from}: {}", said.trim_end()));
+    }
+    let hashes: String = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (hash, name) = line.split_once(' ')?;
+            // The second separator is a space, or `*` for a binary read.
+            let platform = name.get(1..)?.strip_prefix("claude-hooks-")?;
+            let hex = hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+            let plain = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
+            (hex && platform.chars().all(plain))
+                .then(|| format!("HOOKS_SHA256_{platform}={hash}\n"))
+        })
+        .collect();
+    if hashes.is_empty() {
+        return unpinned(&format!(
+            "SHA256SUMS of release {tag} lists no claude-hooks binary"
+        ));
+    }
+    Ok(format!("HOOKS_TAG={tag}\n{hashes}"))
+}
+
 /// What a run never writes or removes, only prints the diff of: your settings, and the
 /// attributes that say what `git diff` shows.
 fn by_hand(path: &Path) -> bool {
@@ -493,6 +552,8 @@ fn sync(tag: &str) -> Result<bool, String> {
         ));
     }
     let new = fetch(&store, &repo, tag)?;
+    // Before any write, so a release it cannot fetch leaves the checkout as it was.
+    let pin = hooks_pin(&store, &repo, &new, &config.get("HOOKS_RELEASE_URL"))?;
     let (before, after) = (tree(&store, &base)?, tree(&store, &new)?);
     let homes = or("TEMPLATE_HOME", HOME);
     let labels = [
@@ -563,7 +624,7 @@ fn sync(tag: &str) -> Result<bool, String> {
     }
     write_nofollow(
         &root.join(LOCK),
-        format!("TEMPLATE_TAG={tag}\nTEMPLATE_COMMIT={new}\n").as_bytes(),
+        format!("TEMPLATE_TAG={tag}\nTEMPLATE_COMMIT={new}\n{pin}").as_bytes(),
     )
     .map_err(|error| format!("{LOCK}: {error}"))?;
     Ok(clean)
