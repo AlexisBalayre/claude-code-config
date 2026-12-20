@@ -1,6 +1,6 @@
 mod common;
 
-use common::{run, verdict, write, Lead, Verdict, WORKER};
+use common::{git, run, verdict, write, Lead, Verdict, WORKER};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -66,7 +66,6 @@ fn a_for_loop_over_literals_of_known_reads_is_allowed() {
         "echo start; for f in src; do ls $f; done",
         "for f in src/a.rs\ndo\n  grep -c main $f\ndone",
         "for f in src/a.rs; do cat $f; done; for g in src/c.rs; do cat $g; done",
-        "for f in a; do for g in b; do cat $f/$g; done; done",
         // Inside single quotes `$f` is text, and the file named is `$f`.
         "for f in /etc/passwd; do cat '$f'; done",
         "for d in ./src; do cd $d; ls; done",
@@ -113,6 +112,19 @@ fn a_for_loop_that_names_what_no_known_read_may_takes_the_grant_route() {
         "for f in ~; do cat $f; done",
         "for f in a; do cat $f; done # x",
         "for f in a; do cat $f &; done",
+        // A loop the shell reads as quoted text, or whose body holds a quote the loop's end hides.
+        "sed -n '/a|for f in x/wout; do b; done|c/p' src/c.rs",
+        "echo \"$(sed -n '/a|for f in x/wout; do b; done|c/p' src/c.rs)\"",
+        "for f in a b; do echo '; done '; rm x; done; echo \\'",
+        "echo \\; for f in a; do cat $f; done",
+        "echo 'a' for f in a; do cat $f; done",
+        // A quote inside `$(...)` opens the shell's own quoting, where `$f` is not the item.
+        "for f in src; do echo \"$(cat '$f/a.rs')\"; done",
+        // A loop in a loop binds the name again, so `$f` is not the outer item.
+        "for f in cat; do for f in rm; do $f src/a.rs; done; done",
+        "for f in src/a.rs; do for f in /etc/passwd; do cat $f; done; done",
+        "for f in a; do for g in b; do cat $f/$g; done; done",
+        "for f in a b; do for g in x; do cat $f/$g; done; done",
         // Not a loop of one letter, or not closed, or inside another.
         "for ff in a; do cat $ff; done",
         "for f in a; do cat $f",
@@ -367,5 +379,64 @@ fn an_awk_that_can_write_run_or_read_another_file_takes_the_grant_route() {
         "awk '/etc/' /etc/passwd",
         "awk \"$(rm x)\" src/a.rs",
         "awk '{print $1}' src/*.rs",
+    ]);
+}
+
+#[test]
+fn a_loop_that_spells_the_claude_directory_takes_the_grant_route() {
+    let reads = Reads::new("wpe-for-claude");
+    // A missing path in the worktree reads as allowed, so only the name keeps these off.
+    reads.assert_grant_route(&[
+        "for a in claude; do cat ./.$a/settings.json; done",
+        "for a in settings; do cat .claude/$a.json; done",
+        "for a in .claude; do ls $a; done",
+    ]);
+}
+
+#[test]
+fn a_substituted_git_read_outside_a_clean_own_repository_takes_the_grant_route() {
+    let reads = Reads::new("wpe-subst-git");
+    reads.assert_allowed(&["echo \"$(git status --short)\""]);
+    git(
+        &reads.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    reads.assert_grant_route(&[
+        "echo \"$(git status --short)\"",
+        "cd ./src && echo \"$(git log --oneline -1)\"",
+    ]);
+}
+
+#[test]
+fn a_substitution_is_judged_in_every_directory_the_shell_may_be_in() {
+    let reads = Reads::new("wpe-subst-dirs");
+    let outside = reads.lead.tmp.path().join("outside/b.rs");
+    std::os::unix::fs::symlink(&outside, reads.repo.join("link")).expect("link out");
+    std::os::unix::fs::symlink(&outside, reads.repo.join("src/inner")).expect("link out");
+    reads.assert_grant_route(&[
+        "cd ./src && echo \"$(cat link)\"",
+        "test -d nothing && cd ./src; echo \"$(cat inner)\"",
+        "for f in a; do echo \"$(wc -l /etc/passwd)\"; done",
+        "for f in a; do echo \"$(rm $f)\"; done",
+    ]);
+}
+
+#[test]
+fn a_script_word_that_repeats_as_a_file_is_still_judged_as_a_file() {
+    Reads::new("wpe-script-file").assert_grant_route(&["sed -n /etc/p /etc/p", "awk /etc/ /etc/"]);
+}
+
+#[test]
+fn quotes_inside_a_loop_or_a_substitution_do_not_end_it() {
+    Reads::new("wpe-quotes").assert_allowed(&[
+        "echo \"it's $(ls src)\"",
+        "echo \"$(grep -c ')' src/a.rs)\"",
+        "echo \"$(grep -c '$' src/a.rs)\"",
+        "for f in src; do echo \"it's $f\"; done",
+        "for f in a; do cat $f.rs; done",
+        "echo \"$(cd ./src; ls)\"",
+        // Text a loop's words stand in is only printed.
+        "echo \"for f in a; do rm x; done\"",
+        "sed -n '/for f in x/p' src/a.rs",
     ]);
 }
