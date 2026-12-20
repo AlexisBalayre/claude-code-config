@@ -39,4 +39,11 @@ The check promises nothing for any other form, and a way past through one is by 
 
 ## A GitHub issue write under another tracker
 
-With `WORKER_TRACKER_TOOL` set in the main checkout's `.claude/project.env`, the worker's ticket is not the GitHub issue of the same number, so after every deny a Bash call that holds `gh issue comment` or `gh issue edit`, with options anywhere before the verb, gets `ask`, which `worker-permission` turns into a request for the lead's grant. Without it, auto-allow would run a sandboxed call with no dialog. A view gets no decision. It catches accidents: `gh api` and code a wrapper is handed in quotes (`bash -c '...'`) go unread.
+With `WORKER_TRACKER_TOOL` set in the main checkout's `.claude/project.env`, the worker's ticket is not the GitHub issue of the same number, so after every deny a Bash call that holds either of these, with options anywhere before the verb or the path, gets `ask`, which `worker-permission` turns into a request for the lead's grant:
+
+- `gh issue close`, `comment`, `delete`, `develop`, `edit`, `lock`, `pin`, `reopen`, `transfer`, `unlock` or `unpin`, on any number;
+- `gh api` with `issues/<N>` in a word, `<N>` the worker's own issue number, whatever the method, so a read asks too.
+
+Without the ask, auto-allow would run a sandboxed call with no dialog. A `gh issue` call with none of those verbs among its words after `issue`, such as a plain `view`, `list`, `status` or `create`, gets no decision.
+It catches accidents: a GraphQL mutation by node id and `issues/comments/<id>` name no issue number and go unchecked.
+Code a wrapper is handed in quotes (`bash -c '...'`) is unread here, but `push-gate` asks on a quoted `gh`, which `worker-permission` then refuses with no grant route, tracker or not.
