@@ -1,0 +1,158 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T20:15:34.325Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50674051521",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50674051521",
+  "actor": "AlexisBalayre",
+  "commit_sha": "48478d454a009bd39932a5fec7df08379fc4f369",
+  "source": "pr",
+  "pr_number": 464,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "5174730389fdf31b58d71e121982ad614fd5f278",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "336-358, 110-131",
+      "description": "For a file that does not exist yet, the hook judges the read only by the deepest folder that does exist. So under a root, neither the hidden-name check nor the credential-path check sees the missing part of the path. `read_only` accepts any `tail` option, which means `tail -F <root>/proj/.env` is allowed with no grant and prints the file once it is created.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "123-131",
+      "description": "Under a root, the hook refuses only `denied_reads()`, but the launch denies more than that. The `WORKER_MCP_CONFIG` file (which can hold tokens) and its link target, `{work}/launch` and `{work}/private` are never refused by the hook. For the MCP file, the only remaining guard is a sandbox deny on a single file, which the launch's own comment says a rename over the file removes on Linux.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "884-886",
+      "description": "Test adequacy: the case-folded store check (`folded(path).starts_with(folded(store))`) is asserted only behind `if cfg!(target_os = \"macos\")`; on Linux CI, a mutant replacing it with plain `path.starts_with(store)` passes every test.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "276-289",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "walks-option-denylist",
+      "description": "`walks()` only recognises the walking options of GNU/BSD `ls`: `-R`, `-L`, and prefixes of `--recursive` and `--dereference`. This file already assumes the shell may alias a read program (`cat` to `bat`, `grep` to `ugrep`), and `ls` is often aliased to `eza` or `lsd`. Those walk the tree with `-T`, `--tree` or `--recurse`, none of which is on the list, so `ls --tree <root>` still lists names below the root, hidden ones included (names only, never contents). A closed rule would fix this: give a root to an `ls` only when every option is on an allow-list of flags known not to walk or follow links, as `listed_options` already does for cat, grep and diff.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "279-286",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-walks-branches",
+      "description": "Two branches of `walks()` have no test. Dropping `!long.is_empty()` would make a bare `--` count as walking (`\"recursive\".starts_with(\"\")`), so `ls -- {tmp}/outside` would wrongly take the grant route. Dropping the `ls` match would strip the roots from any command with an `-R`/`-L` cluster. Both mutants pass the suite. Adding `ls -- {tmp}/outside`, and an allowed root read by a non-`ls` command that carries an R/L option, to `a_read_of_a_file_in_a_read_root_is_allowed` would pin both branches.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "137",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-empty-mcp-config",
+      "description": "No test pins `.filter(|_| !mcp.is_empty())` in `Roots::new`. Without it, an unset `WORKER_MCP_CONFIG` joins to the main checkout itself and closes any root that contains the checkout. The only MCP test always sets a value, and no other `Rooted` test's root holds the repo. The inline-JSON case the comment describes is not tested either. A test with a root that contains the checkout and the key unset (or set to inline JSON) would pin both, asserting that a file there is still allowed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "124-127",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "comment-wrap-width",
+      "description": "The delta re-wrapped the `WORKER_READ_ROOTS` comment block to about 100 columns but left its last line (`# WORKER_ALLOWED_READS closes every root. The Read tool needs no grant anywhere the launch does not deny, root or not.`) at about 120. The sibling comments run to about 100, so move that sentence onto its own line, as it was before the delta.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "124-127",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "walks-doc-incomplete",
+      "description": "The `WORKER_READ_ROOTS` comment says only `ls -R or -L` take a grant. `walks()` also refuses `--recursive`, `--dereference`, any prefix of either, and any short cluster that holds R or L (`-laL`). The wording is true but incomplete; naming the long forms, as `worker-permission.md` does, would close the gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "827",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "worktree-ls-follows-links",
+      "description": "`walks()` removes only the read roots, but its own reason (it follows links and lists names no word gives) applies inside the worktree too. With a link `src/x -> ~/` that the worker planted, `ls -RL src` passes as inside the worktree and lists the whole home tree by name. The base already allowed this, but the delta now asserts `ls -RL src` as an allowed read, which locks the escape in. Applying `!walks(&words)` to the worktree branch too, at least for -L/--dereference, would close it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3736882999999986,
+  "duration_ms": 226987,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 11001,
+    "cache_read": 237400,
+    "cache_creation": 58804,
+    "total": 307215
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 68,
+      "output": 40365,
+      "cache_read": 1317142,
+      "cache_creation": 181338,
+      "cost_usd": 2.1541023999999993
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 7042,
+      "cache_read": 99549,
+      "cache_creation": 55670,
+      "cost_usd": 0.2195859
+    }
+  ],
+  "permission_denials": []
+}
