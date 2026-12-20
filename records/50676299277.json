@@ -1,0 +1,106 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T20:35:00.546Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50676299277",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50676299277",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4cb92e74aac6da1eb887bda225f41766386d9ae1",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "b9257166a236a411ee2ecabfb9adc6b9951b7889",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "16-17",
+      "description": "The \"(its `docs/` excepted)\" carve-out never takes effect for a mergeable PR. `check-plugins` demands a guards version bump for any change under `plugins/guards/`, docs included, and that bump lands in `plugins/guards/.claude-plugin/plugin.json`, which the carve-out still counts as a crate input. So every hook-doc edit still runs the Hooks workflow and verify's cargo gates. A worker told it needs no lead runs verify in its sandbox, which has no cargo registry, and gets a red verify.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "12",
+      "description": "Test adequacy: the `NEVER_SMALL` alternation `(vendor\\/claude-code-config\\/)?plugins\\/(guards|lead-board|review)` is a filter. The suite never checks that another plugin's small PR is still skipped.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "87",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "adr-0001-consequence-contradicts-docs-exemption",
+      "description": "ADR 0001's Consequences bullet (line 87) still says \"Every PR that changes a plugin must raise its version\", which now contradicts the Release bullet at line 45 that exempts a plugin's `docs/` pages. Add \"(its `docs/` pages excepted)\" to line 87 as well.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "45",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/adr/README.md §append-only",
+      "description": "The Release bullet of an accepted ADR is narrowed in place, but `docs/adr/README.md` says ADRs are append-only and a changed decision gets a superseding ADR. The edit is small and matches the code, so a one-line amendment note may be enough. Still, it bends the project's ADR rule.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.3219866,
+  "duration_ms": 126192,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 6345,
+    "cache_read": 210962,
+    "cache_creation": 42080,
+    "total": 259397
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 56,
+      "output": 15050,
+      "cache_read": 955404,
+      "cache_creation": 99666,
+      "cost_usd": 1.1168748000000002
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 5332,
+      "cache_read": 83823,
+      "cache_creation": 57351,
+      "cost_usd": 0.20511179999999998
+    }
+  ],
+  "permission_denials": []
+}
