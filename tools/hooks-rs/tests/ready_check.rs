@@ -1,6 +1,6 @@
 mod common;
 
-use common::{head_state, review, ReadyCheck, PR_HEAD};
+use common::{head_state, hook, path_with, review, run, ReadyCheck, PR_HEAD};
 use serde_json::{json, Value};
 
 const OLD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -55,7 +55,7 @@ fn asks_for_the_claude_review_status_of_the_head() {
     fixture.check();
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
-        calls.contains("object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description}}"),
+        calls.contains("object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description targetUrl}}"),
         "{calls}"
     );
 }
@@ -361,6 +361,145 @@ fn fails_a_head_with_only_not_reviewed_passes() {
     );
 }
 
+/// A PR the review left as small, unreviewed, with the default branch's profile serving `profile`.
+fn small_pr(test: &str, description: &str, profile: Option<&str>) -> ReadyCheck {
+    let mut fixture = ReadyCheck::new(test).with_status("PENDING", description);
+    *link(&mut fixture) = json!("https://github.com/o/r/actions/runs/1?pr=1");
+    fixture.pr["reviews"] = json!([]);
+    fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
+    fixture = fixture.with_checks(json!([
+        {"__typename": "StatusContext", "context": "claude-review", "state": "PENDING"}
+    ]));
+    if let Some(profile) = profile {
+        let served = fixture.tmp.path().join("gh/profile.json");
+        std::fs::write(served, json!({"text": profile}).to_string()).expect("the profile");
+    }
+    fixture
+}
+
+const SMALL: &str = "Not reviewed (small): 2 changed lines";
+const SET: Option<&str> = Some("REVIEW_SMALL_PR_LINES=10 # a comment\n");
+
+/// The link of the head's `claude-review` status.
+fn link(fixture: &mut ReadyCheck) -> &mut Value {
+    &mut fixture.state["data"]["repository"]["object"]["status"]["context"]["targetUrl"]
+}
+
+#[test]
+fn passes_no_small_status_posted_for_another_pr() {
+    for (case, target) in [
+        json!(null),
+        json!("https://github.com/o/r/actions/runs/1"),
+        json!("https://github.com/o/r/actions/runs/1?pr=11"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut fixture = small_pr(&format!("rc-small-link-{case}"), SMALL, SET);
+        *link(&mut fixture) = target.clone();
+        let rows = fixture.rows("claude-review");
+        assert!(rows[0].starts_with("FAIL "), "{target}: {rows:?}");
+    }
+}
+
+#[test]
+fn passes_no_small_description_on_a_status_that_is_not_pending() {
+    let mut fixture = small_pr("rc-small-failed", SMALL, SET);
+    fixture.state["data"]["repository"]["object"]["status"]["context"]["state"] = json!("FAILURE");
+    let rows = fixture.rows("claude-review");
+    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+}
+
+#[test]
+fn takes_no_small_pr_key_from_the_environment() {
+    let fixture = small_pr("rc-small-env", SMALL, Some("GIT_TRUNK=main\n"));
+    fixture.check(); // writes the gh fixtures
+    let mut command = hook("ready-check");
+    command
+        .arg("1")
+        .current_dir(fixture.tmp.path().join("repo"))
+        .env("PATH", path_with(&[&fixture.tmp.path().join("bin")]))
+        .env("REVIEW_SMALL_PR_LINES", "10");
+    let out = run(&mut command, "");
+    assert!(out.stdout.contains("FAIL claude-review:"), "{}", out.text());
+}
+
+#[test]
+fn passes_no_small_status_on_a_pr_with_a_review_round() {
+    let mut fixture = small_pr("rc-small-reviewed", SMALL, SET);
+    fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
+    for check in ["claude-review", "review", "importants", "merge-state"] {
+        let rows = fixture.rows(check);
+        assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+    }
+}
+
+#[test]
+fn passes_a_small_pr_when_the_default_branch_sets_the_key() {
+    let fixture = small_pr(
+        "rc-small",
+        SMALL,
+        Some("export REVIEW_SMALL_PR_LINES=\"10\" # small PRs\n"),
+    );
+    let out = fixture.check();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stdout.contains(
+            "PASS claude-review: PENDING (Not reviewed (small): 2 changed lines); passed as a small PR"
+        ),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn fails_a_small_pr_without_the_key() {
+    let cases = [
+        None,
+        Some("GIT_TRUNK=main\n"),
+        Some("REVIEW_SMALL_PR_LINES=0\n"),
+        Some("REVIEW_SMALL_PR_LINES=\"\"\n"),
+    ];
+    for (case, profile) in cases.into_iter().enumerate() {
+        let fixture = small_pr(&format!("rc-small-off-{case}"), SMALL, profile);
+        // The PR's own tree sets it, which must not count.
+        let own = fixture.tmp.path().join("repo/.claude");
+        std::fs::create_dir_all(&own).expect("the tree's profile folder");
+        std::fs::write(own.join("project.env"), "REVIEW_SMALL_PR_LINES=10\n").expect("the profile");
+        for check in ["claude-review", "review", "importants", "merge-state"] {
+            let rows = fixture.rows(check);
+            assert!(rows[0].starts_with("FAIL "), "{profile:?}: {rows:?}");
+        }
+    }
+}
+
+#[test]
+fn passes_no_other_pending_status_with_the_key() {
+    for (case, description) in [
+        "Not reviewed: this PR used its 5 review rounds; comment @claude review to run another",
+        "base changed from main; comment @claude review full",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let test = format!("rc-small-other-{case}");
+        let fixture = small_pr(&test, description, Some("REVIEW_SMALL_PR_LINES=10\n"));
+        let rows = fixture.rows("claude-review");
+        assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+    }
+}
+
+#[test]
+fn still_fails_an_unresolved_thread_on_a_small_pr() {
+    let mut fixture = small_pr("rc-small-thread", SMALL, Some("REVIEW_SMALL_PR_LINES=10\n"));
+    fixture.state["data"]["repository"]["pullRequest"]["reviewThreads"] =
+        json!({"totalCount": 1, "nodes": [{"isResolved": false}]});
+    assert_eq!(
+        fixture.rows("threads"),
+        ["FAIL threads: 1 of 1 threads unresolved"]
+    );
+}
+
 #[test]
 fn fails_a_successful_status_whose_description_counts_nothing() {
     let fixture = ReadyCheck::new("rc-wording").with_status("SUCCESS", "all good");
@@ -563,4 +702,101 @@ fn strips_line_separators_and_bidi_marks_from_a_title() {
         fixture.check().stdout.lines().next(),
         Some("INFO pr: #1 OPEN abcdef1 feature/issue-1 abcdef")
     );
+}
+
+/// The summary comment the poster edits each round, as `HEAD_STATE` lists it.
+fn summary(round: u64, at: &str, oid: &str) -> Value {
+    json!({
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": {"login": "github-actions"},
+        "body": format!(
+            "<!-- claude-review-summary -->\n<!-- review-round:{{\"sha\":\"{oid}\",\"round\":{round},\"at\":\"{at}\"}} -->\n## Claude code review"
+        ),
+    })
+}
+
+#[test]
+fn reads_a_round_that_left_only_its_summary_comment() {
+    for end in ["comments", "opening"] {
+        let mut fixture = ReadyCheck::new("rc-summary");
+        fixture.pr["reviews"] = json!([]);
+        fixture.state["data"]["repository"]["pullRequest"][end] =
+            json!({"nodes": [summary(1, "2026-10-29T10:00:00Z", PR_HEAD)]});
+        assert_eq!(
+            fixture.rows("review"),
+            ["PASS review: reviewed at 2026-10-29T10:00:00Z, on the head commit"],
+            "{end}"
+        );
+    }
+}
+
+// The poster's own tests hold its output to the same file.
+#[test]
+fn reads_the_record_the_poster_writes() {
+    let mut written = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
+    written["body"] = json!(include_str!(
+        "../../review/test/fixtures/summary-comment.txt"
+    ));
+    let mut fixture = ReadyCheck::new("rc-summary-written");
+    fixture.pr["reviews"] = json!([]);
+    fixture.state["data"]["repository"]["pullRequest"]["comments"] = json!({"nodes": [written]});
+    assert_eq!(
+        fixture.rows("review"),
+        ["PASS review: reviewed at 2026-10-29T10:00:00Z, on the head commit"]
+    );
+}
+
+// The canned reply holds these fields whatever the query asks for.
+#[test]
+fn asks_both_ends_of_the_comments_for_their_last_editor() {
+    let fixture = ReadyCheck::new("rc-summary-query");
+    fixture.rows("review");
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the calls");
+    for asked in [
+        "comments(last:100){nodes{body authorAssociation author{__typename login} editor{login}}}",
+        "opening:comments(first:100){nodes{body author{__typename login} editor{login}}}",
+    ] {
+        assert!(calls.contains(asked), "{calls}");
+    }
+}
+
+#[test]
+fn takes_the_later_of_the_summary_record_and_a_headed_review() {
+    let mut fixture = ReadyCheck::new("rc-summary-newest");
+    fixture.pr["reviews"] = json!([review("2026-10-29T11:00:00Z", OLD)]);
+    fixture.state["data"]["repository"]["pullRequest"]["comments"] =
+        json!({"nodes": [summary(1, "2026-10-29T10:00:00Z", PR_HEAD)]});
+    assert_eq!(
+        fixture.rows("review"),
+        ["FAIL review: last reviewed on 0123456, but the head is abcdef1"]
+    );
+}
+
+#[test]
+fn ignores_a_summary_record_the_poster_did_not_write_or_last_edit() {
+    let real = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
+    let mut by_user = real.clone();
+    by_user["author"] = json!({"__typename": "User", "login": "github-actions"});
+    let mut by_other_bot = real.clone();
+    by_other_bot["author"]["login"] = json!("dependabot");
+    let mut edited = real.clone();
+    edited["editor"] = json!({"login": "someone"});
+    let mut unmarked = real.clone();
+    unmarked["body"] = json!(format!("quoted:\n{}", real["body"].as_str().unwrap()));
+    let mut other_marker = real.clone();
+    other_marker["body"] = json!(real["body"]
+        .as_str()
+        .unwrap()
+        .replace("claude-review-summary", "another-comment"));
+    for comment in [by_user, by_other_bot, edited, unmarked, other_marker] {
+        let mut fixture = ReadyCheck::new("rc-summary-forged");
+        fixture.pr["reviews"] = json!([]);
+        fixture.state["data"]["repository"]["pullRequest"]["comments"] =
+            json!({"nodes": [comment]});
+        assert_eq!(
+            fixture.rows("review"),
+            ["FAIL review: the review bot has posted no review"],
+            "{comment}"
+        );
+    }
 }

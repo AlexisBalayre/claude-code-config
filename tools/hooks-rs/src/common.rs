@@ -480,11 +480,15 @@ const COMMAND_KEYS: [&str; 5] = [
 ];
 
 impl Config {
-    // The shell scripts source this file. Only plain assignments are read here: one
-    // layer of quotes is dropped and nothing is expanded.
     pub fn load(dir: impl AsRef<Path>) -> Config {
         let text =
             std::fs::read_to_string(dir.as_ref().join(".claude/project.env")).unwrap_or_default();
+        Config::parse(&text)
+    }
+
+    // The shell scripts source this file. Only plain assignments are read here: one
+    // layer of quotes is dropped and nothing is expanded.
+    pub fn parse(text: &str) -> Config {
         let mut values = HashMap::new();
         for line in text.lines() {
             let line = line.trim();
@@ -533,6 +537,11 @@ impl Config {
             (Path::new(top.trim_end_matches('\n')) == parent).then(|| parent.to_path_buf())
         });
         Config::load(main.as_deref().unwrap_or(dir))
+    }
+
+    /// The profile's own value of `key`, the environment not consulted.
+    pub fn own(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
     }
 
     /// A key the file leaves out falls back to the environment, as sourcing does, except a

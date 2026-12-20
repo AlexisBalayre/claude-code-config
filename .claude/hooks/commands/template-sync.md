@@ -4,7 +4,9 @@ Event: run by hand, on a branch
 
 Brings this repository's copy of the template from the release `.claude/template.lock` names to `<tag>`, a tag or a full commit id of `TEMPLATE_REPO`. It commits nothing: read `git status`, which also lists the files it added, and `git diff`, resolve what it lists, commit. Run it with no Claude Code session open on the checkout, since a session's hooks run commands from the merged `.claude/project.env`.
 
-Write the lock once and commit it: `TEMPLATE_TAG=<the tag or commit this repository was copied from>`. Each run rewrites it with `TEMPLATE_TAG` and `TEMPLATE_COMMIT`, conflicts or not, and refuses a later run when that tag no longer names that commit.
+Write the lock once and commit it: `TEMPLATE_TAG=<the tag or commit this repository was copied from>`. Each run rewrites it with `TEMPLATE_TAG`, `TEMPLATE_COMMIT` and the binary pin below, conflicts or not, and refuses a later run when that tag no longer names that commit.
+
+The pin is `HOOKS_TAG`, the newest `vX.Y.Z` tag of `TEMPLATE_REPO` that the template commit contains, and one `HOOKS_SHA256_<os>-<arch>` per binary that release's `SHA256SUMS` lists, fetched by `curl` from the main checkout's `HOOKS_RELEASE_URL`. `setup.sh` then fetches that release and refuses a binary with another hash, so run it after a sync. It writes no pin, with a warning, when `HOOKS_RELEASE_URL` does not end in `/latest/download`, the commit contains no such tag, or the release has no `SHA256SUMS` or one that lists no binary.
 
 `TEMPLATE_REPO` and `TEMPLATE_HOME` of the main checkout's `.claude/project.env` say where the template is and which of its files keep their path; every other file lands under `vendor/claude-code-config/`. A relative `TEMPLATE_REPO` starts at the main checkout.
 
@@ -32,4 +34,4 @@ A template path that a disk could write elsewhere (a part that is not plain prin
 
 A merged `setup.sh` or `.claude/project.env` is code that you or your hooks run: read the diff before you run either.
 
-Exit 0 when nothing is left to resolve. Exit 1 on a conflict, or on a file it cannot merge or write (a binary file or a link changed on both sides, a path behind a local link, a file git ignores); a `kept` line about a removal or a deletion exits 0. Exit 2 when it stops: no lock, a dirty tree, the trunk, a moved tag, a converting checkout, a flagged file, or a failure midway, after which `git restore .` and delete the files it added. It also exits 1, having synced nothing, when the repository cannot be pinned (`extensions.worktreeConfig`).
+Exit 0 when nothing is left to resolve. Exit 1 on a conflict, or on a file it cannot merge or write (a binary file or a link changed on both sides, a path behind a local link, a file git ignores); a `kept` line about a removal or a deletion exits 0. Exit 2 when it stops: no lock, a dirty tree, the trunk, a moved tag, a release whose tags or `SHA256SUMS` it cannot fetch, a converting checkout, a flagged file, or a failure midway, after which `git restore .` and delete the files it added. It also exits 1, having synced nothing, when the repository cannot be pinned (`extensions.worktreeConfig`).

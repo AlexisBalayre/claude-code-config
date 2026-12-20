@@ -71,15 +71,16 @@ The multi-agent PR review runs end to end in GitHub Actions:
 **[`claude-code-review.yml`](.github/workflows/claude-code-review.yml)** wires a deterministic
 preflight (PR-head checkout, full-vs-incremental mode), the `/review:pr-ci-review` orchestrator (which
 spawns the `review-*` agents and emits a structured record), and a poster script that renders
-the record to the PR — inline comments for blocking findings, collapsed sections for the rest,
-and a commit status so an unreviewed diff is never mistaken for a clean one. The model itself
+the record to the PR (inline comments for blocking findings, one summary comment edited each
+round with the rest in collapsed sections), and a commit status so an unreviewed diff is never mistaken for a clean one. The model itself
 has **no write channel** to the PR: managed settings that no file in the PR can widen limit it
 to read-only tools and a sandboxed shell, which is both the prompt-injection defense and the
 delivery guarantee (a dead run still posts "not reviewed").
 The deterministic half lives in **[`tools/review/`](tools/review/)** (preflight, schema,
 poster, metrics — with the design and threat model in its README); each run's record is
 appended to a `ci/review-metrics` orphan branch that the `/review-retro` skill mines to
-improve the pipeline itself.
+improve the pipeline itself, by hand or weekly from
+[`review-retro.yml`](.github/workflows/review-retro.yml), which only opens a PR.
 
 A repository that did not copy the template can call the workflow from its own: see
 [Use the CI review from another repository](docs/how-to/use-the-ci-review.md).

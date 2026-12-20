@@ -1,0 +1,76 @@
+name: Template release
+
+# Tags a whole-template release, template-vX.Y.Z, which `claude-hooks template-sync` merges into a
+# copy of this repository. Only when someone runs this workflow on the trunk. It pushes a tag and
+# publishes no GitHub release, so releases/latest stays on the claude-hooks binary.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Template version to tag (template-vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history and tags: next-version counts from the last binary tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # In the crate, so cargo picks the toolchain rust-toolchain.toml pins.
+      - name: Build
+        working-directory: tools/hooks-rs
+        run: cargo build --locked
+
+      - name: Check
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # GIT_TRUNK of .claude/project.env; a workflow cannot read that file here.
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "ERROR: template releases are tagged from main, not $GITHUB_REF." >&2
+            exit 1
+          fi
+          if [[ ! $VERSION =~ ^template-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: the version '$VERSION' is not template-vX.Y.Z." >&2
+            exit 1
+          fi
+          # A tagged template must not hold binary changes that no binary release has.
+          # An assignment of its own, so -e fails the job when next-version fails.
+          next=$(tools/hooks-rs/target/debug/claude-hooks next-version)
+          if [ -n "$next" ]; then
+            echo "ERROR: release the claude-hooks binary $next first (the Release workflow)." >&2
+            exit 1
+          fi
+          # next-version reads commit subjects, so a refactor of the crate passes it: compare what
+          # the binary is built from.
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')
+          if ! git diff --quiet "$last" HEAD -- tools/hooks-rs/{Cargo.toml,Cargo.lock,rust-toolchain.toml,build.rs,src}; then
+            echo "ERROR: the crate changed since $last: run the Release workflow with a version first." >&2
+            exit 1
+          fi
+
+  tag:
+    name: Tag
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The API refuses a tag that exists. No checkout: nothing of the repository runs with a
+      # token that writes to it.
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA"
