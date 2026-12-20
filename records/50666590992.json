@@ -1,0 +1,237 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T19:08:15.353Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50666590992",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50666590992",
+  "actor": "AlexisBalayre",
+  "commit_sha": "883da73ba3cedd6ae6f0c33824bbf314d35745ff",
+  "source": "pr",
+  "pr_number": 459,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "289-297",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "no-verdict-round-overwrites-full-pass",
+      "description": "A full round that ends with no verdict (usage limit, failed step, failed preflight) still writes the comment as a full pass. Its 'Not reviewed' body replaces the `<!-- full-pass -->` block, so the last real verdict's unanchored important findings and minor sections disappear from the PR. Before this PR, that round's headed review stayed in the timeline.",
+      "body": "**A round with no verdict wipes the last full verdict from the summary comment.**\n\nOnly `partial` decides the layout passed to `writeSummary`:\n\n```ts\nwriteSummary(repository, prNumber, { heading: REVIEW_HEADING, lines, runUrl, sha, at: new Date(), partial });\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/883da73ba3cedd6ae6f0c33824bbf314d35745ff/tools/review/src/post-review.script.ts#L289-L297\n\nThe `post-review` job and its \"Post review\" step run with `always()`, so a failed preflight, a failed model step or a usage limit all reach this call. The workflow says so itself: \"a failed preflight still owes the PR a 'not reviewed' verdict\" (`.github/workflows/claude-code-review.yml` L702-711, L786-806). On such a round:\n- `REVIEW_PARTIAL` is `false`, or empty.\n- `bodyLines` returns only the reason line and the re-run hint (`review-body.utils.ts` L181-188).\n- `summaryBody` takes the `[FULL_OPEN, ...block, FULL_CLOSE]` branch, which never calls `fullPass(previous)`:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/883da73ba3cedd6ae6f0c33824bbf314d35745ff/tools/review/src/summary-comment.utils.ts#L58-L79\n\nResult:\n- The last real verdict's unanchored important findings, its \"still open\" entries and its collapsed minor sections are overwritten in place by the PATCH. They survive only in the comment's edit history. Before this PR they stayed in that round's own headed review.\n- A later partial pass calls `fullPass(previous)` and carries the 'Not reviewed' block forward as if it were the last full verdict.\n- No test covers it: `single-summary-comment.test.ts` only runs with `REVIEW_STEP_OUTCOME: \"success\"`.\n\nThe PR already keeps the full-pass block for a partial pass because that pass is not the head's verdict. A no-verdict round is not a verdict either, so it should keep the block the same way. One way: pass `keepFull: partial || noVerdict !== null` to `summaryBody`, and say \"no verdict\" in the latest-pass heading when the round was not partial.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/single-summary-comment.test.ts",
+      "line": "184-188",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-postEach-partial-accept",
+      "description": "Test adequacy: the `postEach` fallback is not covered where the batch review is refused but some individual comments are accepted. The only run of that path uses `refuse = \"pulls/1/(reviews|comments)\"`, so `accepted` is always 0 and `rejected` is always the full list. In `post-review.script.ts`, `({ accepted, rejected } = postEach(...))`, `posted = accepted` and `bodyLines(summary, noVerdict, [...unanchored, ...rejected], accepted, ...)` are all unpinned for `accepted > 0`.",
+      "body": "**Test adequacy: no test covers a refused batch where some comments are then posted one by one.**\n\nThis PR moves the result of the `postEach` fallback into the summary comment: `posted = accepted`, and `bodyLines(summary, noVerdict, [...unanchored, ...rejected], accepted, ...)` (https://github.com/AlexisBalayre/claude-code-config/blob/883da73ba3cedd6ae6f0c33824bbf314d35745ff/tools/review/src/post-review.script.ts#L275-L295). The only test that reaches `postEach` refuses both endpoints:\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/883da73ba3cedd6ae6f0c33824bbf314d35745ff/tools/review/test/integration/single-summary-comment.test.ts#L184-L188\n\nIn that test `accepted` is always 0 and `rejected` is always the full list, and its assertions only check that the finding appears as unanchored. Both of these changes pass the whole suite:\n- `bodyLines(..., anchored.length, ...)`. The \"N important finding(s) on the diff\" line in the summary comment would then be wrong.\n- `posted = anchored.length`. No test asserts `comments_posted`.\n\nThe stub can already express the missing case. Refuse only `pulls/1/reviews` and let `pulls/1/comments` through, then assert the anchored count line and that the finding is not listed as unanchored. For example:\n\n```ts\nit(\"counts the inline comments GitHub took one by one when the batch was refused\", () => {\n  const run = post({ REVIEW_STRUCTURED_OUTPUT: verdict([finding(\"breaks\")]) }, [], \"pulls/1/reviews\");\n  expect(run.created[0]).toContain(\"1 important finding on the diff.\");\n  expect(run.created[0]).not.toContain(\"with no line in this diff to anchor to\");\n});\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "14, 31-46",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "poster-reuses-human-edited-summary",
+      "description": "The poster's `SUMMARY_FILTER` adopts the newest bot marker comment without checking who last edited it. It then reuses that comment's round number (`previousRound(previous) + 1`) and, on a partial pass, its whole full-pass block. If someone with write access hand-edits the bot's comment, ready-check rightly ignores it, but the next poster PATCH makes the bot the last editor again. The edited round number and full-pass text then sit in a comment that ready-check and board trust. The impact is a display-only round count and carried text, because `sha` and `at` are rewritten each round. Skipping a comment whose `editor` is not the bot, as ready_check.rs does, would close the gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "296-301",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "fallback-leaves-stale-summary",
+      "description": "When `writeSummary` throws and the verdict goes out as a headed review instead, the existing summary comment stays unchanged and still shows the previous round's verdict, possibly 'No issues found'. A later partial pass reads that stale comment's full-pass block through `fullPass(previous)` and presents it as the last full verdict, while the real last full verdict exists only in the fallback review. The round count stays correct.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "277-302",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "inline-review-before-verdict",
+      "description": "The inline review is now posted before the verdict is written. Before, one review carried both, in one call. If listing the comments and the headed fallback review both fail (a transient GitHub outage), the inline threads stay on the PR with no verdict beside them. A re-run then posts the same inline comments a second time. It takes two failed calls in a row, so it is rare.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "19-20, 496-503",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": null,
+      "description": "ready-check reads the round record only from the first 100 and last 100 comments, while the poster reads every comment and edits the newest marker comment. On a PR with over 200 comments, the summary comment can fall outside both windows. That happens after a refused PATCH created a replacement comment midway, or on a PR that already held over 100 comments when its first new-style round ran. The record is then missed: the round count comes out low, and `newest` points at an older commit, which fails the review line closed. ready-check.md documents the two-ended window as a known limit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/single-summary-comment.test.ts",
+      "line": "169-175",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": null,
+      "description": "Two cases are untested. One is a partial pass with no prior summary comment, or with one that has no full-pass block, where `fullPass` returns [] and only the 'Latest pass (partial)' block is written. The other is a prior comment with a malformed record line, where `previousRound` returns 0 and the round restarts at 1. Add `post({ REVIEW_PARTIAL: \"true\" }, [])` asserting no `<!-- full-pass -->` and round 1, and a case with a garbage `<!-- review-round:... -->` line asserting round 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "568-663",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": null,
+      "description": "The Rust tests pin the round count only through one board.rs case with a single record. Taking `.sum()` or `.min()` instead of `.max()` over several records would pass, and so would accepting a record with a missing or non-numeric `round` or a missing `at` or `sha`. A board.rs test with two records (rounds 2 and 5, expecting `r5`) and malformed-record cases in `ignores_a_summary_record_the_poster_did_not_write_or_last_edit` would pin them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/fixtures/summary-comment.txt",
+      "line": "1-9",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": null,
+      "description": "The shared fixture pins only a full round-1 pass, so the partial-pass layout is not cross-checked with the Rust reader. The risk is low because ready-check reads only the first two lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "18, 80, 107, 145, 150",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-review-delivery-prose",
+      "description": "The pr-ci-review skill still describes the old delivery, and this PR made that false. It says the poster 'posts one review', that a file with no changed line goes 'into the review body', that 'the review body states which areas were checked', and that collapsed sections render in 'the review body'. The verdict, coverage and collapsed sections now live in the edited summary comment, and a review is posted only to carry inline comments. REVIEW.md line 7 ('A round is one review of a head') may need the same update.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "128, 470-472",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-review-delivery-prose",
+      "description": "Two comments in the poster still say unanchored or refused findings 'go in the review body' (the warning at line 128) and 'land in the body' (the postEach fallback at 470-472). After this change they go into the summary comment, and into a review body only on the fallback path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "123",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-review-delivery-prose",
+      "description": "docs/workflow.md says refuted and minor findings go 'in collapsed sections of one review'. After this PR they go in the edited summary comment. review-body.utils.ts line 5 ('Renders what the poster submits: the review body') is stale in the same way. The README, tools/review/README.md and claude-code-practices.md were updated, but these sibling descriptions were not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "22-28",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-recheck-after-jq-filter",
+      "description": "`summaryComment` re-checks `typeof id === \"number\" && typeof body === \"string\" && body.startsWith(SUMMARY_MARKER)` on rows that `SUMMARY_FILTER` already selected by marker and emitted as `{id, body}`. Parsing the last line, `JSON.parse(listed.trim().split(\"\\n\").pop())`, is enough: about -6 +3 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "31-39",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": null,
+      "description": "`previousRound` uses a regex capture and then a separate `JSON.parse` try/catch with integer and positive checks. One `try { return Number(JSON.parse(m[1]).round) || 0 } catch { return 0 }` would do, about -3 lines, unless the integer check is meant to guard a hand-edited comment.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.375812699999999,
+  "duration_ms": 394030,
+  "num_turns": 20,
+  "tokens": {
+    "input": 16,
+    "output": 21215,
+    "cache_read": 383036,
+    "cache_creation": 62105,
+    "total": 466372
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 204,
+      "output": 101864,
+      "cache_read": 3953131,
+      "cache_creation": 375199,
+      "cost_usd": 4.8910322
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 12527,
+      "cache_read": 465360,
+      "cache_creation": 125145,
+      "cost_usd": 0.4847805
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 459 -- .github/workflows/hooks-rs.yml tools/review/src tools/hooks-rs/src"
+    }
+  ]
+}
