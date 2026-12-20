@@ -214,6 +214,35 @@ fn a_command_substitution_that_is_no_contained_known_read_in_quotes_takes_the_gr
 }
 
 #[test]
+fn a_loop_name_that_starts_a_command_takes_the_grant_route() {
+    // The item is a known read, so only the place `$f` stands in keeps these off.
+    Reads::new("wpe-for-command").assert_grant_route(&[
+        "for f in ls; do $f; done",
+        "for f in ls; do echo a; $f; done",
+        "for f in ls; do echo a | $f; done",
+        "for f in ls; do true && $f; done",
+        "for f in ls; do echo a\n$f; done",
+        "for f in ls; do \"$f\"; done",
+        "for f in ls; do echo a; \"$f\" src; done",
+    ]);
+}
+
+#[test]
+fn a_sed_or_awk_option_after_the_script_takes_the_grant_route() {
+    // A GNU program takes its options in any place, so one after the script still counts.
+    Reads::new("wpe-late-option").assert_grant_route(&[
+        "sed -n 1p src/a.rs -i",
+        "sed -n 1p src/a.rs --in-place=.bak",
+        "sed -n 1p src/a.rs -f p.sed",
+        "sed -n 1p src/a.rs -s",
+        "sed -n 1p src/a.rs -e 2p",
+        "awk '{print}' src/a.rs -f p.awk",
+        "awk '{print}' src/a.rs -v x=1",
+        "awk '{print}' src/a.rs -i inplace",
+    ]);
+}
+
+#[test]
 fn a_sed_that_only_prints_lines_is_allowed() {
     Reads::new("wpe-sed").assert_allowed(&[
         "sed -n 2p src/a.rs",
