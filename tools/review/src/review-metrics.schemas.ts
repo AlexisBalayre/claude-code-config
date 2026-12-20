@@ -105,6 +105,15 @@ const processIssueSchema = z.object({
   description: z.string().describe("What went wrong, with specifics that help debugging."),
 });
 
+const reviewerTierSchema = z.object({
+  area: z.enum([...REVIEWER_AREAS, "validator"]),
+  model: z.enum(["sonnet", "opus"]),
+  effort: z.enum(["low", "medium", "high"]),
+  reason: z.string().describe("One line: what in the diff picked this model and effort."),
+});
+
+const diffTypeSchema = z.enum(["docs-only", "tests-only", "mixed"]);
+
 export const reviewSummarySchema = z.object({
   reviewers_spawned: z.array(reviewerAreaSchema).describe("One entry per instance; an area repeats when several ran."),
   reviewers_returned: z
@@ -112,6 +121,11 @@ export const reviewSummarySchema = z.object({
     .describe(
       "One entry per instance whose report you received and consolidated, by area as in reviewers_spawned. Emit the record only once this equals reviewers_spawned: any shortfall is posted as an incomplete review, never as a clean one.",
     ),
+  reviewer_tiers: z
+    .array(reviewerTierSchema)
+    .optional()
+    .describe("One entry per Agent call, the validator included, with the model and effort the call named."),
+  diff_type: diffTypeSchema.optional().describe("The invocation's Diff type line; mixed when it has none."),
   review_mode: reviewModeSchema.describe(
     "full reviews the PR diff; incremental reviews the delta since the prior review.",
   ),
@@ -169,6 +183,13 @@ export const metricsRecordSchema = z.object({
   reviewers_spawned: z.array(reviewerAreaSchema),
   reviewers_returned: z.array(reviewerAreaSchema),
   reviewers_skipped: z.array(reviewerAreaSchema).describe("Derived: the reviewer areas absent from reviewers_spawned."),
+  reviewer_tiers: z.array(reviewerTierSchema).nullable(),
+  diff_type: diffTypeSchema.nullable().describe("The preflight's, not the model's echo; null when it could not size the diff."),
+  advisor_calls: z
+    .number()
+    .int()
+    .nullable()
+    .describe("The orchestrator's advisor calls, counted from the execution log; null without a readable one."),
   review_mode: reviewModeSchema,
   incremental_from_sha: z.string().nullable(),
   review_depth: z
@@ -227,6 +248,7 @@ export type ReviewDepth = (typeof REVIEW_DEPTHS)[number];
 export type Finding = z.infer<typeof findingSchema>;
 export type RefutedFinding = z.infer<typeof refutedFindingSchema>;
 export type ReviewSummary = z.infer<typeof reviewSummarySchema>;
+export type ProcessIssue = z.infer<typeof processIssueSchema>;
 export type MetricsRecord = z.infer<typeof metricsRecordSchema>;
 export type Tokens = z.infer<typeof tokensSchema>;
 export type ModelUsage = z.infer<typeof modelUsageSchema>;

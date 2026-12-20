@@ -5,6 +5,7 @@ import { smallPrLines } from "./opt-ins.utils";
 import {
   budgetDecision,
   decideMode,
+  diffType,
   generatedPathsRegex,
   isPartialReview,
   newestCleanRecord,
@@ -311,12 +312,12 @@ function main(): void {
     const profile = gitOk("cat-file", "-e", `refs/remotes/origin/${baseRef}:.claude/project.env`)
       ? git("show", `refs/remotes/origin/${baseRef}:.claude/project.env`)
       : "";
-    const delta = reviewableChanges(
-      git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",
-        decision.kind === "incremental" ? decision.fromSha : mergeBase, "HEAD"),
-      generatedPathsRegex(profile),
-    );
+    const numstat = git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",
+      decision.kind === "incremental" ? decision.fromSha : mergeBase, "HEAD");
+    const delta = reviewableChanges(numstat, generatedPathsRegex(profile));
     out("changed_line", `Changed lines: ${delta.lines} across ${delta.files} reviewable files`);
+    // Over every path, the skipped ones too: a lockfile beside docs is not docs-only.
+    out("diff_type", diffType(numstat));
     if (delta.skipped.length > 0) out("skipped_line", skippedLine(delta.skipped));
   } catch {
     warn("could not size the reviewable change; the review falls back to the whole diff");

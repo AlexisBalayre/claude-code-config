@@ -140,6 +140,22 @@ fn refuses_a_pin_in_a_plugin_other_than_guards() {
 }
 
 #[test]
+fn only_guards_may_hold_markdown_pages() {
+    let repo = Repo::new("plugins-docs");
+    repo.write(
+        "plugins/guards/.claude-plugin/plugin.json",
+        r#"{"name": "guards", "version": "1.0.0"}"#,
+    );
+    repo.write("plugins/guards/docs/commands/page.md", "text\n");
+    repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
+    repo.passes("a page in guards");
+    repo.write("plugins/guards/docs/run.sh", "#!/bin/sh\n");
+    repo.write("plugins/core/docs/page.md", "text\n");
+    repo.fails_with("plugins/guards/docs/run.sh is outside what a plugin may hold");
+    repo.fails_with("plugins/core/docs/page.md is outside what a plugin may hold");
+}
+
+#[test]
 fn guards_may_hold_its_pages_and_the_worker_templates() {
     let repo = Repo::new("plugins-guards-pages");
     repo.write(
