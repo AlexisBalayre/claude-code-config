@@ -65,7 +65,8 @@ fn next() -> Result<Option<String>, i32> {
     })
 }
 
-fn parse(tag: &str) -> Option<(u64, u64, u64)> {
+/// The version a `vX.Y.Z` tag names.
+pub(crate) fn parse(tag: &str) -> Option<(u64, u64, u64)> {
     let mut parts = tag.strip_prefix('v')?.split('.').map(|part| {
         part.bytes()
             .all(|byte| byte.is_ascii_digit())

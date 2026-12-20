@@ -8,7 +8,10 @@
 # a core.worktree elsewhere, a submodule) it runs the binary of the checkout it fires in.
 # It refuses the commit or push when that binary is missing.
 # A downloaded binary runs only when the release's SHA256SUMS lists it, and setup exits otherwise;
-# a release up to v2.0.0 has none and passes with a warning.
+# a release up to v2.0.0 has none and passes with a warning. With HOOKS_TAG in
+# .claude/template.lock, which `claude-hooks template-sync` writes, that release is fetched in
+# place of the latest one, its binary must have the lock's hash, and another one installed is
+# replaced.
 # Run in the main checkout, it ends by printing the lead and workers shell functions; with
 # --shortcuts it writes them to .claude/bin/shortcuts.sh and sources that file from your shell's
 # startup file, once. From the main checkout it also prints the claudeMdExcludes line while
@@ -66,9 +69,20 @@ current() {
 have=0
 current "$BIN" || have=$?
 # Release assets are named by `uname -s` lowercased and `uname -m`.
-ASSET="claude-hooks-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+PLATFORM="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+ASSET="claude-hooks-$PLATFORM"
+# The release `claude-hooks template-sync` pinned, and its hash for this platform.
+locked() { [ ! -f .claude/template.lock ] || sed -n "s/^$1=//p" .claude/template.lock; }
+tag=$(locked HOOKS_TAG)
+pin=$(locked "HOOKS_SHA256_$PLATFORM")
+# 1 when the lock pins a binary for this platform and the installed one is another.
+stale=0
+if [ -n "$tag" ] && [ -n "$pin" ] && [ -f "$BIN" ] && [ "$($HASH <"$BIN" | cut -d' ' -f1)" != "$pin" ]; then
+  stale=1
+fi
 # Exit unless SHA256SUMS at $1, a release's download URL ending in its tag, lists $BIN.part; a
-# release up to v2.0.0 has none and passes with a warning.
+# release up to v2.0.0 has none and passes with a warning. With a tag in the lock, $BIN.part must
+# have the lock's hash too.
 listed() {
   local sums why="" want
   want=$($HASH <"$BIN.part" | cut -d' ' -f1)
@@ -89,12 +103,15 @@ listed() {
       *) echo "$sums" >&2; why="could not fetch SHA256SUMS" ;;
     esac
   fi
+  if [ -z "$why" ] && [ -n "$tag" ] && [ "$want" != "$pin" ]; then
+    why="$ASSET does not match .claude/template.lock"
+  fi
   [ -z "$why" ] && return
   rm -f "$BIN.part"
   echo "Error: $why at $1: refusing the download, $BIN is unchanged" >&2
   exit 1
 }
-if [ "$have" -ne 0 ]; then
+if [ "$have" -ne 0 ] || [ "$stale" -eq 1 ]; then
   mkdir -p .claude/bin
   from=${HOOKS_RELEASE_URL:?set in .claude/project.env}
   error=
@@ -102,7 +119,9 @@ if [ "$have" -ne 0 ]; then
   case $from in
     */latest/download)
       releases=${from%/latest/download}
-      if latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest" 2>&1); then
+      if [ -n "$tag" ]; then
+        from=$releases/download/$tag
+      elif latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest" 2>&1); then
         from=$releases/download/${latest##*/}
       else
         error=$latest
@@ -114,7 +133,8 @@ if [ "$have" -ne 0 ]; then
     chmod +x "$BIN.part"
     got=0
     current "$BIN.part" || got=$?
-    if [ "$got" -lt "$have" ]; then
+    # A pinned binary as current as the installed one replaces it when they differ.
+    if [ "$got" -lt $((have + stale)) ]; then
       mv "$BIN.part" "$BIN"
       have=$got
       echo "Fetched $ASSET into $BIN"

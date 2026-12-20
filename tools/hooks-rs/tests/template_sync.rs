@@ -1,5 +1,5 @@
 mod common;
-use common::{git, hook, run, write, Output, TempDir};
+use common::{executable, git, hook, path_with, run, write, Output, TempDir};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -734,4 +734,103 @@ fn a_repository_that_cannot_be_pinned_is_not_synced() {
 
     assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
     assert_eq!(repo.read("tools/a").as_deref(), Some("a\n"));
+}
+
+/// Logs the URL, its last argument, and answers with `$T/sums`, else fails saying `$T/error`.
+const CURL: &str = r#"#!/bin/sh
+for url; do :; done
+echo "$url" >>"$T/curl.log"
+cat "$T/sums" 2>/dev/null && exit 0
+cat "$T/error" >&2
+exit 22
+"#;
+
+impl Fixture {
+    /// Give the copy a release URL, and put a fake curl where `sync_releases` finds it.
+    fn take_releases(&self) {
+        executable(&self.dir.path().join("bin/curl"), CURL);
+        let env = self.copy.join(".claude/project.env");
+        let mut text = std::fs::read_to_string(&env).unwrap();
+        text.push_str("HOOKS_RELEASE_URL=https://releases.example/releases/latest/download\n");
+        write(&env, &text);
+        commit(&self.copy);
+    }
+
+    fn sync_releases(&self, tag: &str) -> Output {
+        let mut command = self.command(tag);
+        command
+            .env("PATH", path_with(&[&self.dir.path().join("bin")]))
+            .env("T", self.dir.path());
+        run(command.current_dir(&self.copy), "")
+    }
+}
+
+#[test]
+fn the_lock_pins_the_newest_release_the_template_commit_contains() {
+    let repo = fixture("sync-release", &[("tools/a", "a\n")]);
+    repo.take_releases();
+    // A lightweight tag, a newer annotated one, and one after the commit synced to.
+    commit(&repo.template);
+    git(&repo.template, &["tag", "v1.9.0"]);
+    commit(&repo.template);
+    git(&repo.template, &["tag", "-a", "-m", "v1.10.0", "v1.10.0"]);
+    repo.release();
+    commit(&repo.template);
+    git(&repo.template, &["tag", "v2.0.0"]);
+    let (arm, x86) = ("a".repeat(64), "b".repeat(64));
+    write(
+        &repo.dir.path().join("sums"),
+        &format!(
+            "{arm}  claude-hooks-darwin-arm64\n{x86} *claude-hooks-linux-x86_64\n\
+             {arm}  notes.txt\nshort  claude-hooks-linux-aarch64\n"
+        ),
+    );
+
+    ok(&repo.sync_releases("template-v2"));
+
+    let id = said(&repo.template, &["rev-parse", "template-v2^{commit}"]);
+    let lock = format!(
+        "TEMPLATE_TAG=template-v2\nTEMPLATE_COMMIT={id}\nHOOKS_TAG=v1.10.0\n\
+         HOOKS_SHA256_darwin-arm64={arm}\nHOOKS_SHA256_linux-x86_64={x86}\n"
+    );
+    assert_eq!(repo.read(".claude/template.lock"), Some(lock));
+    let asked = std::fs::read_to_string(repo.dir.path().join("curl.log")).unwrap();
+    assert_eq!(
+        asked,
+        "https://releases.example/releases/download/v1.10.0/SHA256SUMS\n"
+    );
+}
+
+#[test]
+fn a_release_it_cannot_check_is_not_pinned() {
+    let repo = fixture("sync-unpinned", &[("tools/a", "a\n")]);
+    repo.take_releases();
+    git(&repo.template, &["tag", "v1.0.0"]);
+    write(&repo.template.join("tools/a"), "b\n");
+    repo.release();
+    let error = repo.dir.path().join("error");
+
+    write(
+        &error,
+        "curl: (6) Could not resolve host: releases.example\n",
+    );
+    let out = repo.sync_releases("template-v2");
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("could not fetch"), "{}", out.stderr);
+    assert_eq!(said(&repo.copy, &["status", "--porcelain"]), "");
+
+    let unpinned = |why: &str| {
+        let out = repo.sync_releases("template-v2");
+        ok(&out);
+        assert!(out.stderr.contains(why), "{why}: {}", out.stderr);
+        let lock = repo.read(".claude/template.lock").unwrap();
+        assert!(!lock.contains("HOOKS_"), "{why}: {lock}");
+        commit(&repo.copy);
+    };
+    write(&error, "curl: (22) The requested URL returned error: 404\n");
+    unpinned("release v1.0.0 has no SHA256SUMS");
+    write(&repo.dir.path().join("sums"), "nothing here\n");
+    unpinned("lists no claude-hooks binary");
+    git(&repo.template, &["tag", "-d", "v1.0.0"]);
+    unpinned("no vX.Y.Z tag");
 }
