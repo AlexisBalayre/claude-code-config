@@ -1,0 +1,229 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T19:14:08.656Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50667052597",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50667052597",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ecc07b6e0a2c8f170dfcb2e79aaddea03312d556",
+  "source": "pr",
+  "pr_number": 462,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "224-232",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "non-idempotent-rerun-push",
+      "description": "\"Re-run failed jobs\" on `open-pr` can never succeed once the first attempt has pushed. The branch name is `feature/review-retro-$GITHUB_RUN_ID`, which stays the same on every attempt, and the re-run's new commit is rejected as non-fast-forward.",
+      "body": "**A re-run of `open-pr` cannot succeed once the first attempt has pushed.**\n\nThe step pushes first and opens the PR second, and the branch name comes only from the run id:\n\n```sh\nbranch=\"feature/review-retro-$GITHUB_RUN_ID\"\n...\ngit -c user.name=... commit -q -m \"$title\"\ngit push origin \"HEAD:refs/heads/$branch\"\n...\ngh pr create --repo \"$GITHUB_REPOSITORY\" --base \"$DEFAULT_BRANCH\" --head \"$branch\" \\\n```\n\nSuppose the push succeeds and `gh pr create` then fails, from a transient API error, a timeout, or the \"Allow GitHub Actions to create and approve pull requests\" setting the header names being off. The natural fix is \"Re-run failed jobs\". `GITHUB_RUN_ID` does not change across attempts, so the re-run applies the same patch to the same SHA and commits again. The new commit gets new author and committer dates, so it is a sibling of the commit already pushed, not a descendant. The plain `git push` (L229) is then rejected as non-fast-forward, and the test rightly forbids `--force`.\n\nWhere it reaches:\n- **Every re-run fails** with a git error that hides the real cause.\n- **The run stays `failure`.** The gate's `ran` counts only successful runs (`gh run list ... --status success`, L62-63), and no tagged PR exists to move `since` (L56-60). So the next Monday or dispatch calls the model again on the same evidence and pushes another branch.\n- **`feature/review-retro-<id>` is left behind.** Nothing cleans it up.\n\nTwo fixes would work:\n- Add the attempt to the branch name: `feature/review-retro-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT`. The test at L250-270 then needs `GITHUB_RUN_ATTEMPT` set and the new name expected.\n- Make the commit reproducible: pin `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` to the checked-out commit's date. The re-run's push then reports \"Everything up-to-date\" and `gh pr create` goes ahead.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ecc07b6e0a2c8f170dfcb2e79aaddea03312d556/.github/workflows/review-retro.yml#L224-L232",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "219",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-outside-path-guard",
+      "description": "Test adequacy: the outside-path guard `grep -vE '^(plugins|tools)/review/'` has a mutant the suite passes.",
+      "body": "**Test adequacy: the suite passes a weakened outside-path guard.**\n\nThis grep is the only check between the model's patch and `git push` with `contents: write`:\n\n```sh\noutside=$(git diff --cached --name-only --no-renames | grep -vE '^(plugins|tools)/review/' || true)\n```\n\nThe refusal cases in `tools/review/test/integration/review-retro-workflow.test.ts` (L273-288) use only `.github/workflows/a.yml`, `docs/plugins/review/a.md`, and a rename out of `.github/`. Two mutants pass all of them:\n- `'^(plugins|tools)/'` (prefix widened)\n- `'^(plugins|tools)/review'` (trailing slash dropped)\n\nEach would let `plugins/other/a.md` or `tools/reviewer/a.ts` through to the push. No other test in the repo covers this workflow.\n\nAdd the two sibling-directory cases to the existing `it.each`:\n\n```ts\nit.each([\".github/workflows/a.yml\", \"docs/plugins/review/a.md\", \"tools/reviewer/a.ts\", \"plugins/other/a.md\"])(\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ecc07b6e0a2c8f170dfcb2e79aaddea03312d556/.github/workflows/review-retro.yml#L219-L223",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "20-23",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-pipefail-default",
+      "description": "Test adequacy: `defaults.run.shell: bash` is never asserted, and the harness hard-codes `bash -eo pipefail`.",
+      "body": "**Test adequacy: nothing pins the pipefail the gate relies on.**\n\nThe workflow sets `shell: bash` so that a failed `gh` does not read as \"no retro yet\":\n\n```yaml\ndefaults:\n  run:\n    # pipefail, which the default shell leaves off: a failed `gh` must not read as \"no retro yet\".\n    shell: bash\n```\n\nThe test harness (`review-retro-workflow.test.ts` L99) always runs scripts with `spawnSync(\"bash\", [\"-eo\", \"pipefail\", \"-c\", ...])`. No test asserts the `defaults` block, and the `gh` stub is never made to fail. Delete the block and every test still passes, while GitHub falls back to `bash -e {0}`. A failing `gh pr list` then gives `jq` empty input: `since` and `open` come out empty, the `[ \"$open\" -eq 0 ]` test errors inside the `if`, and the gate silently writes `run=false` when it should fail the step.\n\nEither of these closes the gap:\n\n```ts\nit(\"runs its steps under pipefail\", () => {\n  expect(CODE).toMatch(/^defaults:\\n {2}run:\\n {4}shell: bash\\n/m);\n});\n```\n\nor add a failure mode to the `gh` stub and assert the gate step exits non-zero when `gh pr list` fails.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/ecc07b6e0a2c8f170dfcb2e79aaddea03312d556/.github/workflows/review-retro.yml#L20-L23",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "101-105",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "evidence-window-gap",
+      "description": "The evidence window starts one hour before the last retro PR's `createdAt`. If more than an hour passes between a retro reading the records and opening its PR (a hand-run retro walked through with the user, or a late successful `open-pr` re-run), records committed in that gap fall into no later window. Recording when the evidence was read, for example the newest record's time in the PR body, would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "56-58, 107-110",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "search-unsorted-limit",
+      "description": "`gh pr list --search 'review-retro in:title' --limit 100` asks for no sort order, so GitHub ranks by relevance. Once more than 100 PRs match, the gate can miss the newest or an open retro PR and the evidence ledger can drop old retros. Adding `sort:created-desc` to both searches keeps the newest 100.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "143-146",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-skill-path-and-title-shape",
+      "description": "The prompt offers `plugins/review/skills/review-retro/SKILL.md` as a skill location, but no such file exists on HEAD; only `.claude/skills/review-retro/SKILL.md` does. The workflow also titles PRs `chore(review): <summary> [review-retro]`, while the skill (line 39) describes `[review-retro] <short summary>`. Nothing breaks, because both readers match with `contains`, but the two disagree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": "113-117",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-since-output",
+      "description": "The gate test reads only the `run` output and never `since`, so a gate that writes the wrong `since` (which sets the evidence cutoff) passes. Assert `since` in the \"a record newer than both\" row.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": "82-83",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-gh-stub-filters",
+      "description": "The `gh` stub ignores `--branch`, `--workflow`, `--search` and `--repo`, despite its comment about checking \"the two filters asked for here\". Dropping `--branch \"$DEFAULT_BRANCH\"` from `gh run list` would let a run on another branch date the retro, and no test would fail.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": "113-135",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-gate-boundary",
+      "description": "No gate row has a record time equal to the last retro PR's `createdAt` or the last run, so changing `-gt` to `-ge` passes. Add an equality row that expects `run=false`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": "190-205",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-diff-pathspec",
+      "description": "The \"Take the diff\" test edits only `tools/review/a.ts`, so dropping `plugins/review` from `git add -A -- plugins/review tools/review` passes. Also edit a `plugins/review` file and assert the patch contains it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": null,
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-job-wiring",
+      "description": "No test checks the wiring between jobs: the `since` and `run` outputs, the `review-retro` artifact name on upload and download, the patch path, `VERDICT` from `needs.retro.outputs.verdict`, or the `open-pr` condition. A typo in any of them passes, and a cheap string pin would catch it. The suite also never tests a multi-line `summary` or a duplicate `pr_number`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": "14-40",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-helpers",
+      "description": "`script()`, `GIT_ENV`, `git()` and `write()` re-implement the helpers in `reusable-workflow.test.ts` (L17-28). Moving them into one shared test helper would save about 15 lines net (-22 +7), at the cost of changing one file's `git()` call sites.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "246-250",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "readme-workflow-tree-incomplete",
+      "description": "The README's `.github/workflows/` tree lists only `claude-code-review.yml` and `quality.yml`, so it now leaves out `review-retro.yml`, as it already left out `review-tooling.yml`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "227-229",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "`open-pr` pushes an unsigned commit made on the runner. This same repository's metrics job says a verified-signatures ruleset rejects exactly that kind of commit.",
+      "refutation": "The only evidence is the comment at claude-code-review.yml L882-887 on the step that writes `ci/review-metrics`, and it names no branch pattern. No doc, hook or workflow in the repo says the verified-signatures ruleset covers `feature/*`, and no other workflow pushes to a feature branch. Commit signing elsewhere in the repo is optional (`worker-merge.md` signs only when `commit.gpgsign` is true). So the mechanism for `feature/review-retro-*` is unproven. The author may still want to check the ruleset's branch scope before the first run."
+    }
+  ],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.0469514,
+  "duration_ms": 505827,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 24480,
+    "cache_read": 360662,
+    "cache_creation": 71223,
+    "total": 456379
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 128,
+      "output": 119463,
+      "cache_read": 2139938,
+      "cache_creation": 296739,
+      "cost_usd": 4.5151236
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 19281,
+      "cache_read": 455038,
+      "cache_creation": 117364,
+      "cost_usd": 0.5318278000000001
+    }
+  ],
+  "permission_denials": []
+}
