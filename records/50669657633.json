@@ -1,0 +1,184 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T19:39:24.447Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50669657633",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50669657633",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5174730389fdf31b58d71e121982ad614fd5f278",
+  "source": "pr",
+  "pr_number": 464,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "336-358, 110-131",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "read-root-missing-path-bypass",
+      "description": "For a file that does not exist yet, the hook judges the read only by the deepest folder that does exist. So under a root, neither the hidden-name check nor the credential-path check sees the missing part of the path. `read_only` accepts any `tail` option, which means `tail -F <root>/proj/.env` is allowed with no grant and prints the file once it is created.",
+      "body": "**The PR's guarantee holds only for paths that exist when the hook runs.** The PR says that under a root, a name the sandbox hides (`.env*`, `credentials*`, ...), the credential paths the launch denies and every `WORKER_ALLOWED_READS` path still take the grant route.\n\n**How a missing path gets through:**\n- `readable` resolves `found`, the deepest ancestor that exists, and `real` is that ancestor with its links resolved. Only `real` goes to `Roots::hold`, so the hidden-name regex and the store prefix check never see the missing tail.\n- `own()` is gated by `found == path`. `shared()` is not:\n  ```rust\n  let shared = || roots.is_some_and(|roots| roots.hold(&real));\n  same_to_all(path) && !climbs && !linked && (inside || shared() || found == path && own())\n  ```\n- `Roots::new` keeps a store only if it resolves now (`.filter_map(real)`, which uses `canonicalize().ok()`). A store or reopened path that is missing when the hook runs is left out of `stores` entirely.\n- `\"tail\" | ... => true` (L437) lets `tail -F` and `tail --follow=name --retry` through. Both wait for the file to appear and then print it. Nothing checks the Bash tool's `run_in_background`.\n\n**Paths this reaches:**\n1. `tail -F ~/code/shared/.env` while that `.env` is missing. The launch denies `.env*` only at the top of the main checkout and of `.worktrees/*` (`worker_launch.rs` ~L869-876), so the sandbox does not hide this file. Once someone creates it, the worker reads it with no grant. The same holds for `credentials*` and `secrets.*.env`.\n2. With root `~/` and `WORKER_ALLOWED_READS=\"~/.config/gh/hosts.yml\"` (the `project.env` example), suppose `~/.config/gh` does not exist yet. Then the hook drops it from `stores` and allows `tail -F ~/.config/gh/hosts.yml`. After `gh auth login`, the sandbox's `allowRead` lets the worker read the token.\n\n**Fix:** allow a root path only when it exists. `cat {tmp}/outside/missing.rs` in `a_read_of_a_file_in_a_read_root_is_allowed` then moves to the grant-route test.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5174730389fdf31b58d71e121982ad614fd5f278/tools/hooks-rs/src/worker_reads.rs#L336-L358",
+      "suggestion": "    let shared = || found == path && roots.is_some_and(|roots| roots.hold(&real));"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "123-131",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "read-root-stores-drift-from-launch",
+      "description": "Under a root, the hook refuses only `denied_reads()`, but the launch denies more than that. The `WORKER_MCP_CONFIG` file (which can hold tokens) and its link target, `{work}/launch` and `{work}/private` are never refused by the hook. For the MCP file, the only remaining guard is a sandbox deny on a single file, which the launch's own comment says a rename over the file removes on Linux.",
+      "body": "**The docs promise more than the hook checks.** The `security-model.md` row and `worker-permission.md` say a read root still refuses \"the credential paths the launch denies\". `Roots::new` builds `stores` from `denied_reads()` plus `WORKER_ALLOWED_READS` only:\n```rust\nmatch (!unnamed && !open.is_empty()).then(denied_reads) {\n    Some(Ok(denied)) => Roots {\n        open,\n        stores: denied\n```\n\n**What the launch adds before it writes the sandbox and `Read` denies** (`worker_launch.rs` L866-868):\n```rust\ndenied_reads.extend([format!(\"{work}/private\"), format!(\"{work}/launch\")]);\ndenied_reads.extend(mcp_files);\n```\n\n**Why the MCP file is exposed:**\n- `mcp_files` holds the `WORKER_MCP_CONFIG` file, which the launch says \"can hold tokens\", plus its link target.\n- A broad root covers it. The PR's own tests use `~/` as a root.\n- Before this PR, a read of that file took the grant route.\n- Now the sandbox's deny on that one file is the only guard left. The launch says that deny is removed from a running worker on Linux by a rename over the file (L862-865). Once an editor's atomic save or the lead rewrites the config, `cat <mcp file>` gets the tokens with no grant.\n\n`{work}/private` and `{work}/launch` are denied as whole directories, so the sandbox still covers them; only the MCP file and its target are actually exposed.\n\n**Fix:** have one function in `worker_launch.rs` build the full deny list, called by both the launch and `Roots::new`, or add the MCP config file and its target to `stores`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5174730389fdf31b58d71e121982ad614fd5f278/tools/hooks-rs/src/worker_reads.rs#L123-L131",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "884-886",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-case-folded-store",
+      "description": "Test adequacy: the case-folded store check (`folded(path).starts_with(folded(store))`) is asserted only behind `if cfg!(target_os = \"macos\")`; on Linux CI, a mutant replacing it with plain `path.starts_with(store)` passes every test.",
+      "body": "**On Linux CI, no test fails if the case-folded store check is broken.** The check is `worker_reads.rs` L143 and L153-156:\n```rust\nlet folded = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());\n...\n.any(|store| folded(path).starts_with(folded(store)))\n```\n\nThe only assertion that needs the fold is behind `if cfg!(target_os = \"macos\")`, and `hooks-rs.yml` runs tests on `ubuntu-24.04` only. A mutant that uses plain `path.starts_with(store)` passes every test.\n\n**Test that works on both systems:** the test already writes `home/.ssh/id_ed25519`, so the `~/.ssh` store resolves.\n- On a case-sensitive filesystem, `home/.SSH` is a separate directory. Only the fold refuses it, so this test kills the mutant on Linux.\n- On macOS, `.SSH` is the same directory as `.ssh`, and the call is still refused.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5174730389fdf31b58d71e121982ad614fd5f278/tools/hooks-rs/tests/worker_permission_reads.rs#L884-L886",
+      "suggestion": "    rooted.write(\"home/.SSH/id_ed25519\");\n    rooted.assert_grant_route(&[\"cat {tmp}/home/.SSH/id_ed25519\"]);"
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "790-812",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-helper",
+      "description": "`Rooted::assert_allowed` and `Rooted::assert_grant_route` copy `Reads::assert_allowed` and `Reads::assert_grant_route` (lines 38-61) line for line; the only difference is that `self.ask` resolves to `Rooted::ask`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "357-358",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "read-root-ls-recursion",
+      "description": "A read root checks only the operands a call names, and `ls` accepts every option. So `ls -R <root>` lists directories nobody named, including the inside of a hidden-named directory under the root (`<root>/sub/credentials/`). `ls -RL` follows a link out of the root even though `ls <root>/link` is refused. Only names and metadata leak, never contents. Like `grep -r`, which `searches()` already refuses, `-R`/`--recursive` and `-L`/`--dereference` could be refused when an operand passes only through a root.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "140-141",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "In the `Roots::hold` doc comment, \"in any letter case\" reads as if it covered the root match too. That match is case-sensitive (`path.strip_prefix(top)`). Only the store check and the hidden-name check fold case. Say so, so no reader assumes `/Root` matches `/root`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "923-932",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-bare-tilde-root",
+      "description": "The `\"/nowhere-to-be-found ~\"` case does not show that a bare `~` root is dropped. `home/` is never created, and the command reads `outside/b.rs`, which is outside HOME anyway. A test with root `~` that writes `home/notes` and asserts `cat {tmp}/home/notes` takes the grant route would pin it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "148-152",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-hidden-name-above-root",
+      "description": "The hidden-name check runs only below the root (`rest` after `strip_prefix(top)`), so a hidden-looking component in the root path itself (e.g. root `{tmp}/.env.d/pub`) is ignored by design. No test pins this, so a mutant that matches the whole path passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_reads.rs",
+      "line": "757",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-use-closure-param",
+      "description": "`Rooted::new` takes `value: impl Fn(&str) -> String`, but six of its eight callers ignore the argument. Taking a `&str` and substituting `{tmp}`, as `ask` already does, would remove the closure and the canonicalize/display plumbing.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "144-146",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "regex-rebuilt-per-call",
+      "description": "`Roots::hold` recompiles `Regex::new(&format!(\"(?i){}\", hidden_pattern()))` for every operand and directory, though the pattern is a fixed string. Compiling it once in `Roots::new` would also remove the unreachable `else { return false }` branch. Alternatively, `#[derive(Default)]` could replace the empty-`Roots` literal at lines 133-136; take one shape or the other.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.420147500000001,
+  "duration_ms": 575111,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 19314,
+    "cache_read": 374658,
+    "cache_creation": 71668,
+    "total": 465654
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 130,
+      "output": 117831,
+      "cache_read": 2564096,
+      "cache_creation": 343412,
+      "cost_usd": 4.802023199999999
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 18518,
+      "cache_read": 406578,
+      "cache_creation": 156873,
+      "cost_usd": 0.6181243000000001
+    }
+  ],
+  "permission_denials": []
+}
