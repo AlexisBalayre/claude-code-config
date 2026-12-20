@@ -79,7 +79,8 @@ delivery guarantee (a dead run still posts "not reviewed").
 The deterministic half lives in **[`tools/review/`](tools/review/)** (preflight, schema,
 poster, metrics — with the design and threat model in its README); each run's record is
 appended to a `ci/review-metrics` orphan branch that the `/review-retro` skill mines to
-improve the pipeline itself.
+improve the pipeline itself, by hand or weekly from
+[`review-retro.yml`](.github/workflows/review-retro.yml), which only opens a PR.
 
 A repository that did not copy the template can call the workflow from its own: see
 [Use the CI review from another repository](docs/how-to/use-the-ci-review.md).
