@@ -1,0 +1,223 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T20:11:46.190Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50673256099",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50673256099",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3aabbe5876350ba874d40d8fac4d2e6658b1219b",
+  "source": "pr",
+  "pr_number": 459,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "289-297",
+      "description": "A full round that ends with no verdict (usage limit, failed step, failed preflight) still writes the comment as a full pass. Its 'Not reviewed' body replaces the `<!-- full-pass -->` block, so the last real verdict's unanchored important findings and minor sections disappear from the PR. Before this PR, that round's headed review stayed in the timeline.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/test/integration/single-summary-comment.test.ts",
+      "line": "184-188",
+      "description": "Test adequacy: the `postEach` fallback is not covered where the batch review is refused but some individual comments are accepted. The only run of that path uses `refuse = \"pulls/1/(reviews|comments)\"`, so `accepted` is always 0 and `rejected` is always the full list. In `post-review.script.ts`, `({ accepted, rejected } = postEach(...))`, `posted = accepted` and `bodyLines(summary, noVerdict, [...unanchored, ...rejected], accepted, ...)` are all unpinned for `accepted > 0`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "62, 71",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "visible-round-label-undercounts",
+      "description": "The summary comment's visible 'Round N' comes only from the previous comment's record (`previousRound(previous ?? \"\") + 1`) and leaves out headed reviews, which ready-check/board add. A PR open at merge time with old headed reviews, or any PR where one round fell back to a headed review because the comment write failed, shows a lower 'Round N' in the comment than the `rN` board and ready-check print. The underlying count is still right. Drop the number from the visible `<sub>` line, or word it as rounds since the comment was created.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "78-80",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "carried-full-pass-unlabelled",
+      "description": "On a partial or no-verdict round, the carried `<!-- full-pass -->` block is rendered right after the `### Latest pass (...)` lines with no heading of its own, because HTML comments don't render. Readers see two verdicts under one heading, and nothing marks the second one as the last full (merge) verdict. Add a heading such as `### Last full pass` before the carried block.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "433-435",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "round-double-count-on-applied-failed-write",
+      "description": "`round_count = rounds.len() + max(record)` assumes a round leaves either a record or a headed review, never both. GitHub sometimes applies a POST/PATCH and still returns a 5xx or drops the connection. When that happens, `writeSummary` throws, the poster also posts the headed fallback review, and ready-check/board count that round twice. The next round builds on that record, so the extra round stays in the count for good. Only the count is affected; freshness is not, because both carry the same sha.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "224-274",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "board-review-none-on-head-state-failure",
+      "description": "Rounds now come mostly from the summary comment, and only the `HEAD_STATE` query reads it. When `head_state` fails (a transient GraphQL error or a rate limit) and `pr view --json reviews` succeeds, `board` shows `review none` or an undercounted `rN` for a PR that has had rounds. It also hides `REVIEW UNSEEN`, while the ci and ready columns next to it correctly say `unknown`. Return `review unknown` when `state.is_err()`, as the `ci` and `word` matches already do.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/single-summary-comment.test.ts",
+      "line": "170-183",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-chained-non-full-rounds",
+      "description": "Test adequacy: no test runs a no-verdict round followed by a partial round. Every non-full test starts from the hand-written `earlier` full-pass body, so the suite would pass if the carried `<!-- full-pass -->` region stopped surviving a second non-full round. Add: `const noVerdict = post({ REVIEW_STEP_OUTCOME: \"failure\" }, [earlier]).edited[0]; const run = post({ REVIEW_PARTIAL: \"true\" }, [{ id: 7, body: noVerdict }]);` and assert the full-pass region is kept and the round is 3.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "298",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "summary-body-no-size-cap",
+      "description": "The summary body (the round's `bodyLines` plus a carried full-pass block) has no size cap. A partial round over a large prior verdict could exceed GitHub's 65536-character comment limit. The POST/PATCH would then be refused and the poster would fall back to a headed review. That fallback is tested only with a small body. Whether `bodyLines` already caps its own output was not checked.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "553",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-ready-check-comment",
+      "description": "The comment 'CI keeps a verdict on a head it posts no review on' is stale. A round now leaves its verdict in the summary comment, and the PR already reworded the same sentence in ready-check.md to 'a head it runs no round on' but left this Rust comment unchanged.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "551",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-no-review-failure-text",
+      "description": "The failure text 'the review bot has posted no review' is now misleading. The bot normally writes a summary comment and posts no review, and this message appears when neither a round record nor a headed review was found. The forged-record test in tools/hooks-rs/tests/ready_check.rs pins the string, so a reword must update both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/single-summary-comment.test.ts",
+      "line": "170-183",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-non-full-round-tests",
+      "description": "'keeps the last full verdict through a partial pass' and '...through a round with no verdict' differ only in their env. They share the fixture, the full-pass assertion and the round-2 assertion, so they can be folded into one `it.each([[\"partial\", { REVIEW_PARTIAL: \"true\" }, \"partial\"], [\"no verdict\", { REVIEW_STEP_OUTCOME: \"failure\" }, \"no verdict\"]])` that also asserts the heading. Delta about -6 +2.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/single-summary-comment.test.ts",
+      "line": "131-137, 151-154",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "overlapping-summary-tests",
+      "description": "Two tests overlap with others. 'is edited by a later round' (131-137) is covered by the 'newest' and partial-pass tests, except for its `not.toContain(\"the last full verdict\")` assertion, which could move into the 'newest' test. 'keeps a full verdict it wrote itself through a partial pass' (151-154) repeats the partial-keep path, and the fixture test already pins the format. Delta about -9 +1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "61-79",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "nullable-previous-param",
+      "description": "`summaryBody(previous: string | null, ...)` applies `previous ?? \"\"` twice, and its caller in post-review.script.ts passes `previous?.body ?? null`. Typing the parameter as `string` and passing `previous?.body ?? \"\"` removes both coercions and the null case from the signature.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "For the security (slice 1) and simplicity reviewers, `git diff <merge_base>..HEAD -- <path>` failed at sandbox setup: bwrap could not find `.git/config.worktree.lock`. Both fell back to `gh pr diff 459` and to reading the HEAD files. Simplicity said it could not tell which lines of post-review.script.ts were new."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer read neither docs/conventions/core.md, testing.md nor the ADRs. It cited §Comments from the summary in AGENTS.md, so its two nits rest on paraphrase rather than the doc's own text. It also read the PR's ready-check.md only through the diff hunk."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.7726842000000005,
+  "duration_ms": 419840,
+  "num_turns": 19,
+  "tokens": {
+    "input": 12,
+    "output": 19064,
+    "cache_read": 303173,
+    "cache_creation": 67605,
+    "total": 389854
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 228,
+      "output": 106930,
+      "cache_read": 5400976,
+      "cache_creation": 398401,
+      "cost_usd": 5.4145272
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 8705,
+      "cache_read": 264780,
+      "cache_creation": 97818,
+      "cost_usd": 0.35815700000000006
+    }
+  ],
+  "permission_denials": []
+}
