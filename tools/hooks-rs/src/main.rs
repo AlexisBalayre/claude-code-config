@@ -37,6 +37,7 @@ mod quality_checks;
 mod ready_check;
 mod remove_path;
 mod rule_audit;
+mod scheduled_run;
 mod session;
 mod source_check;
 mod stamp;
@@ -89,6 +90,7 @@ fn main() {
         "audit-round" => audit_round::run(rest),
         "rule-audit" => rule_audit::run(rest),
         "cost-retro" => cost_retro::run(rest),
+        "scheduled-run" => scheduled_run::run(rest),
         "check-agent-config" => check_agent_config::run(rest),
         "check-dashes" => check_dashes::run(rest),
         "check-plugins" => check_plugins::run(rest),
