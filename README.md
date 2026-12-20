@@ -155,6 +155,8 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    git clone https://github.com/AlexisBalayre/claude-code-config.git
    cd claude-code-config
    cp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/
+   # the hooks crate builds its worker templates, and the lead finds its board, in these two plugins
+   mkdir -p ../your-repo/plugins && cp -R plugins/guards plugins/lead-board ../your-repo/plugins/
    # optional: the CI review pipeline
    cp -R .github tools ../your-repo/
    ```

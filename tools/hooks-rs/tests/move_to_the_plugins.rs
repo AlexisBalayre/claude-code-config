@@ -13,10 +13,12 @@ fn read(path: &str) -> String {
         .unwrap_or_else(|error| panic!("read {path}: {error}"))
 }
 
-/// A `cp -R` copy takes `.claude/`, `docs/` and `tools/` but not `plugins/` or the shipped list:
-/// there is nothing to compare, so the tests skip.
+/// The README Quickstart's `cp -R` copy takes `plugins/guards` and `plugins/lead-board` but not
+/// the other plugins or `.claude-plugin/shipped.txt`: with no shipped list there is nothing to
+/// compare, so the tests skip.
 fn is_a_copy() -> bool {
     !root().join("plugins/guards/PIN").is_file()
+        || !root().join(".claude-plugin/shipped.txt").is_file()
 }
 
 /// The shipped list's component lines: a `held <plugin>` line names a plugin, not a component.

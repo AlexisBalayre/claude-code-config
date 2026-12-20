@@ -31,8 +31,13 @@ fn hooks_of(path: &str) -> Vec<(String, Option<String>, Value)> {
 const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
 
 /// Three kinds of tree hold these tests:
-/// - a `cp -R` copy takes `.claude/`, `docs/` and `tools/` but not `plugins/`: it has no plugin
-///   to check, so both tests skip (no `plugins/guards/PIN`);
+/// - a tree with no `plugins/guards/PIN`, such as one that holds the plugins only under
+///   `vendor/claude-code-config/`, has no plugin to check, so both tests skip;
+/// - a copy made by the README Quickstart's `cp -R` takes `.claude/`, `docs/`, `tools/`,
+///   `plugins/guards` and `plugins/lead-board` (the hooks crate's build script needs the first
+///   plugin's worker templates, and the lead finds its board in the second), but not `.git`: it
+///   has no release tags, and its `origin` is its owner's repository, or none. The pinned-commands
+///   test skips there on the missing tag, and the hooks-match test skips on a foreign `origin`;
 /// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
 ///   the settings hooks and it has no release tags, so both tests skip there too, which the
 ///   `origin` remote tells;
@@ -58,6 +63,25 @@ fn origin_is_the_template_or_absent() -> bool {
     let url = url.strip_suffix(".git").unwrap_or(url);
     url.ends_with(&format!("github.com/{TEMPLATE}"))
         || url.ends_with(&format!("github.com:{TEMPLATE}"))
+}
+
+/// The build script panics without `plugins/guards/worker`, and the lead starts with no board
+/// without `plugins/lead-board`: the Quickstart's copy must take both, or its tree does not build.
+#[test]
+fn the_quickstart_copies_the_plugins_the_crate_needs() {
+    let Ok(readme) = std::fs::read_to_string(root().join("README.md")) else {
+        return;
+    };
+    let copy = readme
+        .lines()
+        .find(|line| line.contains("cp -R plugins/"))
+        .expect("the README Quickstart has a `cp -R plugins/...` line");
+    for plugin in ["guards", "lead-board"] {
+        assert!(
+            copy.contains(&format!("plugins/{plugin} ")),
+            "the README Quickstart's copy does not take plugins/{plugin}: {copy}"
+        );
+    }
 }
 
 #[test]
