@@ -1,0 +1,153 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T20:08:49.121Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50673238418",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50673238418",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ab64b2701798efcf0de3b0e988c440bbf71c11e9",
+  "source": "pr",
+  "pr_number": 465,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "107-109, 120-131",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "lock-tag-applied-to-other-release-url",
+      "description": "The tag only changes the download URL when `HOOKS_RELEASE_URL` ends in `/latest/download`, but the hash check applies whenever the lock has `HOOKS_TAG`. If the URL changes after a sync, or a worktree's `project.env` differs from the main checkout's (which `hooks_pin` reads through `Config::load_main`), setup downloads from the other URL and refuses anything but the pinned binary. A missing binary then makes setup exit 1, and the cargo build fallback never runs. Possible fix: clear `tag` in the `case $from in` block when the URL doesn't end in `/latest/download`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "76-78, 123-124",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unvalidated-lock-tag-in-url",
+      "description": "setup.sh puts the lock's `HOOKS_TAG` straight into the download URL without checking its characters. An edited lock (for example `v1.0.0/../../../evil/repo/releases/download/v1`, which curl normalizes, plus a matching hash line) could fetch and run a binary from another repository on the same host. `plugins/guards/scripts/claude-hooks-setup` does check its tag. Checking the tag against the `vN.N.N` form that template-sync writes would close this whole class.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "80-83, 145-149",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "pinned-refetch-when-local-build-current",
+      "description": "When the installed binary is a current local build (`have=0`) and the pinned release is not current for this checkout (`got=1`), every `bash setup.sh` run sets `stale=1` again. It then downloads the pinned asset and its SHA256SUMS and throws both away, and prints a curl error when offline. In the same state, a 404 on the pinned asset prints \"building from source\" even though no build runs. Computing `stale` only when `have -ne 0` would avoid both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "801-894",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "pin-test-gaps",
+      "description": "Three pin paths have no test. (1) A fresh clone with no binary (`latest(.., None)`) and a lock that pins this platform, which is the most common use. (2) A stale installed binary whose pinned asset fails to download (`FAKE_CURL=fail`); setup should exit 0 and keep the binary. (3) `HOOKS_TAG` in the lock with a `HOOKS_RELEASE_URL` that does not end in `/latest/download`. A regression in any of them, such as `got -lt have+stale` becoming `-le`, would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "a_release_it_cannot_check_is_not_pinned",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-pin-drop-untested",
+      "description": "`a_release_it_cannot_check_is_not_pinned` never starts from a lock that already holds `HOOKS_` lines, so a regression that keeps the old pin when a resync writes none would pass. Seeding the lock with `HOOKS_TAG=v0.0.1` before the 404 step would let the existing `!lock.contains(\"HOOKS_\")` assertion cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/next_version.rs",
+      "line": "68",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The new doc comment `/// The version a vX.Y.Z tag names.` on `parse` just restates the signature. It leaves out what the new caller `hooks_pin` relies on: `None` means the tag is not strictly `vX.Y.Z` (for example a floating `v1`). Either state that `None` contract or drop the line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/pinned.rs",
+      "line": "294-296",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unreachable-defensive-branch",
+      "description": "The `let Some(name) = name.strip_prefix(\"refs/tags/\") else { continue; }` branch in `version_tags` can't run, because the `refs/tags/v*` pattern makes `ls-remote` print only `refs/tags/` lines. The exact-tag lookup that shares `ls_remote` already trusts its output the same way (-3 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.2082253,
+  "duration_ms": 274033,
+  "num_turns": 16,
+  "tokens": {
+    "input": 12,
+    "output": 15268,
+    "cache_read": 294406,
+    "cache_creation": 66804,
+    "total": 376490
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 114,
+      "output": 83000,
+      "cache_read": 2097598,
+      "cache_creation": 294776,
+      "cost_usd": 3.7542676000000004
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 14445,
+      "cache_read": 374002,
+      "cache_creation": 108811,
+      "cost_usd": 0.4539577000000001
+    }
+  ],
+  "permission_denials": []
+}
