@@ -299,6 +299,26 @@ fn a_changed_plugin_must_raise_its_version() {
     repo.fails_with(stale);
 }
 
+// The pages under a plugin's `docs/` are read from the checkout, never loaded, so a change to them
+// needs no new version: the Hooks workflow and verify leave them out for the same reason.
+#[test]
+fn a_change_to_the_guards_pages_alone_needs_no_new_version() {
+    let repo = Repo::new("plugins-bump-pages");
+    repo.write(
+        "plugins/guards/.claude-plugin/plugin.json",
+        r#"{"name": "guards", "version": "1.0.0"}"#,
+    );
+    repo.write("plugins/guards/docs/README.md", "text\n");
+    repo.write("plugins/guards/worker/worker-prompt.md", "text\n");
+    repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
+    repo.commit();
+    repo.write("plugins/guards/docs/README.md", "new text\n");
+    repo.passes("a change to the pages alone");
+    repo.write("plugins/guards/docs/README.md", "newer text\n");
+    repo.write("plugins/guards/worker/worker-prompt.md", "new text\n");
+    repo.fails_with("plugins/guards changed: raise its version above 1.0.0");
+}
+
 // The post-merge job runs the check on a merged commit against its parent: an equal version fails
 // and names the plugin, a commit outside every plugin passes. Deliberately repeats the rows above:
 // it is the named proof of that job's contract.

@@ -274,9 +274,12 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             continue;
         };
         let folder = format!("plugins/{plugin}/");
-        let touched = changed
-            .iter()
-            .any(|path| path.starts_with(&folder) || links.iter().any(|link| link == path));
+        // A plugin's `docs/` pages are read from the checkout, never loaded: they need no new version.
+        let docs = format!("{folder}docs/");
+        let touched = changed.iter().any(|path| {
+            (path.starts_with(&folder) && !path.starts_with(&docs))
+                || links.iter().any(|link| link == path)
+        });
         let before = json_at(base, &manifest).and_then(|json| self::version(&json));
         if let Some(before) = before.filter(|before| touched && version <= *before) {
             let [major, minor, patch] = before;
