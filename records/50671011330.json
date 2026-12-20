@@ -1,0 +1,118 @@
+{
+  "schema_version": 10,
+  "timestamp": "2026-12-20T19:44:53.301Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50671011330",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50671011330",
+  "actor": "AlexisBalayre",
+  "commit_sha": "757246aa2a1aa7a5947b0765212c1d32d4af92df",
+  "source": "pr",
+  "pr_number": 458,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "review_mode": "incremental",
+  "incremental_from_sha": "b4104c7fda0ae950cffccae3841b327cd9b483ce",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "24-36, 204-211",
+      "description": "claude runs with cwd set to `<state>/inputs`, a directory the snapshot fills with copied (and per the doc, repository) content. That makes snapshot content the run's project root. The only thing keeping a copied `.claude/settings.json`, `.claude/settings.local.json` or `CLAUDE.md` from configuring the run is `--restricted`. No other `claude` invocation in the repo uses that flag (they use `--setting-sources`). The test checks it only as an argv string handed to a fake `claude`, so nothing shows the real CLI accepts it or does what the comment says. If it doesn't, project hooks and `env`/`apiKeyHelper` from files in a worktree that a sandboxed session can write run unsandboxed, with the scheduler's API key.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "15, 22, 209-211",
+      "description": "Ticket #428 does not ask for it, and no test passes `--model`. The test file never mentions it. It is the only optional pass-through knob besides `--check`, which the ticket's \"output checked\" does cover. The cut is the `USAGE` text, the `FLAGS` entry (the array becomes `[&str; 5]`), and the `if let Some(model) = flags.get(\"--model\") { ... }` block. Delta: -5 +0. Behavior is unchanged, because the CLI default model applies and a caller who wants another model can add the flag later. AGENTS.md §Altitude and `docs/conventions/core.md` §Altitude / YAGNI bar \"an option ... with a single caller, unless a second caller exists today\". There is no caller and no WHY.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/guards/docs/commands/scheduled-run.md",
+      "line": "23-25",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "doc-drops-hard-link-rule",
+      "description": "The doc used to say \"Copy the files in: do not link them\", which also ruled out hard links. The new text names only symbolic links, and `forbidden()` refuses only those. A snapshot that fills the inputs with hard links (`cp -al`, `ln`, `rsync --link-dest`) still passes, and a sandboxed session that can write the repository files can then change an input's content in place while `claude` reads it. That reopens the swap that putting the inputs under the state directory was meant to prevent. Keep \"Copy the files in: do not link them\" next to the new symbolic-link sentence.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/scheduled_run.rs",
+      "line": "237",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unreadable-inputs-untested",
+      "description": "No test reaches the `Err(error) => Err(format!(\"the inputs cannot be read: {error}\"))` branch of the `forbidden` walk. A mutant that maps that `Err` to `Ok(())` passes every test, and then an unreadable directory would reach claude unchecked. A snapshot that runs `mkdir \"$3/d\" && chmod 000 \"$3/d\"` would pin it, with a `chmod 700` before cleanup. Root ignores mode bits, so skip the case when the test runs as root.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/scheduled_run.rs",
+      "line": "185-186",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "claude-entry-file-case-untested",
+      "description": "The `.claude` refusal is tested only on directories (`mkdir`), but `forbidden()` checks the name on every file type. A row such as `(\"touch \\\"$3/.CLAUDE\\\"\", \"Claude configuration\")` would also pin the file case and all-caps folding.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4602475,
+  "duration_ms": 161379,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 9698,
+    "cache_read": 371155,
+    "cache_creation": 55895,
+    "total": 436762
+  },
+  "model_usage": [
+    {
+      "model": "claude-opus-5-5",
+      "input": 28,
+      "output": 27616,
+      "cache_read": 427564,
+      "cache_creation": 97872,
+      "cost_usd": 1.2949897999999997
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 4578,
+      "cache_read": 55137,
+      "cache_creation": 45576,
+      "cost_usd": 0.1652577
+    }
+  ],
+  "permission_denials": []
+}
