@@ -68,7 +68,7 @@ jobs:
   #                 writing has no token that can post to the PR.
   #   post-review   no model: renders the model's record to the PR and the
   #                 status. The only job with `pull-requests: write`.
-  # The record crosses from the model job to the poster as a job output, which
+  # The verdict crosses from the model job to the poster as an artifact, which
   # the poster reads as data and parses against the schema, never as code.
   # The gate and the poster run the review tooling out of the base branch (see
   # "Stage the review tooling"), never the PR's copy.
@@ -97,7 +97,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # Both, as on the model job: the conversation file holds the PR's comments.
       pull-requests: read
+      issues: read
       # For the preflight's claude-review commit status, nothing else.
       statuses: write
     outputs:
@@ -1011,7 +1013,7 @@ jobs:
 
   # Artifacts expire after 90 days, which would erase the retro's history; the
   # ci/review-metrics orphan branch is the durable sink (one
-  # records/<run_id>-<attempt>.json per attempt that ran the model). A separate
+  # records/<run_id>-<attempt>.json, the model's attempt where one ran). A separate
   # job so `contents: write` never reaches the model-driven review steps above.
   # `always()` because an errored run's record is the retro's outage signal.
   persist-metrics:

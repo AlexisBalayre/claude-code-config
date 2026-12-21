@@ -122,6 +122,12 @@ describe("the workflow's hand-over between its jobs", () => {
     expect(job("post-review")).not.toContain("structured_output");
   });
 
+  it("gives the redaction the job's two tokens", () => {
+    expect(job("claude-review")).toContain(
+      "JOB_TOKEN: ${{ github.token }}\n          OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n",
+    );
+  });
+
   it("downloads each of a run's own files by artifact id", () => {
     for (const id of [
       "needs.claude-review.outputs.verdict_id",

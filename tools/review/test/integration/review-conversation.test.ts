@@ -38,7 +38,8 @@ const pullRequest = (over: Record<string, unknown> = {}) => ({
 function read(response: object | null) {
   const dir = mkdtempSync(join(tmpdir(), "review-tooling-"));
   writeFileSync(join(dir, "response.json"), JSON.stringify(response));
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\n${response ? `cat "${join(dir, "response.json")}"` : "exit 1"}\n`);
+  const answer = response ? `cat "${join(dir, "response.json")}"` : "exit 1";
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(dir, "args")}"\n${answer}\n`);
   chmodSync(join(dir, "gh"), 0o755);
   writeFileSync(join(dir, "output.txt"), "");
   const script = join(PACKAGE_DIR, "src/review-conversation.script.ts");
@@ -65,6 +66,7 @@ function read(response: object | null) {
     status: run.status,
     stdout: run.stdout,
     output: readFileSync(join(dir, "output.txt"), "utf8"),
+    args: readFileSync(join(dir, "args"), "utf8"),
     file,
     header: lines[0] ? JSON.parse(lines[0]) : null,
     entries: lines.slice(1).map((line) => JSON.parse(line)),
@@ -98,12 +100,30 @@ describe("the PR's conversation", () => {
     };
     const run = read(
       pullRequest({
-        reviews: connection([said("", { state: "COMMENTED" }), said("", { state: "APPROVED" })]),
+        reviews: connection([
+          said("", { state: "COMMENTED" }),
+          said("looks off", { state: "COMMENTED" }),
+          said("", { state: "APPROVED" }),
+        ]),
         reviewThreads: connection([thread]),
       }),
     );
-    expect(run.entries.map((entry) => entry.kind)).toEqual(["review", "thread"]);
-    expect(run.entries[1]).toMatchObject({ resolved: true, outdated: true, path: "a.ts", line: 4, unread: 2 });
+    expect(run.entries.map((entry) => entry.kind)).toEqual(["review", "review", "thread"]);
+    expect(run.entries[0].body).toBe("looks off");
+    expect(run.entries[2]).toMatchObject({ resolved: true, outdated: true, path: "a.ts", line: 4, unread: 2 });
+  });
+
+  it("asks GitHub for each field the file carries", () => {
+    const { args } = read(pullRequest());
+    expect(args).toContain("isResolved isOutdated path line originalLine");
+    expect(args).toContain("authorAssociation includesCreatedEdit createdAt body");
+    expect(args).toContain("nodes { state ...said }");
+    expect(args).toContain("-F\nnumber=7\n");
+  });
+
+  it("keeps the entry of a deleted account", () => {
+    const run = read(pullRequest({ comments: connection([said("left", { author: null })]) }));
+    expect(run.entries[0]).toMatchObject({ author: null, body: "left" });
   });
 
   it("keeps the owner's entry over newer ones when the cap is reached", () => {
@@ -114,6 +134,26 @@ describe("the PR's conversation", () => {
     expect(run.entries[0].body).toBe("the owner's word");
     expect(run.entries[1].body).toBe(`${"y".repeat(4_000)} [cut]`);
     expect(run.header.omitted).toBe(40 - run.entries.length);
+  });
+
+  it("drops the oldest first, keeps a thread the owner answered, and lists in time order", () => {
+    const at = (day: number, body: string, over: Record<string, unknown> = {}) =>
+      said(body, { createdAt: `2026-01-${String(day).padStart(2, "0")}T00:00:00Z`, ...over });
+    const thread = {
+      isResolved: false,
+      isOutdated: false,
+      path: "a.ts",
+      line: 9,
+      originalLine: 4,
+      comments: connection([at(1, "asks"), at(1, "answers", { authorAssociation: "OWNER" })]),
+    };
+    const others = Array.from({ length: 28 }, (_, i) => at(i + 2, `${i}:${"y".repeat(5_000)}`));
+    const run = read(pullRequest({ comments: connection(others), reviewThreads: connection([thread]) }));
+    expect(run.entries[0]).toMatchObject({ kind: "thread", line: 9 });
+    const kept = run.entries.slice(1).map((entry) => Number(entry.body.split(":")[0]));
+    expect(kept).not.toContain(0);
+    expect(kept.at(-1)).toBe(27);
+    expect(kept).toEqual([...kept].sort((a, b) => a - b));
   });
 
   it("is left out, with a warning, when it cannot be read", () => {
