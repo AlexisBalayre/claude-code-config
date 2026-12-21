@@ -4,10 +4,10 @@ name: Hooks
 # and the integration tests. Linux only: the code has no per-OS branch, and the
 # hosted macOS runners queue for capacity. The paths outside the crate are what
 # the tests read: they run setup.sh, read the settings, the guards plugin, this
-# workflow, the review, Review tooling, PR size, Quality and Template release
-# workflows, the adopter guide and the README's Quickstart, and compile in files
-# of plugins/guards/worker/ and the review package's kept-verdict line and
-# summary comment. claude-hooks verify lists the same.
+# workflow, the review, PR size, Quality and Template release workflows, the
+# adopter guide and the README's Quickstart, and compile in files of
+# plugins/guards/worker/ and the review package's kept-verdict line and summary
+# comment. claude-hooks verify lists the same.
 on:
   pull_request:
     paths:
@@ -23,7 +23,6 @@ on:
       - .github/workflows/claude-code-review.yml
       - .github/workflows/pr-size.yml
       - .github/workflows/quality.yml
-      - .github/workflows/review-tooling.yml
       - .github/workflows/template-release.yml
       - docs/how-to/adopt-the-plugins.md
       - tools/review/test/fixtures/kept-verdict.txt

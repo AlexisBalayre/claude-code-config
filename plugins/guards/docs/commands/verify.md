@@ -15,7 +15,7 @@ A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing:
 ## The review tooling's gates
 
 Where the tree holds `tools/review/package.json` and the branch changed `tools/review/` or one of the files listed below, `verify` and `verify <commit id>` also run, under the lock, `pnpm install --dir tools/review --frozen-lockfile`, `pnpm --dir tools/review typecheck` and `pnpm --dir tools/review test`, the commands of the `Review tooling` workflow.
-The files listed are the `Review tooling`, review and retro workflows, `docs/how-to/use-the-ci-review.md`, `plugins/review/skills/pr-ci-review/SKILL.md` and `plugins/review/agents/review-validator.md`.
+The files listed are the review and retro workflows, `docs/how-to/use-the-ci-review.md`, `plugins/review/skills/pr-ci-review/SKILL.md` and `plugins/review/agents/review-validator.md`.
 The tests also read `.claude/review-manifest.md`, which does not trigger the gates: an adopter fills it in, and the tests expect the shipped empty one.
 No `project.env` key sets or skips them.
 They need pnpm and the npm registry wherever they run.

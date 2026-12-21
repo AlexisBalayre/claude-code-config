@@ -358,10 +358,10 @@ fn the_hooks_workflow_leaves_the_guards_pages_out() {
 }
 
 // The crate's tests run setup.sh, read the settings, the shipped list, the move-to-the-plugins
-// page, the adopter guide, the README's Quickstart and the Hooks, review, Review tooling, PR size,
-// Quality and Template release workflows as they run, and compile in files of
-// plugins/guards/worker/ and the review package's kept-verdict line and summary comment, so a
-// change to one of these alone can turn them red.
+// page, the adopter guide, the README's Quickstart and the Hooks, review, PR size, Quality and
+// Template release workflows as they run, and compile in files of plugins/guards/worker/ and the
+// review package's kept-verdict line and summary comment, so a change to one of these alone can
+// turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
@@ -377,7 +377,6 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
         ".github/workflows/template-release.yml",
-        ".github/workflows/review-tooling.yml",
         "docs/how-to/adopt-the-plugins.md",
     ] {
         assert_crate_input("listed", path);
@@ -599,25 +598,6 @@ fn runs_the_tooling_gates_when_the_range_touches_one_file_the_tooling_tests_read
         "plugins/review/agents/review-validator.md",
     ] {
         assert_tooling_input("read", path);
-    }
-}
-
-#[test]
-fn runs_the_tooling_gates_for_every_path_the_ci_job_runs_them_for() {
-    let workflow = Path::new(CRATE).join("../../.github/workflows/review-tooling.yml");
-    let workflow = fs::read_to_string(workflow).expect("read the Review tooling workflow");
-    let paths = workflow
-        .lines()
-        .find(|line| line.trim_start().starts_with("if git diff --quiet"))
-        .and_then(|line| line.split_once(" -- "))
-        .and_then(|(_, paths)| paths.strip_suffix("; then"))
-        .expect("the job's paths");
-    for path in paths.split(' ') {
-        let path = match path {
-            "tools/review" => "tools/review/a.txt",
-            file => file,
-        };
-        assert_tooling_input("ci", path);
     }
 }
 

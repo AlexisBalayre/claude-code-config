@@ -159,10 +159,10 @@ pub fn gates(
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings, the guards
     // plugin, the shipped list, the move-to-the-plugins page and the adopter guide, the README's
-    // Quickstart, the Hooks, review, Review tooling, PR size, Quality and Template release
-    // workflows, and compile in files of plugins/guards/worker/ and the review package's
-    // kept-verdict line and summary comment. The Hooks workflow's paths list the same. The
-    // plugin's pages are read by none of them.
+    // Quickstart, the Hooks, review, PR size, Quality and Template release workflows, and compile
+    // in files of plugins/guards/worker/ and the review package's kept-verdict line and summary
+    // comment. The Hooks workflow's paths list the same. The plugin's pages are read by none of
+    // them.
     let read_by_crate = [
         krate,
         "setup.sh",
@@ -176,7 +176,6 @@ pub fn gates(
         ".github/workflows/claude-code-review.yml",
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
-        ".github/workflows/review-tooling.yml",
         ".github/workflows/template-release.yml",
         "docs/how-to/adopt-the-plugins.md",
         "tools/review/test/fixtures/kept-verdict.txt",
@@ -202,7 +201,6 @@ pub fn gates(
     // the review manifest, left out on purpose: they expect the shipped empty one.
     let read_by_tooling = [
         "tools/review",
-        ".github/workflows/review-tooling.yml",
         ".github/workflows/claude-code-review.yml",
         ".github/workflows/review-retro.yml",
         "docs/how-to/use-the-ci-review.md",
