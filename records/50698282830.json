@@ -1,0 +1,88 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T00:05:55.760Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50698282830",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50698282830",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dadf33fd17bcfc19980260211805b2a07e23d232",
+  "source": "pr",
+  "pr_number": 467,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa"
+  ],
+  "reviewers_returned": [
+    "qa"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "tests-only 29-line delta answering two prior test-adequacy importants; one instance traces whether the new cases pin both guards"
+    }
+  ],
+  "diff_type": "tests-only",
+  "advisor_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "7924ac424ee2b7efeb1c97e13f56b2a9e9ea844b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_expand.rs",
+      "line": "211, 223-228",
+      "description": "Test adequacy: the guard that `$x` never stands as the command word is only pinned for the first word of the body.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_reads.rs",
+      "line": "604",
+      "description": "Test adequacy: options that come after the script or after a file are not pinned.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.3196051,
+  "duration_ms": 63110,
+  "num_turns": 8,
+  "tokens": {
+    "input": 12,
+    "output": 2445,
+    "cache_read": 251527,
+    "cache_creation": 34988,
+    "total": 288972
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 7587,
+      "cache_read": 354936,
+      "cache_creation": 62283,
+      "cost_usd": 0.3196051
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show refs/remotes/origin/ci/review-metrics:records/50694892371.json | python3 -c \"\nimport json,sys\nd=json.load(sys.stdin)\nfor f in d['findings']:\n  if f['tag']=='important': print(f['file'],f['lin"
+    }
+  ]
+}
