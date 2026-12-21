@@ -153,7 +153,7 @@ fn lead_starts_claude_in_the_main_checkout_from_anywhere_in_it() {
     for dir in fixture.starts() {
         assert_eq!(
             fixture.lead(&dir, &[]),
-            with_defaults(&["--name", "lead-repo", "/lead"])
+            with_defaults(&["--name", "lead-repo", "/guards:lead"])
         );
     }
 }
@@ -165,7 +165,7 @@ fn lead_is_named_for_the_checkout_folder_and_prints_the_name() {
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(
         fixture.record("claude.args"),
-        with_defaults(&["--name", "lead-my-repo-x", "/lead"])
+        with_defaults(&["--name", "lead-my-repo-x", "/guards:lead"])
     );
     assert!(
         out.text().contains("AGENT_LEAD=lead-my-repo-x"),
@@ -179,7 +179,7 @@ fn lead_keeps_dots_underscores_and_dashes_of_the_folder_name() {
     let fixture = Fixture::in_folder("lead-name-keep", "my.repo_x-1");
     assert_eq!(
         fixture.lead(&fixture.repo, &[]),
-        with_defaults(&["--name", "lead-my.repo_x-1", "/lead"])
+        with_defaults(&["--name", "lead-my.repo_x-1", "/guards:lead"])
     );
 }
 
@@ -205,7 +205,7 @@ fn lead_starts_from_the_handoff_of_the_state_directory() {
     let handoff = fixture.work.join("lead-handoff.md");
     write(&handoff, "in flight\n");
     let prompt = format!(
-        "/lead Read {} and continue the work it hands off.",
+        "/guards:lead Read {} and continue the work it hands off.",
         handoff.display()
     );
     for dir in fixture.starts() {
@@ -243,7 +243,7 @@ fn lead_takes_its_models_and_window_from_the_main_checkouts_project_env() {
                 "150000",
                 "--name",
                 "lead-repo",
-                "/lead"
+                "/guards:lead"
             ]
         );
     }
@@ -266,7 +266,7 @@ fn lead_runs_with_no_advisor_when_it_is_off_or_the_lead_model_itself() {
                 "200000",
                 "--name",
                 "lead-repo",
-                "/lead"
+                "/guards:lead"
             ],
             "{advisor}"
         );
@@ -283,7 +283,7 @@ fn lead_adds_no_flag_the_user_passed() {
             "sonnet",
             "--name",
             "lead-repo",
-            "/lead",
+            "/guards:lead",
             "--advisor=opus",
             "--autocompact",
             "auto"
@@ -303,7 +303,7 @@ fn lead_given_an_advisor_still_adds_its_model_and_window() {
             "200000",
             "--name",
             "lead-repo",
-            "/lead",
+            "/guards:lead",
             "--advisor",
             "opus"
         ]
@@ -322,7 +322,7 @@ fn lead_given_a_window_still_adds_its_advisor_and_model() {
             "sonnet",
             "--name",
             "lead-repo",
-            "/lead",
+            "/guards:lead",
             "--autocompact=auto"
         ]
     );
@@ -335,7 +335,7 @@ fn lead_reads_no_handoff_from_an_empty_file_or_the_handoffs_directory() {
     write(&fixture.work.join("handoffs/lead-handoff.md"), "planted\n");
     assert_eq!(
         fixture.lead(&fixture.repo, &[]),
-        with_defaults(&["--name", "lead-repo", "/lead"])
+        with_defaults(&["--name", "lead-repo", "/guards:lead"])
     );
 }
 
@@ -387,11 +387,31 @@ fn lead_loads_the_main_checkouts_board_mod() {
     for dir in fixture.starts() {
         assert_eq!(
             fixture.lead(&dir, &[]),
-            [&flag[..], &with_defaults(&["--name", "lead-repo", "/lead"])].concat()
+            [
+                &flag[..],
+                &with_defaults(&["--name", "lead-repo", "/guards:lead"])
+            ]
+            .concat()
         );
         assert_eq!(
             fixture.lead(&dir, &["--continue"]),
             [&flag[..], &["--continue".to_owned()]].concat()
+        );
+    }
+}
+
+#[test]
+fn lead_loads_the_guards_plugin_that_holds_its_command() {
+    let fixture = Fixture::new("lead-guards");
+    let vendored = fixture
+        .repo
+        .join("vendor/claude-code-config/plugins/guards");
+    let own = fixture.repo.join("plugins/guards");
+    for guards in [&vendored, &own] {
+        write(&guards.join(".claude-plugin/plugin.json"), "{}\n");
+        assert_eq!(
+            fixture.lead(&fixture.repo, &["--continue"]),
+            ["--plugin-dir", &guards.display().to_string(), "--continue"]
         );
     }
 }
@@ -465,7 +485,7 @@ fn lead_continue_refuses_a_sessions_own_copy_of_the_board_mod() {
     assert!(fixture.record("claude.args").is_empty());
     assert_eq!(
         fixture.lead(&fixture.repo, &[]),
-        with_defaults(&["--name", "lead-repo", "/lead"])
+        with_defaults(&["--name", "lead-repo", "/guards:lead"])
     );
 }
 

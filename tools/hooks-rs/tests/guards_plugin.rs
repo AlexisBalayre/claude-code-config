@@ -37,9 +37,9 @@ const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
 ///   `plugins/guards` and `plugins/lead-board` (the hooks crate's build script needs the first
 ///   plugin's worker templates, and the lead finds its board in the second), but not `.git`: it
 ///   has no release tags, and its `origin` is its owner's repository, or none. The pinned-commands
-///   test skips there on the missing tag, and the hooks-match test skips on a foreign `origin`;
+///   test skips there on the missing tag, and the settings test skips on a foreign `origin`;
 /// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
-///   the settings hooks and it has no release tags, so both tests skip there too, which the
+///   the settings and it has no release tags, so both tests skip there too, which the
 ///   `origin` remote tells;
 /// - the template itself, and the lead's verify checkout, run them. That checkout is a worktree
 ///   of a bare store made by `git init`, fetched by URL with no `git remote add`, so it has no
@@ -88,19 +88,71 @@ fn the_quickstart_copies_the_plugins_the_crate_needs() {
     }
 }
 
+/// Wired in `settings.json` too, each hook would run twice.
 #[test]
-fn the_plugin_runs_the_hooks_this_repository_wires() {
+fn this_repository_takes_its_hooks_from_the_guards_plugin() {
     if is_a_copy() {
         return;
     }
     if !origin_is_the_template_or_absent() {
-        eprintln!("SKIPPED the hooks-match check: origin is not {TEMPLATE}, so this is a copy");
+        eprintln!("SKIPPED the settings check: origin is not {TEMPLATE}, so this is a copy");
         return;
     }
-    assert_eq!(
-        hooks_of("plugins/guards/hooks/hooks.json"),
-        hooks_of(".claude/settings.json")
+    let json = |path: &str| -> Value { serde_json::from_str(&read(path)).expect("parse the JSON") };
+    let settings = json(".claude/settings.json");
+    assert!(
+        settings.get("hooks").is_none(),
+        "settings.json wires hooks beside the guards plugin"
     );
+    let enabled = settings["enabledPlugins"]
+        .as_object()
+        .expect("an enabledPlugins object");
+    assert_eq!(
+        enabled.get("guards@claude-code-config"),
+        Some(&Value::Bool(true))
+    );
+    let marketplace = json(".claude-plugin/marketplace.json");
+    let listed: Vec<&str> = marketplace["plugins"]
+        .as_array()
+        .expect("a plugin list")
+        .iter()
+        .filter_map(|plugin| plugin["name"].as_str())
+        .collect();
+    for id in enabled.keys() {
+        if let Some(name) = id.strip_suffix("@claude-code-config") {
+            assert!(
+                listed.contains(&name),
+                "the marketplace does not list {name}"
+            );
+        }
+    }
+}
+
+/// A guard under the wrong matcher runs on none of the calls it must refuse.
+#[test]
+fn each_guard_matches_the_tools_it_guards() {
+    if is_a_copy() {
+        return;
+    }
+    let hooks = hooks_of("plugins/guards/hooks/hooks.json");
+    for (matcher, name) in [
+        ("Bash", "git-safety"),
+        ("Bash", "push-gate"),
+        ("Edit|Write|NotebookEdit", "frozen-paths"),
+        ("Edit|Write", "protect-generated"),
+        ("Write", "validate-file-naming"),
+    ] {
+        let command = format!("{PREFIX}{name}");
+        assert!(
+            hooks.iter().any(|(event, matched, hook)| {
+                event == "PreToolUse"
+                    && matched.as_deref() == Some(matcher)
+                    && hook["command"] == command.as_str()
+                    && hook["onFailure"] == "block"
+            }),
+            "no blocking {name} hook on {matcher}"
+        );
+    }
 }
 
 /// The match is on the text `"<name>" =>` in the pinned `main.rs`, not on the release's real

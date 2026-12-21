@@ -3,8 +3,8 @@ name: Review tooling
 # The typecheck and the vitest suite of tools/review (the poster, preflight, record schema), which
 # no other gate runs. quality.yml and hooks-rs.yml hold the other gates.
 on:
-  # No paths filter: a required check whose workflow a filter skips stays pending. The job always
-  # reports, and skips the install and the tests when the change touches nothing its tests read.
+  # No paths filter: a required check whose workflow a filter skips stays pending. Every PR runs the
+  # suite, because its tests read files outside tools/review.
   pull_request:
     # edited for a base retarget, which changes what the PR adds.
     types: [opened, synchronize, reopened, edited]
@@ -32,33 +32,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # A push to the trunk always runs the suite. A PR runs it when it touches the tooling, this
-      # workflow, the review or retro workflow or the caller's how-to, judged against the merge base
-      # with the base branch.
-      - name: Does the change touch tools/review or a file its tests read
-        id: changed
-        env:
-          # Through env, never inline in the script: a branch name is PR text.
-          EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "run=true" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
-          head=$(git rev-parse HEAD^2)
-          if git diff --quiet "refs/remotes/origin/$BASE_REF...$head" -- tools/review .github/workflows/review-tooling.yml .github/workflows/claude-code-review.yml .github/workflows/review-retro.yml docs/how-to/use-the-ci-review.md; then
-            echo "The PR leaves tools/review and the files its tests read alone: install, typecheck and tests skipped."
-            echo "run=false" >>"$GITHUB_OUTPUT"
-          else
-            echo "run=true" >>"$GITHUB_OUTPUT"
-          fi
-
       # What the base holds once the PR lands: after a retarget the checked-out merge commit may
       # still sit on the old base, as quality.yml notes. HEAD^2 is the PR head.
       - name: Merge the head into the base
-        if: steps.changed.outputs.run == 'true' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         env:
+          # Through env, never inline in the script: a branch name is PR text.
           BASE_REF: ${{ github.base_ref }}
         run: |
           head=$(git rev-parse HEAD^2)
@@ -66,14 +45,12 @@ jobs:
           git -c user.name=review-tooling -c user.email=review-tooling@localhost merge -q --no-ff --no-edit "$head"
 
       - name: Set up pnpm
-        if: steps.changed.outputs.run == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           # No root package.json: the pnpm version lives in the tooling package.
           package_json_file: tools/review/package.json
 
       - name: Set up Node
-        if: steps.changed.outputs.run == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -81,13 +58,10 @@ jobs:
           cache-dependency-path: tools/review/pnpm-lock.yaml
 
       - name: Install
-        if: steps.changed.outputs.run == 'true'
         run: pnpm install --dir tools/review --frozen-lockfile
 
       - name: Typecheck
-        if: steps.changed.outputs.run == 'true'
         run: pnpm --dir tools/review typecheck
 
       - name: Test
-        if: steps.changed.outputs.run == 'true'
         run: pnpm --dir tools/review test

@@ -794,14 +794,14 @@ mod tests {
     use super::BUDGET;
     use serde_json::Value;
 
-    // The harness kills a hook at its settings timeout, and a killed push gate blocks the push.
+    // The harness kills a hook at its timeout, and a killed push gate blocks the push.
     #[test]
-    fn budget_ends_before_the_settings_timeout() {
-        let settings = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.claude/settings.json");
-        let settings: Value =
-            serde_json::from_str(&std::fs::read_to_string(settings).expect("read the settings"))
-                .expect("parse the settings");
-        let timeouts: Vec<u64> = settings["hooks"]
+    fn budget_ends_before_the_hook_timeout() {
+        let hooks = concat!(env!("WORKER_TEMPLATES"), "/../hooks/hooks.json");
+        let hooks: Value =
+            serde_json::from_str(&std::fs::read_to_string(hooks).expect("read the hooks"))
+                .expect("parse the hooks");
+        let timeouts: Vec<u64> = hooks["hooks"]
             .as_object()
             .expect("a hooks object")
             .values()
@@ -820,7 +820,7 @@ mod tests {
             .collect();
         assert!(
             !timeouts.is_empty(),
-            "no hook in the settings names push-gate"
+            "no hook of the guards plugin names push-gate"
         );
         for timeout in timeouts {
             assert!(

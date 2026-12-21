@@ -15,7 +15,7 @@ Documentation for this project, organised with [Diátaxis](https://diataxis.fr/)
 obligations only, while system description lives in `reference/`. Unfamiliar term? See the
 [Glossary](glossary.md).
 
-Pages still carrying `TODO(adapt)` markers are skeletons; `/adapt-to-project` fills them from the
+Pages still carrying `TODO(adapt)` markers are skeletons; `/core:adapt-to-project` fills them from the
 codebase.
 
 ## Conventions index
@@ -24,7 +24,7 @@ Per-area rules. Read the one for the area you are changing.
 
 - [core](conventions/core.md) — language-agnostic obligations: altitude/YAGNI, comments, errors, logging, naming and structure
 - [testing](conventions/testing.md) — testing obligations
-- Area docs (`conventions/<area>.md`, each with a `.claude/rules/<area>-conventions.md` symlink to it) are added per project by `/adapt-to-project`
+- Area docs (`conventions/<area>.md`, each with a `.claude/rules/<area>-conventions.md` symlink to it) are added per project by `/core:adapt-to-project`
 
 ## Reference and explanation
 

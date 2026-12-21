@@ -14,6 +14,7 @@ const BASE_SETTINGS: &str = include_str!("../../../.claude/settings.json");
 const SETTINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json"));
 const PROMPT: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md"));
 const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
+const GUARDS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/../hooks/hooks.json"));
 const WORKER: &str = "w5-1";
 const BRANCH: &str = "feature/issue-1";
 const PUSH_URL: &str = "git@host.example:acme/tool.git";
@@ -36,8 +37,8 @@ esac
 const GH: &str = "#!/bin/sh\necho '{\"title\":\"Fix the thing;\"}'\n";
 const CLAUDE: &str = "#!/bin/sh\nexit 0\n";
 
-/// What a worker session wires: the hooks of the project settings and of the settings file the
-/// launcher writes, as (event, matcher, command).
+/// What a worker session wires: the hooks of the guards plugin, of the project settings and of the
+/// settings file the launcher writes, as (event, matcher, command).
 struct Wiring {
     hooks: Vec<(String, String, String)>,
     tree: String,
@@ -117,14 +118,12 @@ fn wiring(tmp: &TempDir) -> Wiring {
     let launched = std::fs::read_to_string(work.join(format!("launch/{WORKER}.settings.json")))
         .expect("the launcher's settings file");
     let mut hooks = Vec::new();
-    collect(
-        &serde_json::from_str(BASE_SETTINGS).expect("project settings"),
-        &mut hooks,
-    );
-    collect(
-        &serde_json::from_str(&launched).expect("launched settings"),
-        &mut hooks,
-    );
+    for settings in [GUARDS, BASE_SETTINGS, &launched] {
+        collect(
+            &serde_json::from_str(settings).expect("the wired settings"),
+            &mut hooks,
+        );
+    }
     Wiring {
         hooks,
         tree: tree.display().to_string(),
@@ -278,7 +277,7 @@ fn no_worker_hook_refuses_a_command_the_tooling_hands_a_worker() {
     let tmp = TempDir::new("commands");
     let wiring = wiring(&tmp);
     // A worker that launches wires at least the secrets guard, the permission hook and the
-    // project's two Bash hooks: an empty list would pass every row.
+    // guards plugin's two Bash hooks: an empty list would pass every row.
     assert!(wiring.hooks.len() >= 4, "hooks found: {:?}", wiring.hooks);
     let merge = stored_merge(Path::new(&wiring.work));
     let mut refused = Vec::new();

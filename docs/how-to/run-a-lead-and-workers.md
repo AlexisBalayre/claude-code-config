@@ -1,6 +1,6 @@
 # Run a lead and workers
 
-Run several issues at once: one **lead** session plans and relays, one **worker** session builds each issue in its own worktree, and you decide. The lead's own rules are in the [`lead` skill](../../.claude/skills/lead/SKILL.md) and each command's reference is in [`plugins/guards/docs/commands/`](../../plugins/guards/docs/commands/). This page covers the same day from your side.
+Run several issues at once: one **lead** session plans and relays, one **worker** session builds each issue in its own worktree, and you decide. The lead's own rules are in the [`guards:lead` skill](../../plugins/guards/skills/lead/SKILL.md) and each command's reference is in [`plugins/guards/docs/commands/`](../../plugins/guards/docs/commands/). This page covers the same day from your side.
 
 Start with one session. Add a lead only once relaying between sessions has become the bottleneck ([practices](../explanation/claude-code-practices.md#choose-the-setup)).
 

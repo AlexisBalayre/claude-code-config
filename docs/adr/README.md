@@ -32,4 +32,4 @@ What becomes easier, what becomes harder, what we are now committed to.
 The genuine options we rejected, and why.
 ```
 
-Open an ADR when a decision clears the three-part bar above; the `pocock` plugin's `domain-modeling` skill offers to when installed.
+Open an ADR when a decision clears the three-part bar above; the `mattpocock-skills` plugin's `domain-modeling` skill offers to when installed.

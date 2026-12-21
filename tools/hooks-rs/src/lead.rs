@@ -79,9 +79,12 @@ pub fn lead(args: &[String]) {
     let mut claude = Command::new("claude");
     // The mod reads the inbox only in the session that claims this mark.
     claude.env("LEAD_SESSION", "launch");
-    // A flag, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
-    if let Some(board) = plugin_dir(&main, "lead-board", ".claude-plugin/plugin.json") {
-        claude.arg("--plugin-dir").arg(board);
+    // Flags, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
+    // `guards` holds the `/guards:lead` command the session starts on.
+    for plugin in ["guards", "lead-board"] {
+        if let Some(dir) = plugin_dir(&main, plugin, ".claude-plugin/plugin.json") {
+            claude.arg("--plugin-dir").arg(dir);
+        }
     }
     match args.split_first() {
         Some((flag, rest)) if flag == "--continue" || flag == "-c" => {
@@ -110,11 +113,11 @@ pub fn lead(args: &[String]) {
             // A sandbox that binds over a missing denied path can leave an empty file.
             let prompt = if std::fs::metadata(&handoff).is_ok_and(|file| file.len() > 0) {
                 format!(
-                    "/lead Read {} and continue the work it hands off.",
+                    "/guards:lead Read {} and continue the work it hands off.",
                     handoff.display()
                 )
             } else {
-                "/lead".to_owned()
+                "/guards:lead".to_owned()
             };
             let config = Config::load(&main);
             // As for workers: the lead mostly relays, and its hard calls (an audit, a plan, a
