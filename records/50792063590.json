@@ -1,0 +1,172 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T11:40:29.430Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50792063590",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50792063590",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1c682880214de40881ef1fa133aa7969140ccf97",
+  "source": "pr",
+  "pr_number": 472,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor: correctness on opus at medium or higher; small diff"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "fix PR with test changes; manifest default"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs, prose and version bumps touched; manifest default"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "small addition, ~100 changed lines"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "one important in test code, not a risky area"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "228",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-status-read-unpaginated",
+      "description": "Test adequacy: the `?per_page=100` query on the status read is not pinned by any test.",
+      "body": "Test adequacy (this is a `fix:` PR): `markUnreviewed` reads `commits/${sha}/status?per_page=100`, but the `gh` stub in `tools/review/test/integration/comment-requested-review.test.ts` matches the glob `*/commits/*/status*` and ignores the query string. A mutant that drops `?per_page=100` passes every test. Without it GitHub returns 30 statuses, so a head with more than 30 could show `claude-review` as missing and `markUnreviewed` would overwrite a real verdict with `pending`, which is the failure this change exists to prevent.\n\nMake the stub refuse an unpaginated status URL so the mutant fails, e.g. match `*/commits/*/status\\?per_page=100` for the answering arm and make any other `*/commits/*/status*` exit non-zero.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/comment-requested-review.test.ts",
+      "line": "158",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-warn-branch",
+      "description": "The non-numeric-answer branch of `markUnreviewed` (successful `gh` printing `null` or empty text, warning logged) is never asserted; the unreadable-status test only covers the throwing path and checks only that nothing is written.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "237",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "misleading-pending-description",
+      "description": "markUnreviewed also runs when a partial run reached no verdict (usage limit, model step failed, preflight failed), so the pending status reads 'only a partial pass ran' though no pass ran; pending is right, only the wording is off.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/pr-state-labels.yml",
+      "line": "129",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-comment",
+      "description": "The comment says a pending `claude-review` status means a retargeted PR and names setCommitStatus as the writer, but setCommitStatus now also writes pending for partial passes; code is unaffected, the comment is now inaccurate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/comment-requested-review.test.ts",
+      "line": "151",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "The `it.each([\"success\",\"failure\",\"pending\"])` cases all take the same `found !== \"0\"` branch; one case with a single existing status would cover it (-2 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "docs/conventions/testing.md was not injected for the quality reviewer and it did not Read it, so the changed test files were not checked against it."
+    },
+    {
+      "component": "orchestrator",
+      "description": "security was not spawned: the change only adds a read-and-write of a commit status through the CI poster with no new input handling; the area plausibly touches CI config but no trust boundary changes."
+    },
+    {
+      "component": "orchestrator",
+      "description": "no advisor call before consolidating 1 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.013101,
+  "duration_ms": 124985,
+  "num_turns": 9,
+  "tokens": {
+    "input": 10,
+    "output": 6966,
+    "cache_read": 244030,
+    "cache_creation": 29630,
+    "total": 280636
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 34,
+      "output": 12815,
+      "cache_read": 374070,
+      "cache_creation": 99932,
+      "cost_usd": 0.45990000000000003
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 36,
+      "output": 7970,
+      "cache_read": 545860,
+      "cache_creation": 56897,
+      "cost_usd": 0.5532009999999999
+    }
+  ],
+  "permission_denials": []
+}
