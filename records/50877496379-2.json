@@ -1,0 +1,160 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T19:16:27.740Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50877496379",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50877496379",
+  "actor": "AlexisBalayre",
+  "commit_sha": "41b6122e232fc652492d4424d594ebea191a8a7e",
+  "source": "pr",
+  "pr_number": 498,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor: correctness on opus at medium; logic refactor of verify gates"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs and prose across five files plus conventions check"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "fix PR with new tests in the Rust suite"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "code added on a full review, under 1,000 changed lines"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "small ticket (#484) with two Done items"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "two qa importants in test-adequacy territory, no risky code"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/lead_verify.rs",
+      "line": "628",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-adequacy-lead-flow-tooling-gates",
+      "description": "Test adequacy: no test runs the review tooling gates through `verify <commit id>` (lead_stamps true) or alongside the docs-only crate-gate skip, though verify.md and the lead SKILL promise both.",
+      "body": "**Test adequacy gap (this is a `fix:` PR).** `verify.md` and `lead/SKILL.md` promise that the review tooling's pnpm gates run on `verify <commit id>` and still run when the crate gates are skipped for a docs-only change since a lead-stamped green tree. Every new test lives in `tools/hooks-rs/tests/verify.rs` and goes through `verify` (`lead_stamps=false`); `lead_verify.rs` has no `tools/review/package.json` fixture and no pnpm stub.\n\nA mutant that skips the tooling `steps.extend` when `lead_stamps` is true, or lets `docs_only_since_stamp` suppress it, passes the whole suite.\n\nAdd a test beside `skips_the_crate_gates_for_docs_alone_on_a_tree_the_lead_stamped_green` in `lead_verify.rs`: stub `pnpm` next to the cargo stub, commit `tools/review/package.json`, make a docs-only commit touching `docs/how-to/use-the-ci-review.md` after a first green run, then assert the log has `crate gates skipped` and the calls include the three pnpm commands. A second case committing only an unrelated doc should assert no pnpm call.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "82-90",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-adequacy-changed-diff-failure",
+      "description": "Test adequacy: the `changed()` rule that a failed diff counts as a change is untested; flipping it to `unwrap_or(false)` passes every test.",
+      "body": "`changed()` documents that a diff that fails counts as a change, so an unlistable range still runs the gates. No test gives it an unlistable base: every tooling test uses a valid base, and the no-merge-base case falls back to the empty-tree hash, which is valid. Flipping the body to `.is_ok_and(|status| !status.success())` or an `unwrap_or(false)` form would silently skip the tooling gates (and the crate gates) on a range that cannot be listed, and no test fails.\n\nReuse `tooling_repo` with a base ref that does not resolve, and assert the three `TOOLING_GATES` calls appear.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "575-596",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-helper",
+      "description": "`assert_tooling_input` has one caller (the loop test) and could be inlined; the `tools/review/src/a.txt` loop entry duplicates what the first and red-gate tooling tests already cover (about -12 +3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/worker/worker-prompt.md",
+      "line": "18",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "repeated-list",
+      "description": "The trigger-file list is repeated in verify.rs, verify.md, lead SKILL.md, worker-prompt.md and the tests; the two prompts could name the condition once and link to verify.md#the-review-toolings-gates to avoid drift.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "no advisor call before consolidating 2 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.1917544,
+  "duration_ms": 112544,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 8964,
+    "cache_read": 346779,
+    "cache_creation": 51819,
+    "total": 407576
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 19291,
+      "cache_read": 596214,
+      "cache_creation": 166869,
+      "cost_usd": 0.7475364
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 5588,
+      "cache_read": 294740,
+      "cache_creation": 54686,
+      "cost_usd": 0.444218
+    }
+  ],
+  "permission_denials": []
+}
