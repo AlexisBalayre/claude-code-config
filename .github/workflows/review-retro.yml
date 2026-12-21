@@ -83,7 +83,6 @@ jobs:
       pull-requests: read
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
-      verdict: ${{ steps.retro.outputs.structured_output }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,11 +184,29 @@ jobs:
             jq -r .body <<<"$VERDICT" >>"$GITHUB_STEP_SUMMARY"
           fi
 
+      # The verdict crosses to open-pr in the artifact: a job output that holds a masked value is
+      # dropped. An artifact is masked nowhere, so the job's tokens are replaced first, their literal
+      # values only. Inline: the model can edit tools/review, so no script runs from the checkout.
+      - name: Keep the verdict
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          VERDICT: ${{ steps.retro.outputs.structured_output }}
+          JOB_TOKEN: ${{ github.token }}
+          OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          verdict=$VERDICT
+          for token in "$JOB_TOKEN" "$OAUTH_TOKEN"; do
+            [ -z "$token" ] || verdict=${verdict//"$token"/[redacted]}
+          done
+          printf '%s' "$verdict" >"$RUNNER_TEMP/retro-verdict.json"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.diff.outputs.changed == 'true'
         with:
           name: review-retro
-          path: ${{ runner.temp }}/retro.patch
+          path: |
+            ${{ runner.temp }}/retro.patch
+            ${{ runner.temp }}/retro-verdict.json
 
   # The only writer, with no model. GitHub has no scope narrower than `contents: write`: what keeps
   # this job off the trunk is the one push below and the trunk's ruleset.
@@ -213,8 +230,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.ref_name }}
-          VERDICT: ${{ needs.retro.outputs.verdict }}
         run: |
+          verdict="$RUNNER_TEMP/retro/retro-verdict.json"
           git apply --index "$RUNNER_TEMP/retro/retro.patch"
           outside=$(git diff --cached --name-only --no-renames | grep -vE '^(plugins|tools)/review/' || true)
           if [ -n "$outside" ]; then
@@ -224,10 +241,10 @@ jobs:
           # A re-run keeps the run id, and its new commit cannot follow the one an earlier attempt pushed.
           branch="feature/review-retro-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           # The tag is how the next run, and the skill, find the last retro.
-          title="chore(review): $(jq -r '.summary | split("\n")[0]' <<<"$VERDICT") [review-retro]"
+          title="chore(review): $(jq -r '.summary | split("\n")[0]' "$verdict") [review-retro]"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -q -m "$title"
           git push origin "HEAD:refs/heads/$branch"
-          jq -r .body <<<"$VERDICT" >"$RUNNER_TEMP/body.md"
+          jq -r .body "$verdict" >"$RUNNER_TEMP/body.md"
           gh pr create --repo "$GITHUB_REPOSITORY" --base "$DEFAULT_BRANCH" --head "$branch" \
             --title "$title" --body-file "$RUNNER_TEMP/body.md"
