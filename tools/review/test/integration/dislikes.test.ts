@@ -343,7 +343,9 @@ describe("a listed login's 👎", () => {
   });
 
   it("counts a new finding whose comment was rejected under an id of its own beside a ruled comment", () => {
-    const run = post({ findings: [first], disliked: [{ body: postedComment(first) }], refuse: "pulls/1/" });
+    // Another rule, so the ruled comment's fingerprint does not take the finding out: only its id is shared.
+    const other = finding(first.description, "docs/conventions/review.md#other");
+    const run = post({ findings: [other], disliked: [{ body: postedComment(first) }], refuse: "pulls/1/" });
     expect(countedIds(run.summary)).toEqual([findingId("a.ts", `${first.description} (2)`)]);
   });
 
