@@ -208,6 +208,59 @@ describe("the retro's diff", () => {
   });
 });
 
+describe("the retro's patch", () => {
+  const NAME = "Refuse a token in the patch";
+  const [job, oauth] = ["value-of-the-job-token", "value-of-the-oauth-token"];
+
+  /** Runs the check on what `files` leave staged. */
+  function check(files: Record<string, string>, JOB_TOKEN = job, OAUTH_TOKEN = oauth) {
+    const repo = checkout(null);
+    for (const [path, content] of Object.entries(files)) write(join(repo, path), content);
+    git(repo, ["add", "-A"]);
+    return step(NAME, repo, { RUNNER_TEMP: mkdtempSync(join(tmpdir(), "temp-")), JOB_TOKEN, OAUTH_TOKEN });
+  }
+
+  // The last two: `git diff --binary`, which makes the patch, compresses what these files hold.
+  it.each<[string, (token: string) => Record<string, string>]>([
+    ["a file's text", (token) => ({ "tools/review/a.ts": `// ${token}\n` })],
+    ["a file's name", (token) => ({ [`plugins/review/${token}`]: "" })],
+    ["a file with a NUL byte", (token) => ({ "tools/review/a.bin": `\0${token}\n` })],
+    ["a file marked -diff", (token) => ({ "tools/review/.gitattributes": "*.ts -diff\n", "tools/review/a.ts": token })],
+  ])("fails the run for a token in %s", (_, files) => {
+    for (const token of [job, oauth]) {
+      const result = check(files(token));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("the retro's patch holds a token");
+      expect(result.stderr).not.toContain(token);
+    }
+  });
+
+  it("passes a patch without them, and one in a job with an empty token", () => {
+    for (const result of [check({ "tools/review/a.ts": "a\n" }), check({ "tools/review/a.ts": "a\n" }, "", "")]) {
+      expect(result.status, result.stderr).toBe(0);
+    }
+  });
+
+  it("is checked after the diff and before the upload, which a failure skips", () => {
+    expect(jobs.retro).toContain(
+      `- name: ${NAME}
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          JOB_TOKEN: \${{ github.token }}
+          OAUTH_TOKEN: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+`,
+    );
+    const at = ["- name: Take the diff", `- name: ${NAME}`, "uses: actions/upload-artifact@"].map((text) =>
+      jobs.retro!.indexOf(text),
+    );
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    // A status function such as always() in the upload's `if`, or a step allowed to fail, would upload anyway.
+    expect(jobs.retro).toMatch(/uses: actions\/upload-artifact@.*\n {8}if: steps\.diff\.outputs\.changed == 'true'\n {8}with:/);
+    expect(jobs.retro).not.toContain("continue-on-error");
+  });
+});
+
 describe("the retro's write access", () => {
   it("is held by the job without the model, and only there", () => {
     expect(CODE).toContain("\npermissions: {}\n");

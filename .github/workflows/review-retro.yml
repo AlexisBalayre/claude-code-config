@@ -186,6 +186,25 @@ jobs:
             jq -r .body <<<"$VERDICT" >>"$GITHUB_STEP_SUMMARY"
           fi
 
+      # An artifact is readable and masked nowhere, and open-pr pushes the patch to a public branch: a
+      # patch that holds the literal value of one of the job's tokens ends the run here. It reads a
+      # --text diff, not retro.patch, where --binary compresses a file with a NUL byte or marked -diff.
+      # Inline, as below.
+      - name: Refuse a token in the patch
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          JOB_TOKEN: ${{ github.token }}
+          OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          git diff --cached --text --no-renames >"$RUNNER_TEMP/retro.txt"
+          for token in "$JOB_TOKEN" "$OAUTH_TOKEN"; do
+            # A file, not a pipe: grep -q stops early, and pipefail would read that as no match.
+            if [ -n "$token" ] && grep -qaF -e "$token" "$RUNNER_TEMP/retro.txt"; then
+              echo "ERROR: the retro's patch holds a token of this job: nothing is uploaded" >&2
+              exit 1
+            fi
+          done
+
       # The verdict crosses to open-pr in the artifact: a job output that holds a masked value is
       # dropped. An artifact is masked nowhere, so the job's tokens are replaced first, their literal
       # values only. Inline: the model can edit tools/review, so no script runs from the checkout.
