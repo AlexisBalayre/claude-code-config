@@ -496,7 +496,7 @@ pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{named_by_the_crate, red_detail, step_output, tee, unread_doc};
+    use super::{changed, named_by_the_crate, red_detail, step_output, tee, unread_doc};
     use std::process::Command;
 
     #[test]
@@ -525,6 +525,11 @@ mod tests {
         assert!(named_by_the_crate(text, "docs/how-to/adopt.md"));
         assert!(named_by_the_crate(text, "docs/other/adopt.md"));
         assert!(!named_by_the_crate(text, "docs/how-to/other.md"));
+    }
+
+    #[test]
+    fn a_diff_that_fails_counts_as_a_change() {
+        assert!(changed("no-such-base", &["src"]));
     }
 
     #[test]
