@@ -1,0 +1,85 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T19:01:43.331Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50875172092",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50875172092",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7d91c0bf44ad392c6ae52ba6dee63ddb587a8011",
+  "source": "pr",
+  "pr_number": 492,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "6-line prose and version-bump diff, so the manifest's sonnet at its lowest effort."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "121",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-prose",
+      "description": "The §5 static-review bullet now bans `gh pr diff` with a path three times (the new denied-forms list, the existing 'never gh pr diff with a path' clause, and the new bwrap retry sentence); the first two repeat each other and lengthen a bullet that must be copied whole.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read docs/conventions/core.md (it only globbed for it), so it cited no convention clause. The diff is prose and a version bump, so this likely cost little coverage."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.2891372,
+  "duration_ms": 24233,
+  "num_turns": 5,
+  "tokens": {
+    "input": 6,
+    "output": 1699,
+    "cache_read": 90610,
+    "cache_creation": 50564,
+    "total": 142879
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 2636,
+      "cache_read": 123247,
+      "cache_creation": 69833,
+      "cost_usd": 0.2891372
+    }
+  ],
+  "permission_denials": []
+}
