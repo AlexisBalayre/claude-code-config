@@ -83,7 +83,8 @@ function inertFences(markdown: string): string {
 export function commentBody(finding: Finding, relocatedFrom: number | null): string {
   const parts: string[] = [];
   if (relocatedFrom !== null) parts.push(inertFences(`Re: \`${finding.file}:${relocatedFrom}\``), "");
-  parts.push(inertFences(finding.body ?? finding.description));
+  // A comment that opens with a hidden line is read as the poster's own marker.
+  parts.push(inertFences(finding.body ?? finding.description).replace(/^(\s*)<!--/, "$1<!\u200b--"));
   if (finding.suggestion !== null) {
     // Longer than any backtick run in the suggestion, so its code can never
     // close the fence early; a committable one is posted exactly as written.

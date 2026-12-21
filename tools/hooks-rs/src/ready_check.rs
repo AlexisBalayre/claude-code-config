@@ -333,11 +333,17 @@ fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
     Some((record["round"].as_u64()?, text("at")?, text("sha")?))
 }
 
-/// How many of the importants the head's status counts a listed login's 👎 ruled false
+/// How many of the `count` importants the head's status counts a listed login's 👎 ruled false
 /// positives. The ids counted are those of the summary comment's hidden line, when `judged`
-/// accepts the commit it names; one is ruled when each inline comment marked with it has such a
-/// 👎. `logins` is read only when a counted finding has a 👎 at all.
-fn ruled_out(pull: &Value, judged: impl Fn(&str) -> bool, logins: &dyn Fn() -> Vec<String>) -> u64 {
+/// accepts the commit it names and they are `count` in number: a round that could not write the
+/// comment leaves another round's ids there. One is ruled when each inline comment marked with
+/// it has such a 👎. `logins` is read only when a counted finding has a 👎 at all.
+fn ruled_out(
+    pull: &Value,
+    count: u64,
+    judged: impl Fn(&str) -> bool,
+    logins: &dyn Fn() -> Vec<String>,
+) -> u64 {
     let counted = ["opening", "comments"]
         .iter()
         .filter_map(|end| pull[end]["nodes"].as_array())
@@ -346,7 +352,11 @@ fn ruled_out(pull: &Value, judged: impl Fn(&str) -> bool, logins: &dyn Fn() -> V
         .max_by_key(|(round, _)| *round)
         .and_then(|(_, body)| body.lines().find_map(|line| hidden_record(line, "counted")))
         .filter(|record| record["sha"].as_str().is_some_and(judged));
-    let Some(ids) = counted.as_ref().and_then(|record| record["ids"].as_array()) else {
+    let Some(ids) = counted
+        .as_ref()
+        .and_then(|record| record["ids"].as_array())
+        .filter(|ids| ids.len() as u64 == count)
+    else {
         return 0;
     };
     // The marker is the comment's first line: a finding's text can quote one further down.
@@ -665,10 +675,10 @@ pub(crate) fn evaluate(
     let ruled = match importants {
         Some(count) if count > 0 => ruled_out(
             &state["pullRequest"],
+            count,
             |sha| sha == head || kept_from == Some(sha7(sha)),
             logins,
-        )
-        .min(count),
+        ),
         _ => 0,
     };
     let importants = importants.map(|count| count - ruled);

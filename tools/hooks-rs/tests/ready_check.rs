@@ -943,6 +943,69 @@ fn takes_the_counted_ids_from_the_bots_summary_of_the_reviewed_commit_alone() {
     }
 }
 
+/// A round that could not write its summary leaves the last one's ids under a new count.
+#[test]
+fn subtracts_nothing_when_the_counted_ids_are_not_as_many_as_the_status_counts() {
+    let threads = [thread(RULED, &["octo"])];
+    let fixture = counted(
+        "rc-stale-ids",
+        ONE,
+        PR_HEAD,
+        &[RULED, UNRULED],
+        &threads,
+        LISTED,
+    );
+    assert_eq!(
+        fixture.rows("importants"),
+        ["FAIL importants: 1 blocking important finding(s) in the head's verdict"]
+    );
+}
+
+#[test]
+fn still_counts_a_counted_finding_that_has_no_thread() {
+    let threads = [thread(RULED, &["octo"])];
+    let fixture = counted(
+        "rc-no-thread",
+        "2 important finding(s)",
+        PR_HEAD,
+        &[RULED, UNRULED],
+        &threads,
+        LISTED,
+    );
+    assert_eq!(
+        fixture.rows("importants"),
+        ["FAIL importants: 1 blocking important finding(s) in the head's verdict; 1 ruled a false positive by 👎"]
+    );
+}
+
+#[test]
+fn reads_no_ids_counted_on_a_commit_a_kept_verdict_does_not_name() {
+    let threads = [thread(RULED, &["octo"])];
+    let kept = format!("Verdict kept from {}; {ONE}", &OLD[..7]);
+    let other = "9999999999999999999999999999999999999999";
+    let fixture = counted("rc-kept-other", &kept, other, &[RULED], &threads, LISTED);
+    let rows = fixture.rows("importants");
+    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+}
+
+#[test]
+fn takes_the_counted_ids_from_the_newest_summary() {
+    let threads = [thread(RULED, &["octo"])];
+    let mut fixture = counted("rc-newest", ONE, PR_HEAD, &[RULED], &threads, LISTED);
+    let mut newer = summary(2, "2026-10-29T11:00:00Z", PR_HEAD);
+    let record = json!({"sha": PR_HEAD, "ids": [UNRULED]});
+    newer["body"] = json!(format!(
+        "{}\n<!-- review-counted:{record} -->",
+        newer["body"].as_str().expect("a body")
+    ));
+    fixture.state["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+        .as_array_mut()
+        .expect("nodes")
+        .push(newer);
+    let rows = fixture.rows("importants");
+    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+}
+
 #[test]
 fn reads_the_logins_only_for_a_counted_finding_with_a_thumbs_down() {
     let threads = [thread(RULED, &[])];

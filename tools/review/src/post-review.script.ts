@@ -125,10 +125,11 @@ function readRulings(repository: string): Ruling[] | null {
 
 /**
  * Takes out the importants a ruling covers (a new one on the same line of code, a carried one
- * by the finding itself) and marks the inline comments so this round's can be ruled.
+ * by the finding itself, ruled on this PR) and marks the inline comments so this round's can be
+ * ruled.
  */
-function applyRulings(summary: ReviewSummary, comments: AnchoredComment[], ruled: Ruling[]) {
-  const ids = new Set(ruled.map(({ id }) => id));
+function applyRulings(summary: ReviewSummary, comments: AnchoredComment[], ruled: Ruling[], prNumber: number) {
+  const ids = new Set(ruled.filter((ruling) => ruling.pr_number === prNumber).map(({ id }) => id));
   const fps = new Set(ruled.flatMap(({ fp }) => fp ?? []));
   const marked = comments.map((comment) => ({
     ...comment,
@@ -368,7 +369,7 @@ function main(): void {
     summary && !noVerdict ? prepare(summary, env.REVIEW_MERGE_BASE ?? "") : { anchored: [], unanchored: [] };
   const ruled = summary && !noVerdict ? readRulings(repository) : null;
   let suppressed: SuppressedFinding[] = [];
-  if (summary && ruled) ({ summary, anchored, suppressed } = applyRulings(summary, anchored, ruled));
+  if (summary && ruled) ({ summary, anchored, suppressed } = applyRulings(summary, anchored, ruled, prNumber));
 
   const runUrl = `https://github.com/${repository}/actions/runs/${runId}`;
   // A quick or area-restricted pass is no merge signal: it keeps the last full

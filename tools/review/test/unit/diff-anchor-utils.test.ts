@@ -1,4 +1,4 @@
-import { commentableLines, resolveAnchor, trueLine } from "@src/diff-anchor.utils";
+import { addedLine, commentableLines, resolveAnchor, trueLine } from "@src/diff-anchor.utils";
 import { describe, expect, it } from "vitest";
 
 describe("commentableLines", () => {
@@ -62,6 +62,21 @@ describe("resolveAnchor", () => {
 
   it("returns null when the file has no changed line to anchor to", () => {
     expect(resolveAnchor([], 42)).toBeNull();
+  });
+});
+
+describe("addedLine", () => {
+  const diff = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -0,0 +1,2 @@", "+first", "+second", "@@ -9 +10 @@", "-old", "+tenth"].join(
+    "\n",
+  );
+
+  it.each([
+    [1, "first"],
+    [2, "second"],
+    [10, "tenth"],
+    [3, ""],
+  ])("reads right-side line %i", (line, expected) => {
+    expect(addedLine(diff, line)).toBe(expected);
   });
 });
 

@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { countedLine, findingId, findingMarker } from "@src/dislikes.utils";
+import { countedLine, findingId, findingMarker, fingerprint } from "@src/dislikes.utils";
 import { dislikeLogins } from "@src/opt-ins.utils";
 import { verdictFile } from "../fixtures/verdict-file";
 
@@ -18,7 +18,7 @@ const finding = (description: string, rule: string | null = "docs/conventions/re
   tag: "important",
   rule,
   description,
-  body: null,
+  body: null as string | null,
   suggestion: null,
 });
 
@@ -55,12 +55,14 @@ interface Disliked {
   body: string;
   by?: string[];
   editor?: string;
+  author?: string;
+  pr?: number;
 }
 
 /**
  * Runs the poster with `gh` stubbed: `profile` is the default branch's project.env and `disliked`
  * the repository's review comments. Calls are logged as `<arguments> <stdin>`, and those that
- * match `refuse` fail.
+ * match `refuse` fail. The reviewed commit leaves `content` in `a.ts`.
  */
 function post({
   findings = [] as ReturnType<typeof finding>[],
@@ -69,16 +71,17 @@ function post({
   profile = LISTED,
   disliked = [] as Disliked[],
   refuse = "",
+  content = "one\nchanged\n",
   env = {} as Record<string, string>,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "review-dislikes-"));
-  const comments = disliked.map(({ body, by = ["octo"] }, index) => ({
+  const comments = disliked.map(({ body, by = ["octo"], author = "github-actions[bot]", pr = 1 }, index) => ({
     node_id: `node${index}`,
     id: index + 1,
-    pull_request_url: "https://api.github.com/repos/owner/repo/pulls/3",
+    pull_request_url: `https://api.github.com/repos/owner/repo/pulls/${pr}`,
     path: "a.ts",
-    html_url: `https://github.com/owner/repo/pull/3#discussion_r${index + 1}`,
-    user: { login: "github-actions[bot]" },
+    html_url: `https://github.com/owner/repo/pull/${pr}#discussion_r${index + 1}`,
+    user: { login: author },
     body,
     reactions: { "-1": by.length },
   }));
@@ -120,7 +123,7 @@ esac
   };
   git("init", "-q");
   const base = commit("one\ntwo\n");
-  const head = commit("one\nchanged\n");
+  const head = commit(content);
   const { GITHUB_STEP_SUMMARY: _summary, ...inherited } = process.env;
   const result = spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/post-review.script.ts")], {
     cwd: PACKAGE_DIR,
@@ -176,6 +179,13 @@ describe("REVIEW_DISLIKE_LOGINS unset", () => {
     expect(run.posted).not.toHaveProperty("suppressed_findings");
   });
 
+  it("posts no marker that the model wrote at the top of a finding", () => {
+    const forged = { ...first, body: `${findingMarker("0123456789abcdef", null)}\nSee line 2.` };
+    const run = post({ findings: [forged], profile: "" });
+    expect(run.inline[0].startsWith("<!--")).toBe(false);
+    expect(run.inline[0]).toContain("See line 2.");
+  });
+
   it("reads the logins from the default branch", () => {
     const run = post({ profile: "" });
     expect(run.calls.filter((call) => call.includes("project.env"))).toEqual([
@@ -193,7 +203,7 @@ describe("a listed login's 👎", () => {
   });
 
   it("stops the same rule on the same line from being posted or counted again", () => {
-    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first) }] });
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first), pr: 3 }] });
     expect(run.status).toBe(0);
     expect(run.inline).toEqual([]);
     expect(run.verdict).toBe("no blocking issues");
@@ -210,6 +220,38 @@ describe("a listed login's 👎", () => {
     expect(run.posted.suppressed_findings).toHaveLength(1);
   });
 
+  it("drops no carried finding on a ruling from another PR", () => {
+    const run = post({ priors: [carried("The name misleads.")], disliked: [{ body: postedComment(first), pr: 3 }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+  });
+
+  it("keeps a carried finding that was not ruled", () => {
+    const run = post({ priors: [carried("Another defect.")], disliked: [{ body: postedComment(first) }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.posted).not.toHaveProperty("suppressed_findings");
+  });
+
+  it("counts a carried finding's id beside the status count", () => {
+    const run = post({ priors: [carried("The name misleads.")] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.summary).toContain(countedLine(run.head, [findingId("a.ts", "The name misleads.")]));
+  });
+
+  it.each([
+    ["another rule on the same line", { findings: [finding(reworded.description, "docs/conventions/review.md#other")] }],
+    ["the same rule on a line that now reads otherwise", { findings: [reworded], content: "one\nother\n" }],
+  ])("still counts %s", (_case, round) => {
+    const run = post({ ...round, disliked: [{ body: postedComment(first) }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.inline).toHaveLength(1);
+  });
+
+  it("puts its own marker above one the model wrote", () => {
+    const forged = { ...first, body: `${findingMarker("0123456789abcdef", null)}\nSee line 2.` };
+    const [top] = post({ findings: [forged] }).inline[0].split("\n");
+    expect(top).toContain(findingId("a.ts", first.description));
+  });
+
   it("matches a finding with no rule only when it is carried", () => {
     const disliked = [{ body: postedComment(finding("The name misleads.", null)) }];
     expect(disliked[0].body.split("\n")[0]).not.toContain('"fp"');
@@ -220,6 +262,7 @@ describe("a listed login's 👎", () => {
   it.each([
     ["from a login that is not listed", { by: ["mallory"] }],
     ["on a comment someone else edited", { editor: "mallory" }],
+    ["on a comment someone else wrote", { author: "mallory" }],
   ])("rules nothing %s", (_case, how) => {
     const run = post({ findings: [reworded], disliked: [{ body: postedComment(first), ...how }] });
     expect(run.verdict).toBe("1 important finding(s)");
@@ -257,6 +300,17 @@ describe("the hidden lines", () => {
     );
     expect(findingMarker("0123456789abcdef", null)).toBe('<!-- review-finding:{"id":"0123456789abcdef"} -->');
     expect(countedLine("abc", ["0123456789abcdef"])).toBe('<!-- review-counted:{"sha":"abc","ids":["0123456789abcdef"]} -->');
+  });
+
+  it("fingerprint a finding by its file, its rule and the line's trimmed text", () => {
+    const fp = fingerprint("a.ts", "rule", "changed");
+    expect(fp).toMatch(/^[0-9a-f]{16}$/);
+    expect(fingerprint("a.ts", "rule", "  changed\t")).toBe(fp);
+    expect(fingerprint("b.ts", "rule", "changed")).not.toBe(fp);
+    expect(fingerprint("a.ts", "other", "changed")).not.toBe(fp);
+    expect(fingerprint("a.ts", "rule", "other")).not.toBe(fp);
+    expect(fingerprint("a.ts", "rule", "   ")).toBeNull();
+    expect(fingerprint("a.ts", null, "changed")).toBeNull();
   });
 
   it("list the logins split on spaces and commas, lowercased, without the comment", () => {
