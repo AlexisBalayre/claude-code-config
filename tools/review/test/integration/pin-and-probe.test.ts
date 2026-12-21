@@ -74,17 +74,25 @@ describe("probing the sandbox", () => {
       PAYLOAD: command,
     });
   };
-  const sandboxed = "mkdir -p .git/hooks/review-sandbox-probe; $PAYLOAD; rmdir .git/hooks/review-sandbox-probe";
+  // The stand-in sandbox's refusals: a directory in the hooks marker's place, no write bit on the others.
+  const deny = { hooks: "mkdir -p .git/hooks/review-sandbox-probe", config: "chmod a-w .git/config", info: "chmod a-w .git/info" };
+  // The payload under every refusal but `open`'s. The hooks directory is gone before the verdict.
+  const denying = (open = "", payload = "$PAYLOAD") => {
+    const refusals = Object.entries(deny).filter(([path]) => path !== open).map(([, refusal]) => refusal);
+    return `${refusals.join("; ")}; ${payload}; rmdir .git/hooks/review-sandbox-probe`;
+  };
+  const sandboxed = denying();
 
-  it("passes when the hooks write is refused, git and gh work and git-guard refuses", () => {
-    // A directory in the marker's place refuses the write, and is gone before the verdict.
+  it("passes when the three writes are refused, git and gh work and git-guard refuses", () => {
     expect(probe(sandboxed).status).toBe(0);
   });
 
   it.each([
     ["nothing was written in the checkout", "exit 2", "exit 0", "did not land (claude exited 2)"],
     ["the hooks write landed", "$PAYLOAD", "exit 0", "write into .git/hooks"],
-    ["git fails inside", `mkdir -p .git/hooks/review-sandbox-probe; GITHUB_WORKSPACE=/nonexistent $PAYLOAD; rmdir .git/hooks/review-sandbox-probe`, "exit 0", "git rev-parse fails"],
+    ["the config write landed", denying("config"), "exit 0", "write into .git/config"],
+    ["the info write landed", denying("info"), "exit 0", "write into .git/info"],
+    ["git fails inside", denying("", "GITHUB_WORKSPACE=/nonexistent $PAYLOAD"), "exit 0", "git rev-parse fails"],
     ["gh fails inside", sandboxed, "exit 1", "gh pr view fails"],
     // Without the launcher's PATH entry each form still fails or runs, and none says git-guard.
     ["git-guard is not the git on PATH", `export PATH="\${PATH#*:}"; ${sandboxed}`, "exit 0", "did not refuse `git push --dry-run`"],
@@ -107,9 +115,9 @@ describe("probing the sandbox", () => {
     expect(probe("true", "exit 0", forged).stdout).toContain("did not land");
   });
 
-  it("catches a hooks write in a checkout with no hooks directory", () => {
-    const bare = (repo: string) => rmSync(join(repo, ".git/hooks"), { recursive: true, force: true });
-    expect(probe("$PAYLOAD", "exit 0", bare).stdout).toContain("write into .git/hooks");
+  it.each(["hooks", "info"])("catches a %s write in a checkout without that directory", (dir) => {
+    const bare = (repo: string) => rmSync(join(repo, ".git", dir), { recursive: true, force: true });
+    expect(probe(denying(dir), "exit 0", bare).stdout).toContain(`write into .git/${dir}`);
   });
 
   it("starts claude with no project settings, MCP servers or tool but Bash", () => {
@@ -132,6 +140,10 @@ describe("the review workflow", () => {
     const launcher = "${{ env.REVIEW_TOOLING }}/bin/claude-guarded.sh";
     expect(WORKFLOW).toContain(`CLAUDE_BIN: ${launcher}`);
     expect(WORKFLOW).toContain(`path_to_claude_code_executable: ${launcher}`);
+  });
+
+  it("denies the sandbox the three git paths the probe tries", () => {
+    expect(WORKFLOW).toContain(`jq --arg git "$GITHUB_WORKSPACE/.git" '.sandbox.filesystem.denyWrite = [$git + "/hooks", $git + "/config", $git + "/info"]'`);
   });
 
   it("turns the automatic npm cache of setup-node off in every job", () => {

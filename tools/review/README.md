@@ -51,9 +51,9 @@ the PR's symlinks, nested `CLAUDE.md`, `AGENTS.md` and `.claude/`, and local `or
 the model's permissions come from managed settings written before it starts, which discard
 every repo and skill grant and allow only read verbs, with no `git checkout`/`git fetch`
 (which could revert that restore); its shell runs in a sandbox that cannot write outside the
-checkout or in `.git/hooks`, or reach any host but GitHub's API; before each review
-`bin/probe-sandbox.sh` has one Haiku call show that the sandbox starts and refuses the hooks
-write, with the same Claude Code binary as the review, which `bin/install-claude.sh` holds to
+checkout or in `.git/hooks`, `.git/config` or `.git/info`, or reach any host but GitHub's API;
+before each review `bin/probe-sandbox.sh` has one Haiku call show that the sandbox starts and refuses those
+writes, with the same Claude Code binary as the review, which `bin/install-claude.sh` holds to
 a sha256, and both start it through `bin/claude-guarded.sh`, so the session's `git` is
 `bin/git-guard/git`: the seven read verbs, inside the checkout, under a pinned git
 environment, and the probe fails unless it refuses `push`, `config` and `-C`; the file tools may not read `/proc` or `/sys`; these scripts run from a copy of the base branch's
