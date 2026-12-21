@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { verdictFile } from "../fixtures/verdict-file";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
@@ -78,7 +79,7 @@ esac
       REVIEW_PARTIAL: "false",
       REVIEW_STEP_OUTCOME: "success",
       REVIEW_EXECUTION_FILE: "",
-      REVIEW_STRUCTURED_OUTPUT: VERDICT,
+      REVIEW_VERDICT_FILE: verdictFile(VERDICT),
       REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
       ...env,
     },

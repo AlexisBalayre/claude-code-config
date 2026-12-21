@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { verdictFile } from "../fixtures/verdict-file";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
@@ -111,14 +112,14 @@ echo '{}'
 describe("the review a `@claude review` comment asked for", () => {
   it("is recorded with the run", () => {
     const { record } = runScript("review-metrics.script.ts", {
-      REVIEW_STRUCTURED_OUTPUT: verdict(),
+      REVIEW_VERDICT_FILE: verdictFile(verdict()),
       REVIEW_COMMENT: "@claude review quick security quality",
     });
     expect(JSON.parse(record)).toMatchObject({ review_depth: "quick", review_areas: ["security", "quality"] });
   });
 
   it("records as a standard review of the gated areas when no comment asked", () => {
-    const { record } = runScript("review-metrics.script.ts", { REVIEW_STRUCTURED_OUTPUT: verdict() });
+    const { record } = runScript("review-metrics.script.ts", { REVIEW_VERDICT_FILE: verdictFile(verdict()) });
     expect(JSON.parse(record)).toMatchObject({ review_depth: "standard", review_areas: [] });
   });
 });
@@ -131,7 +132,7 @@ describe("the reaction the poster hands to the comment", () => {
     ["no verdict at all", "", "false", "reaction=confused"],
   ])("follows a round with %s", (_label, structuredOutput, partial, expected) => {
     const { output } = runScript("post-review.script.ts", {
-      REVIEW_STRUCTURED_OUTPUT: structuredOutput,
+      REVIEW_VERDICT_FILE: verdictFile(structuredOutput),
       REVIEW_PARTIAL: partial,
     });
     expect(output).toContain(expected);
@@ -140,7 +141,7 @@ describe("the reaction the poster hands to the comment", () => {
 
 describe("a partial pass's commit status", () => {
   const partialPass = (structuredOutput: string, statuses: object[] | null) =>
-    runScript("post-review.script.ts", { REVIEW_STRUCTURED_OUTPUT: structuredOutput, REVIEW_PARTIAL: "true" }, [], [], statuses)
+    runScript("post-review.script.ts", { REVIEW_VERDICT_FILE: verdictFile(structuredOutput), REVIEW_PARTIAL: "true" }, [], [], statuses)
       .ghCalls;
 
   it.each([
@@ -166,7 +167,7 @@ describe("an earlier important a round left unresolved", () => {
     JSON.stringify({ ...JSON.parse(verdict()), review_mode: "incremental", incremental_from_sha: "abcdef0", prior_importants: [prior] });
 
   it("posts the status as one important finding and lists it in the body", () => {
-    const { ghCalls, output } = runScript("post-review.script.ts", { REVIEW_STRUCTURED_OUTPUT: round(open) });
+    const { ghCalls, output } = runScript("post-review.script.ts", { REVIEW_VERDICT_FILE: verdictFile(round(open)) });
     expect(ghCalls).toContain('"description":"1 important finding(s)"');
     expect(ghCalls).toContain("src/a.ts:10");
     expect(ghCalls).not.toContain("No issues found");
@@ -175,20 +176,20 @@ describe("an earlier important a round left unresolved", () => {
 
   it("adds to a new important in the status", () => {
     const { ghCalls } = runScript("post-review.script.ts", {
-      REVIEW_STRUCTURED_OUTPUT: JSON.stringify({ ...JSON.parse(round(open)), findings: [IMPORTANT] }),
+      REVIEW_VERDICT_FILE: verdictFile(JSON.stringify({ ...JSON.parse(round(open)), findings: [IMPORTANT] })),
     });
     expect(ghCalls).toContain('"description":"2 important finding(s)"');
   });
 
   it("leaves the count once a round marks it resolved", () => {
     const { ghCalls } = runScript("post-review.script.ts", {
-      REVIEW_STRUCTURED_OUTPUT: round({ ...open, status: "resolved" }),
+      REVIEW_VERDICT_FILE: verdictFile(round({ ...open, status: "resolved" })),
     });
     expect(ghCalls).toContain('"description":"no blocking issues"');
   });
 
   it("is carried into the record the next round reads", () => {
-    const { record } = runScript("review-metrics.script.ts", { REVIEW_STRUCTURED_OUTPUT: round(open) });
+    const { record } = runScript("review-metrics.script.ts", { REVIEW_VERDICT_FILE: verdictFile(round(open)) });
     expect(JSON.parse(record).prior_importants).toEqual([open]);
   });
 });
@@ -203,9 +204,9 @@ describe("an owner cut, across later rounds", () => {
   /** One round whose model returns no prior important, posted and then recorded. */
   function droppingRound(mode: "full" | "incremental", comments: object[], records: string[]) {
     const output = JSON.stringify({ ...JSON.parse(verdict()), review_mode: mode });
-    const poster = runScript("post-review.script.ts", { REVIEW_STRUCTURED_OUTPUT: output }, comments, records);
+    const poster = runScript("post-review.script.ts", { REVIEW_VERDICT_FILE: verdictFile(output) }, comments, records);
     const { record } = runScript("review-metrics.script.ts", {
-      REVIEW_STRUCTURED_OUTPUT: output,
+      REVIEW_VERDICT_FILE: verdictFile(output),
       REVIEW_POSTED_INPUT: poster.posted,
     });
     return record;
@@ -225,7 +226,7 @@ describe("an owner cut, across later rounds", () => {
 
   it("counts an entry the model still calls cut after its comment is gone", () => {
     const output = JSON.stringify({ ...JSON.parse(verdict()), prior_importants: [cut] });
-    const { ghCalls } = runScript("post-review.script.ts", { REVIEW_STRUCTURED_OUTPUT: output }, [], [recorded]);
+    const { ghCalls } = runScript("post-review.script.ts", { REVIEW_VERDICT_FILE: verdictFile(output) }, [], [recorded]);
     expect(ghCalls).toContain('"description":"1 important finding(s)"');
   });
 });
