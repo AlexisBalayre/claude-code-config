@@ -140,13 +140,40 @@ describe("a PR under REVIEW_SMALL_PR_LINES", { timeout: 90_000 }, () => {
     expect(run.posts[0]).toContain("target_url=https://github.com/o/r/actions/runs/1?pr=1");
   });
 
-  it("counts no line of a lockfile or of a generated path the default branch names", () => {
+  it("counts no line of any lockfile name, at the root or nested", () => {
+    const stems = "yarn bun deno Cargo poetry uv pdm pixi Pipfile Gemfile composer mix Podfile pubspec flake";
+    const names = ["package-lock.json", "pnpm-lock.yaml", "go.sum", ...stems.split(" ").map((stem) => `${stem}.lock`)];
+    const lockfiles = names.flatMap((name) => [name, `web/${name}`]);
+    // One run for all: a single name counted would put the PR over the key.
     const run = preflight({
-      main: { ".claude/project.env": "REVIEW_SMALL_PR_LINES=10\nGENERATED_PATHS_REGEX='^gen/'\n" },
       change: (_git, write) =>
-        write({ "src/a.ts": "a\nb\nc\n", "pnpm-lock.yaml": "x\n".repeat(30), "gen/x.ts": "x\n".repeat(30) }),
+        write({ "src/a.ts": "a\nb\nc\n", ...Object.fromEntries(lockfiles.map((path) => [path, "x\n".repeat(30)])) }),
     });
     expect(run.posts[0]).toContain("description=Not reviewed (small): 2 changed lines ");
+  });
+
+  it.each([
+    "web/app.min.js",
+    "app.js.map",
+    "notes.lock",
+    "deploy-lock.yaml",
+    "gen/x.ts",
+    // A lockfile name is matched whole: neither a prefix nor a suffix of it counts as one.
+    "foo-package-lock.json",
+    "web/x-pnpm-lock.yaml",
+    "mygo.sum",
+    "my-yarn.lock",
+    "go.summary.ts",
+  ])("is reviewed on the lines of %s, which is no lockfile", (path) => {
+    const run = preflight({
+      main: { ".claude/project.env": "REVIEW_SMALL_PR_LINES=10\nGENERATED_PATHS_REGEX='^gen/'\n" },
+      change: (_git, write) => write({ [path]: "x\n".repeat(30) }),
+    });
+    expect(run).toEqual(REVIEWED);
+  });
+
+  it("is reviewed on the lines of a lockfile under tests/, which is never left out", () => {
+    expect(preflight({ change: (_git, write) => write({ "tests/yarn.lock": "x\n".repeat(30) }) })).toEqual(REVIEWED);
   });
 
   it.each([
@@ -160,13 +187,6 @@ describe("a PR under REVIEW_SMALL_PR_LINES", { timeout: 90_000 }, () => {
     ["a verdict already on the head", { headState: "success" }],
     ["a failed verdict already on the head", { headState: "failure" }],
     ["no metrics branch", { noMetrics: true }],
-    [
-      "generated paths only the base names",
-      {
-        base: { ".claude/project.env": "GENERATED_PATHS_REGEX='.'\n" },
-        change: (_git, write) => write({ "src/a.ts": "a\n".repeat(20) }),
-      },
-    ],
   ] satisfies [string, Run][])("is reviewed with %s", (_label, run) => {
     expect(preflight(run)).toEqual(REVIEWED);
   });
