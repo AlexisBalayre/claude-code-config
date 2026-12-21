@@ -24,7 +24,21 @@ const finding = (description: string, rule: string | null = "docs/conventions/re
 
 const carried = (description: string) => ({ file: "a.ts", line: "2", description, status: "unresolved" });
 
-const verdict = (findings: ReturnType<typeof finding>[], priors: ReturnType<typeof carried>[] = []) =>
+const refutation = (description: string) => ({
+  file: "a.ts",
+  line: "2",
+  area: "correctness",
+  confidence: "high",
+  tag: "important",
+  description,
+  refutation: "The line above guards it.",
+});
+
+const verdict = (
+  findings: ReturnType<typeof finding>[],
+  priors: ReturnType<typeof carried>[] = [],
+  refuted: ReturnType<typeof refutation>[] = [],
+) =>
   JSON.stringify({
     reviewers_spawned: ["correctness"],
     reviewers_returned: ["correctness"],
@@ -32,7 +46,7 @@ const verdict = (findings: ReturnType<typeof finding>[], priors: ReturnType<type
     incremental_from_sha: null,
     prior_importants: priors,
     findings,
-    refuted_findings: [],
+    refuted_findings: refuted,
     process_issues: [],
   });
 
@@ -51,6 +65,7 @@ interface Disliked {
 function post({
   findings = [] as ReturnType<typeof finding>[],
   priors = [] as ReturnType<typeof carried>[],
+  refuted = [] as ReturnType<typeof refutation>[],
   profile = LISTED,
   disliked = [] as Disliked[],
   refuse = "",
@@ -120,7 +135,7 @@ esac
       REVIEW_COMMIT_SHA: head,
       REVIEW_MERGE_BASE: base,
       REVIEW_STEP_OUTCOME: "success",
-      REVIEW_VERDICT_FILE: verdictFile(verdict(findings, priors)),
+      REVIEW_VERDICT_FILE: verdictFile(verdict(findings, priors, refuted)),
       REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
       REFUSE: refuse,
       ...env,
@@ -211,7 +226,14 @@ describe("a listed login's 👎", () => {
     expect(run.posted).not.toHaveProperty("suppressed_findings");
   });
 
-  // What validation refuted is listed in the summary comment and carries no marker.
+  it("gets no mark to rule by on what validation refuted", () => {
+    const run = post({ refuted: [refutation(first.description)] });
+    expect(run.summary).toContain("1 finding refuted by validation");
+    expect(run.summary).not.toMatch(/review-finding|review-counted/);
+    expect(run.inline).toEqual([]);
+    expect(run.posted.findings).toEqual([]);
+  });
+
   it("rules nothing on a comment that only quotes a marker", () => {
     const [marker] = postedComment(first).split("\n");
     const run = post({ findings: [reworded], disliked: [{ body: `The reviewer wrote:\n${marker}` }] });
