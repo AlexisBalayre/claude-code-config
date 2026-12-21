@@ -16,6 +16,16 @@ import type { ProcessIssue, ReviewSummary } from "./review-metrics.schemas";
 const UNRETURNED_REVIEWERS =
   /(?:\bnone|\bnever|\bnot|n't)(?:\s+(?:had|have|has|yet|all|any|of them|been))*\s+returned\b|\bbefore\b[^.;:,]{0,60}\breturned\b|\bstill (?:running|in flight|outstanding)\b/i;
 
+/** The model job's verdict, as its artifact holds it; empty when there is none to read. */
+export function verdictText(file: string | undefined): string {
+  if (!file) return "";
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 /** The verdict the poster posts and the record keeps in place of a review, or null when every reviewer returned. */
 export function incompleteReason(summary: ReviewSummary): string | null {
   const spawned = summary.reviewers_spawned.length;

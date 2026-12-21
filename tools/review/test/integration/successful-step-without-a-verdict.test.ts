@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { verdictFile } from "../fixtures/verdict-file";
 
 // The first fixture is a real failure: the action skipped itself, the review
 // step still reported success, and the round had no structured output at all. The second omits `reviewers_returned`, so it fails
@@ -54,7 +55,7 @@ function runScript(script: string, structuredOutput: string, stepOutcome = "succ
       REVIEW_PR_NUMBER: "1",
       REVIEW_COMMIT_SHA: "0000000000000000000000000000000000000000",
       REVIEW_STEP_OUTCOME: stepOutcome,
-      REVIEW_STRUCTURED_OUTPUT: structuredOutput,
+      REVIEW_VERDICT_FILE: verdictFile(structuredOutput),
       REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
       REVIEW_METRICS_OUTPUT: join(dir, "review-metrics.json"),
     },

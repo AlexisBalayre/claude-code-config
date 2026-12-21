@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { verdictFile } from "../fixtures/verdict-file";
 
 const VERDICT = JSON.stringify({
   reviewers_spawned: ["quality"],
@@ -62,7 +63,7 @@ function runMetrics(result: object) {
     env: {
       ...process.env,
       REVIEW_STEP_OUTCOME: "success",
-      REVIEW_STRUCTURED_OUTPUT: VERDICT,
+      REVIEW_VERDICT_FILE: verdictFile(VERDICT),
       REVIEW_EXECUTION_FILE: executionFile,
       REVIEW_METRICS_OUTPUT: join(dir, "review-metrics.json"),
       GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
