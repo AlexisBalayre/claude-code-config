@@ -64,6 +64,21 @@ The workflow then takes a run whose author GitHub names an owner, a member or a 
 - Re-running one job of a run another writer started is skipped: re-run all jobs.
 - The review cut and overrule comments count only from the repository's owner. GitHub may name no user as the owner in an organisation repository, and then they do nothing there.
 
+## Rule a finding a false positive
+
+Off by default. List the logins whose 👎 rules, separated by spaces or commas, in `.claude/project.env` on your default branch:
+
+```bash
+REVIEW_DISLIKE_LOGINS="your-login"
+```
+
+A listed login's 👎 on an inline finding then does two things:
+
+- `claude-hooks ready-check` stops counting it, at once. The `claude-review` status keeps its count until the next round.
+- Later rounds, on any PR, neither post nor count a finding under the same rule on the same line of the same file. A finding that cites no rule is matched only as itself, in the rounds of its own PR. Each round's summary comment lists what it suppressed.
+
+Only inline comments can be ruled, and only those posted while the key is set. A finding the review lists in its summary, because no changed line anchors it, cannot be. Anything holding a listed login's GitHub token, an agent in a session included, can rule a finding wrong.
+
 ## Optional files
 
 The review reads `.claude/review-manifest.md` and `.claude/project.env` from your repository when they exist, and runs without them.
