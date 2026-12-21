@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
+import { movedBaseDescription } from "./base-moved.utils";
 import { commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
 import { carryOwnerCuts, standingMarkers } from "./owner-cut.utils";
 import { positiveInt } from "./preflight.utils";
@@ -206,11 +207,23 @@ function setCommitStatus(
   description: string,
 ): void {
   const link = verdictLink(repository, process.env.GITHUB_RUN_ID ?? "", prNumber);
-  try {
+  const write = (written: typeof state | "pending", text: string) =>
     gh(
       ["api", "--method", "POST", `repos/${repository}/statuses/${sha}`, "--input", "-"],
-      JSON.stringify({ state, context: "claude-review", description, target_url: link }),
+      JSON.stringify({ state: written, context: "claude-review", description: text, target_url: link }),
     );
+  const movedBase = () =>
+    movedBaseDescription(process.env.REVIEW_BASE_REF ?? "", () =>
+      gh(["pr", "view", String(prNumber), "--repo", repository, "--json", "baseRefName"]),
+    );
+  try {
+    let moved = movedBase();
+    if (moved === null) {
+      write(state, description);
+      // Read again: a retarget between the read and the write would leave the verdict standing.
+      moved = movedBase();
+    }
+    if (moved !== null) write("pending", moved);
   } catch {
     warn("could not set the claude-review commit status");
   }
