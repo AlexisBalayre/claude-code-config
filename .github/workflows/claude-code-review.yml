@@ -36,7 +36,9 @@ on:
 # group, so a push burst collapses to a single follow-up, and the group is taken
 # before any job's `if`: a run the gate would skip gets a group of its own, or an
 # outsider's comment would displace the queued review. The condition is the
-# gate's `if`: change both together. Known limit: a push that arrives while an
+# gate's `if`: change both together. With REVIEW_ALLOW_WRITE_ACTORS, an
+# association without write access passes this condition, and only the gate's
+# first step refuses it. Known limit: a push that arrives while an
 # `@claude review` run is queued cancels it with no status or reaction, so the
 # comment has to be posted again.
 concurrency:
@@ -45,6 +47,7 @@ concurrency:
       (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
         (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
           github.event.comment.author_association || github.event.pull_request.author_association))
       ) && (
@@ -77,11 +80,13 @@ jobs:
     # "Re-run", so both must match or any collaborator could re-run the owner's
     # review. The repository variable REVIEW_ALLOW_WRITE_ACTORS opens it to
     # anyone with write access: the payload's association gets the run this far,
-    # and "Checkout PR head" asks the API before it admits them.
+    # and the first step asks the API before it admits them. Not a fork's push,
+    # which gets no secret.
     if: |
       (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
         (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
           github.event.comment.author_association || github.event.pull_request.author_association))
       ) && (
@@ -111,7 +116,7 @@ jobs:
       schema: ${{ steps.gen-schema.outputs.schema }}
       ticket: ${{ steps.ticket.outputs.ticket }}
       # The write actor this attempt admitted; empty for an owner's run.
-      admitted: ${{ steps.pr-head.outputs.admitted }}
+      admitted: ${{ steps.access.outputs.admitted }}
     env:
       # Where "Stage the review tooling" writes it, and the working directory of
       # every script step: node and tsx read the working directory's package.json
@@ -124,6 +129,42 @@ jobs:
       # comment (whose payload names no base).
       BASE_REF: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
     steps:
+      # First, so that `admitted` exists whatever fails after it, and the poster
+      # still owes an admitted writer a verdict. A refusal reaches the later
+      # steps as the skip of "Checkout PR head".
+      - name: Check write access
+        id: access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          # Only a run REVIEW_ALLOW_WRITE_ACTORS let in gets past the job's `if`
+          # with someone else than the owner. An association is not write access,
+          # so both actors need it. Only a 404 says they have none: any other
+          # API error fails the run.
+          if [ "$ACTOR" = "$OWNER" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ]; then
+            exit 0
+          fi
+          for login in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            if ! permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .permission 2>&1); then
+              case "$permission" in
+                *"HTTP 404"*) permission=none ;;
+                *)
+                  echo "::error::could not read $login's permission: $permission"
+                  exit 1
+                  ;;
+              esac
+            fi
+            if [ "$permission" != admin ] && [ "$permission" != write ]; then
+              echo "::notice::$login has permission '$permission', not write; no review."
+              echo "refused=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "admitted=$TRIGGERING_ACTOR" >> "$GITHUB_OUTPUT"
+
       # Full history, not depth-1: `gh pr diff` rejects a path filter, so a scoped
       # slice needs a merge base (`git diff <merge-base>..HEAD -- <path>`). Shallow,
       # that cannot resolve and reviewers fall back to `git diff HEAD~1 HEAD`, which
@@ -200,23 +241,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          ACTOR: ${{ github.actor }}
-          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-          OWNER: ${{ github.repository_owner }}
+          REFUSED: ${{ steps.access.outputs.refused }}
         run: |
-          # Only a run REVIEW_ALLOW_WRITE_ACTORS let in gets past the job's `if`
-          # with someone else than the owner. An association is not write access,
-          # so both actors need it, read before the head is checked out.
-          if [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then
-            for login in "$ACTOR" "$TRIGGERING_ACTOR"; do
-              permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .permission) || permission=unknown
-              if [ "$permission" != admin ] && [ "$permission" != write ]; then
-                echo "::notice::$login has permission '$permission', not write; no review."
-                echo "skip=true" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-            done
-            echo "admitted=$TRIGGERING_ACTOR" >> "$GITHUB_OUTPUT"
+          if [ "$REFUSED" = true ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if ! gh pr checkout "$PR_NUMBER"; then
             state=$(gh pr view "$PR_NUMBER" --json state -q .state)
@@ -895,7 +924,8 @@ jobs:
     needs: post-review
     # `result != 'skipped'` matters: issue_comment fires on every PR comment, and
     # without it `always()` would spin this job up for each one the gate skips.
-    # With REVIEW_ALLOW_WRITE_ACTORS, post-review's `if` has settled who may run.
+    # With REVIEW_ALLOW_WRITE_ACTORS, no actor check: the job bills nothing, and
+    # re-running it alone needs write access.
     if: |
       always() &&
       needs.post-review.result != 'skipped' && (

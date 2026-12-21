@@ -56,11 +56,13 @@ To let anyone with write access trigger the review, set a repository variable in
 gh variable set REVIEW_ALLOW_WRITE_ACTORS --body true
 ```
 
-The workflow then takes a run whose author GitHub names an owner, a member or a collaborator (the commenter on a comment, the PR's author on a push), and its gate asks the API that both the actor and whoever started the run have `write` or `admin` before it checks out the PR's head. Unless the variable is `true`, nothing changes. Its limits:
+The workflow then takes a run whose author GitHub names an owner, a member or a collaborator (the commenter on a comment, the PR's author on a push), and its gate first asks the API that both the actor and whoever started the run have `write` or `admin`. An API error other than "not found" fails the run. Unless the variable is `true`, nothing changes. Its limits:
 
 - Someone GitHub names a member or a collaborator but who cannot write is refused only after their run has taken the PR's place in the queue, where it can cancel a waiting review.
 - GitHub may report a member whose organisation membership is private as a contributor, whose runs are skipped.
-- A PR from a fork gets no secret on a push: ask with `@claude review`.
+- A push from a fork gets no secret, so a writer's is skipped: ask with `@claude review`.
+- Re-running one job of a run another writer started is skipped: re-run all jobs.
+- The review cut and overrule comments count only from the repository's owner. GitHub may name no user as the owner in an organisation repository, and then they do nothing there.
 
 ## Optional files
 
