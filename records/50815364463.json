@@ -1,0 +1,78 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T13:53:10.131Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50815364463",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50815364463",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0740584b64ee478adad19dd7fb74f1df19519c61",
+  "source": "pr",
+  "pr_number": 478,
+  "action": "review",
+  "reviewers_spawned": [],
+  "reviewers_returned": [],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [],
+  "diff_type": "tests-only",
+  "advisor_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "9a8421747c3dcc15508d9d40c96a2fdbf54f7ef8",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/test/integration/small-pr-skip.test.ts",
+      "line": "149-158",
+      "description": "Test adequacy: no test pins that `LOCKFILES` is anchored to a whole base name. Revert (mutant) the leading `(^|\\/)` to nothing: `const LOCKFILES = /(package-lock\\.json|pnpm-lock\\.yaml|go\\.sum|(yarn|bun|...|flake)\\.lock)$/;` A hand-written `foo-package-lock.json`, `mygo.sum`, `my-yarn.lock` or `x-pnpm-lock.yaml` would then count 0 lines. That is the bug in #457, reintroduced by one deleted token. The suite still passes.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/test/integration/small-pr-skip.test.ts",
+      "line": "142-148",
+      "description": "Test adequacy: of the 17 names in `LOCKFILES`, the suite exercises `pnpm-lock.yaml` and nothing else, and only nested at `web/`. Revert (mutant) the regex to this and the suite still passes: `const LOCKFILES = /\\/pnpm-lock\\.yaml$/;` This drops `package-lock.json`, `go.sum`, the `(yarn|bun|deno|Cargo|poetry|uv|pdm|pixi|Pipfile|Gemfile|composer|mix|Podfile|pubspec|flake)\\.lock` group and the `^` (root) branch of `(^|\\/)`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.16328949999999998,
+  "duration_ms": 15296,
+  "num_turns": 6,
+  "tokens": {
+    "input": 10,
+    "output": 1925,
+    "cache_read": 200435,
+    "cache_creation": 30994,
+    "total": 233364
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 1925,
+      "cache_read": 200435,
+      "cache_creation": 30994,
+      "cost_usd": 0.16328949999999998
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cd tools/review/test/integration; grep -n \"REVIEWED\\|REVIEW_SMALL_PR_LINES\\|function preflight\" small-pr-skip.test.ts | head -20"
+    }
+  ]
+}
