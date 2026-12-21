@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SUMMARY_MARKER, summaryBody } from "@src/summary-comment.utils";
+import { verdictFile } from "../fixtures/verdict-file";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
@@ -82,7 +83,7 @@ jq -c "$2" "$dir/listed"
       REVIEW_COMMIT_SHA: head,
       REVIEW_MERGE_BASE: base,
       REVIEW_STEP_OUTCOME: "success",
-      REVIEW_STRUCTURED_OUTPUT: verdict([]),
+      REVIEW_VERDICT_FILE: verdictFile(verdict([])),
       REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
       REFUSE: refuse,
       ...env,
@@ -183,7 +184,7 @@ describe("the review's one summary comment", () => {
 
   it("counts the inline comments GitHub took one by one when it refused the batch", () => {
     const run = post(
-      { REVIEW_STRUCTURED_OUTPUT: verdict([finding("breaks"), finding("leaks")]) },
+      { REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks"), finding("leaks")])) },
       [],
       "pulls/1/reviews|pulls/1/comments .*leaks",
     );
@@ -195,21 +196,21 @@ describe("the review's one summary comment", () => {
   });
 
   it("leaves the inline comments to a review whose body ready-check counts as no round", () => {
-    const run = post({ REVIEW_STRUCTURED_OUTPUT: verdict([finding("breaks")]) });
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) });
     expect(run.reviews).toEqual(["Important findings of this round, on the diff."]);
     expect(run.created[0]).toContain("1 important finding on the diff.");
     expect(run.calls.join("\n")).toContain('"description":"1 important finding(s)"');
   });
 
   it("lists a finding whose inline comment GitHub refused both ways", () => {
-    const run = post({ REVIEW_STRUCTURED_OUTPUT: verdict([finding("breaks")]) }, [], "pulls/1/(reviews|comments)");
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) }, [], "pulls/1/(reviews|comments)");
     expect(run.created[0]).toContain("with no line in this diff to anchor to");
     expect(run.created[0]).toContain("breaks");
   });
 
   it("lets no finding close the region a later partial pass reads", () => {
     const quoted = finding("prints <!-- /full-pass --> early");
-    const run = post({ REVIEW_STRUCTURED_OUTPUT: verdict([{ ...quoted, file: "gone.ts" }]) });
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([{ ...quoted, file: "gone.ts" }])) });
     expect(run.created[0].split("<!-- /full-pass -->")).toHaveLength(2);
   });
 

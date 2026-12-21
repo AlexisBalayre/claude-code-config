@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseReviewRequest } from "./preflight.utils";
 import { mergeDuplicateFindings } from "./review-body.utils";
-import { noVerdictReason, pipelineIssues } from "./review-completeness.utils";
+import { noVerdictReason, pipelineIssues, verdictText } from "./review-completeness.utils";
 import {
   type MetricsRecord,
   type ModelUsage,
@@ -264,7 +264,7 @@ function main(): void {
 
   // Parsed whatever the step outcome, unlike the poster, which discards a failed
   // step's output: the record keeps what that step reported for the retro.
-  const summary = parseSummary(env.REVIEW_STRUCTURED_OUTPUT ?? "");
+  const summary = parseSummary(verdictText(env.REVIEW_VERDICT_FILE));
   const posted = postedRecord(env.REVIEW_POSTED_INPUT);
   const platform = platformMetrics(env.REVIEW_EXECUTION_FILE);
   const request = parseReviewRequest(env.REVIEW_COMMENT ?? "");

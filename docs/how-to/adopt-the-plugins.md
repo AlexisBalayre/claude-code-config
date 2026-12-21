@@ -143,7 +143,10 @@ Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tool
       "Bash(gh pr diff*/*)",
       "Bash(gh issue view*@*)",
       "Bash(gh pr view*@*)",
-      "Bash(gh pr diff*@*)"
+      "Bash(gh pr diff*@*)",
+      "Bash(gh pr view*comments*)",
+      "Bash(gh pr view*eviews*)",
+      "Bash(gh pr view* -c*)"
     ]
   },
   "sandbox": {
@@ -161,12 +164,13 @@ Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tool
 
 In the workflow it is written to `/etc/claude-code/managed-settings.json` with `sudo tee`, in the `Lock the review's permissions` step. Do not run `review` in a session that holds your credentials without a lock like this.
 
-The same step then denies writes to the checkout's `.git/hooks`, `.git/config` and `.git/info`, paths only the runner knows:
+The same step then adds what only the run knows: it denies writes to the checkout's `.git/hooks`, `.git/config` and `.git/info`, and `gh issue view` of the PR's own number (`PR_NUMBER`, from the step's `env`), which would read the comments the conversation file holds:
 
 <!-- drift: .github/workflows/claude-code-review.yml -->
 ```bash
           lock=/etc/claude-code/managed-settings.json
-          jq --arg git "$GITHUB_WORKSPACE/.git" '.sandbox.filesystem.denyWrite = [$git + "/hooks", $git + "/config", $git + "/info"]' "$lock" > "$RUNNER_TEMP/lock.json"
+          jq --arg git "$GITHUB_WORKSPACE/.git" '.sandbox.filesystem.denyWrite = [$git + "/hooks", $git + "/config", $git + "/info"]' "$lock" > "$RUNNER_TEMP/paths.json"
+          jq --arg pr "$PR_NUMBER" '.permissions.deny += ["Bash(gh issue view* \($pr))", "Bash(gh issue view* \($pr) *)"]' "$RUNNER_TEMP/paths.json" > "$RUNNER_TEMP/lock.json"
           sudo cp "$RUNNER_TEMP/lock.json" "$lock"
 ```
 

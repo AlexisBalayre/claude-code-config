@@ -14,7 +14,7 @@ import {
   openPriors,
   outcomeDescription,
 } from "./review-body.utils";
-import { noVerdictReason } from "./review-completeness.utils";
+import { noVerdictReason, verdictText } from "./review-completeness.utils";
 import { type Finding, postedRecordSchema, type ReviewSummary, reviewSummarySchema } from "./review-metrics.schemas";
 import { type Round, SUMMARY_FILTER, summaryBody, summaryComment } from "./summary-comment.utils";
 
@@ -292,7 +292,7 @@ function main(): void {
   // its output is not a verdict to post.
   const stepOutcome = env.REVIEW_STEP_OUTCOME ?? "";
   const parsed =
-    stepOutcome === "" || stepOutcome === "success" ? parseSummary(env.REVIEW_STRUCTURED_OUTPUT ?? "") : null;
+    stepOutcome === "" || stepOutcome === "success" ? parseSummary(verdictText(env.REVIEW_VERDICT_FILE)) : null;
   const noVerdict = noVerdictReason(parsed, stepOutcome, env.REVIEW_EXECUTION_FILE);
   const summary = parsed && !noVerdict ? withOwnerCuts(parsed, repository, prNumber) : parsed;
   // A round with no verdict asks for a re-run, which raises any findings it
