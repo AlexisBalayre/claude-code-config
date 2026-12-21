@@ -198,7 +198,8 @@ pub fn gates(
         .collect()
     };
     // The review tooling's own gates, the Review tooling job's three commands: no project.env key
-    // could hold them, since a value there ships to adopters. Its tests read these files too.
+    // could hold them, since a value there ships to adopters. Its tests read these files too, and
+    // the review manifest, left out on purpose: they expect the shipped empty one.
     let read_by_tooling = [
         "tools/review",
         ".github/workflows/review-tooling.yml",

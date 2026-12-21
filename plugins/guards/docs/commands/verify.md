@@ -14,12 +14,14 @@ A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing:
 
 ## The review tooling's gates
 
-Where the tree holds `tools/review/package.json` and the branch changed `tools/review/` or a file its tests read, `verify` and `verify <commit id>` also run, under the lock, `pnpm install --dir tools/review --frozen-lockfile`, `pnpm --dir tools/review typecheck` and `pnpm --dir tools/review test`, the commands of the `Review tooling` workflow.
-The files its tests read are the `Review tooling`, review and retro workflows, `docs/how-to/use-the-ci-review.md`, `plugins/review/skills/pr-ci-review/SKILL.md` and `plugins/review/agents/review-validator.md`.
+Where the tree holds `tools/review/package.json` and the branch changed `tools/review/` or one of the files listed below, `verify` and `verify <commit id>` also run, under the lock, `pnpm install --dir tools/review --frozen-lockfile`, `pnpm --dir tools/review typecheck` and `pnpm --dir tools/review test`, the commands of the `Review tooling` workflow.
+The files listed are the `Review tooling`, review and retro workflows, `docs/how-to/use-the-ci-review.md`, `plugins/review/skills/pr-ci-review/SKILL.md` and `plugins/review/agents/review-validator.md`.
+The tests also read `.claude/review-manifest.md`, which does not trigger the gates: an adopter fills it in, and the tests expect the shipped empty one.
 No `project.env` key sets or skips them.
 They need pnpm and the npm registry wherever they run.
 They add no network access to a worker's sandbox, which reaches no registry unless `WORKER_ALLOWED_DOMAINS` names one: a worker commits and asks the lead to run `verify <commit id>`.
-That run executes the branch's package scripts and tests with the lead's rights, so read its diff under `tools/review/` first, the manifest and the lockfile before the rest.
+That run executes code the branch controls with the lead's rights: the package's scripts and tests, and the shell those tests take from the review and retro workflows.
+Read the branch's whole diff first, not only `tools/review/`.
 
 # `verify <commit id>`
 
@@ -41,7 +43,7 @@ A docs page is named by the crate when any `.rs` file under `tools/hooks-rs/` `s
 A crate file that cannot be read, or is a link, runs the cargo gates.
 A stamp counts only when its tree is the tree of its commit and its commit is an ancestor of the head.
 No stamped ancestor, a stamps file that cannot be read or a diff that cannot be listed runs the cargo gates.
-`check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD` still run, and the log holds `crate gates skipped: only docs changed since green tree <tree>.`, naming the green tree it reused, a line that does not start with `verify: `, so a red run's verdict is never that line.
+`check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD` and, where they apply, the review tooling's gates still run, and the log holds `crate gates skipped: only docs changed since green tree <tree>.`, naming the green tree it reused, a line that does not start with `verify: `, so a red run's verdict is never that line.
 A skipped run stamps its own tree as any green run does, in the same format.
 
 The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.
