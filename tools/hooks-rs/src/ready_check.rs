@@ -335,13 +335,15 @@ fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
 
 /// How many of the `count` importants the head's status counts a listed login's 👎 ruled false
 /// positives. The ids counted are those of the summary comment's hidden line, when `judged`
-/// accepts the commit it names and they are `count` in number: a round that could not write the
-/// comment leaves another round's ids there. One is ruled when each inline comment marked with
-/// it has such a 👎. `logins` is read only when a counted finding has a 👎 at all.
+/// accepts the commit it names, they are `count` in number and they were written after
+/// `fell_back`, the last round that could not write the comment and so left another round's ids
+/// there. One is ruled when each of the bot's inline comments marked with it has such a 👎, and
+/// one someone else edited has none. `logins` is read only when a counted finding has a 👎 at all.
 fn ruled_out(
     pull: &Value,
     count: u64,
     judged: impl Fn(&str) -> bool,
+    fell_back: &str,
     logins: &dyn Fn() -> Vec<String>,
 ) -> u64 {
     let counted = ["opening", "comments"]
@@ -351,6 +353,7 @@ fn ruled_out(
         .filter_map(|comment| Some((summary_round(comment)?.0, comment["body"].as_str()?)))
         .max_by_key(|(round, _)| *round)
         .and_then(|(_, body)| body.lines().find_map(|line| hidden_record(line, "counted")))
+        .filter(|record| record["at"].as_str() > Some(fell_back))
         .filter(|record| record["sha"].as_str().is_some_and(judged));
     let Some(ids) = counted
         .as_ref()
@@ -360,17 +363,21 @@ fn ruled_out(
         return 0;
     };
     // The marker is the comment's first line: a finding's text can quote one further down.
-    let marked: Vec<(Value, &Vec<Value>)> = pull["reviewThreads"]["nodes"]
+    let marked: Vec<(Value, &[Value])> = pull["reviewThreads"]["nodes"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|thread| &thread["comments"]["nodes"][0])
-        .filter(|comment| bots_own(comment))
+        .filter(|comment| comment["author"]["__typename"] == "Bot")
+        .filter(|comment| comment["author"]["login"] == "github-actions")
         .filter_map(|comment| {
             let marker = hidden_record(comment["body"].as_str()?.lines().next()?, "finding")?;
+            let reactions = comment["reactions"]["nodes"]
+                .as_array()
+                .filter(|_| bots_own(comment));
             Some((
                 marker["id"].clone(),
-                comment["reactions"]["nodes"].as_array()?,
+                reactions.map_or(&[][..], Vec::as_slice),
             ))
         })
         .filter(|(id, _)| ids.contains(id))
@@ -513,6 +520,7 @@ pub(crate) fn evaluate(
         })
         .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
         .collect();
+    let fell_back = rounds.iter().map(|round| round.0.clone()).max();
     let records: Vec<_> = ["opening", "comments"]
         .iter()
         .filter_map(|end| state["pullRequest"][end]["nodes"].as_array())
@@ -677,6 +685,7 @@ pub(crate) fn evaluate(
             &state["pullRequest"],
             count,
             |sha| sha == head || kept_from == Some(sha7(sha)),
+            fell_back.as_deref().unwrap_or_default(),
             logins,
         ),
         _ => 0,

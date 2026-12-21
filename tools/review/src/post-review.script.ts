@@ -61,7 +61,9 @@ function warn(message: string): void {
 // and gh are pointed back at the checkout; unset (tests, a local run), they
 // inherit the working directory.
 function gh(args: string[], input?: string): string {
-  return execFileSync("gh", args, { encoding: "utf8", input, cwd: process.env.GITHUB_WORKSPACE });
+  // The listing of every marked comment outgrows the default buffer.
+  const maxBuffer = 256 * 1024 * 1024;
+  return execFileSync("gh", args, { encoding: "utf8", input, cwd: process.env.GITHUB_WORKSPACE, maxBuffer });
 }
 
 function parseSummary(raw: string): ReviewSummary | null {
@@ -98,7 +100,7 @@ interface AnchoredComment {
   side: "RIGHT";
   body: string;
   finding: Finding;
-  /** The anchored line as the head has it. */
+  /** The finding's line as the head has it, "" when the comment sits on another. */
   text: string;
 }
 
@@ -125,11 +127,13 @@ function readRulings(repository: string): Ruling[] | null {
 
 /**
  * Takes out the importants a ruling covers (a new one on the same line of code, a carried one
- * by the finding itself, ruled on this PR) and marks the inline comments so this round's can be
- * ruled.
+ * by the finding itself, each comment of it on this PR ruled) and marks the inline comments so
+ * this round's can be ruled.
  */
 function applyRulings(summary: ReviewSummary, comments: AnchoredComment[], ruled: Ruling[], prNumber: number) {
-  const ids = new Set(ruled.filter((ruling) => ruling.pr_number === prNumber).map(({ id }) => id));
+  const ids = new Set(
+    ruled.filter(({ pr_number, unanimous }) => unanimous && pr_number === prNumber).map(({ id }) => id),
+  );
   const fps = new Set(ruled.flatMap(({ fp }) => fp ?? []));
   const marked = comments.map((comment) => ({
     ...comment,
@@ -217,7 +221,7 @@ function prepare(summary: ReviewSummary, mergeBase: string) {
       side: "RIGHT",
       body: commentBody(finding, anchor === target ? null : target),
       finding,
-      text: addedLine(diff, anchor),
+      text: anchor === target ? addedLine(diff, anchor) : "",
     });
   }
   return { anchored, unanchored };
@@ -410,15 +414,16 @@ function main(): void {
           findingId(file, description),
         )
       : [];
+    const at = new Date();
     try {
       writeSummary(repository, prNumber, {
         heading: REVIEW_HEADING,
         lines,
         runUrl,
         sha,
-        at: new Date(),
+        at,
         notFull,
-        counted: counted.length > 0 ? countedLine(sha, counted) : undefined,
+        counted: counted.length > 0 ? countedLine(sha, counted, at) : undefined,
       });
     } catch {
       warn("could not write the summary comment; posting the verdict as a review");

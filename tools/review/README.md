@@ -41,7 +41,7 @@ the model buys three guarantees a model-posted review cannot make:
 | `review-metrics.script.ts` | after the poster, `always()` | Builds the normalized run record (findings, refutations, mode, requested depth and areas, reviewers returned, cost and its split by model, the orchestrator's tokens, the tool calls its permission rules refused, `is_error` with its `incomplete_reason`, each Agent call's model and effort, the preflight's diff type and the advisor calls, with a process issue for a reviewer under the model floor, a mismatched tier list or a skipped advisor call) from the model output + execution log + poster hand-off; the workflow's fourth job appends it to the `ci/review-metrics` orphan branch for the `tooling` skill's retro mode. |
 
 With `REVIEW_DISLIKE_LOGINS` set on the default branch, the poster marks each inline important
-with a hidden id and fingerprint, and does not post or count one a listed login's 👎 has ruled
+with a hidden id (and, where it can tell the line again, a fingerprint), and does not post or count one a listed login's 👎 has ruled
 a false positive ([how it matches](../../docs/how-to/use-the-ci-review.md#rule-a-finding-a-false-positive)).
 `ready-check` reads the same marks ([`src/dislikes.utils.ts`](src/dislikes.utils.ts)).
 
