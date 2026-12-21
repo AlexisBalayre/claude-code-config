@@ -1,5 +1,6 @@
 # Dependencies (tools/review; add your stack's below)
 node_modules/
+.pnpm-store/
 
 # Claude Code local overrides (copy settings.local.json.example to start)
 .claude/settings.local.json

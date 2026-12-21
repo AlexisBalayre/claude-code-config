@@ -76,6 +76,29 @@ impl Fixture {
         run(&mut self.command(args), "")
     }
 
+    /// Commit the repository's own `.gitignore` to the trunk, for the worktrees added after.
+    fn commit_gitignore(&self) {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.gitignore");
+        let rules = std::fs::read_to_string(path).expect("read the repository's .gitignore");
+        write(&self.clone.join(".gitignore"), &rules);
+        git(&self.clone, &["add", ".gitignore"]);
+        git(&self.clone, &["commit", "-qm", "ignore"]);
+        git(&self.clone, &["push", "-q", "origin", "main"]);
+    }
+
+    /// Leave a pnpm store in `.worktrees/<name>`, whose project link points outside it.
+    /// Returns the file behind that link.
+    fn pnpm_store(&self, name: &str) -> PathBuf {
+        let store = leftover(self, name).join(".pnpm-store/v10");
+        let linked = self.tmp.path().join("linked");
+        write(&linked.join("f"), "x\n");
+        write(&store.join("files/00/a"), "x\n");
+        write(&store.join("index/00/a.json"), "{}\n");
+        std::fs::create_dir_all(store.join("projects")).expect("create the store's projects");
+        std::os::unix::fs::symlink(&linked, store.join("projects/p")).expect("link a project");
+        linked.join("f")
+    }
+
     fn has_branch(&self, branch: &str) -> bool {
         let head = format!("refs/heads/{branch}");
         run(
@@ -439,4 +462,44 @@ fn worktree_named_in_the_wrong_case_is_removed_not_taken_for_a_leftover() {
         "{}",
         out.text()
     );
+}
+
+#[test]
+fn a_merged_worktree_left_with_only_a_pnpm_store_is_removed() {
+    let fixture = Fixture::new("pnpm-store");
+    fixture.commit_gitignore();
+    fixture.worktree("s");
+    let linked = fixture.pnpm_store("s");
+    fixture.merged_pr_ships_every_branch();
+    let out = fixture.remove(&["--merged"]);
+    assert!(!leftover(&fixture, "s").exists(), "{}", out.text());
+    assert!(!fixture.has_branch("feature/s"), "{}", out.text());
+    assert!(linked.is_file(), "{}", out.text());
+}
+
+#[test]
+fn a_pnpm_store_does_not_hide_an_untracked_file() {
+    let fixture = Fixture::new("pnpm-untracked");
+    fixture.commit_gitignore();
+    fixture.worktree("s");
+    fixture.pnpm_store("s");
+    write(&leftover(&fixture, "s/notes"), "work\n");
+    fixture.merged_pr_ships_every_branch();
+    let out = fixture.remove(&["--merged"]);
+    assert!(leftover(&fixture, "s/notes").is_file(), "{}", out.text());
+    assert!(out.text().contains("Kept .worktrees/s"), "{}", out.text());
+}
+
+#[test]
+fn a_pnpm_store_does_not_let_the_sweep_remove_unpushed_work() {
+    let fixture = Fixture::new("pnpm-unpushed");
+    fixture.commit_gitignore();
+    fixture.worktree("s");
+    fixture.pnpm_store("s");
+    fixture.merged_pr_ships_every_branch();
+    let dir = leftover(&fixture, "s");
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
+    let out = fixture.remove(&["--merged"]);
+    assert!(dir.is_dir(), "{}", out.text());
+    assert!(fixture.has_branch("feature/s"), "{}", out.text());
 }
