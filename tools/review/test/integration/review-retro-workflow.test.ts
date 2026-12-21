@@ -246,7 +246,7 @@ describe("the retro's write access", () => {
 
 describe("the retro's pull request", () => {
   /** Runs the last job on the patch of what `change` leaves, against an empty origin. */
-  function openPr(change: (repo: string) => void) {
+  function openPr(change: (repo: string) => void, verdict = JSON.stringify({ summary: "tighten a brief", body: "why" })) {
     const repo = checkout(null);
     const origin = mkdtempSync(join(tmpdir(), "origin-"));
     git(origin, ["init", "-q", "--bare"]);
@@ -256,6 +256,7 @@ describe("the retro's pull request", () => {
     git(repo, ["add", "-A"]);
     write(join(temp, "retro/retro.patch"), `${git(repo, ["diff", "--cached", "--binary"])}\n`);
     git(repo, ["reset", "-q", "--hard"]);
+    write(join(temp, "retro/retro-verdict.json"), verdict);
 
     const result = step("Open the pull request", repo, {
       RUNNER_TEMP: temp,
@@ -263,10 +264,53 @@ describe("the retro's pull request", () => {
       GITHUB_RUN_ATTEMPT: "2",
       GITHUB_REPOSITORY: "o/r",
       DEFAULT_BRANCH: "main",
-      VERDICT: JSON.stringify({ summary: "tighten a brief", body: "why" }),
     });
-    return { ...result, pushed: git(origin, ["branch", "--list", "feature/*"]) };
+    const body = join(temp, "body.md");
+    return {
+      ...result,
+      pushed: git(origin, ["branch", "--list", "feature/*"]),
+      body: existsSync(body) ? readFileSync(body, "utf8") : "",
+    };
   }
+
+  /** The verdict file the model job uploads for `verdict`. */
+  function keep(verdict: string, JOB_TOKEN: string, OAUTH_TOKEN: string): string {
+    const temp = mkdtempSync(join(tmpdir(), "temp-"));
+    const result = step("Keep the verdict", temp, { RUNNER_TEMP: temp, VERDICT: verdict, JOB_TOKEN, OAUTH_TOKEN });
+    expect(result.status, result.stderr).toBe(0);
+    return readFileSync(join(temp, "retro-verdict.json"), "utf8");
+  }
+
+  it("publishes a verdict that quotes the job's tokens, with each redacted", () => {
+    const [job, oauth] = ["value-of-the-job-token", "value-of-the-oauth-token"];
+    const verdict = JSON.stringify({ summary: `drop ${job}`, body: `${oauth}, ${job} and ${oauth} again` });
+    const result = openPr((repo) => write(join(repo, "plugins/review/a.md"), "x\n"), keep(verdict, job, oauth));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.created).toContain("--title chore(review): drop [redacted] [review-retro]");
+    expect(result.body).toBe("[redacted], [redacted] and [redacted] again\n");
+  });
+
+  it("keeps a verdict as it is in a job with an empty token", () => {
+    const verdict = JSON.stringify({ summary: "s", body: "b" });
+    expect(keep(verdict, "", "")).toBe(verdict);
+  });
+
+  it("takes the verdict from the artifact, never from a job output", () => {
+    expect(/\n {4}outputs:\n((?: {6}.*\n)+)/.exec(jobs.retro!)?.[1]).toBe("      changed: ${{ steps.diff.outputs.changed }}\n");
+    expect(new Set(jobs["open-pr"]!.match(/needs\.retro\.outputs\.\w+/g))).toEqual(new Set(["needs.retro.outputs.changed"]));
+    expect(jobs.retro).toContain(
+      `- name: Keep the verdict
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          VERDICT: \${{ steps.retro.outputs.structured_output }}
+          JOB_TOKEN: \${{ github.token }}
+          OAUTH_TOKEN: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+`,
+    );
+    expect(jobs.retro).toContain(
+      "path: |\n            ${{ runner.temp }}/retro.patch\n            ${{ runner.temp }}/retro-verdict.json\n",
+    );
+  });
 
   it.each(["plugins/review/a.md", "tools/review/a.ts"])("is opened, tagged, on a new branch for %s", (path) => {
     const result = openPr((repo) => write(join(repo, path), "x\n"));
