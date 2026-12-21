@@ -173,6 +173,26 @@ fn a_trunk_script_that_another_command_can_write_asks() {
 }
 
 #[test]
+fn a_sed_that_can_write_still_counts_as_a_write_and_a_print_only_one_does_not() {
+    Scripts::new("sed-writes").expect(
+        "ask",
+        &[
+            "sed -i s/a/b/ same.sh; bash same.sh",
+            "sed -n 'w same.sh' x; bash same.sh",
+            "sed -n 1p x > same.sh; bash same.sh",
+            "awk '{print > \"same.sh\"}' x; bash same.sh",
+        ],
+    );
+    Scripts::new("sed-prints").expect(
+        "none",
+        &[
+            "sed -n 1p same.sh; bash same.sh",
+            "awk '{print $1}' same.sh; bash same.sh",
+        ],
+    );
+}
+
+#[test]
 fn a_pipe_of_both_streams_ends_a_command() {
     Scripts::new("both-streams")
         .expect("ask", &["bash same.sh |& tee same.sh", "ls |& bash new.sh"]);

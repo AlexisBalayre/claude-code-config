@@ -199,7 +199,7 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt`, run by hand on one area of the trunk.
    - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; install it with the plugin's setup script, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Step 1 already copied the same hooks into `.claude/settings.json`, so enable `guards` only in a project that drops that hooks block, or each hook runs twice.
 
-   The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
+   The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Later changes to them reach your copy with [`claude-hooks template-sync`](docs/how-to/sync-template-releases.md), or, for a private fork or mirror, [`scripts/upstream-sync.sh`](docs/how-to/upstream-sync.md).
 
    **Updates and pinning.** Check this into `.claude/settings.json` so each teammate gets the
    marketplace and the plugins when they trust the project:
@@ -222,8 +222,9 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    only. A merge to `main` is a release, so with it on you run new plugin code from `main`. To review
    a release first, leave auto-update off, or pin the marketplace to a tag
    (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`). No tag carries the
-   plugins yet: the tags in this repository are `claude-hooks` binary releases, so a pin waits for
-   the first plugin tag. A headless `claude -p` run updates explicitly, one plugin per call:
+   plugins yet: the `vX.Y.Z` tags in this repository are `claude-hooks` binary releases and the
+   `template-vX.Y.Z` tags mark the files the plugins cannot carry, so a pin waits for the first
+   plugin tag. A headless `claude -p` run updates explicitly, one plugin per call:
    `claude plugin update core@claude-code-config`.
 3. **Opt into your tools.** Copy `.claude/settings.local.json.example` to
    `.claude/settings.local.json` (gitignored) and add your personal permissions / MCP servers.
@@ -261,7 +262,9 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 ├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
 ├── plugins/                   # the core, review, guards and lead-board plugins
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
-├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs; `--shortcuts` also installs the lead and workers shell functions)
+├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs or .claude/template.lock; `--shortcuts` also installs the lead and workers shell functions)
+├── scripts/
+│   └── upstream-sync.sh       # merges the template's main into a private fork or mirror, as a draft PR
 ├── .claude/
 │   ├── README.md              # architecture deep-dive (start here)
 │   ├── settings.json          # permissions + hook wiring

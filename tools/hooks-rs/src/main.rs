@@ -51,6 +51,7 @@ mod validate_file_naming;
 mod verify;
 mod verify_queue;
 mod watch;
+mod worker_expand;
 mod worker_fence;
 mod worker_launch;
 mod worker_merge;

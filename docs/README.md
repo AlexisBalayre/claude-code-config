@@ -30,6 +30,8 @@ Per-area rules. Read the one for the area you are changing.
 
 - [how-to/move-to-the-plugins.md](how-to/move-to-the-plugins.md): move a project that copied the template's skills, agents and hooks to the plugins
 - [how-to/run-a-lead-and-workers.md](how-to/run-a-lead-and-workers.md): run several issues at once with a lead and worker sessions, from your side: who decides what, the day, one issue from filing to merge
+- [how-to/sync-template-releases.md](how-to/sync-template-releases.md): bring a copy of the template's workflows, tools and setup files to a `template-vX.Y.Z` release with `claude-hooks template-sync`
+- [how-to/upstream-sync.md](how-to/upstream-sync.md): merge the template's `main` into a private fork or mirror, as a PR, with `scripts/upstream-sync.sh`
 - [how-to/test-the-hooks-crate.md](how-to/test-the-hooks-crate.md): run the crate's tests (nextest or cargo test) and mutation-test a file
 - [how-to/use-the-ci-review.md](how-to/use-the-ci-review.md): run this template's CI review from another repository without copying the workflow
 - [reference/architecture.md](reference/architecture.md) — components, layout, request/data flow, external dependencies, deployment
