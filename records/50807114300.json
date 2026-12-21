@@ -1,0 +1,100 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T13:08:58.594Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50807114300",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50807114300",
+  "actor": "AlexisBalayre",
+  "commit_sha": "332e9c2e83d6365d487062ad35cf2791cc7ea9fd",
+  "source": "pr",
+  "pr_number": 477,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor; logic changed in the mod's session lifecycle"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs, README and conventions prose changed alongside code"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "162-190",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "lead-claim-ordering",
+      "description": "isLead is set only after several awaits in session.start, while prompt.compose and classic.SessionStart read it without waiting; if the engine runs either before the claim settles, the lead gets no inbox note or keeps a stale mark. The engine's event ordering is not in the repo, so this is unproven; awaiting a claim promise in both readers would remove the window.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The correctness reviewer's important finding rests on engine event ordering that is not in the repo, so it could not be verified statically. I downgraded it to nit under 'doubt resolves to keep' and spawned no validator. Perf, security, qa, simplicity and requirements were not spawned: no hot path or trust boundary, and the PR names a ticket (#448) that was not read."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6073865,
+  "duration_ms": 86857,
+  "num_turns": 7,
+  "tokens": {
+    "input": 8,
+    "output": 3096,
+    "cache_read": 161896,
+    "cache_creation": 39519,
+    "total": 204519
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 4696,
+      "cache_read": 175437,
+      "cache_creation": 61387,
+      "cost_usd": 0.2772777
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 16,
+      "output": 6652,
+      "cache_read": 149374,
+      "cache_creation": 33426,
+      "cost_usd": 0.3301088
+    }
+  ],
+  "permission_denials": []
+}
