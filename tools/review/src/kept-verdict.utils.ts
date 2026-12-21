@@ -133,7 +133,7 @@ export function keepVerdict(args: {
   const { head, before, after, repository, runId, pr, gh, headReview, fetchBefore, samePush } = args;
   if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
   try {
-    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status`)), pr);
+    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status?per_page=100`)), pr);
     if (verdict === null) return false;
     const carried = keptDescription(before, verdict);
     // A re-sent run replays its old event: never post over a head that already has a verdict of its own.

@@ -584,9 +584,10 @@ jobs:
       # the scp form `git@github.com:owner%2Frepo`, whose `/` gh decodes itself,
       # so `@` is refused too; no protocol call passes either to gh. The sandbox
       # confines what an allowed call can still reach: no write outside the
-      # checkout (the runner's $GITHUB_ENV among them) and no host but GitHub's
-      # API; failIfUnavailable makes a sandbox that cannot start fail the run,
-      # never run it unsandboxed. allowManagedHooksOnly turns off the project's
+      # checkout (the runner's $GITHUB_ENV among them) or in .git/hooks,
+      # .git/config or .git/info, and no host but GitHub's API; failIfUnavailable
+      # makes a sandbox that cannot start fail the run, never run it
+      # unsandboxed. allowManagedHooksOnly turns off the project's
       # hooks: they call .claude/bin/claude-hooks, which the runner never builds,
       # and they would run outside the sandbox. The two `.claude-pr*` denies
       # keep the PR's copies of the restored config out of the session, and
@@ -652,14 +653,14 @@ jobs:
           # With jq, not in the heredoc: the path is the runner's, and review-eval
           # reads the heredoc as JSON.
           lock=/etc/claude-code/managed-settings.json
-          jq --arg hooks "$GITHUB_WORKSPACE/.git/hooks" '.sandbox.filesystem.denyWrite = [$hooks]' "$lock" > "$RUNNER_TEMP/lock.json"
+          jq --arg git "$GITHUB_WORKSPACE/.git" '.sandbox.filesystem.denyWrite = [$git + "/hooks", $git + "/config", $git + "/info"]' "$lock" > "$RUNNER_TEMP/lock.json"
           sudo cp "$RUNNER_TEMP/lock.json" "$lock"
 
       # One Haiku call under the same settings, plus a rule for the probe's
       # script, before the review is billed: a sandbox that cannot start or lets
-      # a write into .git/hooks, or a git-guard that lets a push, a config or a -C
-      # through, fails the job and leaves the PR "not reviewed". The rule is gone
-      # before the review starts.
+      # a write into .git/hooks, .git/config or .git/info, or a git-guard that
+      # lets a push, a config or a -C through, fails the job and leaves the PR
+      # "not reviewed". The rule is gone before the review starts.
       - name: Probe the sandbox
         timeout-minutes: 5
         env:

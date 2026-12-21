@@ -161,16 +161,16 @@ Creates: `.github/workflows/claude-code-review.yml` (copied, then edited), `tool
 
 In the workflow it is written to `/etc/claude-code/managed-settings.json` with `sudo tee`, in the `Lock the review's permissions` step. Do not run `review` in a session that holds your credentials without a lock like this.
 
-The same step then denies writes to the checkout's git hooks, a path only the runner knows:
+The same step then denies writes to the checkout's `.git/hooks`, `.git/config` and `.git/info`, paths only the runner knows:
 
 <!-- drift: .github/workflows/claude-code-review.yml -->
 ```bash
           lock=/etc/claude-code/managed-settings.json
-          jq --arg hooks "$GITHUB_WORKSPACE/.git/hooks" '.sandbox.filesystem.denyWrite = [$hooks]' "$lock" > "$RUNNER_TEMP/lock.json"
+          jq --arg git "$GITHUB_WORKSPACE/.git" '.sandbox.filesystem.denyWrite = [$git + "/hooks", $git + "/config", $git + "/info"]' "$lock" > "$RUNNER_TEMP/lock.json"
           sudo cp "$RUNNER_TEMP/lock.json" "$lock"
 ```
 
-Two steps go with the lock, both run from `tools/review/bin/`: `Pin Claude Code` downloads the release the action would install and checks its sha256, and `Probe the sandbox` fails the run, before the review is billed, when the sandbox cannot start, lets a write into `.git/hooks`, or the session's `git` accepts `push`, `config` or `-C`. Both the probe and the review start the pinned binary through `claude-guarded.sh`, which puts `git-guard/git` first on the session's `PATH`: that wrapper allows only the lock's seven git verbs, inside the checkout. Copy both steps, the action's `path_to_claude_code_executable` input and `DISABLE_AUTOUPDATER` in its `settings`, with the lock. A bump of the action SHA changes the pinned URL, hash and `PINNED_ACTION_SHA` too.
+Two steps go with the lock, both run from `tools/review/bin/`: `Pin Claude Code` downloads the release the action would install and checks its sha256, and `Probe the sandbox` fails the run, before the review is billed, when the sandbox cannot start, lets a write into one of those three, or the session's `git` accepts `push`, `config` or `-C`. Both the probe and the review start the pinned binary through `claude-guarded.sh`, which puts `git-guard/git` first on the session's `PATH`: that wrapper allows only the lock's seven git verbs, inside the checkout. Copy both steps, the action's `path_to_claude_code_executable` input and `DISABLE_AUTOUPDATER` in its `settings`, with the lock. A bump of the action SHA changes the pinned URL, hash and `PINNED_ACTION_SHA` too.
 
 Creates: `/etc/claude-code/managed-settings.json` on the runner, written by the workflow step (copied from the template's step).
 

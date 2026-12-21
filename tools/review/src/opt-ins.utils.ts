@@ -1,4 +1,4 @@
-import { generatedPathsRegex, positiveInt, reviewableChanges } from "./preflight.utils";
+import { positiveInt, reviewableChanges } from "./preflight.utils";
 
 /**
  * The review's opt-ins, each off unless its key is set in the default branch's
@@ -11,6 +11,10 @@ import { generatedPathsRegex, positiveInt, reviewableChanges } from "./preflight
 const NEVER_SMALL =
   /^(\.github|\.claude|(vendor\/claude-code-config\/)?plugins\/(guards|lead-board|review)|tools\/review|tools\/hooks-rs)\/|^setup\.sh$|(^|\/)\.gitattributes$/i;
 const REGULAR_FILE = ["100644", "100755"];
+// The only files that count no line toward the skip. Whole names, not the shapes
+// the reviewers' count leaves out: a hand-written file can take any of those.
+const LOCKFILES =
+  /(^|\/)(package-lock\.json|pnpm-lock\.yaml|go\.sum|(yarn|bun|deno|Cargo|poetry|uv|pdm|pixi|Pipfile|Gemfile|composer|mix|Podfile|pubspec|flake)\.lock)$/;
 
 /**
  * The key's last assignment as the shell takes it, `export` and a trailing
@@ -25,9 +29,9 @@ function setting(profile: string, key: string): string | null {
 }
 
 /**
- * The changed lines of a PR under `REVIEW_SMALL_PR_LINES`, counted as the
- * reviewers are told them, or null when it gets its review: the key unset or 0,
- * the PR not under it, or a change a line count cannot size (a never-small path
+ * The changed lines of a PR under `REVIEW_SMALL_PR_LINES`, lockfiles aside, or
+ * null when it gets its review: the key unset or 0, the PR not under it, or a
+ * change a line count cannot size (a never-small path
  * on either side of a rename, a binary, an empty file, a mode change, a link or
  * a submodule). `rawZ` and `numstatZ` are `git diff -z -M` of the whole PR.
  */
@@ -58,6 +62,6 @@ export function smallPrLines(args: { profile: string; rawZ: string; numstatZ: st
   // A binary counts `-`; `0 0` with a path (a rename leaves it empty) is an empty file.
   if (numstatZ.split("\0").some((token) => /^(-\t-\t|0\t0\t.)/.test(token))) return null;
 
-  const { lines } = reviewableChanges(numstatZ, generatedPathsRegex(profile));
+  const { lines } = reviewableChanges(numstatZ, "", LOCKFILES);
   return lines < limit ? lines : null;
 }

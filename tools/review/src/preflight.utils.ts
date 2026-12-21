@@ -196,6 +196,7 @@ export function profileValue(projectEnv: string, key: string): string {
 export function reviewableChanges(
   numstatZ: string,
   generatedRegex: string,
+  builtIn = BUILT_IN_SKIPPED,
 ): { lines: number; files: number; skipped: string[] } {
   let generated: RegExp | null = null;
   try {
@@ -217,7 +218,7 @@ export function reviewableChanges(
       i += 2;
     }
     const named = !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(path);
-    if (named && !ALWAYS_REVIEWED.test(path) && (BUILT_IN_SKIPPED.test(path) || generated?.test(path))) {
+    if (named && !ALWAYS_REVIEWED.test(path) && (builtIn.test(path) || generated?.test(path))) {
       skipped.push(path);
       continue;
     }
