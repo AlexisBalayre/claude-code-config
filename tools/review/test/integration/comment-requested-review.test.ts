@@ -56,7 +56,8 @@ function runScript(
     `#!/bin/sh
 if [ "$1" = pr ]; then cat "${view}"; exit; fi
 case "$2" in
-  */commits/*/status*) while [ "$1" != --jq ]; do shift; done; exec jq "$2" "${status}" ;;
+  # One full page: the default 30 statuses could leave claude-review out.
+  */commits/*/status"?per_page=100") while [ "$1" != --jq ]; do shift; done; exec jq "$2" "${status}" ;;
 esac
 cat >> "${ghLog}"
 echo '{}'
