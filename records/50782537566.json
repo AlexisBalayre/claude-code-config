@@ -1,0 +1,63 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T10:42:15.419Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50782537566",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50782537566",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1c682880214de40881ef1fa133aa7969140ccf97",
+  "source": "pr",
+  "pr_number": 472,
+  "action": "review",
+  "reviewers_spawned": [],
+  "reviewers_returned": [],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "No area reviewers were spawned. The orchestrator read the 103-line diff and the surrounding poster code (markUnreviewed, setCommitStatus, the finally block in main) itself and judged the change small and self-consistent. The logic reads correct: a count of exactly '0' posts pending, an existing status of any state is kept, and an unreadable or non-numeric answer warns and writes nothing. This is not a reviewer-backed review, so correctness, qa, quality and security were skipped without a reviewer reading the diff."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": true,
+  "incomplete_reason": "Not reviewed: no reviewer was spawned; re-run",
+  "cost_usd": 0.229677,
+  "duration_ms": 11156,
+  "num_turns": 4,
+  "tokens": {
+    "input": 6,
+    "output": 1041,
+    "cache_read": 91350,
+    "cache_creation": 52530,
+    "total": 144927
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 1041,
+      "cache_read": 91350,
+      "cache_creation": 52530,
+      "cost_usd": 0.229677
+    }
+  ],
+  "permission_denials": []
+}
