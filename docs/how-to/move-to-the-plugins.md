@@ -12,6 +12,13 @@ Install each plugin you want at project scope. The commands are in the READMEs: 
 
 Delete only what a plugin now ships. Your own skills and agents stay. Delete a directory with its files, and a `.md` file by itself. The list follows `.claude-plugin/shipped.txt`, and a test fails when this page and that file disagree.
 
+A copy you edited needs a choice before you delete it ([ADR 0004](../adr/0004-a-project-is-a-layer-and-releases-are-tagged.md)):
+
+- Where your edit is a path or a command, set it in `.claude/project.env` or in a doc the skill reads, and delete your copy.
+- Where your skill needs other steps, keep it as an override: list it with its reason in your project's docs. It takes the bare name only, and keeping it current is your work.
+- A change to an agent goes in `docs/`, since no project file overrides a namespaced dispatch.
+- A skill that carries one repository's or one person's rules stays where it is, under its own name.
+
 ### The installer
 
 Every copy holds a second installer for the same binary: the README quickstart copies `setup.sh`, and only `tools/` is optional. With the `guards` plugin, its setup script is the installer, so every copy deletes its `setup.sh` (at the root, or under `scripts/` in an older copy), and a copy that took `tools/` deletes the crate too:

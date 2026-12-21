@@ -1,6 +1,6 @@
 # 0001. Ship the library as plugins from this repository
 
-- Status: accepted, superseded in part by [0003](0003-install-matt-pococks-plugin-at-a-tag.md)
+- Status: accepted, superseded in part by [0003](0003-install-matt-pococks-plugin-at-a-tag.md) and [0004](0004-a-project-is-a-layer-and-releases-are-tagged.md)
 - Date: 2026-12-04
 
 ## Context

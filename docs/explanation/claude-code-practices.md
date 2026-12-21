@@ -79,7 +79,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Practice | Why | Where |
 | --- | --- | --- |
 | Give every hook tests. | A hook that fails open is worse than none, because everyone trusts it. | `tools/hooks-rs/tests/`, `claude-hooks verify` |
-| Know the hook semantics. | Exit 2 blocks. A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing. Consecutive `Stop` blocks are capped, and each costs a turn. `"onFailure": "block"` makes a crash or timeout block. | `.claude/README.md` |
+| Know the hook semantics. | Exit 2 blocks. A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing. Consecutive `Stop` blocks are capped, and each costs a turn. `"onFailure": "block"` makes a crash or timeout block. | `docs/explanation/claude-directory.md` |
 | Treat permission rules as text matches, not a boundary. | A deny rule matches the raw command text, and a quoted or reordered flag walks past it. Hooks parse the command and fail closed; the sandbox and token scopes are the real boundary. | `claude-hooks git-safety` |
 | Ask on merges, token reads and first pushes. | An allow rule broad enough to be useful also allows the irreversible call. | `claude-hooks push-gate`, `permissions.ask` |
 | Sandbox unattended sessions; refuse instead of prompting. | Nobody answers a prompt in an unattended session. | |

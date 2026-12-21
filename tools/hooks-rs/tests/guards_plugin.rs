@@ -88,6 +88,73 @@ fn the_quickstart_copies_the_plugins_the_crate_needs() {
     }
 }
 
+/// Whether this tree is the template itself. A copy by the Quickstart takes no `.claude-plugin/`.
+fn is_the_template() -> bool {
+    !is_a_copy() && root().join(".claude-plugin").is_dir() && origin_is_the_template_or_absent()
+}
+
+/// A reader installs what the Quickstart names, so it names what the settings enable.
+#[test]
+fn the_readme_opens_with_the_install_of_every_enabled_plugin() {
+    if !is_the_template() {
+        return;
+    }
+    let readme = read("README.md");
+    assert_eq!(
+        readme.lines().find(|line| line.starts_with("## ")),
+        Some("## Quickstart")
+    );
+    let settings: Value =
+        serde_json::from_str(&read(".claude/settings.json")).expect("parse the settings");
+    for id in settings["enabledPlugins"]
+        .as_object()
+        .expect("an enabledPlugins object")
+        .keys()
+    {
+        let install = match id.strip_suffix("@claude-code-config") {
+            Some(name) => format!("claude plugin install {name} --marketplace {TEMPLATE} "),
+            None => format!("claude plugin install {id} "),
+        };
+        assert!(readme.contains(&install), "the README has no `{install}`");
+    }
+    let marketplaces = settings["extraKnownMarketplaces"]
+        .as_object()
+        .expect("an extraKnownMarketplaces object");
+    for source in marketplaces.values().map(|market| &market["source"]) {
+        if let Some(tag) = source["ref"].as_str() {
+            let repo = source["repo"].as_str().expect("a marketplace repository");
+            let add = format!("claude plugin marketplace add {repo}#{tag}\n");
+            assert!(readme.contains(&add), "the README has no `{add}`");
+        }
+    }
+}
+
+/// What a plugin can carry lives in a plugin (ADR 0005): a file added here needs a reason.
+#[test]
+fn claude_directory_tracks_only_what_a_plugin_cannot_carry() {
+    if !is_the_template() {
+        return;
+    }
+    let out = Command::new("git")
+        .current_dir(root())
+        .args(["ls-files", ".claude"])
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "git ls-files failed");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            ".claude/project.env",
+            ".claude/rules/README.md",
+            ".claude/rules/core-conventions.md",
+            ".claude/rules/testing-conventions.md",
+            ".claude/settings.json",
+        ]
+    );
+}
+
 /// Wired in `settings.json` too, each hook would run twice.
 #[test]
 fn this_repository_takes_its_hooks_from_the_guards_plugin() {
