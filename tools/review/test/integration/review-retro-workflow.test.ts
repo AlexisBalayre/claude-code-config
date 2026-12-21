@@ -235,6 +235,16 @@ describe("the retro's patch", () => {
     }
   });
 
+  // Read as a pattern, it would miss its own text; read as an option, grep would fail and pass the run.
+  it("matches a token by its literal text, even one with a leading dash and regex characters", () => {
+    const odd = "-a+b[1]*.c";
+    for (const [jobToken, oauthToken] of [[odd, oauth], [job, odd]]) {
+      const result = check({ "tools/review/a.ts": `// ${odd}\n` }, jobToken, oauthToken);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("the retro's patch holds a token");
+    }
+  });
+
   it("passes a patch without them, and one in a job with an empty token", () => {
     for (const result of [check({ "tools/review/a.ts": "a\n" }), check({ "tools/review/a.ts": "a\n" }, "", "")]) {
       expect(result.status, result.stderr).toBe(0);
