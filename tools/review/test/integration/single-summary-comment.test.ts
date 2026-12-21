@@ -167,12 +167,11 @@ describe("the review's one summary comment", () => {
     expect(`${body}\n`).toBe(readFileSync(fixture, "utf8"));
   });
 
-  it("keeps the last full verdict through a partial pass, which sets no status", () => {
+  it("keeps the last full verdict through a partial pass", () => {
     const run = post({ REVIEW_PARTIAL: "true" }, [earlier]);
     expect(run.edited[0]).toContain("### Latest pass (partial)");
     expect(run.edited[0]).toContain("<!-- full-pass -->\nthe last full verdict\n<!-- /full-pass -->");
     expect(record(run.edited[0]).round).toBe(2);
-    expect(run.calls.join("\n")).not.toContain("statuses/");
   });
 
   it("keeps the last full verdict through a round with no verdict", () => {

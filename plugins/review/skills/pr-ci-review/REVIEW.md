@@ -18,4 +18,4 @@ What a review round asks of the author and when a PR is ready to merge. `pr-ci-r
 
 ## 3. Merge
 
-A PR is ready when the latest full review on its head has zero open importants, apart from one the user ruled wrong or the owner cut to an issue (§2). The `claude-review` commit status carries that verdict: a quick or area-restricted round is partial and leaves the status to a full pass. An open minor never counts.
+A PR is ready when the latest full review on its head has zero open importants, apart from one the user ruled wrong or the owner cut to an issue (§2). The `claude-review` commit status carries that verdict: a quick or area-restricted round is partial and leaves the verdict to a full pass, marking a head that has no status pending. An open minor never counts.
