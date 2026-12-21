@@ -2,7 +2,7 @@
 
 For a repository that copied the files the plugins cannot carry (`.github/workflows/`, `tools/`, `setup.sh`, `.claude/project.env`, `docs/conventions/`) and wants the template's later changes to them, without re-copying. `claude-hooks template-sync` merges each file three ways: your local edits survive where they do not overlap, and overlaps stay as conflict markers. Plugin skills, agents and hooks arrive through the plugins, not through this page ([Adopt the plugins](adopt-the-plugins.md)).
 
-Its behaviour, file by file, is in [`template-sync`](../../.claude/hooks/commands/template-sync.md). This page is the order of steps.
+Its behaviour, file by file, is in [`template-sync`](../../plugins/guards/docs/commands/template-sync.md). This page is the order of steps.
 
 ## Releases
 

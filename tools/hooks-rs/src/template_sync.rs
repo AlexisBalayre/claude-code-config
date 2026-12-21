@@ -443,6 +443,30 @@ fn apply(
     Ok(clean)
 }
 
+/// Move the copy an older `HOME` left under `vendor/` to `path`, where nothing stands yet, so it
+/// is merged like any other file of its home.
+fn rehome(root: &Path, path: &Path) -> Result<(), String> {
+    if !matches!(local(root, path)?, Local::Absent) {
+        return Ok(());
+    }
+    let vendored = Path::new(VENDOR).join(path);
+    let Local::Found(found) = local(root, &vendored)? else {
+        return Ok(());
+    };
+    if ignored(root, path)? {
+        println!(
+            "kept {}: git ignores {}",
+            vendored.display(),
+            path.display()
+        );
+        return Ok(());
+    }
+    put(root, path, &found)?;
+    remove(root, &vendored)?;
+    println!("moved {} to {}", vendored.display(), path.display());
+    Ok(())
+}
+
 /// The lock lines that pin the `claude-hooks` release of the template commit `new`: the newest
 /// `vX.Y.Z` tag it contains, and the hash that release's SHA256SUMS gives each platform. Empty,
 /// with a warning, when there is no such release to pin.
@@ -605,6 +629,9 @@ fn sync(tag: &str) -> Result<bool, String> {
         }
         let (home, dest) = placed(path);
         let (old, next) = (before.get(path), after.get(path));
+        if home {
+            rehome(&root, path)?;
+        }
         // The vendored copy is kept whole, so a file it lacks is written even unchanged.
         if old == next && home {
             continue;

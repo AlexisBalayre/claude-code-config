@@ -151,6 +151,41 @@ fn a_sync_updates_the_root_copy_of_the_worker_templates_and_the_board_in_place()
     assert_eq!(vendored.as_deref(), Some("new\n"));
 }
 
+/// The sync that brings a new `HOME` entry runs the old binary, which vendors its files: the next
+/// one must move them to their path, or the vendored copy the lookup still reads never changes.
+#[test]
+fn a_sync_moves_a_vendored_copy_of_a_home_path_to_that_path() {
+    let files = [
+        ("plugins/guards/worker/changed", LINES),
+        ("plugins/guards/worker/unchanged", "same\n"),
+    ];
+    let repo = fixture("sync-rehome", &files);
+    let vendor = "vendor/claude-code-config";
+    for (path, _) in files {
+        let vendored = repo.copy.join(vendor).join(path);
+        std::fs::create_dir_all(vendored.parent().unwrap()).unwrap();
+        std::fs::rename(repo.copy.join(path), vendored).unwrap();
+    }
+    let edited = repo.copy.join(vendor).join("plugins/guards/worker/changed");
+    write(&edited, &LINES.replace("one", "local"));
+    commit(&repo.copy);
+    let upstream = repo.template.join("plugins/guards/worker/changed");
+    write(&upstream, &LINES.replace("five", "upstream"));
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let changed = repo.read("plugins/guards/worker/changed");
+    assert_eq!(
+        changed.as_deref(),
+        Some("local\ntwo\nthree\nfour\nupstream\n")
+    );
+    let unchanged = repo.read("plugins/guards/worker/unchanged");
+    assert_eq!(unchanged.as_deref(), Some("same\n"));
+    assert!(!repo.copy.join(vendor).join("plugins").exists());
+}
+
 #[test]
 fn overlapping_edits_leave_conflict_markers_and_exit_1() {
     let repo = fixture("sync-conflict", &[("tools/a", LINES)]);

@@ -69,6 +69,10 @@ fn origin_is_the_template_or_absent() -> bool {
 /// without `plugins/lead-board`: the Quickstart's copy must take both, or its tree does not build.
 #[test]
 fn the_quickstart_copies_the_plugins_the_crate_needs() {
+    // A project's own README has no Quickstart.
+    if is_a_copy() || !origin_is_the_template_or_absent() {
+        return;
+    }
     let Ok(readme) = std::fs::read_to_string(root().join("README.md")) else {
         return;
     };

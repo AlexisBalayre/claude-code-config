@@ -18,6 +18,7 @@ For each file:
 - added: written; a different local file is merged against an empty base;
 - removed: deleted when the local file was never edited, else kept;
 - deleted locally: not recreated in `TEMPLATE_HOME`; under `vendor/` it is written again, so that copy stays whole;
+- in `TEMPLATE_HOME` but only under `vendor/`, where an older `TEMPLATE_HOME` had put it: moved to its path, then treated as above;
 - a binary file, or a link, changed on both sides: kept;
 - a path behind a local link: left alone;
 - a file git ignores: never written or deleted, since `git status` and `git diff` would not show it.
