@@ -1,0 +1,68 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T15:39:43.226Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50836143905",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50836143905",
+  "actor": "AlexisBalayre",
+  "commit_sha": "633a06b5e5b9af2911b9890f44fd3fdb45f9a9a3",
+  "source": "pr",
+  "pr_number": 490,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Single workflow file, 34 lines, only a CI path-filter removal; quality is the fallback reviewer."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.1974529,
+  "duration_ms": 19822,
+  "num_turns": 4,
+  "tokens": {
+    "input": 6,
+    "output": 1405,
+    "cache_read": 104281,
+    "cache_creation": 28816,
+    "total": 134508
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 2410,
+      "cache_read": 134599,
+      "cache_creation": 46658,
+      "cost_usd": 0.1974529
+    }
+  ],
+  "permission_denials": []
+}
