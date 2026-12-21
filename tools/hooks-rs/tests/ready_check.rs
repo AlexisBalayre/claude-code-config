@@ -831,7 +831,8 @@ fn counted(
 ) -> ReadyCheck {
     let mut fixture = ReadyCheck::new(test).with_status("SUCCESS", description);
     let mut comment = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
-    let record = json!({"sha": sha, "ids": ids});
+    // Later than the fixture's own review round, which reads as one that fell back.
+    let record = json!({"sha": sha, "ids": ids, "at": "2026-10-29T10:00:01Z"});
     comment["body"] = json!(format!(
         "{}\n<!-- review-counted:{record} -->",
         comment["body"].as_str().expect("a body")
@@ -923,6 +924,8 @@ fn rules_nothing_on_a_thumbs_down_that_is_not_a_listed_logins_on_the_counted_fin
         vec![thread(UNRULED, &["octo"])],
         // Raised again with the same text, and not ruled there.
         vec![ruled.clone(), thread(RULED, &[])],
+        vec![ruled.clone(), with("editor", json!({"login": "mallory"}))],
+        vec![ruled.clone(), with("reactions", Value::Null)],
     ] {
         let fixture = counted("rc-ruled-not", ONE, PR_HEAD, &[RULED], &threads, LISTED);
         let rows = fixture.rows("importants");
@@ -993,7 +996,7 @@ fn takes_the_counted_ids_from_the_newest_summary() {
     let threads = [thread(RULED, &["octo"])];
     let mut fixture = counted("rc-newest", ONE, PR_HEAD, &[RULED], &threads, LISTED);
     let mut newer = summary(2, "2026-10-29T11:00:00Z", PR_HEAD);
-    let record = json!({"sha": PR_HEAD, "ids": [UNRULED]});
+    let record = json!({"sha": PR_HEAD, "ids": [UNRULED], "at": "2026-10-29T11:00:00Z"});
     newer["body"] = json!(format!(
         "{}\n<!-- review-counted:{record} -->",
         newer["body"].as_str().expect("a body")
@@ -1002,6 +1005,26 @@ fn takes_the_counted_ids_from_the_newest_summary() {
         .as_array_mut()
         .expect("nodes")
         .push(newer);
+    let rows = fixture.rows("importants");
+    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+}
+
+/// The round that fell back set the status, and left the ids of the one before it. A partial
+/// pass can then date the summary anew.
+#[test]
+fn reads_no_ids_counted_before_a_round_that_fell_back_to_a_review() {
+    let threads = [thread(RULED, &["octo"])];
+    let mut fixture = counted("rc-fell-back", ONE, PR_HEAD, &[RULED], &threads, LISTED);
+    fixture.pr["reviews"] = json!([review("2026-10-29T11:00:00Z", PR_HEAD)]);
+    let rows = fixture.rows("importants");
+    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+
+    let comment = &mut fixture.state["data"]["repository"]["pullRequest"]["comments"]["nodes"][0];
+    let body = comment["body"].as_str().expect("a body").replace(
+        "\"at\":\"2026-10-29T10:00:00Z\"",
+        "\"at\":\"2026-10-29T12:00:00Z\"",
+    );
+    comment["body"] = json!(body);
     let rows = fixture.rows("importants");
     assert!(rows[0].starts_with("FAIL "), "{rows:?}");
 }

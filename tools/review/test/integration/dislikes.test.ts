@@ -71,7 +71,7 @@ function post({
   profile = LISTED,
   disliked = [] as Disliked[],
   refuse = "",
-  content = "one\nchanged\n",
+  content = "one\nconst changed = two;\n",
   env = {} as Record<string, string>,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "review-dislikes-"));
@@ -85,13 +85,15 @@ function post({
     body,
     reactions: { "-1": by.length },
   }));
-  const nodes = disliked.map(({ by = ["octo"], editor }) => ({
-    editor: editor ? { login: editor } : null,
-    reactions: { nodes: by.map((login) => ({ user: { login } })) },
-  }));
+  const reactors = Object.fromEntries(
+    disliked.map(({ by = ["octo"], editor }, index) => [
+      `node${index}`,
+      { editor: editor ? { login: editor } : null, reactions: { nodes: by.map((login) => ({ user: { login } })) } },
+    ]),
+  );
   writeFileSync(join(dir, "profile"), `${profile}\n`);
   writeFileSync(join(dir, "comments"), JSON.stringify(comments));
-  writeFileSync(join(dir, "reactors"), JSON.stringify({ data: { nodes } }));
+  writeFileSync(join(dir, "reactors"), JSON.stringify(reactors));
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
@@ -103,7 +105,7 @@ if [ -n "$REFUSE" ] && printf '%s %s' "$*" "$input" | grep -qE -- "$REFUSE"; the
 case "$*" in
   *contents/.claude/project.env*) base64 < "$dir/profile" ;;
   *pulls/comments\\?*) while [ "$1" != --jq ]; do shift; done; jq -c "$2" "$dir/comments" ;;
-  *"api graphql"*) cat "$dir/reactors" ;;
+  *"api graphql"*) printf '%s' "$input" | jq -c --slurpfile all "$dir/reactors" '{data: {nodes: [.variables.ids[] | $all[0][.]]}}' ;;
   *--paginate*) ;;
   *) echo '{}' ;;
 esac
@@ -199,7 +201,9 @@ describe("a listed login's 👎", () => {
     const run = post({ findings: [first] });
     const id = findingId("a.ts", first.description);
     expect(run.inline[0].split("\n")[0]).toMatch(new RegExp(`^<!-- review-finding:\\{"id":"${id}","fp":"[0-9a-f]{16}"\\} -->$`));
-    expect(run.summary).toContain(`${countedLine(run.head, [id])}\n<!-- /full-pass -->`);
+    const [, at] = /"at":"([^"]+)"\} -->\n<!-- \/full-pass -->/.exec(run.summary) ?? [];
+    expect(run.summary).toContain(`${countedLine(run.head, [id], new Date(at))}\n<!-- /full-pass -->`);
+    expect(run.summary).toContain(`"round":1,"at":"${at}"`);
   });
 
   it("stops the same rule on the same line from being posted or counted again", () => {
@@ -225,6 +229,32 @@ describe("a listed login's 👎", () => {
     expect(run.verdict).toBe("1 important finding(s)");
   });
 
+  it.each([
+    ["no 👎", { by: [] }],
+    ["a 👎 of a login that is not listed", { by: ["mallory"] }],
+    ["a 👎 but someone else's edit", { editor: "mallory" }],
+  ])("keeps a carried finding while another comment of it on this PR has %s", (_case, how) => {
+    const body = postedComment(first);
+    for (const disliked of [[{ body }, { body, ...how }], [{ body, ...how }, { body }]]) {
+      const run = post({ priors: [carried("The name misleads.")], disliked });
+      expect(run.verdict).toBe("1 important finding(s)");
+      expect(run.posted).not.toHaveProperty("suppressed_findings");
+    }
+  });
+
+  it("drops a carried finding whose unruled comment is on another PR", () => {
+    const body = postedComment(first);
+    const run = post({ priors: [carried("The name misleads.")], disliked: [{ body }, { body, by: [], pr: 3 }] });
+    expect(run.verdict).toBe("no blocking issues");
+  });
+
+  it("gives no fingerprint to a comment moved off the finding's line", () => {
+    const moved = { ...reworded, line: "1" };
+    const run = post({ findings: [moved], disliked: [{ body: postedComment(first), pr: 3 }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.inline[0].split("\n")[0]).not.toContain('"fp"');
+  });
+
   it("keeps a carried finding that was not ruled", () => {
     const run = post({ priors: [carried("Another defect.")], disliked: [{ body: postedComment(first) }] });
     expect(run.verdict).toBe("1 important finding(s)");
@@ -234,12 +264,13 @@ describe("a listed login's 👎", () => {
   it("counts a carried finding's id beside the status count", () => {
     const run = post({ priors: [carried("The name misleads.")] });
     expect(run.verdict).toBe("1 important finding(s)");
-    expect(run.summary).toContain(countedLine(run.head, [findingId("a.ts", "The name misleads.")]));
+    const id = findingId("a.ts", "The name misleads.");
+    expect(run.summary).toContain(`<!-- review-counted:{"sha":"${run.head}","ids":["${id}"],"at":"`);
   });
 
   it.each([
     ["another rule on the same line", { findings: [finding(reworded.description, "docs/conventions/review.md#other")] }],
-    ["the same rule on a line that now reads otherwise", { findings: [reworded], content: "one\nother\n" }],
+    ["the same rule on a line that now reads otherwise", { findings: [reworded], content: "one\nconst other = two;\n" }],
   ])("still counts %s", (_case, round) => {
     const run = post({ ...round, disliked: [{ body: postedComment(first) }] });
     expect(run.verdict).toBe("1 important finding(s)");
@@ -299,18 +330,23 @@ describe("the hidden lines", () => {
       '<!-- review-finding:{"id":"0123456789abcdef","fp":"fedcba9876543210"} -->',
     );
     expect(findingMarker("0123456789abcdef", null)).toBe('<!-- review-finding:{"id":"0123456789abcdef"} -->');
-    expect(countedLine("abc", ["0123456789abcdef"])).toBe('<!-- review-counted:{"sha":"abc","ids":["0123456789abcdef"]} -->');
+    expect(countedLine("abc", ["0123456789abcdef"], new Date("2026-10-29T10:00:00.123Z"))).toBe(
+      '<!-- review-counted:{"sha":"abc","ids":["0123456789abcdef"],"at":"2026-10-29T10:00:00Z"} -->',
+    );
   });
 
   it("fingerprint a finding by its file, its rule and the line's trimmed text", () => {
-    const fp = fingerprint("a.ts", "rule", "changed");
+    const fp = fingerprint("a.ts", "rule", "const a = b;");
     expect(fp).toMatch(/^[0-9a-f]{16}$/);
-    expect(fingerprint("a.ts", "rule", "  changed\t")).toBe(fp);
-    expect(fingerprint("b.ts", "rule", "changed")).not.toBe(fp);
-    expect(fingerprint("a.ts", "other", "changed")).not.toBe(fp);
-    expect(fingerprint("a.ts", "rule", "other")).not.toBe(fp);
-    expect(fingerprint("a.ts", "rule", "   ")).toBeNull();
-    expect(fingerprint("a.ts", null, "changed")).toBeNull();
+    expect(fingerprint("a.ts", "rule", "  const a = b;\t")).toBe(fp);
+    expect(fingerprint("b.ts", "rule", "const a = b;")).not.toBe(fp);
+    expect(fingerprint("a.ts", "other", "const a = b;")).not.toBe(fp);
+    expect(fingerprint("a.ts", "rule", "const a = c;")).not.toBe(fp);
+    expect(fingerprint("a.ts", null, "const a = b;")).toBeNull();
+  });
+
+  it.each(["", "   ", "}", ");", "return;", "} else {", "return null;"])("fingerprint no line as bare as %j", (line) => {
+    expect(fingerprint("a.ts", "rule", line)).toBeNull();
   });
 
   it("list the logins split on spaces and commas, lowercased, without the comment", () => {
