@@ -155,6 +155,57 @@ fn only_guards_may_hold_markdown_pages() {
     repo.fails_with("plugins/core/docs/page.md is outside what a plugin may hold");
 }
 
+#[test]
+fn guards_may_hold_its_pages_and_the_worker_templates() {
+    let repo = Repo::new("plugins-guards-pages");
+    repo.write(
+        "plugins/guards/.claude-plugin/plugin.json",
+        r#"{"name": "guards", "version": "1.0.0"}"#,
+    );
+    repo.write("plugins/guards/docs/README.md", "text\n");
+    repo.write("plugins/guards/docs/commands/verify.md", "text\n");
+    repo.write("plugins/guards/worker/worker-prompt.md", "text\n");
+    repo.write("plugins/guards/worker/worker-settings.json", "{}\n");
+    repo.write("plugins/guards/worker/workers.tmux.conf", "\n");
+    repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
+    repo.passes("pages and worker templates in guards");
+    repo.write("plugins/guards/docs/run.sh", "#!/bin/sh\n");
+    repo.fails_with("plugins/guards/docs/run.sh is outside what a plugin may hold");
+    repo.write("plugins/guards/worker/mcp.json", "{}\n");
+    repo.fails_with("plugins/guards/worker/mcp.json is outside what a plugin may hold");
+    repo.write("plugins/core/docs/README.md", "text\n");
+    repo.fails_with("plugins/core/docs/README.md is outside what a plugin may hold");
+    repo.write("plugins/core/worker/worker-prompt.md", "text\n");
+    repo.fails_with("plugins/core/worker/worker-prompt.md is outside what a plugin may hold");
+}
+
+#[test]
+fn only_the_lead_board_may_hold_a_mods_files() {
+    let repo = Repo::new("plugins-mod");
+    let files = [
+        "hooks/hooks.json",
+        "hooks/register.tsx",
+        "test/lead-board.test.tsx",
+        "tsconfig.json",
+        ".gitignore",
+    ];
+    repo.write(
+        "plugins/lead-board/.claude-plugin/plugin.json",
+        r#"{"name": "lead-board", "version": "0.1.0"}"#,
+    );
+    for file in files {
+        repo.write(&format!("plugins/lead-board/{file}"), "{}\n");
+    }
+    repo.write(SHIPPED, "core/skills/pr-description\nheld lead-board\n");
+    repo.passes("the mod's files in lead-board");
+    for file in files {
+        repo.write(&format!("plugins/core/{file}"), "{}\n");
+        repo.fails_with(&format!(
+            "plugins/core/{file} is outside what a plugin may hold"
+        ));
+    }
+}
+
 /// A repository holding a second plugin, `other`, that the shipped list holds back.
 fn with_held_plugin(name: &str) -> Repo {
     let repo = Repo::new(name);
@@ -262,6 +313,26 @@ fn a_changed_plugin_must_raise_its_version() {
     let repo = Repo::new("plugins-lower");
     repo.write(MANIFEST, &manifest("1.1.9"));
     repo.fails_with(stale);
+}
+
+// The pages under a plugin's `docs/` are read from the checkout, never loaded, so a change to them
+// needs no new version: the Hooks workflow and verify leave them out for the same reason.
+#[test]
+fn a_change_to_the_guards_pages_alone_needs_no_new_version() {
+    let repo = Repo::new("plugins-bump-pages");
+    repo.write(
+        "plugins/guards/.claude-plugin/plugin.json",
+        r#"{"name": "guards", "version": "1.0.0"}"#,
+    );
+    repo.write("plugins/guards/docs/README.md", "text\n");
+    repo.write("plugins/guards/worker/worker-prompt.md", "text\n");
+    repo.write(SHIPPED, "core/skills/pr-description\nheld guards\n");
+    repo.commit();
+    repo.write("plugins/guards/docs/README.md", "new text\n");
+    repo.passes("a change to the pages alone");
+    repo.write("plugins/guards/docs/README.md", "newer text\n");
+    repo.write("plugins/guards/worker/worker-prompt.md", "new text\n");
+    repo.fails_with("plugins/guards changed: raise its version above 1.0.0");
 }
 
 // The post-merge job runs the check on a merged commit against its parent: an equal version fails

@@ -308,34 +308,63 @@ fn assert_crate_input(test: &str, path: &str) {
         repo.calls()
     );
 
+    assert!(
+        hooks_workflow_takes(path),
+        "the Hooks workflow's paths miss {path}"
+    );
+}
+
+/// Whether the Hooks workflow's paths filter takes `path`: the last entry matching it decides.
+fn hooks_workflow_takes(path: &str) -> bool {
     let workflow = Path::new(CRATE).join("../../.github/workflows/hooks-rs.yml");
     let workflow = fs::read_to_string(workflow).expect("read the Hooks workflow");
-    let listed = workflow
+    workflow
         .lines()
         .map(str::trim)
         .skip_while(|line| *line != "paths:")
         .skip(1)
         .map_while(|line| line.strip_prefix("- "))
-        .any(|entry| match entry.strip_suffix("**") {
-            Some(dir) => path.starts_with(dir),
-            None => path == entry,
-        });
-    assert!(listed, "the Hooks workflow's paths miss {path}");
+        .fold(false, |taken, entry| {
+            let entry = entry.trim_matches('"');
+            let excluded = entry.strip_prefix('!');
+            let pattern = excluded.unwrap_or(entry);
+            let matches = match pattern.strip_suffix("**") {
+                Some(dir) => path.starts_with(dir),
+                None => path == pattern,
+            };
+            if matches {
+                excluded.is_none()
+            } else {
+                taken
+            }
+        })
+}
+
+#[test]
+fn the_hooks_workflow_leaves_the_guards_pages_out() {
+    assert!(hooks_workflow_takes(
+        "plugins/guards/worker/worker-prompt.md"
+    ));
+    assert!(!hooks_workflow_takes(
+        "plugins/guards/docs/commands/verify.md"
+    ));
 }
 
 // The crate's tests run setup.sh, read the settings, the shipped list, the move-to-the-plugins
-// page, the adopter guide and the Hooks, review, PR size, Quality and Template release workflows
-// as they run, and compile in files of .claude/worker/ and the review package's kept-verdict
-// line and summary comment, so a change to one of these alone can turn them red.
+// page, the adopter guide, the README's Quickstart and the Hooks, review, PR size, Quality and
+// Template release workflows as they run, and compile in files of plugins/guards/worker/ and the
+// review package's kept-verdict line and summary comment, so a change to one of these alone can
+// turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
         "setup.sh",
+        "README.md",
         "plugins/guards/PIN",
         ".claude-plugin/shipped.txt",
         "docs/how-to/move-to-the-plugins.md",
         ".claude/settings.json",
-        ".claude/worker/workers.tmux.conf",
+        "plugins/guards/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",
         ".github/workflows/claude-code-review.yml",
         ".github/workflows/pr-size.yml",
@@ -350,8 +379,10 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
 /// Add to `found` the repository path of each file that a source under `dir`, itself a path from
 /// the repository root, includes as text from outside the crate.
 fn included_from_outside(dir: &Path, found: &mut BTreeSet<String>) {
-    // In two pieces, so this file's own source holds no match.
+    // In pieces, so this file's own source holds no match.
     let needle = concat!("include_", "str!(");
+    // A worker template, whose folder build.rs picks.
+    let template = concat!("concat!(env!(", "\"WORKER_TEMPLATES\"), \"/");
     let root = Path::new(CRATE).join("../..");
     for entry in fs::read_dir(root.join(dir)).expect("list the sources") {
         let entry = entry.expect("a source entry");
@@ -362,8 +393,13 @@ fn included_from_outside(dir: &Path, found: &mut BTreeSet<String>) {
         }
         let source = fs::read_to_string(root.join(&path)).expect("read a source");
         for call in source.split(needle).skip(1) {
+            let call = call.trim_start();
+            if let Some(rest) = call.strip_prefix(template) {
+                let (file, _) = rest.split_once('"').expect("a template's name");
+                found.insert(format!("plugins/guards/worker/{file}"));
+                continue;
+            }
             let (literal, _) = call
-                .trim_start()
                 .strip_prefix('"')
                 .and_then(|rest| rest.split_once('"'))
                 .unwrap_or_else(|| panic!("{}: include a literal path", path.display()));
@@ -390,9 +426,9 @@ fn every_file_the_crate_includes_from_outside_it_runs_its_gates() {
         included_from_outside(Path::new(dir), &mut found);
     }
     for known in [
-        ".claude/worker/worker-prompt.md",
-        ".claude/worker/worker-settings.json",
-        ".claude/worker/workers.tmux.conf",
+        "plugins/guards/worker/worker-prompt.md",
+        "plugins/guards/worker/worker-settings.json",
+        "plugins/guards/worker/workers.tmux.conf",
     ] {
         assert!(
             found.contains(known),
@@ -419,7 +455,7 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
     repo.commit(&[
         ("docs/a.md", "text\n"),
         (".claude/settings.json.orig", "{}\n"),
-        (".claude/worker.md", "text\n"),
+        ("plugins/guards/docs/commands/verify.md", "text\n"),
         (".github/workflows/other.yml", "on: push\n"),
     ]);
     let out = repo.verify(&[]);

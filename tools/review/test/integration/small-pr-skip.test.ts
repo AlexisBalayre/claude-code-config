@@ -177,12 +177,22 @@ describe("a PR under REVIEW_SMALL_PR_LINES", { timeout: 90_000 }, () => {
     "tools/hooks-rs/src/x.rs",
     "tools/review/src/x.ts",
     "plugins/review/agents/x.md",
+    "plugins/guards/worker/worker-settings.json",
+    "plugins/lead-board/hooks/register.tsx",
+    "vendor/claude-code-config/plugins/guards/worker/worker-settings.json",
     ".gitattributes",
     "src/.gitattributes",
     "setup.sh",
   ])("is reviewed when it touches %s", (path) => {
     expect(preflight({ change: (_git, write) => write({ [path]: "x\n" }) })).toEqual(REVIEWED);
   });
+
+  it.each(["plugins/core/skills/x/SKILL.md", "vendor/claude-code-config/plugins/core/README.md"])(
+    "is skipped when it touches only %s, a plugin the never-small paths leave out",
+    (path) => {
+      expect(preflight({ change: (_git, write) => write({ [path]: "x\n" }) }).skip).toBe(true);
+    },
+  );
 
   it.each([
     ["a rename out of a never-small path", (git) => git("mv", ".claude/skills/s.md", "s.md")],

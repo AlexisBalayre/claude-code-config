@@ -5,7 +5,7 @@ use common::{executable, git, hook, path_with, run, write, Output, TempDir, Tmux
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
+const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 
 /// What a new lead runs on when `project.env` names nothing.
 const DEFAULTS: [&str; 6] = [
@@ -377,7 +377,7 @@ fn lead_continue_resumes_the_main_checkouts_session() {
 #[test]
 fn lead_loads_the_main_checkouts_board_mod() {
     let fixture = Fixture::new("lead-mod");
-    let board = fixture.repo.join(".claude/mods/lead-board");
+    let board = fixture.repo.join("plugins/lead-board");
     write(&board.join(".claude-plugin/plugin.json"), "{}\n");
     let flag = ["--plugin-dir".to_owned(), board.display().to_string()];
     for dir in fixture.starts() {
@@ -390,6 +390,45 @@ fn lead_loads_the_main_checkouts_board_mod() {
             [&flag[..], &["--continue".to_owned()]].concat()
         );
     }
+}
+
+#[test]
+fn lead_loads_the_vendored_board_mod_unless_the_checkout_has_its_own() {
+    let fixture = Fixture::new("lead-vendored-mod");
+    let vendored = fixture
+        .repo
+        .join("vendor/claude-code-config/plugins/lead-board");
+    let own = fixture.repo.join("plugins/lead-board");
+    for board in [&vendored, &own] {
+        write(&board.join(".claude-plugin/plugin.json"), "{}\n");
+        assert_eq!(
+            fixture.lead(&fixture.repo, &["--continue"]),
+            ["--plugin-dir", &board.display().to_string(), "--continue"]
+        );
+    }
+}
+
+#[test]
+fn lead_passes_over_a_board_folder_with_no_manifest() {
+    let fixture = Fixture::new("lead-bare-mod");
+    let vendored = fixture
+        .repo
+        .join("vendor/claude-code-config/plugins/lead-board");
+    write(&vendored.join(".claude-plugin/plugin.json"), "{}\n");
+    write(
+        &fixture
+            .repo
+            .join("plugins/lead-board/.claude-plugin/types/tsconfig.json"),
+        "{}\n",
+    );
+    assert_eq!(
+        fixture.lead(&fixture.repo, &["--continue"]),
+        [
+            "--plugin-dir",
+            &vendored.display().to_string(),
+            "--continue"
+        ]
+    );
 }
 
 /// The session's own plugin named `name` under the config directory `config`.

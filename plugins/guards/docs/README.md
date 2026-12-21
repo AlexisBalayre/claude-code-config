@@ -1,7 +1,7 @@
 # Hook catalog
 
 Hooks are deterministic subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, wired
-in [`settings.json`](../settings.json) and run on lifecycle events: zero LLM cost, zero context, no
+in [`settings.json`](../../../.claude/settings.json) and run on lifecycle events: zero LLM cost, zero context, no
 hallucination. You never invoke them; they fire automatically. Exit code `2` blocks the operation,
 `0` allows it. `setup.sh` fetches the binary built from the checkout's sources and `claude-hooks worktree-create` copies it into
 each new worktree. Every `PreToolUse` hook is registered with `onFailure: block`, so a missing or
@@ -9,7 +9,7 @@ crashed binary blocks the tool call instead of letting it through; the `Stop`, `
 `SessionStart` hooks fail open.
 
 Stack-specific values (commands, generated paths, naming pattern, trunk) come from
-[`.claude/project.env`](../project.env), filled by `/adapt-to-project`. An empty value turns the
+[`.claude/project.env`](../../../.claude/project.env), filled by `/adapt-to-project`. An empty value turns the
 check off, so every hook no-ops harmlessly until the project is adapted.
 
 Each hook has its own file under [`commands/`](commands/), holding its description.
@@ -27,9 +27,9 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 - [`source-check`](commands/source-check.md): `SessionStart`
 
 **Configure / disable:** edit the entry under `hooks` in `settings.json`. To add a hook, see
-[`.claude/README.md`](../README.md) ("New hook").
+[`.claude/README.md`](../../../.claude/README.md) ("New hook").
 
-**Source:** the binary is built from [`tools/hooks-rs`](../../tools/hooks-rs). The git hooks
+**Source:** the binary is built from [`tools/hooks-rs`](../../../tools/hooks-rs). The git hooks
 `setup.sh` installs run its `pre-commit` and `pre-push` from the main checkout's copy, from a
 worktree too: a binary rebuilt in a worktree changes nothing there, and main's is updated by running
 `setup.sh` in main. Only when the common git directory is not the main checkout's `.git` (a separate
@@ -40,8 +40,8 @@ serves `added-lines`,
 `check-dashes`, `check-agent-config`, `check-plugins`, `worktree-create`, `worktree-remove`,
 `gate-lock`, `verify`, `store`, `audit`, `trunk-update`, `plugin-export`, `memory-lint`, `next-version` and the status line (`statusline`). Its
 cases are `cargo test --release` there, and the `Hooks` workflow runs them with clippy on each PR that
-touches the crate or a file its tests read: `setup.sh`, `plugins/guards/`, `.claude/settings.json`,
-`.claude/worker/` or `.github/workflows/hooks-rs.yml`.
+touches the crate or a file its tests read: `setup.sh`, `plugins/guards/` (its `docs/` excepted),
+`.claude/settings.json` or `.github/workflows/hooks-rs.yml`.
 `.claude/bin/claude-hooks verify` runs the same fmt, clippy and test gates under the lock when the
 branch touches one of these.
 Outside a worker session, `verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the
@@ -51,7 +51,7 @@ on, from a worktree nested in a worktree, from inside a `.git` directory, or fro
 link takes out of `.worktrees/`; when a worktree's git files point elsewhere, they refuse there
 and `worktree-remove` keeps it.
 By-hand git there is unsafe: see
-[docs/workflow.md](../../docs/workflow.md#commands-in-a-workers-worktree).
+[docs/workflow.md](../../../docs/workflow.md#commands-in-a-workers-worktree).
 
 The subcommands below serve worker sessions: `worker-launch` wires `worker-permission`,
 `worker-fence`, `message-form` and `worker-secrets` into the session it starts, the user runs `lead` and `workers`, any session runs

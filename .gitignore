@@ -21,6 +21,11 @@ secrets.env
 .DS_Store
 *.log
 
+# The board mod's generated API types, left where it lived before plugins/lead-board/: its old
+# path, and a vendored copy a template-sync moved.
+.claude/mods/lead-board/.claude-plugin/types/
+vendor/claude-code-config/plugins/lead-board/.claude-plugin/types/
+
 # Rust build output (tools/hooks-rs), and the release binary the README downloads
 target/
 .claude/bin/

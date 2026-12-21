@@ -163,6 +163,8 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    git clone https://github.com/AlexisBalayre/claude-code-config.git
    cd claude-code-config
    cp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/
+   # the hooks crate builds its worker templates, and the lead finds its board, in these two plugins
+   mkdir -p ../your-repo/plugins && cp -R plugins/guards plugins/lead-board ../your-repo/plugins/
    # optional: the CI review pipeline
    cp -R .github tools ../your-repo/
    ```
@@ -258,7 +260,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
 ├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
-├── plugins/                   # the core, review and guards plugins
+├── plugins/                   # the core, review, guards and lead-board plugins
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
 ├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs or .claude/template.lock; `--shortcuts` also installs the lead and workers shell functions)
 ├── scripts/
@@ -267,9 +269,8 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │   ├── README.md              # architecture deep-dive (start here)
 │   ├── settings.json          # permissions + hook wiring
 │   ├── project.env            # project profile read by hooks and scripts
-│   ├── spot-checks.tsv        # convention spot-checks
 │   ├── settings.local.json.example
-│   ├── rules/  skills/  agents/  hooks/
+│   ├── rules/  skills/  agents/
 └── docs/
     ├── README.md              # Diátaxis index
     ├── glossary.md            # shared vocabulary

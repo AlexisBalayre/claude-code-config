@@ -5,10 +5,11 @@ import { generatedPathsRegex, positiveInt, reviewableChanges } from "./preflight
  * `.claude/project.env`: a PR or its base must not switch its own review off.
  */
 
-// Reviewed however small the change, the reviewer's own code and the attributes
-// that shape its diffs included; REVIEW_NEVER_SMALL_PATHS adds to these. Any
-// case: a macOS checkout writes `.Claude/x` into `.claude/`.
-const NEVER_SMALL = /^(\.github|\.claude|plugins\/review|tools\/review|tools\/hooks-rs)\/|^setup\.sh$|(^|\/)\.gitattributes$/i;
+// Reviewed however small the change, the reviewer's own code, the guards' and
+// the attributes that shape its diffs included; REVIEW_NEVER_SMALL_PATHS adds to
+// these. Any case: a macOS checkout writes `.Claude/x` into `.claude/`.
+const NEVER_SMALL =
+  /^(\.github|\.claude|(vendor\/claude-code-config\/)?plugins\/(guards|lead-board|review)|tools\/review|tools\/hooks-rs)\/|^setup\.sh$|(^|\/)\.gitattributes$/i;
 const REGULAR_FILE = ["100644", "100755"];
 
 /**

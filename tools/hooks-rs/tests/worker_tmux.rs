@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
+const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 
 // Logs each call and keeps load-buffer's input. show-options prints the recorded pane %7, or
 // for @worker_title the file `title`, capture-pane the screen the test wrote, and display-message the pane's MODE above that

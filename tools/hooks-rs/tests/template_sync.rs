@@ -116,6 +116,76 @@ fn a_clean_merge_keeps_local_edits_and_names_the_new_tag() {
     );
 }
 
+/// The binary reads the worker templates and the lead's board at their template path, ahead of the
+/// vendored copy, so a sync must update the root copy that lookup prefers, not only `vendor/`.
+#[test]
+fn a_sync_updates_the_root_copy_of_the_worker_templates_and_the_board_in_place() {
+    let files = [
+        ("plugins/guards/worker/worker-prompt.md", "old\n"),
+        ("plugins/lead-board/README.md", "old\n"),
+        ("plugins/core/README.md", "old\n"),
+    ];
+    let repo = fixture("sync-plugin-homes", &files);
+    for (path, _) in files {
+        write(&repo.template.join(path), "new\n");
+    }
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    for path in [
+        "plugins/guards/worker/worker-prompt.md",
+        "plugins/lead-board/README.md",
+    ] {
+        assert_eq!(repo.read(path).as_deref(), Some("new\n"), "{path}");
+        let vendored = format!("vendor/claude-code-config/{path}");
+        assert_eq!(repo.read(&vendored), None, "{vendored}");
+    }
+    // Any other plugin file stays vendored: its root copy is the owner's.
+    assert_eq!(
+        repo.read("plugins/core/README.md").as_deref(),
+        Some("old\n")
+    );
+    let vendored = repo.read("vendor/claude-code-config/plugins/core/README.md");
+    assert_eq!(vendored.as_deref(), Some("new\n"));
+}
+
+/// The sync that brings a new `HOME` entry runs the old binary, which vendors its files: the next
+/// one must move them to their path, or the vendored copy the lookup still reads never changes.
+#[test]
+fn a_sync_moves_a_vendored_copy_of_a_home_path_to_that_path() {
+    let files = [
+        ("plugins/guards/worker/changed", LINES),
+        ("plugins/guards/worker/unchanged", "same\n"),
+    ];
+    let repo = fixture("sync-rehome", &files);
+    let vendor = "vendor/claude-code-config";
+    for (path, _) in files {
+        let vendored = repo.copy.join(vendor).join(path);
+        std::fs::create_dir_all(vendored.parent().unwrap()).unwrap();
+        std::fs::rename(repo.copy.join(path), vendored).unwrap();
+    }
+    let edited = repo.copy.join(vendor).join("plugins/guards/worker/changed");
+    write(&edited, &LINES.replace("one", "local"));
+    commit(&repo.copy);
+    let upstream = repo.template.join("plugins/guards/worker/changed");
+    write(&upstream, &LINES.replace("five", "upstream"));
+    repo.release();
+
+    let out = repo.sync("template-v2");
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let changed = repo.read("plugins/guards/worker/changed");
+    assert_eq!(
+        changed.as_deref(),
+        Some("local\ntwo\nthree\nfour\nupstream\n")
+    );
+    let unchanged = repo.read("plugins/guards/worker/unchanged");
+    assert_eq!(unchanged.as_deref(), Some("same\n"));
+    assert!(!repo.copy.join(vendor).join("plugins").exists());
+}
+
 #[test]
 fn overlapping_edits_leave_conflict_markers_and_exit_1() {
     let repo = fixture("sync-conflict", &[("tools/a", LINES)]);

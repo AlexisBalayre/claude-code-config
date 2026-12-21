@@ -116,6 +116,19 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             }
             // Pages and the worker templates the binary reads: Claude Code loads neither.
             ["docs", .., file] if plugin == "guards" && file.ends_with(".md") => None,
+            ["worker", "worker-prompt.md" | "worker-settings.json" | "workers.tmux.conf"]
+                if plugin == "guards" =>
+            {
+                None
+            }
+            // The one plugin that is a mod.
+            ["hooks", "hooks.json" | "register.tsx"]
+            | ["test", "lead-board.test.tsx"]
+            | ["tsconfig.json" | ".gitignore"]
+                if plugin == "lead-board" =>
+            {
+                None
+            }
             ["skills", name, _, ..] => Some(("skills", name, parts[2..] == ["SKILL.md"])),
             ["agents", file] if file.ends_with(".md") => {
                 Some(("agents", file.trim_end_matches(".md"), true))
@@ -261,9 +274,12 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             continue;
         };
         let folder = format!("plugins/{plugin}/");
-        let touched = changed
-            .iter()
-            .any(|path| path.starts_with(&folder) || links.iter().any(|link| link == path));
+        // A plugin's `docs/` pages are read from the checkout, never loaded: they need no new version.
+        let docs = format!("{folder}docs/");
+        let touched = changed.iter().any(|path| {
+            (path.starts_with(&folder) && !path.starts_with(&docs))
+                || links.iter().any(|link| link == path)
+        });
         let before = json_at(base, &manifest).and_then(|json| self::version(&json));
         if let Some(before) = before.filter(|before| touched && version <= *before) {
             let [major, minor, patch] = before;

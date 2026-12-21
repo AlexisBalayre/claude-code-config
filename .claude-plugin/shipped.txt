@@ -17,3 +17,4 @@ review/agents/review-simplicity
 review/agents/review-validator
 review/skills/bugs-hunt
 review/skills/pr-ci-review
+held lead-board

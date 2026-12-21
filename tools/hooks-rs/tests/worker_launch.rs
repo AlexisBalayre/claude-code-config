@@ -16,9 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BINDINGS: &str = include_str!("../../../.claude/worker/workers.tmux.conf");
-const SETTINGS: &str = include_str!("../../../.claude/worker/worker-settings.json");
-const PROMPT: &str = include_str!("../../../.claude/worker/worker-prompt.md");
+const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
+const SETTINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json"));
+const PROMPT: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md"));
 // A name holding each kind of character the launcher takes.
 const LEAD: &str = "Repo.lead_2-x";
 
@@ -2996,7 +2996,7 @@ fn passed(fixture: &Fixture, flag: &str) -> Vec<String> {
 #[test]
 fn a_worker_loads_no_lead_mod() {
     let fixture = Fixture::new("no-lead-mod");
-    let manifest = ".claude/mods/lead-board/.claude-plugin/plugin.json";
+    let manifest = "plugins/lead-board/.claude-plugin/plugin.json";
     write(&fixture.repo.join(manifest), "{}\n");
     assert_eq!(fixture.launch(&["w5-123"]).code, 0);
     let args = fixture.claude_args();
@@ -3005,6 +3005,34 @@ fn a_worker_loads_no_lead_mod() {
         !args.iter().any(|arg| arg.contains("lead-board")),
         "{args:?}"
     );
+}
+
+#[test]
+fn a_guards_plugins_worker_template_wins_over_the_built_in_one_not_over_the_checkouts() {
+    let prompt = |fixture: &Fixture| {
+        write(
+            &fixture.repo.join("plugins/guards/worker/worker-prompt.md"),
+            "GUARDS PROMPT\n",
+        );
+        fixture.settings(&["w5-1"]);
+        written(fixture, "w5-1.prompt.md")
+    };
+    let both = Fixture::new("guards-template-both");
+    assert!(!prompt(&both).contains("GUARDS PROMPT"));
+    let guards = Fixture::new("guards-template");
+    std::fs::remove_dir_all(guards.repo.join(".claude/worker")).expect("remove the templates");
+    assert!(prompt(&guards).contains("GUARDS PROMPT"));
+    // `template-sync` puts plugins/ under vendor/ in a project made from the template.
+    let vendored = Fixture::new("guards-template-vendored");
+    std::fs::remove_dir_all(vendored.repo.join(".claude/worker")).expect("remove the templates");
+    write(
+        &vendored
+            .repo
+            .join("vendor/claude-code-config/plugins/guards/worker/worker-prompt.md"),
+        "VENDORED PROMPT\n",
+    );
+    vendored.settings(&["w5-1"]);
+    assert!(written(&vendored, "w5-1.prompt.md").contains("VENDORED PROMPT"));
 }
 
 #[test]
