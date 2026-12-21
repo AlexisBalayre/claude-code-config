@@ -517,6 +517,153 @@ fn prints_the_claude_md_excludes_line_until_the_local_settings_hold_it() {
     assert!(!out.stdout.contains("claudeMdExcludes"), "{}", out.text());
 }
 
+/// Logs each call: the real claude would install on the machine running the tests. It refuses a
+/// second add and keeps the first ref, which `$T/at` holds.
+const CLAUDE: &str = r##"#!/bin/sh
+echo "$*" >>"$T/claude.log"
+case "$*" in
+  "plugin marketplace add "*)
+    [ ! -e "$T/at" ] || exit 1
+    echo "${4##*#}" >"$T/at" ;;
+  "plugin marketplace list --json")
+    printf '[\n  {\n    "name": "other",\n    "ref": "v1.3.2"\n  },\n  {\n    "name": "mattpocock",\n    "ref": "%s"\n  }\n]\n' "$(cat "$T/at")" ;;
+esac
+"##;
+
+#[test]
+fn installs_only_from_a_marketplace_registered_at_the_pinned_tag() {
+    for (at, code) in [("v1.3.2", 0), ("v1.0.0", 1), ("", 1)] {
+        let repo = Repo::new(&format!("setup-plugins-at-{at}"), Some(0));
+        executable(&repo.path("bin/claude"), CLAUDE);
+        write(&repo.path("at"), at);
+        write(
+            &repo.path("repo/.claude/settings.json"),
+            r#"{ "extraKnownMarketplaces": { "mattpocock": { "source": { "source": "github",
+  "repo": "mattpocock/skills",
+  "ref": "v1.3.2" } } },
+  "enabledPlugins": { "mattpocock-skills@mattpocock": true } }
+"#,
+        );
+        let out = run(repo.command("fail", "fail").arg("--plugins"), "");
+        assert_eq!(out.code, code, "{at}: {}", out.text());
+        assert_eq!(
+            out.stderr.contains("not registered at v1.3.2"),
+            code == 1,
+            "{at}: {}",
+            out.text()
+        );
+        let log = fs::read_to_string(repo.path("claude.log")).expect("read the calls");
+        assert_eq!(log.contains("plugin install"), code == 0, "{at}: {log}");
+    }
+}
+
+#[test]
+fn installs_the_enabled_plugins_only_with_the_flag() {
+    let repo = Repo::new("setup-plugins", Some(0));
+    executable(&repo.path("bin/claude"), CLAUDE);
+    write(
+        &repo.path("repo/.claude/settings.json"),
+        r#"{ "extraKnownMarketplaces": { "mattpocock": { "source": { "source": "github",
+  "repo": "mattpocock/skills",
+  "ref": "v1.3.2" } } },
+  "enabledPlugins": {
+    "guards@claude-code-config": true,
+    "review@claude-code-config": false,
+    "mattpocock-skills@mattpocock": true,
+    "other@elsewhere": true
+  } }
+"#,
+    );
+    let log = repo.path("claude.log");
+    let plain = repo.setup("fail", "fail");
+    assert_eq!(plain.code, 0, "{}", plain.text());
+    assert!(plain.stdout.contains("--plugins"), "{}", plain.text());
+    assert!(!log.exists(), "a plain run installs nothing");
+
+    let out = run(repo.command("fail", "fail").arg("--plugins"), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fs::read_to_string(&log).expect("read the calls"),
+        "plugin marketplace add mattpocock/skills#v1.3.2\n\
+         plugin marketplace list --json\n\
+         plugin install guards --marketplace AlexisBalayre/claude-code-config --scope project\n\
+         plugin install mattpocock-skills@mattpocock --scope project\n"
+    );
+}
+
+// The real settings, so a tag or a plugin id that setup.sh cannot read fails here.
+#[test]
+fn installs_this_repositorys_enabled_plugins_at_their_tag() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let settings = fs::read_to_string(root.join(".claude/settings.json")).expect("read settings");
+    let json: serde_json::Value = serde_json::from_str(&settings).expect("parse the settings");
+    let repo = Repo::new("setup-plugins-real", Some(0));
+    executable(&repo.path("bin/claude"), CLAUDE);
+    write(&repo.path("repo/.claude/settings.json"), &settings);
+    let out = run(repo.command("fail", "fail").arg("--plugins"), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+
+    let mut wanted: Vec<String> = Vec::new();
+    let source = &json["extraKnownMarketplaces"]["mattpocock"]["source"];
+    if let Some(tag) = source["ref"].as_str() {
+        wanted.push(format!("plugin marketplace add mattpocock/skills#{tag}"));
+        wanted.push("plugin marketplace list --json".to_string());
+    }
+    for (id, on) in json["enabledPlugins"].as_object().into_iter().flatten() {
+        if *on != true {
+            continue;
+        }
+        if let Some(name) = id.strip_suffix("@claude-code-config") {
+            wanted.push(format!(
+                "plugin install {name} --marketplace AlexisBalayre/claude-code-config --scope project"
+            ));
+        } else if id.ends_with("@mattpocock") {
+            wanted.push(format!("plugin install {id} --scope project"));
+        }
+    }
+    let log = fs::read_to_string(repo.path("claude.log")).unwrap_or_default();
+    let mut calls: Vec<&str> = log.lines().collect();
+    calls.sort_unstable();
+    wanted.sort_unstable();
+    assert_eq!(calls, wanted);
+}
+
+#[test]
+fn refuses_an_enabled_third_party_plugin_with_no_tag() {
+    let repo = Repo::new("setup-plugins-untagged", Some(0));
+    executable(&repo.path("bin/claude"), CLAUDE);
+    write(
+        &repo.path("repo/.claude/settings.json"),
+        "{ \"enabledPlugins\": { \"mattpocock-skills@mattpocock\": true } }\n",
+    );
+    let out = run(repo.command("fail", "fail").arg("--plugins"), "");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("no tag"), "{}", out.text());
+    assert!(!repo.path("claude.log").exists(), "{}", out.text());
+}
+
+#[test]
+fn a_worktree_installs_no_plugins() {
+    let repo = Repo::new("setup-plugins-worktree", Some(0));
+    executable(&repo.path("bin/claude"), CLAUDE);
+    repo.git("repo", &["add", "setup.sh", ".claude/project.env"]);
+    repo.git("repo", &["commit", "-qm", "a"]);
+    repo.git("repo", &["worktree", "add", "-q", "-b", "x", "../wt"]);
+    executable(
+        &repo.path("wt/.claude/bin/claude-hooks"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let out = run(
+        repo.command("fail", "fail")
+            .arg("--plugins")
+            .current_dir(repo.path("wt")),
+        "",
+    );
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("not in a worktree"), "{}", out.text());
+    assert!(!repo.path("claude.log").exists(), "{}", out.text());
+}
+
 #[test]
 fn removes_the_size_counter_an_earlier_setup_installed() {
     let repo = Repo::new("setup-counter", Some(0));

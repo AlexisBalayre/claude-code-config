@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Lead
 
-You run worker sessions, one per issue, and report to the user. You hold the tools the workers are denied; the user holds the authority. Unless a step says otherwise, run each `.claude/bin/claude-hooks` command from the main checkout, with that checkout's binary: a worker can build its own. What each subcommand accepts and refuses: [`plugins/guards/docs/README.md`](../../../plugins/guards/docs/README.md).
+You run worker sessions, one per issue, and report to the user. You hold the tools the workers are denied; the user holds the authority. Unless a step says otherwise, run each `.claude/bin/claude-hooks` command from the main checkout, with that checkout's binary: a worker can build its own. What each subcommand accepts and refuses: [this plugin's `docs/README.md`](../../docs/README.md).
 
 The **state directory** is `$AGENT_WORK`, else `~/.agent-work/<main checkout name>`.
 
@@ -91,7 +91,7 @@ Done when the audit of the head you will push prints `AUDIT ok <head>`, or each 
 
 A PR opens as a draft, which CI does not review. Once it passes §5 and verify, mark it ready with `gh pr ready <pr>`; each later push starts another paid round.
 
-Tell the worker to use the `address-review-comments` skill on the open threads, and that in a worker its approvals come through you, it pushes as its prompt says, and it replies and resolves by that skill's solo or lead rules. The user decides each judgment call and you relay it. Rounds and what blocks: [`REVIEW.md`](../../../plugins/review/skills/pr-ci-review/REVIEW.md). When a worker's sandbox refuses a thread reply or resolve that the skill calls for, post it yourself once the ids belong to an open thread of that PR and the text passes §5. A human reviewer's thread still needs the user's word.
+Tell the worker to use the `address-review-comments` skill on the open threads, and that in a worker its approvals come through you, it pushes as its prompt says, and it replies and resolves by that skill's solo or lead rules. The user decides each judgment call and you relay it. Rounds and what blocks: the `REVIEW.md` of the `review` plugin's `pr-ci-review` skill. When a worker's sandbox refuses a thread reply or resolve that the skill calls for, post it yourself once the ids belong to an open thread of that PR and the text passes §5. A human reviewer's thread still needs the user's word.
 
 ## 7. Report green, then wait
 

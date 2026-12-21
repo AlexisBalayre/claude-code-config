@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { verdictFile } from "../fixtures/verdict-file";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
@@ -67,7 +68,7 @@ function runScript(script: string, env: Record<string, string>) {
       REVIEW_COMMIT_SHA: head,
       REVIEW_MERGE_BASE: base,
       REVIEW_STEP_OUTCOME: "success",
-      REVIEW_STRUCTURED_OUTPUT: verdict,
+      REVIEW_VERDICT_FILE: verdictFile(verdict),
       REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
       REVIEW_METRICS_OUTPUT: join(dir, "review-metrics.json"),
       ...env,
@@ -106,7 +107,7 @@ describe("a review step the usage limit failed", () => {
       log,
       JSON.stringify([{ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt } }]),
     );
-    return { REVIEW_STEP_OUTCOME: "failure", REVIEW_STRUCTURED_OUTPUT: "", REVIEW_EXECUTION_FILE: log };
+    return { REVIEW_STEP_OUTCOME: "failure", REVIEW_VERDICT_FILE: verdictFile(""), REVIEW_EXECUTION_FILE: log };
   };
   const reason = "Not reviewed: usage limit reached, resets 2026-12-13 17:00 UTC; re-run";
 

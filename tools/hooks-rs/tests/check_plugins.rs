@@ -1,7 +1,6 @@
 mod common;
 
 use common::{git, hook, run, write, Output, TempDir};
-use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -218,22 +217,40 @@ fn with_held_plugin(name: &str) -> Repo {
 }
 
 #[test]
-fn a_plugin_file_may_copy_its_claude_original_byte_for_byte() {
-    let repo = Repo::new("plugins-copy");
+fn a_skill_or_agent_may_not_exist_twice() {
+    let repo = Repo::new("plugins-twice-local");
     repo.write(".claude/skills/pr-description/SKILL.md", NAMED);
-    repo.write(MANIFEST, &manifest("1.2.1"));
-    repo.passes("a copy equal to its original");
+    repo.fails_with(
+        "the skill pr-description exists twice: .claude/skills/pr-description/SKILL.md and \
+         plugins/core/skills/pr-description/SKILL.md",
+    );
+
+    let repo = with_held_plugin("plugins-twice-plugins");
+    repo.write(
+        SHIPPED,
+        "core/skills/pr-description\nother/skills/pr-description\nheld other\n",
+    );
+    repo.write("plugins/other/skills/pr-description/SKILL.md", NAMED);
+    repo.fails_with("the skill pr-description exists twice");
+
+    let repo = Repo::new("plugins-twice-agent");
+    repo.write(SHIPPED, "core/skills/pr-description\ncore/agents/pruner\n");
+    repo.write("plugins/core/agents/pruner.md", "---\nname: pruner\n---\n");
+    repo.write(".claude/agents/sub/pruner.md", "---\nname: pruner\n---\n");
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.fails_with("the agent pruner exists twice");
 }
 
 #[test]
-fn a_plugin_file_may_not_differ_from_its_claude_original() {
-    let repo = Repo::new("plugins-copy-differs");
+fn a_skill_and_an_agent_may_share_a_name() {
+    let repo = Repo::new("plugins-two-kinds");
     repo.write(
-        ".claude/skills/pr-description/SKILL.md",
-        "---\nname: pr-description\n---\nolder body\n",
+        SHIPPED,
+        "core/skills/pr-description\ncore/agents/pr-description\n",
     );
+    repo.write("plugins/core/agents/pr-description.md", NAMED);
     repo.write(MANIFEST, &manifest("1.2.1"));
-    repo.fails_with("differs from its original .claude/skills/pr-description/SKILL.md");
+    repo.passes("a skill and an agent of one name");
 }
 
 #[test]
@@ -248,24 +265,6 @@ fn a_shipped_skill_line_needs_its_skill_file() {
     let repo = Repo::new("plugins-shipped-skill");
     repo.write(SHIPPED, "core/skills/pr-description\ncore/skills/ghost\n");
     repo.fails_with("lists core/skills/ghost, which has no plugins/core/skills/ghost/SKILL.md");
-}
-
-#[test]
-fn a_file_added_to_a_copied_skill_must_be_copied() {
-    let repo = Repo::new("plugins-copy-added");
-    repo.write(".claude/skills/pr-description/SKILL.md", NAMED);
-    repo.write(".claude/skills/pr-description/REF.md", "ref\n");
-    repo.write(MANIFEST, &manifest("1.2.1"));
-    repo.fails_with(".claude/skills/pr-description/REF.md has no copy");
-}
-
-#[test]
-fn a_copied_skill_file_must_keep_its_original() {
-    let repo = Repo::new("plugins-copy-stale");
-    repo.write(".claude/skills/pr-description/SKILL.md", NAMED);
-    repo.write("plugins/core/skills/pr-description/EXTRA.md", "extra\n");
-    repo.write(MANIFEST, &manifest("1.2.1"));
-    repo.fails_with("EXTRA.md has no original under .claude/skills/pr-description");
 }
 
 #[test]
@@ -468,6 +467,21 @@ fn refuses_what_may_not_ship() {
             r#"{"plugins": []}"#,
             "plugins/core is not listed",
         ),
+        (
+            MARKETPLACE,
+            r#"{"plugins": [{"name": "core", "source": {"source": "git-subdir", "url": "https://example.com/a.git"}}]}"#,
+            "the source of core must be ./plugins/core",
+        ),
+        (
+            MARKETPLACE,
+            r#"{"plugins": [{"name": "core", "source": "./plugins/core"}, {"name": ""}]}"#,
+            "an entry needs a name",
+        ),
+        (
+            MARKETPLACE,
+            r#"{"plugins": [{"name": "core", "source": "./plugins/core"}, {"name": "core", "source": "./plugins/core"}]}"#,
+            "lists core twice",
+        ),
     ];
     for (number, (path, text, problem)) in rows.into_iter().enumerate() {
         let repo = Repo::new(&format!("plugins-refuse-{number}"));
@@ -622,149 +636,6 @@ fn wrong_argument_count_is_a_usage_error() {
     let out = run(hook("check-plugins").current_dir(repo.dir()), "");
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(out.stderr.contains("usage:"), "{}", out.stderr);
-}
-
-/// A repository whose marketplace also lists a plugin fetched from another repository.
-fn with_remote_entry(name: &str, change: impl FnOnce(&mut Value)) -> Repo {
-    let repo = Repo::new(name);
-    let mut entry = json!({
-        "name": "far",
-        "description": "d",
-        "source": {
-            "source": "git-subdir",
-            "url": "https://example.com/skills.git",
-            "path": "skills",
-            "sha": "0123456789abcdef0123456789abcdef01234567",
-        },
-        "strict": false,
-        "skills": ["./engineering/tdd"],
-    });
-    change(&mut entry);
-    let local = json!({"name": "core", "source": "./plugins/core"});
-    repo.write(MARKETPLACE, &json!({"plugins": [local, entry]}).to_string());
-    repo
-}
-
-#[test]
-fn a_remote_entry_pinned_to_a_commit_needs_no_folder() {
-    with_remote_entry("plugins-remote", |_| {}).passes("a pinned remote entry");
-}
-
-#[test]
-fn a_remote_entry_is_refused_unless_pinned_and_bounded() {
-    type Change = fn(&mut Value);
-    let rows: [(Change, &str); 28] = [
-        (
-            |e| e["agents"] = json!("./x"),
-            "the key agents is not allowed",
-        ),
-        (
-            |e| e["source"]["ref"] = json!("main"),
-            "the key ref is not allowed",
-        ),
-        (|e| e["strict"] = json!(true), "needs \"strict\": false"),
-        (
-            |e| e["source"]["source"] = json!("url"),
-            "needs a git-subdir source",
-        ),
-        (
-            |e| e["source"]["url"] = json!("git@example.com:a/b"),
-            "needs an https url",
-        ),
-        (
-            |e| e["source"]["sha"] = json!("0123456"),
-            "needs a sha of 40 hex digits",
-        ),
-        (
-            |e| e["source"]["sha"] = json!("g".repeat(40)),
-            "needs a sha of 40 hex digits",
-        ),
-        (
-            |e| e["source"]["sha"] = Value::Null,
-            "needs a sha of 40 hex digits",
-        ),
-        (|e| e["skills"] = json!([]), "needs a list of skills"),
-        (
-            |e| e["skills"] = json!("./engineering"),
-            "needs a list of skills",
-        ),
-        (
-            |e| e["skills"] = json!(["engineering/tdd"]),
-            "must be a path below ./",
-        ),
-        (
-            |e| e["skills"] = json!(["./a/../b"]),
-            "must be a path below ./",
-        ),
-        (|e| e["skills"] = json!([1]), "must be a path below ./"),
-        (
-            |e| e["skills"] = json!(["./engineering/wiz"]),
-            "wiz must never ship",
-        ),
-        (
-            |e| {
-                e.as_object_mut().expect("entry").remove("strict");
-            },
-            "needs \"strict\": false",
-        ),
-        (
-            |e| e["source"]["url"] = json!("http://example.com/skills.git"),
-            "needs an https url",
-        ),
-        (|e| e["skills"] = json!(["./"]), "must be a path below ./"),
-        (
-            |e| e["skills"] = json!(["./a/./b"]),
-            "must be a path below ./",
-        ),
-        (
-            |e| e["skills"] = json!(["./wiz/tdd"]),
-            "wiz must never ship",
-        ),
-        (
-            |e| e["skills"] = json!(["./x\\wiz"]),
-            "must be a path below ./",
-        ),
-        (
-            |e| {
-                e["source"].as_object_mut().expect("source").remove("path");
-            },
-            "needs a path of plain folder names",
-        ),
-        (
-            |e| e["source"]["path"] = json!(".."),
-            "needs a path of plain folder names",
-        ),
-        (
-            |e| e["source"]["path"] = json!("/abs"),
-            "needs a path of plain folder names",
-        ),
-        (
-            |e| e["source"]["path"] = json!("skills\\x"),
-            "needs a path of plain folder names",
-        ),
-        (
-            |e| e["source"]["path"] = json!("skills/wiz"),
-            "wiz must never ship",
-        ),
-        (
-            |e| {
-                e.as_object_mut().expect("entry").remove("name");
-            },
-            "an entry needs a name",
-        ),
-        (|e| e["name"] = json!(""), "an entry needs a name"),
-        (|e| e["name"] = json!("core"), "lists core twice"),
-    ];
-    for (number, (change, problem)) in rows.into_iter().enumerate() {
-        with_remote_entry(&format!("plugins-remote-{number}"), change).fails_with(problem);
-    }
-}
-
-#[test]
-fn a_remote_entry_may_not_shadow_a_local_folder() {
-    let repo = with_remote_entry("plugins-remote-folder", |_| {});
-    repo.write("plugins/far/README.md", "text\n");
-    repo.fails_with("far is remote, so plugins/far/ must not exist");
 }
 
 #[test]

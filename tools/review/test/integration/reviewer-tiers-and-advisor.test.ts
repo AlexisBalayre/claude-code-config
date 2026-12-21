@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { verdictFile } from "../fixtures/verdict-file";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
@@ -57,7 +58,7 @@ function record(messages: object[], { summary = {}, env = {} } = {}) {
     env: {
       ...inherited,
       REVIEW_STEP_OUTCOME: "success",
-      REVIEW_STRUCTURED_OUTPUT: JSON.stringify({ ...JSON.parse(verdict), ...summary }),
+      REVIEW_VERDICT_FILE: verdictFile(JSON.stringify({ ...JSON.parse(verdict), ...summary })),
       REVIEW_EXECUTION_FILE: execution,
       REVIEW_DIFF_TYPE: "mixed",
       REVIEW_METRICS_OUTPUT: output,
