@@ -277,6 +277,54 @@ describe("a listed login's 👎", () => {
     expect(run.inline).toHaveLength(1);
   });
 
+  it("fingerprints no line the head holds twice", () => {
+    const content = "one\nconst changed = two;\nif (other) {\n  const changed = two;\n}\n";
+    const run = post({ findings: [reworded], content, disliked: [{ body: postedComment(first) }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.inline[0].split("\n")[0]).not.toContain('"fp"');
+  });
+
+  it("fingerprints a short line the head holds once", () => {
+    const run = post({ findings: [first], content: "one\nreturn null;\n" });
+    expect(run.inline[0].split("\n")[0]).toContain('"fp"');
+  });
+
+  it("gives two findings that read alike an id each, so a 👎 on one comment rules one", () => {
+    const run = post({ findings: [first, { ...first, line: "" }] });
+    const second = `${first.description} (2)`;
+    const ids = [findingId("a.ts", first.description), findingId("a.ts", second)];
+    expect(run.inline).toHaveLength(1);
+    expect(run.inline[0]).toContain(ids[0]);
+    expect(run.summary).toContain(`"ids":${JSON.stringify(ids)}`);
+    expect(run.posted.findings).toMatchObject([{ description: first.description }, { description: second }]);
+  });
+
+  it("gives no new finding the id a comment of this PR holds", () => {
+    const later = { ...first, line: "" };
+    const here = post({ findings: [later], disliked: [{ body: postedComment(first) }] });
+    expect(here.summary).toContain(`"ids":["${findingId("a.ts", `${first.description} (2)`)}"]`);
+    const elsewhere = post({ findings: [later], disliked: [{ body: postedComment(first), pr: 3 }] });
+    expect(elsewhere.summary).toContain(`"ids":["${findingId("a.ts", first.description)}"]`);
+  });
+
+  it("drops the carried finding that was ruled and keeps a new one that reads alike", () => {
+    const run = post({
+      findings: [{ ...first, line: "" }],
+      priors: [carried(first.description)],
+      disliked: [{ body: postedComment(first) }],
+    });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.posted.prior_importants).toEqual([]);
+    expect(run.posted.findings).toMatchObject([{ description: `${first.description} (2)` }]);
+  });
+
+  it("names the commit in a new finding when the comments cannot be listed", () => {
+    const run = post({ findings: [first], refuse: "pulls/comments\\?" });
+    const description = `${first.description} (${run.head.slice(0, 7)})`;
+    expect(run.posted.findings).toMatchObject([{ description }]);
+    expect(run.inline[0]).toContain(findingId("a.ts", description));
+  });
+
   it("puts its own marker above one the model wrote", () => {
     const forged = { ...first, body: `${findingMarker("0123456789abcdef", null)}\nSee line 2.` };
     const [top] = post({ findings: [forged] }).inline[0].split("\n");
@@ -345,7 +393,7 @@ describe("the hidden lines", () => {
     expect(fingerprint("a.ts", null, "const a = b;")).toBeNull();
   });
 
-  it.each(["", "   ", "}", ");", "return;", "} else {", "return null;"])("fingerprint no line as bare as %j", (line) => {
+  it.each(["", "   "])("fingerprint no blank line, such as %j", (line) => {
     expect(fingerprint("a.ts", "rule", line)).toBeNull();
   });
 

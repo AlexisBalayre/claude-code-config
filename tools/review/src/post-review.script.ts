@@ -105,10 +105,10 @@ interface AnchoredComment {
 }
 
 /**
- * The repository's 👎 rulings, or null when `REVIEW_DISLIKE_LOGINS` is unset. A read that
- * fails suppresses nothing.
+ * The repository's 👎 rulings and the ids the PR's marked comments hold, or null when
+ * `REVIEW_DISLIKE_LOGINS` is unset. A read that fails suppresses nothing and knows no id.
  */
-function readRulings(repository: string): Ruling[] | null {
+function readRulings(repository: string, prNumber: number): { ruled: Ruling[]; held: string[] | null } | null {
   let logins: string[];
   try {
     logins = defaultDislikeLogins(repository, gh);
@@ -118,10 +118,44 @@ function readRulings(repository: string): Ruling[] | null {
   }
   if (logins.length === 0) return null;
   try {
-    return rulings(repository, logins, gh);
+    const { ruled, marked } = rulings(repository, logins, gh);
+    return { ruled, held: marked.flatMap(({ pr_number, id }) => (pr_number === prNumber && id ? [id] : [])) };
   } catch {
     warn("could not read the 👎 on earlier findings; suppressing nothing");
-    return [];
+    return { ruled: [], held: null };
+  }
+}
+
+/**
+ * Gives each new important an id no other finding of the PR has, so that equal ids are one
+ * finding: a 👎 goes by the id. An id that a marked comment, a carried entry or an earlier new
+ * finding holds is told apart in the description, which later rounds copy. When the comments
+ * cannot be listed (`held` null), the commit tells every new finding apart from them.
+ */
+function describeApart(summary: ReviewSummary, held: string[] | null, sha: string): ReviewSummary {
+  const taken = new Set([
+    ...(held ?? []),
+    ...summary.prior_importants.map(({ file, description }) => findingId(file, description)),
+  ]);
+  const findings = summary.findings.map((finding) => {
+    if (finding.tag !== "important") return finding;
+    const base = held ? finding.description : `${finding.description} (${sha.slice(0, 7)})`;
+    let description = base;
+    for (let copy = 2; taken.has(findingId(finding.file, description)); copy++) description = `${base} (${copy})`;
+    taken.add(findingId(finding.file, description));
+    return { ...finding, description };
+  });
+  return { ...summary, findings };
+}
+
+/** Whether the head's `file` holds `line`, indentation aside, once; false when it cannot be read. */
+function onlyOnce(file: string, line: string): boolean {
+  try {
+    // `cat-file blob` runs none of the filters or textconv drivers the head could name.
+    const lines = checkoutGit(["cat-file", "blob", `HEAD:${file}`]).split("\n");
+    return lines.filter((other) => other.trim() === line.trim()).length === 1;
+  } catch {
+    return false;
   }
 }
 
@@ -137,7 +171,10 @@ function applyRulings(summary: ReviewSummary, comments: AnchoredComment[], ruled
   const fps = new Set(ruled.flatMap(({ fp }) => fp ?? []));
   const marked = comments.map((comment) => ({
     ...comment,
-    fp: fingerprint(comment.path, comment.finding.rule, comment.text),
+    fp:
+      comment.text && onlyOnce(comment.path, comment.text)
+        ? fingerprint(comment.path, comment.finding.rule, comment.text)
+        : null,
   }));
   const found = new Set(marked.filter(({ fp }) => fp !== null && fps.has(fp)).map(({ finding }) => finding));
   const carried = new Set(openPriors(summary).filter(({ file, description }) => ids.has(findingId(file, description))));
@@ -367,19 +404,22 @@ function main(): void {
     stepOutcome === "" || stepOutcome === "success" ? parseSummary(verdictText(env.REVIEW_VERDICT_FILE)) : null;
   const noVerdict = noVerdictReason(parsed, stepOutcome, env.REVIEW_EXECUTION_FILE);
   let summary = parsed && !noVerdict ? withOwnerCuts(parsed, repository, prNumber) : parsed;
+  const sha = env.REVIEW_COMMIT_SHA ?? "";
+  const dislikes = summary && !noVerdict ? readRulings(repository, prNumber) : null;
+  if (summary && dislikes) summary = describeApart(summary, dislikes.held, sha);
   // A round with no verdict asks for a re-run, which raises any findings it
   // carries again, so anchoring them now would put each one on the diff twice.
   let { anchored, unanchored } =
     summary && !noVerdict ? prepare(summary, env.REVIEW_MERGE_BASE ?? "") : { anchored: [], unanchored: [] };
-  const ruled = summary && !noVerdict ? readRulings(repository) : null;
   let suppressed: SuppressedFinding[] = [];
-  if (summary && ruled) ({ summary, anchored, suppressed } = applyRulings(summary, anchored, ruled, prNumber));
+  if (summary && dislikes) {
+    ({ summary, anchored, suppressed } = applyRulings(summary, anchored, dislikes.ruled, prNumber));
+  }
 
   const runUrl = `https://github.com/${repository}/actions/runs/${runId}`;
   // A quick or area-restricted pass is no merge signal: it keeps the last full
   // verdict in the comment and writes no verdict in the status.
   const partial = env.REVIEW_PARTIAL === "true";
-  const sha = env.REVIEW_COMMIT_SHA ?? "";
 
   let posted = 0;
   let reviewPosted = false;
@@ -409,7 +449,7 @@ function main(): void {
       ...suppressedSection(suppressed),
     ];
     const notFull = partial ? "partial" : noVerdict ? "no verdict" : null;
-    const counted = ruled
+    const counted = dislikes
       ? [...anchored.map(({ finding }) => finding), ...unanchored, ...openPriors(summary)].map(({ file, description }) =>
           findingId(file, description),
         )
@@ -455,7 +495,7 @@ function main(): void {
     const handOff = postedRecordSchema.parse({
       comments_posted: posted,
       prior_importants: noVerdict ? undefined : summary?.prior_importants,
-      findings: ruled ? summary?.findings : undefined,
+      findings: dislikes ? summary?.findings : undefined,
       suppressed_findings: suppressed.length > 0 ? suppressed : undefined,
     });
     writeFileSync(output, `${JSON.stringify(handOff, null, 2)}\n`);

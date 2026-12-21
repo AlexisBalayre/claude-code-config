@@ -18,18 +18,21 @@ function hash(parts: (string | null)[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 }
 
-/** Names one finding from round to round: a carried entry keeps its file and description. */
+/**
+ * Names one finding from round to round: a carried entry keeps its file and description, and
+ * the poster gives no two findings of a PR the same ones.
+ */
 export function findingId(file: string | null, description: string | null): string {
   return hash([file, description]);
 }
 
 /**
  * The same defect on the same line of code, wherever the line moved: a later round or another
- * PR words it anew. Null without a rule, or on a line of fewer than three words (`}`,
- * `return null;`), which too many places share to tell one defect by.
+ * PR words it anew. Null without a rule or on a blank line. The caller gives a line only one
+ * place in the file holds: the hash cannot tell two copies apart.
  */
 export function fingerprint(file: string, rule: string | null, line: string): string | null {
-  return rule && (line.match(/\w+/g)?.length ?? 0) >= 3 ? hash([file, rule, line.trim()]) : null;
+  return rule && line.trim() ? hash([file, rule, line.trim()]) : null;
 }
 
 /** The hidden first line of an inline comment. */
@@ -81,10 +84,10 @@ const reactorsSchema = z.object({
 });
 
 /**
- * Every finding of the repository ruled by a listed login. A comment someone other than the bot
- * edited rules nothing. Throws when GitHub cannot be read.
+ * Every finding of the repository ruled by a listed login, and every marked one, ruled or not.
+ * A comment someone other than the bot edited rules nothing. Throws when GitHub cannot be read.
  */
-export function rulings(repository: string, logins: string[], gh: Gh): Ruling[] {
+export function rulings(repository: string, logins: string[], gh: Gh) {
   const listed = gh(["api", "--paginate", `repos/${repository}/pulls/comments?per_page=100`, "--jq", MARKED]);
   const marked = listed
     .split("\n")
@@ -109,8 +112,9 @@ export function rulings(repository: string, logins: string[], gh: Gh): Ruling[] 
       found.push({ ...comment, logins: ruled });
     }
   }
-  const key = ({ pr_number, id }: { pr_number: number; id: string }) => `${pr_number} ${id}`;
+  const key = ({ pr_number, id }: { pr_number: number; id?: string }) => `${pr_number} ${id}`;
   const ruledComments = new Set(found.map(({ comment_id }) => comment_id));
   const open = new Set(marked.filter(({ comment_id }) => !ruledComments.has(comment_id)).map(key));
-  return found.map((ruling) => ({ ...ruling, unanimous: !open.has(key(ruling)) }));
+  const ruled: Ruling[] = found.map((ruling) => ({ ...ruling, unanimous: !open.has(key(ruling)) }));
+  return { ruled, marked };
 }

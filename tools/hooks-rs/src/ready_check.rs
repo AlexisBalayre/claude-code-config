@@ -338,7 +338,8 @@ fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
 /// accepts the commit it names, they are `count` in number and they were written after
 /// `fell_back`, the last round that could not write the comment and so left another round's ids
 /// there. One is ruled when each of the bot's inline comments marked with it has such a 👎, and
-/// one someone else edited has none. `logins` is read only when a counted finding has a 👎 at all.
+/// one someone else edited has none. Each listing of a ruled id is taken off: the poster gives
+/// no two findings of a PR one id. `logins` is read only when a counted finding has a 👎 at all.
 fn ruled_out(
     pull: &Value,
     count: u64,
