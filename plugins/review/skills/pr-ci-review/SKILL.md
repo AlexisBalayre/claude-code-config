@@ -80,6 +80,8 @@ Spawn a reviewer (via the **Agent** tool, by its `subagent_type`, always the plu
 | `review:review-simplicity` | sonnet | code added on a full review (§1's mode = full); never on an incremental round, even when `Areas:` names it |
 | `review:review-requirements` | sonnet | a full review with a ticket read (§3); never under `Depth: quick`, nor on an incremental round, even when `Areas:` names it |
 
+**A full round spawns at least one reviewer**, however small the diff: the poster fails an empty roster as `Not reviewed: no reviewer was spawned; re-run`, and your own reading of the diff is no review. When you would spawn none, spawn `review:review-correctness` if code changed, else `review:review-quality`. An incremental round may spawn none, when its delta holds nothing to review (such as a version bump).
+
 Coverage is already transparent without you: the review body states which areas were checked and which skipped. So a skip earns a `process_issues` entry only when the area plausibly applied and you skipped it anyway, with the reason; a routine skip of an untouched area is not an impediment.
 
 **Model and effort, on every Agent call.** Name `model` (`sonnet` or `opus`) and `effort` (`low`, `medium` or `high`) on each call, the validator's included, picked from the diff type, the changed lines and the areas, and record each call with a one-line reason in `reviewer_tiers` (§9). Start from the manifest's model and effort (`medium` where it names none), raise them on risk, lower them on a `docs-only` or `tests-only` diff. `simplicity` goes to opus over ~1,000 changed lines.
