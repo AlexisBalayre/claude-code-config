@@ -108,10 +108,10 @@ for a day: on a public repository that publishes a private tracker's text.
 
 The review bills whoever's token `CLAUDE_CODE_OAUTH_TOKEN` holds, so the job runs **only when the actor is the
 repository owner**: the person who opened or pushed to the PR, or who commented `@claude review`.
-A PR from anyone else is skipped, spending nothing, and so is a re-run anyone else starts. Widen
-or narrow that gate in the job's `if:` and in the workflow's `concurrency.group`, which repeats
-it; on an organization repo `github.repository_owner` is the org name, which matches no user, so
-replace each of its uses with the logins (or a team check) you want to allow.
+A PR from anyone else is skipped, spending nothing, and so is a re-run anyone else starts. The
+repository variable `REVIEW_ALLOW_WRITE_ACTORS`, set to `true`, also lets anyone with write
+access trigger and bill it; an organization repo needs it, because its owner is the organization,
+which matches no user ([who can trigger it](docs/how-to/use-the-ci-review.md#who-can-trigger-it)).
 
 **Asking by comment.** `@claude review` on a PR runs the review on demand, and the words right
 after it on the same line, in any order, shape it. The first word that is not one of them ends

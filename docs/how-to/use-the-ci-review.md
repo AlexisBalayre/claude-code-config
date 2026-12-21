@@ -48,7 +48,19 @@ Pin the full commit sha of a [release](https://github.com/AlexisBalayre/claude-c
 
 ## Who can trigger it
 
-Only the repository owner: the person who opened or pushed to the PR, or who commented `@claude review`. Anyone else's run is skipped. Organisation repositories are not supported, because their owner is the organisation, which matches no user.
+Only the repository owner: the person who opened or pushed to the PR, or who commented `@claude review`. Anyone else's run is skipped. An organisation is the owner of its repositories and matches no user, so they need the variable below.
+
+To let anyone with write access trigger the review, set a repository variable in your repository. Every review they start is billed to the token above.
+
+```bash
+gh variable set REVIEW_ALLOW_WRITE_ACTORS --body true
+```
+
+The workflow then takes a run whose author GitHub names an owner, a member or a collaborator (the commenter on a comment, the PR's author on a push), and its gate asks the API that both the actor and whoever started the run have `write` or `admin` before it checks out the PR's head. Unless the variable is `true`, nothing changes. Its limits:
+
+- Someone GitHub names a member or a collaborator but who cannot write is refused only after their run has taken the PR's place in the queue, where it can cancel a waiting review.
+- GitHub may report a member whose organisation membership is private as a contributor, whose runs are skipped.
+- A PR from a fork gets no secret on a push: ask with `@claude review`.
 
 ## Optional files
 
