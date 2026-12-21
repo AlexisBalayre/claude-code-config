@@ -1,0 +1,63 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T13:07:15.919Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50807111054",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50807111054",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6b3aaea492b5dace7f6dc0b82249e40c500841e6",
+  "source": "pr",
+  "pr_number": 476,
+  "action": "review",
+  "reviewers_spawned": [],
+  "reviewers_returned": [],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "No reviewers spawned: the change is two URL query-string additions plus matching test stub updates (9 lines). I read the diff myself and found no defect."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": true,
+  "incomplete_reason": "Not reviewed: no reviewer was spawned; re-run",
+  "cost_usd": 0.18479079999999998,
+  "duration_ms": 5983,
+  "num_turns": 3,
+  "tokens": {
+    "input": 4,
+    "output": 550,
+    "cache_read": 41668,
+    "cache_creation": 43779,
+    "total": 86001
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 4,
+      "output": 550,
+      "cache_read": 41668,
+      "cache_creation": 43779,
+      "cost_usd": 0.18479079999999998
+    }
+  ],
+  "permission_denials": []
+}
