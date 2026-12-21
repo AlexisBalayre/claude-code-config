@@ -69,17 +69,17 @@ fn origin_is_the_template_or_absent() -> bool {
 /// without `plugins/lead-board`: the Quickstart's copy must take both, or its tree does not build.
 #[test]
 fn the_quickstart_copies_the_plugins_the_crate_needs() {
-    // A project's own README has no Quickstart.
-    if is_a_copy() || !origin_is_the_template_or_absent() {
-        return;
-    }
     let Ok(readme) = std::fs::read_to_string(root().join("README.md")) else {
         return;
     };
-    let copy = readme
-        .lines()
-        .find(|line| line.contains("cp -R plugins/"))
-        .expect("the README Quickstart has a `cp -R plugins/...` line");
+    let Some(copy) = readme.lines().find(|line| line.contains("cp -R plugins/")) else {
+        // A project's own README has no Quickstart to lose; the template's, by its title, does.
+        assert!(
+            !readme.starts_with("# claude-code-config\n"),
+            "the README Quickstart has no `cp -R plugins/...` line"
+        );
+        return;
+    };
     for plugin in ["guards", "lead-board"] {
         assert!(
             copy.contains(&format!("plugins/{plugin} ")),
