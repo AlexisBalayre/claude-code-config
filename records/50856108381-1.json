@@ -1,0 +1,256 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T17:25:27.168Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50856108381",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50856108381",
+  "actor": "AlexisBalayre",
+  "commit_sha": "44bc57ef0019bf102745f5abf2f286eed4c38045",
+  "source": "pr",
+  "pr_number": 493,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff floor; merge-gate logic in Rust and the poster, with the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Security floor on a mixed diff; hidden marks and reactions are a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; tests changed in both languages."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; delta edits docs and README prose and carries Altitude this round."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Two importants sit on a merge-gate trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "6f6ec04007465f195922fd17c0072a0d9c520646",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "136, 220",
+      "description": "A finding's 👎 fingerprint is hashed from the text of the line its comment anchors to, not the line it flagged, so one 👎 can hide unrelated findings of the same rule in that file on later PRs.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "132, 139",
+      "description": "The poster drops a carried finding when any comment on the PR with its id has a listed 👎, while ready-check only treats an id as ruled when every bot comment marked with it has one, so the poster can remove a carried finding that ready-check and the docs still count.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "352",
+      "description": "ruled_out reads the counted ids from the newest summary comment even when a newer round could not write the summary, so on a same-head re-review a 👎 on an old finding is subtracted from the new round's count.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "32",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "fingerprint-repeated-line-collision",
+      "description": "The ≥3-word cutoff does not stop lines that repeat inside a file from sharing a fingerprint. `if err != nil {`, `return nil, err` and `.collect::<Vec<_>>();` each count 3 words, so one 👎 still removes later findings under the same rule on any copy of that line in the file, on every PR.",
+      "body": "**The 3-word cutoff leaves repeated lines sharing one fingerprint.**\n\n[`fingerprint`](https://github.com/AlexisBalayre/claude-code-config/blob/44bc57ef0019bf102745f5abf2f286eed4c38045/tools/review/src/dislikes.utils.ts#L31-L33) asks for 3 `\\w+` matches. What breaks identity is a line whose text appears more than once in the file, and word count does not measure that. These common lines all have 3 or more words:\n\n- Go: `if err != nil {` and `return nil, err`.\n- Rust: `.collect::<Vec<_>>();` and `return Err(e.into());`\n- Python: `except Exception as e:`\n- Repeated assertions in test files.\n\n[`applyRulings`](https://github.com/AlexisBalayre/claude-code-config/blob/44bc57ef0019bf102745f5abf2f286eed4c38045/tools/review/src/post-review.script.ts#L137-L142) builds `fps` from every ruling in the repository, with no PR filter and no expiry. One 👎 on a false finding at one `if err != nil {` drops every later same-rule important on any other copy of that line in the file, on every later PR. They leave the status count and the `review-counted` line, so `ready-check` and `board` pass them too. The function's own doc says the cutoff exists to exclude lines 'too many places share'; these lines are exactly that kind.\n\nClose the class instead of moving the threshold: give a finding a fingerprint only when its trimmed line occurs exactly once in the file at the head (the poster has the checkout), or hash the line with its neighbours. Update the how-to sentence about 'fewer than three words' to match.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "398",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "counted-id-overreach",
+      "description": "A ruling still reaches past the comment its 👎 was given to. `ruled_out` matches each counted id against the inline comments that carry it and counts every occurrence in `ids`. But `counted` also holds findings that have no inline comment: unanchored ones, rejected `postEach` ones and carried priors. When such an entry has the same `findingId(file, description)` as a ruled comment, it is subtracted too. One 👎 on one comment can therefore drop two counted importants. The poster has the same gap in `applyRulings`: `unanimous` only counts marked comments, so several carried priors with that id are all dropped. Both contradict the doc's rule that a summary-listed finding cannot be ruled.",
+      "body": "**A 👎 on one comment can subtract a counted important that has no comment.**\n\n[`ruled_out`](https://github.com/AlexisBalayre/claude-code-config/blob/44bc57ef0019bf102745f5abf2f286eed4c38045/tools/hooks-rs/src/ready_check.rs#L394-L398) rules an id when every *marked comment* with it has a listed 👎, then `ids.iter().filter(|id| ruled(id)).count()` counts every occurrence of the id in the `review-counted` line. The poster's `counted` ([post-review.script.ts#L412-L416](https://github.com/AlexisBalayre/claude-code-config/blob/44bc57ef0019bf102745f5abf2f286eed4c38045/tools/review/src/post-review.script.ts#L412-L416)) also lists findings with no inline comment: unanchored ones, anchored ones `postEach` rejected, and open priors. All use `findingId(file, description)`, which leaves out the line, and `mergeDuplicateFindings` merges only on file, rule and ranges.\n\n**Example:** one round raises the same description twice in `a.ts`. Line 10 is on the diff and gets comment c1 (id I). The other is off the diff and goes to the summary (id I). The status counts 2 and `review-counted` lists `[I, I]`. A listed login gives c1 a 👎. `ready-check` sees one marked comment for I, all ruled, and subtracts 2. The summary-only finding leaves the merge gate though it has no comment to 👎.\n\n**Same root on the poster side:** `unanimous` ([dislikes.utils.ts#L112-L115](https://github.com/AlexisBalayre/claude-code-config/blob/44bc57ef0019bf102745f5abf2f286eed4c38045/tools/review/src/dislikes.utils.ts#L112-L115)) covers marked comments only, so `applyRulings` ([post-review.script.ts#L134-L143](https://github.com/AlexisBalayre/claude-code-config/blob/44bc57ef0019bf102745f5abf2f286eed4c38045/tools/review/src/post-review.script.ts#L134-L143)) drops every open prior with that id.\n\nThis contradicts the PR body ('dropped only as itself') and the how-to ('a finding listed in the summary cannot be ruled'; 'each needs its 👎'). Rule an id at most as many times as there are ruled marked comments carrying it, in both Rust and the poster, or write no markable id into `counted` for entries without a posted comment.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "137",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "fingerprint-ignores-unanimous",
+      "description": "The fingerprint path ignores `unanimous`: `fps` is built from every ruling, so a finding posted twice on one PR with the same fingerprint and a 👎 on only one comment still suppresses a later raising on that line, against the how-to's 'each needs its 👎'. Build `fps` from unanimous rulings only, or narrow the doc sentence to carried findings.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "356",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "counted-ids-status-mismatch",
+      "description": "The `at` filter covers only a round that fell back to a review: when a same-head full round writes its summary but `setCommitStatus` fails (only warned), the status keeps the previous round's count while the counted ids are the new round's, and equal lengths let one round's ids be subtracted from the other's count; comparing `at` with the status's `createdAt` would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "523",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "partial-fallback-rejects-counted",
+      "description": "`fell_back` counts every fallback review, including one from a partial (quick or area-restricted) pass that does not change the status, so such a round makes `ruled_out` reject the full pass's still-valid counted line and every 👎 stops counting until the next full round; it fails closed and needs a summary write to fail.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "1019-1029",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "vacuous-test-assertion",
+      "description": "The second half of `reads_no_ids_counted_before_a_round_that_fell_back_to_a_review` checks nothing: the `replace` matches the summary round record's `at`, not the counted record's (`10:00:01Z`), so FAIL is expected whichever way the filter is written; set the counted `at` to `12:00:00Z` and assert PASS.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "1012",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-at-edges",
+      "description": "The edges of the `at` comparison are untested: a counted `at` equal to the round's `submittedAt` (strict `>` drops it) and a record with no `at` (ignored) have no case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "64-66",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-maxbuffer",
+      "description": "The `maxBuffer` fix has no test: the stub emits a few comments, far under Node's 1 MiB default, so reverting it passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/dislikes.test.ts",
+      "line": "332-335",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "no-cross-language-at-fixture",
+      "description": "Nothing runs the poster's `countedLine(…, at)` output through the Rust `ready_check` parser: both suites hand-build the `at` string, so a format drift such as fractional seconds or an offset would pass both while Rust's lexical comparison misorders.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "45",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The `countedLine` comment does not say why `at` is truncated to whole seconds (to compare as a string with GitHub's second-precision `submittedAt`), and \"It reads none\" is ambiguous; say `ready-check` ignores a line older than the last fallback round.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "366-372",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Altitude / YAGNI",
+      "description": "The new `__typename == \"Bot\"` and `login == \"github-actions\"` filters repeat the author half of `bots_own`; a small `bot_authored(comment)` helper that `bots_own` also uses would remove the duplicate.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.0031950000000007,
+  "duration_ms": 367403,
+  "num_turns": 16,
+  "tokens": {
+    "input": 20,
+    "output": 11900,
+    "cache_read": 559557,
+    "cache_creation": 64217,
+    "total": 635694
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 21071,
+      "cache_read": 700953,
+      "cache_creation": 125766,
+      "cost_usd": 0.6889408000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 76068,
+      "output": 49840,
+      "cache_read": 1234836,
+      "cache_creation": 153243,
+      "cost_usd": 2.3142542
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show refs/remotes/origin/ci/review-metrics:records/50850492425-1.json | python3 -c \"\nimport json,sys\nd=json.load(sys.stdin)\nfor f in d['findings']:\n  print(f['tag'],f['file'],f['line'],f['rule']);"
+    },
+    {
+      "tool": "Bash",
+      "input": "git show refs/remotes/origin/ci/review-metrics:records/50850492425-1.json > $TMPDIR/p.json; python3 -I -c \"\nimport json\nd=json.load(open('$TMPDIR/p.json'))\nfor f in d['findings']:\n  print(f['tag'],f['"
+    }
+  ]
+}
