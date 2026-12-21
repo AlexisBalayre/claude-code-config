@@ -22,12 +22,12 @@ const GUARDS: [&str; 5] = [
     "validate-file-naming",
 ];
 
-/// Return each settings hook as (event, subcommand, onFailure).
+/// Return each hook of the guards plugin as (event, subcommand, onFailure).
 fn wired_hooks() -> Vec<(String, String, Option<String>)> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.claude/settings.json");
+    let path = concat!(env!("WORKER_TEMPLATES"), "/../hooks/hooks.json");
     let settings: Value =
-        serde_json::from_str(&std::fs::read_to_string(path).expect("read the settings"))
-            .expect("parse the settings");
+        serde_json::from_str(&std::fs::read_to_string(path).expect("read the hooks"))
+            .expect("parse the hooks");
     let mut wired = Vec::new();
     for (event, matchers) in settings["hooks"].as_object().expect("a hooks object") {
         let hooks = matchers
@@ -48,7 +48,7 @@ fn wired_hooks() -> Vec<(String, String, Option<String>)> {
 }
 
 #[test]
-fn every_settings_hook_names_a_dispatched_subcommand() {
+fn every_hook_names_a_dispatched_subcommand() {
     for (_, name, _) in wired_hooks() {
         assert!(
             HOOKS.contains(&name.as_str()),

@@ -6,7 +6,7 @@ A project that has no copy yet starts from the plugins instead: see the plugin R
 
 ## 1. Install the plugins
 
-Install each plugin you want at project scope. The commands are in the READMEs: [core](../../plugins/core/README.md), [review](../../plugins/review/README.md) and [guards](../../plugins/guards/README.md). Install the `guards` binary first: its blocking hooks refuse every call until `.claude/bin/claude-hooks` exists. The plugin's setup script installs it, and the git `pre-commit` and `pre-push` hooks with it; the guards README gives the command. Pick one installer first (see "The installer" in step 2). If your copy ran its `setup.sh`, delete the git hooks it wrote before you run the plugin's setup script, because that script leaves a hook it did not write alone and reports it as "not ours". A template hook is any `pre-commit` or `pre-push` in the hooks folder (`git rev-parse --git-path hooks`) that lacks the line `# Installed by claude-hooks-setup.` and that your project did not write itself (a hook of a manager such as husky or lefthook stays). The ones `setup.sh` wrote carry `# Installed by setup.sh.` or, in an older copy, `# Installed by scripts/setup.sh`, and sit in `$(git rev-parse --git-common-dir)/hooks`, which is the hooks folder unless `core.hooksPath` moves it. Every version of `setup.sh` wrote such hooks, and none of them checks the binary's hash.
+Install each plugin you want at project scope. The commands are in the READMEs: [core](../../plugins/core/README.md), [engineering](../../plugins/engineering/README.md), [review](../../plugins/review/README.md) and [guards](../../plugins/guards/README.md). If you installed `pocock@claude-code-config`, uninstall it: the marketplace no longer lists it, and Matt Pocock's own plugin replaces it, as the engineering README says. Install the `guards` binary first: its blocking hooks refuse every call until `.claude/bin/claude-hooks` exists. The plugin's setup script installs it, and the git `pre-commit` and `pre-push` hooks with it; the guards README gives the command. Pick one installer first (see "The installer" in step 2). If your copy ran its `setup.sh`, delete the git hooks it wrote before you run the plugin's setup script, because that script leaves a hook it did not write alone and reports it as "not ours". A template hook is any `pre-commit` or `pre-push` in the hooks folder (`git rev-parse --git-path hooks`) that lacks the line `# Installed by claude-hooks-setup.` and that your project did not write itself (a hook of a manager such as husky or lefthook stays). The ones `setup.sh` wrote carry `# Installed by setup.sh.` or, in an older copy, `# Installed by scripts/setup.sh`, and sit in `$(git rev-parse --git-common-dir)/hooks`, which is the hooks folder unless `core.hooksPath` moves it. Every version of `setup.sh` wrote such hooks, and none of them checks the binary's hash.
 
 ## 2. Delete the local copies
 
@@ -31,7 +31,7 @@ Kept files still tell a reader to run `setup.sh`. Find them and point each at th
 grep -rln 'setup\.sh' AGENTS.md CLAUDE.md .claude docs
 ```
 
-The hits include `AGENTS.md` ("After cloning", which every fresh clone follows: a stale line leaves that clone with unhashed hooks or a failing command), `.claude/README.md`, `.claude/hooks/README.md`, `.claude/hooks/commands/source-check.md`, `docs/workflow.md`, and the `lead` and `adapt-to-project` skills if you kept them (the latter's verify step `bash -n setup.sh` fails once the file is gone). The binary's own messages (the `worktree-create` and `main` ones) still say `bash setup.sh`, and this page cannot change them: read them as the plugin's setup script.
+The hits include `AGENTS.md` ("After cloning", which every fresh clone follows: a stale line leaves that clone with unhashed hooks or a failing command), `.claude/README.md`, `.claude/hooks/README.md`, `.claude/hooks/commands/source-check.md` and `docs/workflow.md`. The binary's own messages (the `worktree-create` and `main` ones) still say `bash setup.sh`, and this page cannot change them: read them as the plugin's setup script.
 
 Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate or runs its build output (`tools/hooks-rs/target/...`), in `.github/workflows/quality.yml`, `pr-size.yml` and `hooks-rs.yml` (and `release.yml`, `plugin-release-check.yml` and `template-release.yml`, if you took them). `hooks-rs.yml` and the two release workflows only serve the crate, and `template-release.yml` tags releases of this template, so delete all four. Apply one rule to every other step of that kind, in `quality.yml` (`Build claude-hooks`, then `Dashes`, `Agent config` and `Plugin versions`, which run its output) and in `pr-size.yml` (`Build`, then `Count production lines`):
 
@@ -42,6 +42,7 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 
 | Local path | Replaced by |
 | --- | --- |
+| `.claude/skills/adapt-to-project/` | `core:adapt-to-project` |
 | `.claude/skills/address-review-comments/` | `core:address-review-comments` |
 | `.claude/skills/file-ticket/` | `core:file-ticket` |
 | `.claude/skills/pr-description/` | `core:pr-description` |
@@ -51,12 +52,19 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 | `.claude/agents/migration-reviewer.md` | `core:migration-reviewer` |
 | `.claude/agents/security-reviewer.md` | `core:security-reviewer` |
 
+### engineering
+
+| Local path | Replaced by |
+| --- | --- |
+| `.claude/skills/writing-for-agents/` | `engineering:house-writing-rules`, which builds on `mattpocock-skills:writing-for-agents` |
+
 ### review
 
 | Local path | Replaced by |
 | --- | --- |
 | `.claude/skills/pr-ci-review/` | `review:pr-ci-review` |
 | `.claude/skills/bugs-hunt/` | `review:bugs-hunt` |
+| `.claude/skills/review-retro/` | `review:review-retro` |
 | `.claude/agents/review-correctness.md` | `review:review-correctness` |
 | `.claude/agents/review-perf.md` | `review:review-perf` |
 | `.claude/agents/review-qa.md` | `review:review-qa` |
@@ -70,6 +78,8 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 
 | Local path | Replaced by |
 | --- | --- |
+| `.claude/skills/ci-and-agent-config/` | `guards:ci-and-agent-config` |
+| `.claude/skills/lead/` | `guards:lead` |
 | `.claude/agents/comment-pruner.md` | `guards:comment-pruner` |
 
 The pinned `comment-pruner` hook still tells the session to dispatch the bare name `comment-pruner`, which stops resolving once this file is gone. Dispatch `guards:comment-pruner` yourself until a later pin prints it, as the [guards README](../../plugins/guards/README.md) says.
