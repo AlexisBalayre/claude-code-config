@@ -64,7 +64,7 @@ case "$*" in
   *headRefOid*) echo '{"headRefOid":"${head}"}';;
   *baseRefName*) echo '{"baseRefName":"main"}';;
   *--jq*) echo;;
-  *commits/${before}/status*) echo '${JSON.stringify({ statuses: [status] })}';;
+  *commits/${before}/status"?per_page=100") echo '${JSON.stringify({ statuses: [status] })}';;
 esac
 `,
   );
