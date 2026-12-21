@@ -1,0 +1,280 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T16:57:17.870Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50850492425",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50850492425",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6f6ec04007465f195922fd17c0072a0d9c520646",
+  "source": "pr",
+  "pr_number": 493,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff over 800 lines and 15 files: instance A, whole change with the depth lens; opus floor."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Instance B: Rust ready-check/board and the TS contract; raised to high because a merge gate is involved."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Security floor on a mixed diff; instance A covers the TS poster, a trust boundary around hidden marks and reactions."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance past the size gate; covers the Rust ready-check and board side."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; substantial new tests and source to check for adequacy."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; diff touches docs, schema and a plugin version bump."
+    },
+    {
+      "area": "simplicity",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Opus because the diff is over about 1,000 changed lines; code added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; ticket #394 was read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Importants sit on a merge-gate trust boundary, so opus rather than sonnet."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "136, 220",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "fingerprint-identity-too-weak",
+      "description": "A finding's 👎 fingerprint is hashed from the text of the line its comment anchors to, not the line it flagged, so one 👎 can hide unrelated findings of the same rule in that file on later PRs.",
+      "body": "**The fingerprint does not identify the defect it is meant to.**\n\n[`post-review.script.ts#L220`](https://github.com/AlexisBalayre/claude-code-config/blob/6f6ec04007465f195922fd17c0072a0d9c520646/tools/review/src/post-review.script.ts#L220) sets `text: addedLine(diff, anchor)`, and `applyRulings` ([L136](https://github.com/AlexisBalayre/claude-code-config/blob/6f6ec04007465f195922fd17c0072a0d9c520646/tools/review/src/post-review.script.ts#L136)) hashes `fingerprint(path, rule, text)` from it. Two paths break the documented \"same rule on the same line of the same file\":\n\n1. **Relocated anchors.** For a finding on an unchanged line, `resolveAnchor` moves the comment to the nearest added line with no distance cap (\"uncapped by design\"). The fingerprint then names a line the finding never mentions. A 👎 on it suppresses any later same-rule finding in that file that is relocated to the same line.\n2. **Low-content lines.** `fingerprint` rejects only blank text, so a finding on its own line `}`, `);` or `return;` shares a fingerprint with every other same-rule finding on such a line in that file.\n\nFingerprints are matched across every PR in the repo (`rulings()` has no PR-state filter, L133), so one 👎 can drop real importants from the status and count on later PRs. An attacker can also draw a plausible false positive on a throwaway PR to prime the list. The only trace is the collapsed ruled section.\n\nThe `anchor === target` guard closes path 1 only: path 2 needs a stronger identity (for example the line with its neighbours), or no fingerprint for low-content lines.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "132, 139",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "poster-ready-check-ruling-mismatch",
+      "description": "The poster drops a carried finding when any comment on the PR with its id has a listed 👎, while ready-check only treats an id as ruled when every bot comment marked with it has one, so the poster can remove a carried finding that ready-check and the docs still count.",
+      "body": "**Poster and `ready-check` apply different rules to the same ruling.**\n\n`findingId(file, description)` excludes the line, and `mergeDuplicateFindings` merges only on file, rule and ranges, so two importants with the same file and description on different lines become two inline comments sharing one id. `rulings()` returns only comments that carry a 👎, so the poster never sees the unruled sibling. [`applyRulings` L132](https://github.com/AlexisBalayre/claude-code-config/blob/6f6ec04007465f195922fd17c0072a0d9c520646/tools/review/src/post-review.script.ts#L132) builds the id set and [L139](https://github.com/AlexisBalayre/claude-code-config/blob/6f6ec04007465f195922fd17c0072a0d9c520646/tools/review/src/post-review.script.ts#L139) drops every open prior in it on one 👎. `ruled_out` in [`ready_check.rs`](https://github.com/AlexisBalayre/claude-code-config/blob/6f6ec04007465f195922fd17c0072a0d9c520646/tools/hooks-rs/src/ready_check.rs#L387) and `plugins/guards/docs/commands/ready-check.md` require every marked comment to have one.\n\nResult: owner 👎s the one false comment; the next round carries both; the poster drops both, so the real one vanishes from status, `prior_importants` and every later round, while ready-check keeps counting it. Apply ready-check's rule in the poster (read every marked bot comment on the PR, not only 👎'd ones), or put the line in the id.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "352",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "stale-counted-ids",
+      "description": "ruled_out reads the counted ids from the newest summary comment even when a newer round could not write the summary, so on a same-head re-review a 👎 on an old finding is subtracted from the new round's count.",
+      "body": "**The sha-and-count guard does not tie the counted ids to the round that set the status.**\n\n[`ruled_out`](https://github.com/AlexisBalayre/claude-code-config/blob/6f6ec04007465f195922fd17c0072a0d9c520646/tools/hooks-rs/src/ready_check.rs#L335-L358) accepts the ids when the record's sha is the head and `ids.len() == count`. Its own doc comment says \"a round that could not write the comment leaves another round's ids there\", and these two checks are the only guard. Sequence: round on head H counts X (ids `[X]`) and a listed login 👎s X; `@claude review` on H drops X as ruled and raises a new important Y (status says 1); the summary write fails, so the verdict goes out as a fallback review and the old `[X]` record stays; ready-check reads `[X]`, 1 id equals count 1, X is ruled, and `importants` passes while Y is open. `board` reaches the same code. If Y is unanchored nothing else catches it.\n\nTake the ids only when the summary is the newest round, or record the status's run id in the counted line and compare it.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "368, 373",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "ruled-thread-fail-open",
+      "description": "A marked thread that was edited by someone other than the bot, or that has no reactions array, is dropped from the set `ruled` checks instead of counting as un-👎'd, so an id raised again without a 👎 can be subtracted on an older ruled thread; reaching it needs write access, which can already set the status.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "97",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "marker-provenance",
+      "description": "A mark is trusted on any bot inline comment whose first line matches, with no check on when it was posted, so a comment from before this PR's leading-comment disarm could carry a chosen id or fingerprint that a later listed 👎 would act on; the how-to's 'only those posted while the key is set' is not enforced.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "235-241",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-board-wiring",
+      "description": "The board's dislike_logins OnceLock wiring into evaluate has no test: replacing the closure with an empty list leaves every test passing, since tests/board.rs has no 👎 case.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "84-99",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-batching",
+      "description": "The 100-candidate batching in rulings is untested: every test stubs at most 2 comments, so a wrong step or slice in the batch loop would pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "5",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The JSDoc block above `export type Gh` documents no symbol and works as a file-header banner; fold its WHY into the doc comments of `rulings` and `findingMarker`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "252",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "ambiguous-schema-comment",
+      "description": "The postedRecordSchema `findings` comment's closing clause 'and those a 👎 took out' reads either way; say the field leaves out the ones a 👎 took out, which are in `suppressed_findings`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/README.md",
+      "line": "623",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "inaccurate-prose",
+      "description": "The README says the poster marks each inline important with a hidden id and fingerprint, but a finding with no rule or no line text gets no fingerprint; say 'an id, and a fingerprint when it cites a rule'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "51-62, 94-99",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Altitude / YAGNI",
+      "description": "`Ruling.comment_id`, `path`, `url` and `logins` (with their jq projection) have no reader in tools/review; only pr_number, id and fp are used, so about 6 lines can go until the recording PR needs them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "44-48",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Altitude / YAGNI",
+      "description": "`defaultDislikeLogins` is a two-line wrapper with one caller (`readRulings` in post-review.script.ts); inline it there and import `dislikeLogins` directly, about 3 lines saved.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "Did not read docs/conventions/testing.md or the ADRs, so it made no testing or ADR claims, and could not check the review-retro skill's schema 12 field list because the file line was omitted as too long."
+    },
+    {
+      "component": "requirements",
+      "description": "Could not read the full diff and did not trace applyRulings or the ready_check.rs counting logic line by line; its conclusions rest on the file list, keyword searches of the patch and the PR body."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.341348299999997,
+  "duration_ms": 365727,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 12715,
+    "cache_read": 357589,
+    "cache_creation": 58403,
+    "total": 428721
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 22070,
+      "cache_read": 736055,
+      "cache_creation": 156064,
+      "cost_usd": 0.7696995
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 69434,
+      "output": 92739,
+      "cache_read": 3355989,
+      "cache_creation": 353587,
+      "cost_usd": 4.571648799999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 493 -- docs plugins .claude tools/review/README.md tools/review/src/review-metrics.schemas.ts"
+    }
+  ]
+}
