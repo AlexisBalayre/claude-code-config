@@ -456,7 +456,7 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
     // Neighbours of the paths that do run them.
     repo.commit(&[
         ("docs/a.md", "text\n"),
-        (".claude/settings.json.orig", "{}\n"),
+        (".claude-other/settings.json", "{}\n"),
         ("plugins/guards/docs/commands/verify.md", "text\n"),
         (".github/workflows/other.yml", "on: push\n"),
     ]);
