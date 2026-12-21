@@ -1,0 +1,75 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T13:11:17.796Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50807811334",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50807811334",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9a8421747c3dcc15508d9d40c96a2fdbf54f7ef8",
+  "source": "pr",
+  "pr_number": 478,
+  "action": "review",
+  "reviewers_spawned": [],
+  "reviewers_returned": [],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "32-36",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "comment-wrap",
+      "description": "The edited doc comment breaks mid-sentence at a short line (\"a never-small path\" then \"on either side of a rename\"), leaving a ragged wrap; reflow it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "No reviewer was spawned. The diff is 49 lines: a regex swap in the small-PR skip, an optional parameter on reviewableChanges, doc updates and tests. I read it directly and traced the LOCKFILES regex against BUILT_IN_SKIPPED and ALWAYS_REVIEWED. correctness and qa plausibly applied, so this is a thinner review than the roster would give."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": true,
+  "incomplete_reason": "Not reviewed: no reviewer was spawned; re-run",
+  "cost_usd": 0.1699024,
+  "duration_ms": 16089,
+  "num_turns": 5,
+  "tokens": {
+    "input": 6,
+    "output": 1895,
+    "cache_read": 110684,
+    "cache_creation": 34968,
+    "total": 147553
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 6,
+      "output": 1895,
+      "cache_read": 110684,
+      "cache_creation": 34968,
+      "cost_usd": 0.1699024
+    }
+  ],
+  "permission_denials": []
+}
