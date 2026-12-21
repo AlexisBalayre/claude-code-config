@@ -333,6 +333,31 @@ describe("a listed login's 👎", () => {
     expect(run.posted.findings).toMatchObject([{ description: `${first.description} (2)` }]);
   });
 
+  // `ready-check` takes off every counted entry of a ruled id, so none may share one with a comment.
+  const ruledId = findingId("a.ts", first.description);
+  const countedIds = (summary: string) => JSON.parse(/"ids":(\[[^\]]*\])/.exec(summary)?.[1] ?? "[]") as string[];
+
+  it("counts a new finding with no comment under an id of its own beside a ruled comment", () => {
+    const run = post({ findings: [{ ...first, line: "" }], disliked: [{ body: postedComment(first) }] });
+    expect(countedIds(run.summary)).toEqual([findingId("a.ts", `${first.description} (2)`)]);
+  });
+
+  it("counts a new finding whose comment was rejected under an id of its own beside a ruled comment", () => {
+    const run = post({ findings: [first], disliked: [{ body: postedComment(first) }], refuse: "pulls/1/" });
+    expect(countedIds(run.summary)).toEqual([findingId("a.ts", `${first.description} (2)`)]);
+  });
+
+  it("counts a carried finding twice only under two ids", () => {
+    const run = post({
+      priors: [carried(first.description), carried(first.description)],
+      disliked: [{ body: postedComment(first) }],
+    });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.posted.prior_importants).toMatchObject([{ description: `${first.description} (2)` }]);
+    expect(countedIds(run.summary)).toEqual([findingId("a.ts", `${first.description} (2)`)]);
+    expect(countedIds(run.summary)).not.toContain(ruledId);
+  });
+
   it("names the commit in a new finding when the comments cannot be listed", () => {
     const run = post({ findings: [first], refuse: "pulls/comments\\?" });
     const description = `${first.description} (${run.head.slice(0, 7)})`;

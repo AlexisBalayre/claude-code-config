@@ -127,15 +127,28 @@ function readRulings(repository: string, prNumber: number): { ruled: Ruling[]; h
 }
 
 /**
- * Gives each new important an id no other finding of the PR has, so that equal ids are one
- * finding: a 👎 goes by the id. An id that a marked comment, a carried entry or an earlier new
- * finding holds is told apart in the description, which later rounds copy. When the comments
- * cannot be listed (`held` null), the commit tells every new finding apart from them.
+ * Gives each counted important an id no other finding of the PR has, so that equal ids are one
+ * finding: a 👎 goes by the id, and `ready-check` takes off every counted entry of a ruled one.
+ * An id that a marked comment, a carried entry or an earlier new finding holds is told apart in
+ * the description, which later rounds copy; so is an open carried entry that repeats an earlier
+ * one. This is where a new finding without a comment, one whose comment is rejected and a
+ * carried one stay apart from a ruled comment. When the comments cannot be listed (`held` null),
+ * the commit tells every new finding apart from them.
  */
 function describeApart(summary: ReviewSummary, held: string[] | null, sha: string): ReviewSummary {
+  const seen = new Set<string>();
+  const prior_importants = summary.prior_importants.map((prior) => {
+    if (prior.status !== "unresolved") return prior;
+    let description = prior.description;
+    for (let copy = 2; seen.has(findingId(prior.file, description)); copy++) {
+      description = `${prior.description} (${copy})`;
+    }
+    seen.add(findingId(prior.file, description));
+    return { ...prior, description };
+  });
   const taken = new Set([
     ...(held ?? []),
-    ...summary.prior_importants.map(({ file, description }) => findingId(file, description)),
+    ...prior_importants.map(({ file, description }) => findingId(file, description)),
   ]);
   const findings = summary.findings.map((finding) => {
     if (finding.tag !== "important") return finding;
@@ -145,7 +158,7 @@ function describeApart(summary: ReviewSummary, held: string[] | null, sha: strin
     taken.add(findingId(finding.file, description));
     return { ...finding, description };
   });
-  return { ...summary, findings };
+  return { ...summary, findings, prior_importants };
 }
 
 /** Whether the head's `file` holds `line`, indentation aside, once; false when it cannot be read. */

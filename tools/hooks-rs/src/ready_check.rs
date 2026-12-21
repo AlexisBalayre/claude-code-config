@@ -338,8 +338,10 @@ fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
 /// accepts the commit it names, they are `count` in number and they were written after
 /// `fell_back`, the last round that could not write the comment and so left another round's ids
 /// there. One is ruled when each of the bot's inline comments marked with it has such a 👎, and
-/// one someone else edited has none. Each listing of a ruled id is taken off: the poster gives
-/// no two findings of a PR one id. `logins` is read only when a counted finding has a 👎 at all.
+/// one someone else edited has none. Each listing of a ruled id is taken off, which holds because
+/// the poster gives every counted entry of a PR an id of its own (`describeApart`, new and carried
+/// alike); an id counted more often than it has comments is ruled for none of them.
+/// `logins` is read only when a counted finding has a 👎 at all.
 fn ruled_out(
     pull: &Value,
     count: u64,
@@ -393,8 +395,14 @@ fn ruled_out(
             .is_some_and(|login| logins.contains(&login.to_lowercase()))
     };
     let ruled = |id: &Value| {
-        let mut threads = marked.iter().filter(|(marked, _)| marked == id).peekable();
-        threads.peek().is_some() && threads.all(|(_, reactions)| reactions.iter().any(listed))
+        let threads: Vec<_> = marked.iter().filter(|(marked, _)| marked == id).collect();
+        // A counted entry with no comment of its own is not what a 👎 was given to.
+        let entries = ids.iter().filter(|other| *other == id).count();
+        !threads.is_empty()
+            && entries <= threads.len()
+            && threads
+                .iter()
+                .all(|(_, reactions)| reactions.iter().any(listed))
     };
     ids.iter().filter(|id| ruled(id)).count() as u64
 }

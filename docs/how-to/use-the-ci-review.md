@@ -77,7 +77,7 @@ A listed login's 👎 on an inline finding then does two things:
 - `claude-hooks ready-check` stops counting it, at once. The `claude-review` status keeps its count until the next round.
 - Later rounds, on any PR, neither post nor count a finding under the same rule on the same line of the same file. A finding that cites no rule, sits on a line its file holds more than once (indentation aside) or whose comment had to go on another line is matched only as itself, in the rounds of its own PR. Each round's summary comment lists what it suppressed.
 
-Each finding is ruled on its own. One that reads exactly like another of the same file on the PR gets a number after its description, or the reviewed commit when the earlier comments cannot be listed.
+Each finding is ruled on its own. One that reads exactly like another of the same file on the PR, new or carried, gets a number after its description. When the earlier comments cannot be listed, every new finding gets the reviewed commit instead.
 
 Only inline comments can be ruled, and only those posted while the key is set. A finding the review lists in its summary, because no changed line anchors it, cannot be. Anything holding a listed login's GitHub token, an agent in a session included, can rule a finding wrong.
 

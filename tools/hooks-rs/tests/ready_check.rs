@@ -981,6 +981,34 @@ fn still_counts_a_counted_finding_that_has_no_thread() {
     );
 }
 
+/// A counted entry with no inline comment of its own (an unanchored one, one whose comment was
+/// rejected, a carried one) that reads like a ruled comment is not what the 👎 was given to.
+#[test]
+fn rules_no_more_counted_entries_of_an_id_than_it_has_ruled_comments() {
+    let one = [thread(RULED, &["octo"])];
+    let two = [thread(RULED, &["octo"]), thread(RULED, &["hubot"])];
+    for (threads, rows) in [
+        (
+            &one[..],
+            "FAIL importants: 2 blocking important finding(s) in the head's verdict",
+        ),
+        (
+            &two[..],
+            "PASS importants: no blocking important in the head's verdict; 2 ruled a false positive by 👎",
+        ),
+    ] {
+        let fixture = counted(
+            "rc-shared-id",
+            "2 important finding(s)",
+            PR_HEAD,
+            &[RULED, RULED],
+            threads,
+            LISTED,
+        );
+        assert_eq!(fixture.rows("importants"), [rows]);
+    }
+}
+
 #[test]
 fn reads_no_ids_counted_on_a_commit_a_kept_verdict_does_not_name() {
     let threads = [thread(RULED, &["octo"])];

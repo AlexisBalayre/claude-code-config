@@ -20,7 +20,7 @@ function hash(parts: (string | null)[]): string {
 
 /**
  * Names one finding from round to round: a carried entry keeps its file and description, and
- * the poster gives no two findings of a PR the same ones.
+ * the poster gives no two findings of a PR the same id.
  */
 export function findingId(file: string | null, description: string | null): string {
   return hash([file, description]);
