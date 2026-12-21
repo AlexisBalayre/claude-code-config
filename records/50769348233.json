@@ -1,0 +1,199 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T09:31:01.395Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50769348233",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50769348233",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cf5e3b4296600031b0100488624f18742696ab1b",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor; new merge/move logic in template_sync.rs"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "new rehome code plus one new test; manifest default"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs, comments and workflow lists changed; manifest default"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "one important in test and verify gating, no trust boundary"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "8df9f1cc74877a2cf8dda1cfff52c48d7e026531",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "18",
+      "description": "The first sync to this release runs the downstream project's old binary, whose HOME lacks plugins/guards/worker and plugins/lead-board, so those files land under vendor/claude-code-config/plugins/. Every later sync with the new binary moves those paths to the root, finds no root copy, prints `kept ... deleted: the template changed it` and never updates the vendor copy. The lookup then keeps reading that frozen vendor copy instead of the binary's newer built-in one: stale worker-settings.json, worker-prompt.md and lead board.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".claude/mods/lead-board/.gitignore",
+      "line": "1",
+      "description": "The PR deletes .claude/mods/lead-board/.gitignore, the only rule ignoring `.claude-plugin/types/`. The engine writes that folder whenever the mod loads, and the root .gitignore has no rule for it. In every main checkout where `claude-hooks lead` loaded the old mod, trunk-update or template-sync removes the tracked files and leaves the generated types folder behind, now untracked.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "72",
+      "description": "The new test `the_quickstart_copies_the_plugins_the_crate_needs` reads the root README.md, but README.md is in neither verify.rs's `outside` pathspecs (~155-170) nor the Hooks workflow's `paths:` (.github/workflows/hooks-rs.yml), so a PR that only edits the README Quickstart `cp -R plugins/...` line skips the test written to catch that edit.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "72-76",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "quickstart-test-runs-in-verify-checkout-of-adopter",
+      "description": "The new guard still runs the Quickstart test in the lead's verify checkout of a 'Use this template' project. That checkout has plugins/guards/PIN and no origin, so the test hits `expect` on a project README that has no `cp -R plugins/` line and fails. Adding README.md to verify's `outside` list means the first README edit in such a project starts the crate tests, and verify goes red.",
+      "body": "**Concern.** The guard added in this round is `if is_a_copy() || !origin_is_the_template_or_absent() { return; }`. It does not cover a project's own README in the lead's verify checkout.\n\n- A \"Use this template\" project keeps `plugins/guards/PIN`, so `is_a_copy()` is false.\n- The lead's verify checkout is a `git worktree add --detach` of a bare store made by `git init`; it has no `origin`, so `origin_is_the_template_or_absent()` is true.\n- The test therefore reads the project's own `README.md`, and its `.expect(\"the README Quickstart has a `cp -R plugins/...` line\")` panics once the adopter has rewritten the README.\n\n**Where it bites.** `tools/hooks-rs/src/verify.rs` (the `outside` list, ~158) now includes `README.md`, so a README-only branch in such a project runs `cargo test --release --locked` and `claude-hooks verify` goes red; the pre-push stamp then blocks the push. Any change to `tools/hooks-rs/**` or `plugins/guards/**` there hits the same panic. The Hooks workflow is unaffected, since `actions/checkout` sets `origin` to the adopter's repository and the test skips.\n\n**Fix direction.** Key the skip on whether the README has a Quickstart, not on where the tree came from: return when no line contains `cp -R plugins/`, and assert both plugins only when that line exists. If removing the line from the template's README must stay caught, pin it with an assertion on something only the template has.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/cf5e3b4296600031b0100488624f18742696ab1b/tools/hooks-rs/tests/guards_plugin.rs#L72-L85",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "449",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "rehome-root-present-guard-untested",
+      "description": "Test adequacy: the `rehome` guard that returns when the home path already exists at the root is untested; deleting it would overwrite a project's root copy with the stale vendored bytes and no test fails, since every fixture moves the root copy away first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "456",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "rehome-ignored-branch-untested",
+      "description": "Test adequacy: the `if ignored(root, path)?` branch of `rehome` is untested; deleting it would move a vendored copy onto a git-ignored home path, which the sync is documented never to write, and no test sets a .gitignore covering a home path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "154",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rehome-link-blocked-untested",
+      "description": "No test covers a vendored symlink, or a vendored copy that `local` reports as Blocked (such as a hard-linked file), moving through `rehome`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_sync.rs",
+      "line": "154",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rehome-template-deletes-untested",
+      "description": "The new rehome test does not cover a template release that deletes a file still vendored under the old HOME, so the move-then-remove order is unpinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/template-sync.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "template-sync-doc-omits-ignored-branch",
+      "description": "The new bullet says a vendored copy is 'moved to its path, then treated as above', but `rehome` leaves it under `vendor/` with a `kept ... git ignores` line when git ignores the path; suggested wording: 'moved to its path (kept under `vendor/` when git ignores that path), then treated as above'.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "security",
+      "description": "Security was not spawned: the delta's only logic change is rehome(), which moves a file within the repository root (vendor/ to its path) through the existing local/put/remove helpers that already handle links and blocked paths, and adds no new trust boundary, input parsing or secret handling; the workflow edit only adds a README.md path filter."
+    },
+    {
+      "component": "qa",
+      "description": "The brief told qa the PR is not a `fix:` change, yet it tagged two Test adequacy gaps important; the orchestrator retagged them nit, since the important tag for any Test adequacy gap applies only to a fix."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8986167999999999,
+  "duration_ms": 323084,
+  "num_turns": 12,
+  "tokens": {
+    "input": 16,
+    "output": 8184,
+    "cache_read": 401849,
+    "cache_creation": 55037,
+    "total": 465086
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 40,
+      "output": 14909,
+      "cache_read": 537075,
+      "cache_creation": 127344,
+      "cost_usd": 0.6013480000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 64582,
+      "output": 25689,
+      "cache_read": 978479,
+      "cache_creation": 65893,
+      "cost_usd": 1.2972687999999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff 8df9f1cc74877a2cf8dda1cfff52c48d7e026531..HEAD -- . ':!docs' | head -300; git show refs/remotes/origin/ci/review-metrics:records/50762232409.json | python3 -c \"\nimport json,sys\nr=json.load(sy"
+    }
+  ]
+}
