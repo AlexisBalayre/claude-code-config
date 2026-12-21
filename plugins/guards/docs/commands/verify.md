@@ -2,7 +2,7 @@
 
 Event: run before a push
 
-Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, `TYPECHECK_CMD` and `TEST_CMD`.
+Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, [the review tooling's gates](#the-review-toolings-gates) when it touches those, `TYPECHECK_CMD` and `TEST_CMD`.
 The commands (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`) come from the main checkout's `project.env`, never the worktree's own, and a command key left out stays empty: the environment is not consulted.
 The git hooks `pre-commit` and `pre-push` that `setup.sh` writes run the main checkout's `.claude/bin/claude-hooks`, from a worktree too, while `verify`, run by hand, and the session hooks of `settings.json` run the checkout's own copy.
 Where there is no main checkout (a separate git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule), the commands and the git hooks' binary are the checkout's own.
@@ -11,6 +11,15 @@ A dirty tree, or a HEAD or tree that changed during the run, stamps nothing.
 With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gates side by side, each in its own checkout.
 The crate's cargo gates always run when the branch touches the crate or a file its tests read: this run never skips them for docs, because `verify-stamp` is a file the worktree's worker can write. Only the lead's run of `verify <commit id>`, below, may skip them.
 A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing: <names>` when the gate's output names a failure: the failing cargo test binaries and, after a colon, up to three failing tests (`+N more` for the rest), else the first `error` or `Diff in` line of the output, else its first line, cut to 160 characters.
+
+## The review tooling's gates
+
+Where the tree holds `tools/review/package.json` and the branch changed `tools/review/` or a file its tests read, `verify` and `verify <commit id>` also run, under the lock, `pnpm install --dir tools/review --frozen-lockfile`, `pnpm --dir tools/review typecheck` and `pnpm --dir tools/review test`, the commands of the `Review tooling` workflow.
+The files its tests read are the `Review tooling`, review and retro workflows, `docs/how-to/use-the-ci-review.md`, `plugins/review/skills/pr-ci-review/SKILL.md` and `plugins/review/agents/review-validator.md`.
+No `project.env` key sets or skips them.
+They need pnpm and the npm registry wherever they run.
+They add no network access to a worker's sandbox, which reaches no registry unless `WORKER_ALLOWED_DOMAINS` names one: a worker commits and asks the lead to run `verify <commit id>`.
+That run executes the branch's package scripts and tests with the lead's rights, so read its diff under `tools/review/` first, the manifest and the lockfile before the rest.
 
 # `verify <commit id>`
 

@@ -23,6 +23,7 @@ on:
       - .github/workflows/claude-code-review.yml
       - .github/workflows/pr-size.yml
       - .github/workflows/quality.yml
+      - .github/workflows/review-tooling.yml
       - .github/workflows/template-release.yml
       - docs/how-to/adopt-the-plugins.md
       - tools/review/test/fixtures/kept-verdict.txt
