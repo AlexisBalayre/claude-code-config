@@ -231,7 +231,7 @@ describe("the retro's write access", () => {
       "--permission-mode dontAsk",
       '--tools "Read,Glob,Grep,Edit,Write"',
       '--allowedTools "StructuredOutput,Edit(./plugins/review/**),Edit(./tools/review/**)"',
-      '--disallowedTools "Edit(./.git/**),Read(./.git/**),Read(//proc/**),Read(//sys/**)"',
+      '--disallowedTools "Edit(./.git/**),Edit(./plugins/review/skills/review-retro/**),Read(./.git/**),Read(//proc/**),Read(//sys/**)"',
       "--setting-sources user",
       "--strict-mcp-config",
     ]);
@@ -327,6 +327,7 @@ describe("the retro's pull request", () => {
     "docs/plugins/review/a.md",
     "tools/reviewer/a.ts",
     "plugins/other/a.md",
+    "plugins/review/skills/review-retro/SKILL.md",
   ])("is refused for a patch to %s", (path) => {
     const result = openPr((repo) => write(join(repo, path), "x\n"));
     expect(result.stderr).toContain("the patch leaves");

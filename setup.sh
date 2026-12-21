@@ -16,15 +16,19 @@
 # Run in the main checkout, it ends by printing the lead and workers shell functions; with
 # --shortcuts it writes them to .claude/bin/shortcuts.sh and sources that file from your shell's
 # startup file, once. From the main checkout it also prints the claudeMdExcludes line while
-# settings.local.json lacks it.
+# settings.local.json lacks it, and with --plugins it installs, at project scope, the plugins
+# settings.json enables from its two marketplaces.
 set -euo pipefail
 
 SHORTCUTS=0
-case "${1:-}" in
-  "") ;;
-  --shortcuts) SHORTCUTS=1 ;;
-  *) echo "usage: bash setup.sh [--shortcuts]" >&2; exit 2 ;;
-esac
+PLUGINS=0
+for arg; do
+  case $arg in
+    --shortcuts) SHORTCUTS=1 ;;
+    --plugins) PLUGINS=1 ;;
+    *) echo "usage: bash setup.sh [--shortcuts] [--plugins]" >&2; exit 2 ;;
+  esac
+done
 
 cd "$(git rev-parse --show-toplevel)"
 HOOKS="$(git rev-parse --git-common-dir)/hooks"
@@ -175,8 +179,8 @@ functions() {
     printf '%s() { %q %s "$@"; }\n' "$command" "$PWD/$BIN" "$command"
   done
 }
-if [ "$SHORTCUTS" -eq 1 ] && [ ! -d .git ]; then
-  echo "Error: --shortcuts runs in the main checkout, not in a worktree." >&2
+if [ "$SHORTCUTS$PLUGINS" != 00 ] && [ ! -d .git ]; then
+  echo "Error: --shortcuts and --plugins run in the main checkout, not in a worktree." >&2
   exit 1
 fi
 if [ "$SHORTCUTS" -eq 1 ]; then
@@ -223,4 +227,30 @@ if [ -d .git ] && ! grep -qsF '**/.worktrees/**' .claude/settings.local.json; th
   printf '\nTo keep worktree CLAUDE.md files out of the main checkout context, add to\n'
   printf '%s/.claude/settings.local.json (never a checked-in settings file):\n' "$PWD"
   printf '  "claudeMdExcludes": ["**/.worktrees/**"]\n'
+fi
+# Only on request: an install writes settings.json, so a plain rerun must leave it alone.
+if [ "$PLUGINS" -eq 1 ]; then
+  command -v claude >/dev/null 2>&1 || { echo "Error: --plugins needs the claude command" >&2; exit 1; }
+  ref=$(sed -n '/"mattpocock\/skills"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p' .claude/settings.json)
+  if [ -n "$ref" ]; then
+    # A second add may be refused and keep an earlier ref: what counts is what is registered.
+    claude plugin marketplace add "mattpocock/skills#$ref" || true
+    at=$(claude plugin marketplace list --json | sed -n '/"name": *"mattpocock"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p')
+    if [ "$at" != "$ref" ]; then
+      echo "Error: the mattpocock marketplace is not registered at $ref: run 'claude plugin marketplace remove mattpocock', undo what that changed in .claude/settings.json, and rerun" >&2
+      exit 1
+    fi
+  elif grep -qE '"[a-z-]+@mattpocock": *true' .claude/settings.json; then
+    echo "Error: .claude/settings.json pins no tag for mattpocock/skills" >&2
+    exit 1
+  fi
+  for id in $(grep -oE '"[a-z-]+@(claude-code-config|mattpocock)": *true' .claude/settings.json | cut -d'"' -f2); do
+    case $id in
+      # --marketplace takes the plugin's bare name: name@marketplace is refused with it.
+      *@claude-code-config) claude plugin install "${id%@*}" --marketplace AlexisBalayre/claude-code-config --scope project ;;
+      *) claude plugin install "$id" --scope project ;;
+    esac
+  done
+elif [ -d .git ] && grep -qsE '"guards@claude-code-config": *true' .claude/settings.json; then
+  printf '\nNo guard runs until the plugins are installed, once per clone: bash setup.sh --plugins\n'
 fi

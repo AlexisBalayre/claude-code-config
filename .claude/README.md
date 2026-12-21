@@ -1,6 +1,6 @@
 # Claude Code Configuration
 
-This directory contains all Claude Code customizations for the project. Run `/adapt-to-project` once after copying the template in; it fills every `TODO(adapt)` slot and prunes what the project can't use. Everything here extends Claude's agentic loop: the cycle of reasoning, tool use, and iteration that powers every session.
+This directory holds the project's settings, profile and rules, which a plugin cannot carry; the skills, agents and hooks come from the [plugins](#6-plugins). Run `/core:adapt-to-project` once after copying the template in and installing them; it fills every `TODO(adapt)` slot and prunes what the project can't use. All of it extends Claude's agentic loop: the cycle of reasoning, tool use, and iteration that powers every session.
 
 ## How It All Fits Together
 
@@ -45,22 +45,12 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
 
 ```
 .claude/
-├── settings.json              # Shared project config (permissions, hooks)
-├── settings.local.json.example # Template for personal overrides (real file gitignored)
+├── settings.json              # Shared project config (permissions, plugins)
 ├── project.env                # Project profile: commands, generated paths, naming, trunk
 │
 ├── rules/                 # Symlinks to docs/conventions/ (auto-load by path)
 │   ├── core-conventions.md
 │   └── testing-conventions.md     # + one <area>-conventions.md per area, added when adapting
-│
-├── skills/                # Auto-discoverable knowledge + workflows (each is <name>/SKILL.md)
-│   ├── adapt-to-project/                                         # setup (run once per project)
-│   ├── review-retro/                                             # CI review tuning (the review is plugins/review)
-│   ├── writing-for-agents/   ci-and-agent-config/                # agent config
-│   └── lead/                                                     # worker sessions
-│
-├── agents/                # Custom subagents for specialized tasks
-│   └── comment-pruner.md          # dispatched by the comment-pruner Stop hook
 │
 └── bin/claude-hooks       # Deterministic hooks, one subcommand each (gitignored; setup.sh)
     ├── quality-checks             # Stop: format/lint the dirty files of the session's tree
@@ -114,7 +104,7 @@ A rule that `@import`s a doc loads it at session start whatever its `paths:` say
 
 Skills are directories with a `SKILL.md` that Claude discovers automatically. Claude sees the description at session start (tiny context cost) and loads the full content when the skill is relevant.
 
-`.claude/skills/` holds the skills bound to this repository's own machinery (setup, CI review, workers, agent config), and the [`core` plugin](#6-plugins) holds the ones any project can use; general engineering skills come from the [`pocock` plugin](skills/README.md#the-pocock-plugin). The **[skill catalog](skills/README.md)** lists when each one fires and how to invoke it (auto-trigger, `/slash-command`, Claude-only, or manual-only).
+This template's skills ship in its [plugins](#6-plugins), and general engineering skills come from [Matt Pocock's plugin](https://github.com/mattpocock/skills). Each plugin's README says what its skills do. A project's own skills go in `.claude/skills/`.
 
 **Frontmatter options:**
 - `name` — identifier and `/slash-command` name
@@ -138,7 +128,7 @@ Specialized AI workers that run in their own context window. Claude delegates to
 | `core:security-reviewer` | Opus | Read, Glob, Grep, Bash | Deep security analysis |
 | `core:architecture-explainer` | Sonnet | Read, Glob, Grep | Answer why/how architecture questions, grounded in `docs/` |
 | `review:review-*` (8 agents, `review` plugin) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `review:pr-ci-review` skill |
-| `comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner` Stop hook |
+| `guards:comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner` Stop hook |
 
 **Frontmatter options:**
 - `tools` — allowlist of tools (restricts to only what's needed)
@@ -151,7 +141,7 @@ Specialized AI workers that run in their own context window. Claude delegates to
 
 **When to add an agent:** For tasks that need deep analysis without polluting the main context, or for work that benefits from model-specific strengths (Haiku for speed, Opus for reasoning).
 
-**Catalog:** [`agents/README.md`](agents/README.md) — every agent, when it fires, and its model/tools.
+**Catalog:** the table above, and the README of each plugin that ships an agent.
 
 ### 5. Hooks: Deterministic Automation
 
@@ -181,7 +171,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 - `1` — error (shown to user, continues)
 - `2` — **block the operation** (PreToolUse: prevents tool; Stop: feedback to Claude)
 
-A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing: block or stay silent. Each `Stop` block costs a turn, and consecutive blocks are capped. `"onFailure": "block"` in `settings.json` makes a hook's crash or timeout block instead of pass.
+A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing: block or stay silent. Each `Stop` block costs a turn, and consecutive blocks are capped. The [`guards` plugin](../plugins/guards/README.md) wires them in its `hooks/hooks.json`, where `"onFailure": "block"` makes a hook's crash or timeout block instead of pass.
 
 **Project profile:** hooks never hardcode a toolchain. They read `.claude/project.env` (committed), and an empty key turns its check off. `.env` (gitignored) holds personal keys such as `TRACKER_ISSUE_PREFIX`, which `pr-description` reads.
 
@@ -191,11 +181,10 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 
 ### 6. Plugins
 
-`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install `core` as any project does:
+`.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install them as any project does. `.claude/settings.json` enables them, and each clone installs each one once, as the [Quickstart](../README.md#quickstart) lists:
 
 ```bash
-claude plugin marketplace add AlexisBalayre/claude-code-config
-claude plugin install core@claude-code-config
+claude plugin install core --marketplace AlexisBalayre/claude-code-config --scope project
 ```
 
 A plugin can carry hooks and MCP servers, which run outside the sandbox. Install from GitHub, never from a checkout: Claude Code reads a local marketplace in place, so whatever a session writes under its `plugins/` loads in your next one. A merge reaches you once it raises the version and you run `claude plugin update core@claude-code-config`, or turn on auto-update.
@@ -208,17 +197,17 @@ test ! -e .git/commondir && git rev-parse refs/heads/feature/issue-<N>       # <
 claude --plugin-dir <export>/plugins/core
 ```
 
-`plugin-export` takes the trunk's commit from the remote with `git ls-remote`, since a worker writes the shared refs, and reads git with replace refs, grafts, the commit-graph and the multi-pack-index off. It writes `git archive <sha>` of `plugins/core` and `plugins/review/skills/pr-ci-review/REVIEW.md` into `<export>`, then shows what `<sha>` changes in those paths since the trunk's commit. It shows the files as text, whatever attributes or your config say; it opens no pager, so pipe it into one to scroll. Since a terminal can hide or reorder a line, it shows each backslash as `\\`, each other character outside printable ASCII, tabs included, as `\uXXXX` (two of them for a character beyond U+FFFF), and each byte that is not UTF-8 as `\xNN`. The file names in its refusals and what `git` and `tar` write to stderr show the same way. `git archive` applies the `.gitattributes` of the commit it exports, which can substitute commit text into a file (`export-subst`) or run a filter driver on it, even under `--attr-source`, so the command refuses a `<sha>` whose tree differs from the trunk's in any `.gitattributes`; merge the trunk into a branch that is only behind it. A link could lead to a file that changes after you read the diff, so it also refuses one in those paths unless its target is leading `../` steps and then the path of a file the export holds. A disk could also write a path elsewhere than the diff names it, and macOS takes two names that differ only in case for one, so it refuses a path there unless each part is printable ASCII, not empty, `.` or `..`, not ending in a dot or a space and free of `\ : * ? " < > |`, the tree lists the folder it is in, and no other path equals it once lowercased. A branch that adds a file with a non-ASCII name to those paths is refused. It also refuses a ref name or short id for `<sha>`, an `<export>` that holds files or sits in the checkout, a run from a worktree and a `.git/commondir`. A `.gitattributes` the trunk already holds, `.git/info/attributes` and your own git config still apply to the export. The diff compares the two trees, so no merge base a worker steers can empty it. A worker also writes the object store, the shared refs and the shallow file, so these steps narrow the risk without closing it ([`lead`](skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
+`plugin-export` takes the trunk's commit from the remote with `git ls-remote`, since a worker writes the shared refs, and reads git with replace refs, grafts, the commit-graph and the multi-pack-index off. It writes `git archive <sha>` of `plugins/core` and `plugins/review/skills/pr-ci-review/REVIEW.md` into `<export>`, then shows what `<sha>` changes in those paths since the trunk's commit. It shows the files as text, whatever attributes or your config say; it opens no pager, so pipe it into one to scroll. Since a terminal can hide or reorder a line, it shows each backslash as `\\`, each other character outside printable ASCII, tabs included, as `\uXXXX` (two of them for a character beyond U+FFFF), and each byte that is not UTF-8 as `\xNN`. The file names in its refusals and what `git` and `tar` write to stderr show the same way. `git archive` applies the `.gitattributes` of the commit it exports, which can substitute commit text into a file (`export-subst`) or run a filter driver on it, even under `--attr-source`, so the command refuses a `<sha>` whose tree differs from the trunk's in any `.gitattributes`; merge the trunk into a branch that is only behind it. A link could lead to a file that changes after you read the diff, so it also refuses one in those paths unless its target is leading `../` steps and then the path of a file the export holds. A disk could also write a path elsewhere than the diff names it, and macOS takes two names that differ only in case for one, so it refuses a path there unless each part is printable ASCII, not empty, `.` or `..`, not ending in a dot or a space and free of `\ : * ? " < > |`, the tree lists the folder it is in, and no other path equals it once lowercased. A branch that adds a file with a non-ASCII name to those paths is refused. It also refuses a ref name or short id for `<sha>`, an `<export>` that holds files or sits in the checkout, a run from a worktree and a `.git/commondir`. A `.gitattributes` the trunk already holds, `.git/info/attributes` and your own git config still apply to the export. The diff compares the two trees, so no merge base a worker steers can empty it. A worker also writes the object store, the shared refs and the shallow file, so these steps narrow the risk without closing it ([`lead`](../plugins/guards/skills/lead/SKILL.md), The trunk's commit): do not load the branch of a worker you do not trust.
 
-A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`. A marketplace entry whose `source` is another repository ([`pocock`](skills/README.md#the-pocock-plugin)) has no folder and no version here: the check requires `strict: false`, a `git-subdir` source with an `https` url, a 40-digit `sha` and no `ref`, and a list of `./` skill paths holding no never-ship name. A repository without that file is not checked.
+A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`, or a name that two plugins, or a plugin and `.claude/`, both hold. Every marketplace entry is a folder of this repository. A repository without that file is not checked.
 
-### 7. `settings.json`: Permissions & Hook Wiring
+### 7. `settings.json`: Permissions & Plugins
 
 Shared project configuration. Contains:
-- **`permissions.allow`**: pre-approved tool patterns (the worktree, verify and gate-lock commands, git, MCP tools; `/adapt-to-project` adds the project's commands)
+- **`permissions.allow`**: pre-approved tool patterns (the worktree, verify and gate-lock commands, git, MCP tools; `/core:adapt-to-project` adds the project's commands)
 - **`permissions.deny`**: explicitly blocked operations (force push, hard reset, rm -rf, reading secrets, editing settings and shell rc files outside the project)
 - **`permissions.ask`**: operations that need the user each time (merge, rebase, branch deletion, git flags that run a command or write a file)
-- **`hooks`**: wires `claude-hooks` subcommands to lifecycle events
+- **`extraKnownMarketplaces`** and **`enabledPlugins`**: this template's marketplace and Matt Pocock's, pinned to a tag, and the plugins a session loads. No `hooks` key: the `guards` plugin wires them
 
 A rule matches the command's text and `*` matches any text, so these rules back up the hooks and miss some spellings. They also catch a command that only quotes one of these words, such as a commit message.
 
@@ -238,7 +227,7 @@ A rule matches the command's text and `*` matches any text, so these rules back 
 - `git -C * worktree remove*--force*` is denied.
 - `git -C * worktree remove* -f*` is denied.
 
-**`settings.local.json`** (gitignored) extends this with personal preferences: additional MCP servers, machine-specific permissions, etc. Copy `settings.local.json.example` to `settings.local.json` to start; it is merged on top of `settings.json`, never replacing it. The example asks before an issue tracker's MCP write tools, matched by verb (`save_*`, `update_*`, `delete_*`, `create_*`).
+**`settings.local.json`** (gitignored) extends this with personal preferences: additional MCP servers, machine-specific permissions, etc. Copy [`settings.local.json.example`](../plugins/core/skills/adapt-to-project/settings.local.json.example) to `.claude/settings.local.json` to start; it is merged on top of `settings.json`, never replacing it. The example asks before an issue tracker's MCP write tools, matched by verb (`save_*`, `update_*`, `delete_*`, `create_*`).
 
 ---
 
@@ -263,6 +252,8 @@ A rule matches the command's text and `*` matches any text, so these rules back 
 2. Give the doc `paths:` frontmatter, then link it: `ln -s ../../docs/conventions/<area>.md .claude/rules/<area>-conventions.md`
 
 ### New skill
+In this repository, a new skill or agent goes under a plugin, is listed in `.claude-plugin/shipped.txt` and raises the plugin's version. In a project:
+
 1. Create `.claude/skills/<name>/SKILL.md` with `name` and `description` frontmatter
 2. Write the full workflow/knowledge content
 3. Set `user-invocable: false` if Claude-only, `disable-model-invocation: true` if user-only
@@ -274,6 +265,7 @@ A rule matches the command's text and `*` matches any text, so these rules back 
 
 ### New hook
 1. Add its module under `tools/hooks-rs/src/` and its arm in `main.rs`
-2. Wire `"$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks <name>` in `settings.json` under the appropriate event, with `onFailure: block` on a `PreToolUse` hook
+2. Wire `"$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks <name>` in `plugins/guards/hooks/hooks.json` under the appropriate event, with `onFailure: block` on a `PreToolUse` hook
 3. Use exit code `2` to block operations
 4. Describe it in `plugins/guards/docs/commands/<name>.md`, with an index line in `plugins/guards/docs/README.md`
+5. Installed from the marketplace, the plugin runs the release its `PIN` names: a new subcommand works there only once a release ships it and `PIN` moves to that release
