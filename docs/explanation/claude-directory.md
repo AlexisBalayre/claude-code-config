@@ -74,7 +74,7 @@ This repository tracks five files there, each for a reason:
 | :--- | :------------------------- |
 | `settings.json` | a plugin sets no permissions, sandbox, `env` or `statusLine`, and cannot enable itself |
 | `project.env` | it holds this project's commands, paths and trunk, which the binary reads from the checkout |
-| `rules/README.md` | the catalog of the rules beside it |
+| `rules/README.md` | the catalog of this project's own rules, which a plugin's files cannot list |
 | `rules/core-conventions.md` | Claude Code loads a path-scoped rule from a project or a user, never from a plugin |
 | `rules/testing-conventions.md` | the same, for the testing doc |
 

@@ -80,6 +80,42 @@ fn the_tag_goes_on_the_commit_that_changed_the_version() {
 }
 
 #[test]
+fn a_later_edit_that_keeps_the_version_or_is_another_plugins_moves_no_tag() {
+    let (tmp, repo) = repository("plugin-tag-later-edits");
+    release(&repo, "1.1.0");
+    let bump = head(&repo);
+    write(
+        &repo.join("plugins/core/.claude-plugin/plugin.json"),
+        "{\n  \"name\": \"core\",\n  \"description\": \"new\",\n  \"version\": \"1.1.0\"\n}\n",
+    );
+    commit(&repo, "docs: describe core");
+    write(
+        &repo.join("plugins/guards/.claude-plugin/plugin.json"),
+        "{\n  \"name\": \"guards\",\n  \"version\": \"2.0.0\"\n}\n",
+    );
+    commit(&repo, "feat: a guards release");
+
+    let (out, written) = check(&tmp, &repo, "refs/heads/main", "core");
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(written, format!("tag=core--v1.1.0\nsha={bump}\n"));
+}
+
+#[test]
+fn a_version_that_is_not_x_y_z_is_refused() {
+    let (tmp, repo) = repository("plugin-tag-version");
+
+    for version in ["1.2", "1.2.3-rc.1"] {
+        release(&repo, version);
+
+        let (out, written) = check(&tmp, &repo, "refs/heads/main", "core");
+
+        assert_eq!(out.code, 1, "{version}: {}", out.text());
+        assert_eq!(written, "", "{version}");
+    }
+}
+
+#[test]
 fn a_version_a_merge_brought_is_tagged_on_the_trunk() {
     let (tmp, repo) = repository("plugin-tag-merge");
     git(&repo, &["checkout", "-q", "-b", "feature"]);
@@ -102,6 +138,7 @@ fn a_branch_and_a_name_that_is_no_plugin_are_refused() {
         ("refs/heads/feature", "core"),
         ("refs/heads/main", "none"),
         ("refs/heads/main", "../plugins/core"),
+        ("refs/heads/main", "core/../core"),
     ] {
         let (out, written) = check(&tmp, &repo, git_ref, plugin);
 

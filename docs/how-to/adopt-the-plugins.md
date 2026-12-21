@@ -31,6 +31,8 @@ The second command must show the tag as that marketplace's `ref`. A marketplace 
 }
 ```
 
+`bash setup.sh --plugins` reads that `ref`: it adds the marketplace at the tag before it installs, and stops when the machine has the marketplace at another ref.
+
 ### The `guards` binary
 
 Until `.claude/bin/claude-hooks` is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, including those you make in steps 2 to 7. So if you installed `guards`, install the binary before you use Claude Code in the project, but after step 2: the script hashes the `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` lines of `.claude/project.env` into the git hooks, which refuse to run once those lines change, so copy and fill that file first, in your editor. Then run the plugin's setup script in a plain terminal, not through a session's Bash tool, from the git root:
