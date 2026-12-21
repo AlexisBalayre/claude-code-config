@@ -202,7 +202,7 @@ function setCommitStatus(
   repository: string,
   prNumber: number,
   sha: string,
-  state: "success" | "failure",
+  state: "success" | "failure" | "pending",
   description: string,
 ): void {
   const link = verdictLink(repository, process.env.GITHUB_RUN_ID ?? "", prNumber);
@@ -213,6 +213,30 @@ function setCommitStatus(
     );
   } catch {
     warn("could not set the claude-review commit status");
+  }
+}
+
+/**
+ * A partial pass is no review of the head, so one with no `claude-review` status
+ * is marked pending. A status already there keeps its reason, and one that cannot
+ * be read is left alone.
+ */
+function markUnreviewed(repository: string, prNumber: number, sha: string): void {
+  let found = "";
+  try {
+    found = gh([
+      "api",
+      `repos/${repository}/commits/${sha}/status?per_page=100`,
+      "--jq",
+      '[.statuses[] | select(.context == "claude-review")] | length',
+    ]).trim();
+  } catch {
+    // Unreadable, like any other answer that is not a count.
+  }
+  if (found === "0") {
+    setCommitStatus(repository, prNumber, sha, "pending", "Not reviewed: only a partial pass ran; comment @claude review for a full one");
+  } else if (!/^\d+$/.test(found)) {
+    warn("could not read the claude-review commit status; leaving it");
   }
 }
 
@@ -265,7 +289,7 @@ function main(): void {
 
   const runUrl = `https://github.com/${repository}/actions/runs/${runId}`;
   // A quick or area-restricted pass is no merge signal: it keeps the last full
-  // verdict in the comment and never sets the status.
+  // verdict in the comment and writes no verdict in the status.
   const partial = env.REVIEW_PARTIAL === "true";
   const sha = env.REVIEW_COMMIT_SHA ?? "";
 
@@ -310,7 +334,7 @@ function main(): void {
     // would turn a failed full review green, a partial failure a passed one red.
     if (sha) {
       const outcome = outcomeDescription(importants);
-      if (partial) process.stdout.write("partial pass; leaving the claude-review status to the full review\n");
+      if (partial) markUnreviewed(repository, prNumber, sha);
       else if (failure) setCommitStatus(repository, prNumber, sha, "failure", failure);
       else setCommitStatus(repository, prNumber, sha, "success", outcome);
     } else {

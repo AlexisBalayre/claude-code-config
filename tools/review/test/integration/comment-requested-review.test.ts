@@ -33,16 +33,36 @@ const IMPORTANT = {
 };
 
 /**
- * Runs a review script as the workflow does, with `gh` stubbed to log each call
- * and to answer `pr view` with `comments`, in a checkout whose metrics branch
- * holds `records`; returns what it handed on.
+ * Runs a review script as the workflow does, with `gh` stubbed to log each call,
+ * to answer `pr view` with `comments` and to read the head's `statuses` through
+ * the call's own `--jq` filter (null refuses that read), in a checkout whose
+ * metrics branch holds `records`; returns what it handed on.
  */
-function runScript(script: string, env: Record<string, string>, comments: object[] = [], records: string[] = []) {
+function runScript(
+  script: string,
+  env: Record<string, string>,
+  comments: object[] = [],
+  records: string[] = [],
+  statuses: object[] | null = [],
+) {
   const dir = mkdtempSync(join(tmpdir(), "review-tooling-"));
   const ghLog = join(dir, "gh.log");
   const view = join(dir, "view.json");
+  const status = join(dir, "status.json");
   writeFileSync(view, JSON.stringify({ comments }));
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\nif [ "$1" = pr ]; then cat "${view}"; else cat >> "${ghLog}"; echo '{}'; fi\n`);
+  if (statuses) writeFileSync(status, JSON.stringify({ statuses }));
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh
+if [ "$1" = pr ]; then cat "${view}"; exit; fi
+case "$2" in
+  # One full page: the default 30 statuses could leave claude-review out.
+  */commits/*/status"?per_page=100") while [ "$1" != --jq ]; do shift; done; exec jq "$2" "${status}" ;;
+esac
+cat >> "${ghLog}"
+echo '{}'
+`,
+  );
   chmodSync(join(dir, "gh"), 0o755);
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
@@ -119,20 +139,24 @@ describe("the reaction the poster hands to the comment", () => {
 });
 
 describe("a partial pass's commit status", () => {
-  it("is left to the full review when the pass reaches a verdict", () => {
-    const { ghCalls } = runScript("post-review.script.ts", {
-      REVIEW_STRUCTURED_OUTPUT: verdict(),
-      REVIEW_PARTIAL: "true",
-    });
-    expect(ghCalls).not.toContain('"context":"claude-review"');
+  const partialPass = (structuredOutput: string, statuses: object[] | null) =>
+    runScript("post-review.script.ts", { REVIEW_STRUCTURED_OUTPUT: structuredOutput, REVIEW_PARTIAL: "true" }, [], [], statuses)
+      .ghCalls;
+
+  it.each([
+    ["reaches a verdict", verdict()],
+    ["reaches no verdict", ""],
+  ])("is pending on a head with none, when the pass %s", (_label, structuredOutput) => {
+    const ghCalls = partialPass(structuredOutput, [{ context: "ci/other", state: "success" }]);
+    expect(ghCalls).toContain('"state":"pending","context":"claude-review","description":"Not reviewed: only a partial pass');
   });
 
-  it("is left to the full review when the pass reaches no verdict", () => {
-    const { ghCalls } = runScript("post-review.script.ts", {
-      REVIEW_STRUCTURED_OUTPUT: "",
-      REVIEW_PARTIAL: "true",
-    });
-    expect(ghCalls).not.toContain('"context":"claude-review"');
+  it.each(["success", "failure", "pending"])("leaves a %s status the head already has", (state) => {
+    expect(partialPass(verdict(), [{ context: "claude-review", state }])).not.toContain('"context":"claude-review"');
+  });
+
+  it("writes none when the head's statuses cannot be read", () => {
+    expect(partialPass(verdict(), null)).not.toContain('"context":"claude-review"');
   });
 });
 
