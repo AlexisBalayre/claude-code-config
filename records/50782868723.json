@@ -1,0 +1,120 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T10:44:59.094Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50782868723",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50782868723",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ae7a7b13102ab737172b6b4bc879ada05f8920f1",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness"
+  ],
+  "reviewers_returned": [
+    "correctness"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "tests-only",
+  "advisor_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "cf5e3b4296600031b0100488624f18742696ab1b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "18",
+      "description": "The first sync to this release runs the downstream project's old binary, whose HOME lacks plugins/guards/worker and plugins/lead-board, so those files land under vendor/claude-code-config/plugins/. Every later sync with the new binary moves those paths to the root, finds no root copy, prints `kept ... deleted: the template changed it` and never updates the vendor copy.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".claude/mods/lead-board/.gitignore",
+      "line": "1",
+      "description": "The PR deletes .claude/mods/lead-board/.gitignore, the only rule ignoring `.claude-plugin/types/`, so a generated types folder is left untracked in checkouts where the old mod loaded.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "72",
+      "description": "The new test `the_quickstart_copies_the_plugins_the_crate_needs` reads README.md, which is in neither verify.rs's `outside` pathspecs nor the Hooks workflow's `paths:`, so a README-only edit skips the test.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "72-76",
+      "description": "The guard still runs the Quickstart test in the lead's verify checkout of a 'Use this template' project, where the project README has no `cp -R plugins/` line and the `expect` fails, so verify goes red.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "33-46",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-comment",
+      "description": "The doc comment on `is_a_copy` still says a Quickstart copy and a 'Use this template' copy make 'both tests skip', but the Quickstart test no longer calls `is_a_copy` or the origin check and now decides by the README title instead.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Only correctness ran: the delta is 16 changed lines in one test file, so qa, quality and the validator were skipped on a tests-only incremental round. The stale-comment nit was found by the orchestrator while reading the file, not by a reviewer."
+    },
+    {
+      "component": "correctness",
+      "description": "The reviewer did not read the cumulative diff of the touched file against the merge base, as briefed."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.2609692,
+  "duration_ms": 34409,
+  "num_turns": 8,
+  "tokens": {
+    "input": 12,
+    "output": 3370,
+    "cache_read": 199615,
+    "cache_creation": 34550,
+    "total": 237547
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 4344,
+      "cache_read": 225982,
+      "cache_creation": 57228,
+      "cost_usd": 0.2609692
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git show refs/remotes/origin/ci/review-metrics:records/50769348233.json | python3 -c \"\nimport json,sys\nd=json.load(sys.stdin)\nfor f in d['findings']: print(f['tag'],f['file'],f['line'],f['description'"
+    }
+  ]
+}
