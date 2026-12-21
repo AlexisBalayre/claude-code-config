@@ -54,14 +54,17 @@ function post(bases: string[], env: Record<string, string> = {}) {
   const { calls } = run(
     "post-review.script.ts",
     dir,
-    `case "$*" in
+    // Every body is read: a stub that exits first breaks the poster's write (EPIPE).
+    `input=
+case "$*" in *--input*) input=$(cat) ;; esac
+case "$*" in
   *baseRefName*)
     echo "$*" >> "$dir/gh.log"
     base=$(head -n 1 "$dir/bases")
     sed 1d "$dir/bases" > "$dir/rest" && mv "$dir/rest" "$dir/bases"
     [ -n "$base" ] || exit 1
     printf '{"baseRefName":"%s"}\\n' "$base" ;;
-  *statuses/*) printf '%s %s\\n' "$*" "$(cat)" >> "$dir/gh.log" ;;
+  *statuses/*) printf '%s %s\\n' "$*" "$input" >> "$dir/gh.log" ;;
   *--json\\ comments*) echo '{"comments":[]}' ;;
   *--paginate*) ;;
   *) echo '{}' ;;
