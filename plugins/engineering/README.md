@@ -8,7 +8,7 @@ claude plugin install mattpocock-skills@mattpocock --scope project
 claude plugin install engineering --marketplace AlexisBalayre/claude-code-config --scope project
 ```
 
-The tag pins his plugin: move it on purpose, after reading what changed.
+The tag pins his plugin: move it on purpose, after reading what changed. A `mattpocock` marketplace you already have keeps its own ref: after the add, `claude plugin marketplace list --json` must show it at `v1.3.2`. If it does not, run `claude plugin marketplace remove mattpocock`, undo what that changed in `.claude/settings.json`, and add it again.
 
 | Component | Use |
 | --- | --- |

@@ -194,6 +194,10 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    claude plugin install guards --marketplace AlexisBalayre/claude-code-config --scope project
    claude plugin install engineering --marketplace AlexisBalayre/claude-code-config --scope project
    ```
+   A `mattpocock` marketplace you already have keeps its own ref, and the install takes that one.
+   By hand, check after the add that `claude plugin marketplace list --json` shows it at `v1.3.2`
+   (`setup.sh` checks this itself). If not, run `claude plugin marketplace remove mattpocock`, undo
+   what that changed in `.claude/settings.json`, and add it again.
    - `mattpocock-skills`: [Matt Pocock's plugin](https://github.com/mattpocock/skills), his skills such as `tdd`, `diagnosing-bugs` and `grilling`, pinned to a tag. A new version arrives only when you move the tag. If you installed `pocock@claude-code-config`, uninstall it: the marketplace no longer lists it.
    - `core`: setup, the PR and issue skills and the proactive review agents.
    - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt` and `review-retro`, run by hand.

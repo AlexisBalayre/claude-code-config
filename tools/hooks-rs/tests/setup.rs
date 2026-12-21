@@ -517,8 +517,45 @@ fn prints_the_claude_md_excludes_line_until_the_local_settings_hold_it() {
     assert!(!out.stdout.contains("claudeMdExcludes"), "{}", out.text());
 }
 
-/// Logs each call: the real claude would install on the machine running the tests.
-const CLAUDE: &str = "#!/bin/sh\necho \"$*\" >>\"$T/claude.log\"\n";
+/// Logs each call: the real claude would install on the machine running the tests. It refuses a
+/// second add and keeps the first ref, which `$T/at` holds.
+const CLAUDE: &str = r##"#!/bin/sh
+echo "$*" >>"$T/claude.log"
+case "$*" in
+  "plugin marketplace add "*)
+    [ ! -e "$T/at" ] || exit 1
+    echo "${4##*#}" >"$T/at" ;;
+  "plugin marketplace list --json")
+    printf '[\n  {\n    "name": "other",\n    "ref": "v1.3.2"\n  },\n  {\n    "name": "mattpocock",\n    "ref": "%s"\n  }\n]\n' "$(cat "$T/at")" ;;
+esac
+"##;
+
+#[test]
+fn installs_only_from_a_marketplace_registered_at_the_pinned_tag() {
+    for (at, code) in [("v1.3.2", 0), ("v1.0.0", 1), ("", 1)] {
+        let repo = Repo::new(&format!("setup-plugins-at-{at}"), Some(0));
+        executable(&repo.path("bin/claude"), CLAUDE);
+        write(&repo.path("at"), at);
+        write(
+            &repo.path("repo/.claude/settings.json"),
+            r#"{ "extraKnownMarketplaces": { "mattpocock": { "source": { "source": "github",
+  "repo": "mattpocock/skills",
+  "ref": "v1.3.2" } } },
+  "enabledPlugins": { "mattpocock-skills@mattpocock": true } }
+"#,
+        );
+        let out = run(repo.command("fail", "fail").arg("--plugins"), "");
+        assert_eq!(out.code, code, "{at}: {}", out.text());
+        assert_eq!(
+            out.stderr.contains("not registered at v1.3.2"),
+            code == 1,
+            "{at}: {}",
+            out.text()
+        );
+        let log = fs::read_to_string(repo.path("claude.log")).expect("read the calls");
+        assert_eq!(log.contains("plugin install"), code == 0, "{at}: {log}");
+    }
+}
 
 #[test]
 fn installs_the_enabled_plugins_only_with_the_flag() {
@@ -548,6 +585,7 @@ fn installs_the_enabled_plugins_only_with_the_flag() {
     assert_eq!(
         fs::read_to_string(&log).expect("read the calls"),
         "plugin marketplace add mattpocock/skills#v1.3.2\n\
+         plugin marketplace list --json\n\
          plugin install guards --marketplace AlexisBalayre/claude-code-config --scope project\n\
          plugin install mattpocock-skills@mattpocock --scope project\n"
     );
@@ -569,6 +607,7 @@ fn installs_this_repositorys_enabled_plugins_at_their_tag() {
     let source = &json["extraKnownMarketplaces"]["mattpocock"]["source"];
     if let Some(tag) = source["ref"].as_str() {
         wanted.push(format!("plugin marketplace add mattpocock/skills#{tag}"));
+        wanted.push("plugin marketplace list --json".to_string());
     }
     for (id, on) in json["enabledPlugins"].as_object().into_iter().flatten() {
         if *on != true {

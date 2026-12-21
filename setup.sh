@@ -232,9 +232,14 @@ fi
 if [ "$PLUGINS" -eq 1 ]; then
   command -v claude >/dev/null 2>&1 || { echo "Error: --plugins needs the claude command" >&2; exit 1; }
   ref=$(sed -n '/"mattpocock\/skills"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p' .claude/settings.json)
-  # A second add of a marketplace may be refused; the install below fails if it is missing.
   if [ -n "$ref" ]; then
+    # A second add may be refused and keep an earlier ref: what counts is what is registered.
     claude plugin marketplace add "mattpocock/skills#$ref" || true
+    at=$(claude plugin marketplace list --json | sed -n '/"name": *"mattpocock"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p')
+    if [ "$at" != "$ref" ]; then
+      echo "Error: the mattpocock marketplace is not registered at $ref: run 'claude plugin marketplace remove mattpocock', undo what that changed in .claude/settings.json, and rerun" >&2
+      exit 1
+    fi
   elif grep -qE '"[a-z-]+@mattpocock": *true' .claude/settings.json; then
     echo "Error: .claude/settings.json pins no tag for mattpocock/skills" >&2
     exit 1
