@@ -127,25 +127,30 @@ esac
   const base = commit("one\ntwo\n");
   const head = commit(content);
   const { GITHUB_STEP_SUMMARY: _summary, ...inherited } = process.env;
-  const result = spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/post-review.script.ts")], {
-    cwd: PACKAGE_DIR,
-    encoding: "utf8",
-    env: {
-      ...inherited,
-      PATH: `${dir}:${inherited.PATH ?? ""}`,
-      GITHUB_WORKSPACE: dir,
-      GITHUB_REPOSITORY: "owner/repo",
-      GITHUB_RUN_ID: "1",
-      REVIEW_PR_NUMBER: "1",
-      REVIEW_COMMIT_SHA: head,
-      REVIEW_MERGE_BASE: base,
-      REVIEW_STEP_OUTCOME: "success",
-      REVIEW_VERDICT_FILE: verdictFile(verdict(findings, priors, refuted)),
-      REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
-      REFUSE: refuse,
-      ...env,
-    },
-  });
+  const scriptEnv = {
+    ...inherited,
+    PATH: `${dir}:${inherited.PATH ?? ""}`,
+    GITHUB_WORKSPACE: dir,
+    GITHUB_REPOSITORY: "owner/repo",
+    GITHUB_RUN_ID: "1",
+    REVIEW_PR_NUMBER: "1",
+    REVIEW_COMMIT_SHA: head,
+    REVIEW_MERGE_BASE: base,
+    REVIEW_STEP_OUTCOME: "success",
+    REVIEW_VERDICT_FILE: verdictFile(verdict(findings, priors, refuted)),
+    REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
+    REVIEW_POSTED_INPUT: join(dir, "posted.json"),
+    REVIEW_METRICS_OUTPUT: join(dir, "record.json"),
+    REFUSE: refuse,
+    ...env,
+  };
+  const runScript = (script: string) =>
+    spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src", script)], {
+      cwd: PACKAGE_DIR,
+      encoding: "utf8",
+      env: scriptEnv,
+    });
+  const result = runScript("post-review.script.ts");
   const calls = readFileSync(join(dir, "gh.log"), "utf8").split("\n").filter(Boolean);
   const sent = (pattern: RegExp) =>
     calls.filter((call) => pattern.test(call)).map((call) => JSON.parse(call.slice(call.indexOf("--input - ") + 10)));
@@ -160,6 +165,11 @@ esac
     ) as string[],
     verdict: sent(/--method POST repos\/owner\/repo\/statuses\//)[0].description as string,
     posted: JSON.parse(readFileSync(join(dir, "posted.json"), "utf8")),
+    /** The run record the metrics step builds from this round's hand-off. */
+    record: () => {
+      runScript("review-metrics.script.ts");
+      return JSON.parse(readFileSync(join(dir, "record.json"), "utf8"));
+    },
   };
 }
 
@@ -297,6 +307,11 @@ describe("a listed login's 👎", () => {
     expect(run.inline[0]).toContain(ids[0]);
     expect(run.summary).toContain(`"ids":${JSON.stringify(ids)}`);
     expect(run.posted.findings).toMatchObject([{ description: first.description }, { description: second }]);
+  });
+
+  it("records the description it gave a finding, which the next round carries", () => {
+    const run = post({ findings: [first, { ...first, line: "" }] });
+    expect(run.record().findings).toMatchObject([{ description: first.description }, { description: `${first.description} (2)` }]);
   });
 
   it("gives no new finding the id a comment of this PR holds", () => {
