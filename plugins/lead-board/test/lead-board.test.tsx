@@ -21,6 +21,17 @@ const PANE = {
 const START = { cwd: '/repo/sub', surface: 'terminal', isInteractive: true } as const
 const BOARD = '/repo/.claude/bin/claude-hooks board'
 
+const SESSION = 'this-session'
+const INTRO = { id: 'intro', text: 'x', scope: 'shared' } as const
+const COMPOSE = {
+  model: 'm',
+  promptModel: 'm',
+  surfaces: ['terminal'],
+  tools: [],
+  outputStyle: null,
+  traits: [],
+} as const
+
 const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '' } })
 const failed = (stderr: string) => ({ value: { exitCode: 2, stdout: '', stderr } })
 
@@ -28,10 +39,13 @@ type Answers = {
   board?: () => any
   inbox?: () => any
   submit?: (text: string) => any
+  env?: Record<string, string | undefined>
 }
 
-// The engine beneath the mod: `board` and `inbox` answer the two claude-hooks calls.
-function stub(on: any, { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }) }: Answers = {}) {
+// The engine beneath the mod: `board` and `inbox` answer the two claude-hooks calls. `env` is the
+// session's environment, the lead's as `claude-hooks lead` starts it unless a test says otherwise.
+function stub(on: any, answers: Answers = {}) {
+  const { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }), env = { LEAD_SESSION: 'launch' } } = answers
   const seen = {
     toasts: [] as string[],
     status: undefined as string | undefined,
@@ -41,6 +55,14 @@ function stub(on: any, { board = () => ok(''), inbox = () => ok(''), submit = (t
   on('command.register', () => ({ value: { command: 'board' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/repo' }))
+  on('session.id', () => ({ value: SESSION }))
+  on('env.get', (_: any, e: any) => ({ value: env[e.name] }))
+  on('env.set', (_: any, e: any) => {
+    env[e.name] = e.value
+    return { value: {} }
+  })
+  on('classic.SessionStart', () => ({}))
+  on('prompt.compose', () => ({ sections: [INTRO] }))
   on('process.run', (_: any, e: any) => {
     seen.runs.push(`${e.argv.join(' ')} in ${e.init?.cwd}`)
     return e.argv.includes('--inbox') ? inbox() : board()
@@ -356,18 +378,68 @@ test('an inbox read that cannot start is reported', async ($, on) => {
 })
 
 test('the system prompt tells the lead that the mod reads the inbox', async ($, on) => {
-  const intro = { id: 'intro', text: 'x', scope: 'shared' } as const
-  on('prompt.compose', () => ({ sections: [intro] }))
+  const clock = mock.clock(on)
+  stub(on)
 
-  const { sections } = await $.prompt.compose({
-    model: 'm',
-    promptModel: 'm',
-    surfaces: ['terminal'],
-    tools: [],
-    outputStyle: null,
-    traits: [],
-  })
-  expect(sections[0]).toEqual(intro)
+  await $.session.start(START)
+  await clock.settle()
+  const { sections } = await $.prompt.compose(COMPOSE)
+  expect(sections[0]).toEqual(INTRO)
   expect(sections[1]?.scope).toBe('session')
   expect(sections[1]?.text).toContain('board --inbox')
+})
+
+for (const [name, mark] of [
+  ['unset', undefined],
+  ["another session's id", 'the-lead'],
+] as const) {
+  test(`with LEAD_SESSION ${name}, a session reads no inbox, polls no board and gets no note`, async ($, on) => {
+    const clock = mock.clock(on)
+    const env: Record<string, string | undefined> = { LEAD_SESSION: mark }
+    const seen = stub(on, { env, inbox: () => ok('GRANT? w-1 ab echo hi\n') })
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+
+    await $.session.start(START)
+    await $.classic.SessionStart({ source: 'startup', session_id: SESSION })
+    await clock.advance(300_000)
+    expect(seen.runs).toEqual([])
+    expect(seen.prompts).toEqual([])
+    expect((await $.prompt.compose(COMPOSE)).sections).toEqual([INTRO])
+    expect(env.LEAD_SESSION).toBe(mark)
+
+    // /board still works there, and reads no inbox either
+    await $.command.run({ command: 'board' })
+    await clock.settle()
+    expect(seen.runs).toEqual([`${BOARD} in /repo`])
+  })
+}
+
+test("the launcher's mark becomes this session's id, so a session it starts is not the lead", async ($, on) => {
+  const clock = mock.clock(on)
+  const env = { LEAD_SESSION: 'launch' }
+  stub(on, { env })
+
+  await $.session.start(START)
+  await clock.settle()
+  expect(env.LEAD_SESSION).toBe(SESSION)
+})
+
+test('a reload keeps the lead, whose mark is already its own id', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on, { env: { LEAD_SESSION: SESSION }, inbox: () => ok('w-1: done\n') })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+})
+
+test('the lead keeps its mark on the new id a /clear gives it', async ($, on) => {
+  const clock = mock.clock(on)
+  const env = { LEAD_SESSION: 'launch' }
+  stub(on, { env })
+
+  await $.session.start(START)
+  await clock.settle()
+  await $.classic.SessionStart({ source: 'clear', session_id: 'after-clear' })
+  expect(env.LEAD_SESSION).toBe('after-clear')
 })
