@@ -797,3 +797,98 @@ fn the_hooks_check_the_pin_from_a_subdirectory() {
         assert_eq!(out.code, 0, "{hook}: {}", out.text());
     }
 }
+
+/// The hash of the binary the fake curl writes when `curl` is `code`.
+fn asset_hash(repo: &Repo, code: &str) -> String {
+    let t = repo.0.path().display();
+    let asset = format!("#!/bin/sh\ntouch \"{t}/ran\"\necho fetched\nexit {code}\n");
+    write(&repo.path("expected"), &asset);
+    let script = "(shasum -a 256 2>/dev/null || sha256sum) <\"$1\" | cut -d' ' -f1";
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", script, "sh"])
+        .arg(repo.path("expected"));
+    run(&mut command, "").stdout.trim_end().to_owned()
+}
+
+/// A lock as `template-sync` writes it, with `hash` for `platform`.
+fn lock(repo: &Repo, platform: &str, hash: &str) {
+    write(
+        &repo.path("repo/.claude/template.lock"),
+        &format!("TEMPLATE_TAG=template-v2\nHOOKS_TAG=v9.8.7\nHOOKS_SHA256_{platform}={hash}\n"),
+    );
+}
+
+#[test]
+fn fetches_the_release_the_lock_pins_in_place_of_another_binary() {
+    // The installed binary is current, and is not the pinned one.
+    let repo = latest("setup-pinned", Some(0));
+    lock(&repo, &platform(), &asset_hash(&repo, "0"));
+    let out = repo.setup("0", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("fetched"), "{}", out.text());
+    let from = "https://releases.example/releases/download/v9.8.7";
+    let asset = format!("claude-hooks-{}", platform());
+    assert_eq!(
+        fs::read_to_string(repo.path("curl.log")).expect("curl calls"),
+        format!("{from}/{asset}\n{from}/SHA256SUMS\n")
+    );
+
+    fs::remove_file(repo.path("curl.log")).expect("clear the log");
+    let out = repo.setup("fail", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!repo.path("curl.log").exists(), "{}", out.text());
+}
+
+#[test]
+fn refuses_a_binary_the_lock_does_not_pin() {
+    let zeros = "0".repeat(64);
+    // name, the platform the lock has a hash for.
+    for (name, pinned) in [("hash", platform()), ("platform", "plan9-mips".into())] {
+        let repo = latest(&format!("setup-pin-{name}"), Some(1));
+        lock(&repo, &pinned, &zeros);
+        let out = repo.setup("0", "ok");
+        assert_eq!(out.code, 1, "{name}: {}", out.text());
+        let says = "does not match .claude/template.lock";
+        assert!(out.stderr.contains(says), "{name}: {}", out.text());
+        assert!(!repo.path("ran").exists(), "{name}: the download ran");
+        let part = repo.path("repo/.claude/bin/claude-hooks.part");
+        assert!(!part.exists(), "{name}");
+        assert_eq!(repo.kept().as_deref(), Some("seeded"), "{name}");
+    }
+}
+
+#[test]
+fn keeps_a_current_build_over_a_pinned_binary_from_other_sources() {
+    let repo = latest("setup-pin-local-build", Some(0));
+    lock(&repo, &platform(), &asset_hash(&repo, "1"));
+    let out = repo.setup("1", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(repo.kept().as_deref(), Some("seeded"), "{}", out.text());
+}
+
+#[test]
+fn a_refused_download_does_not_fail_setup_over_a_current_build() {
+    // name, $FAKE_SUMS, the reason.
+    for (name, sums, why) in [
+        ("lock", "", "does not match .claude/template.lock"),
+        ("unfetched", "fail", "could not fetch SHA256SUMS"),
+    ] {
+        let repo = latest(&format!("setup-pin-build-{name}"), Some(0));
+        lock(&repo, &platform(), &"0".repeat(64));
+        let out = run(repo.command("0", "fail").env("FAKE_SUMS", sums), "");
+        assert_eq!(out.code, 0, "{name}: {}", out.text());
+        assert!(out.stderr.contains(why), "{name}: {}", out.text());
+        assert!(!repo.path("ran").exists(), "{name}: the download ran");
+        assert_eq!(repo.kept().as_deref(), Some("seeded"), "{name}");
+    }
+}
+
+#[test]
+fn leaves_a_current_build_alone_when_the_lock_has_no_hash_for_this_platform() {
+    let repo = latest("setup-pin-other-platform", Some(0));
+    lock(&repo, "plan9-mips", &"0".repeat(64));
+    let out = repo.setup("0", "fail");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(!repo.path("curl.log").exists(), "{}", out.text());
+}

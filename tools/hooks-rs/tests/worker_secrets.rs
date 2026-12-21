@@ -67,6 +67,7 @@ impl Scripts {
         for command in commands {
             let mut call = hook("worker-secrets");
             call.env("CLAUDE_PROJECT_DIR", &self.worktree)
+                .env("AGENT_WORKER", "issue-3")
                 .env("AGENT_GIT_COMMON_DIR", self.main.join(".git"))
                 .env("AGENT_WORK", self.main.join("state"));
             let payload = json!({
@@ -88,6 +89,23 @@ fn a_github_issue_write_asks_when_the_ticket_is_in_another_tracker() {
         "gh issue comment 3 --body done",
         "gh -R o/r issue edit 3 --title t",
         "ls && gh issue comment 3 -F body.md",
+        "gh issue close 3",
+        "gh issue reopen 3",
+        "gh issue delete 3 --yes",
+        "gh issue transfer 3 o/other",
+        "gh issue lock 3",
+        "gh issue unlock 3",
+        "gh issue pin 3",
+        "gh issue unpin 3",
+        "gh issue develop 3",
+        "gh issue -R o/r close 99",
+        "GH_REPO=o/r gh issue close 3",
+        "{ gh issue close 3; }",
+        "gh api -X PATCH repos/o/r/issues/3 -f state=closed",
+        "gh api repos/o/r/issues/3/comments -f body=done",
+        "gh api -XDELETE 'repos/{owner}/{repo}/issues/3/labels/bug'",
+        "gh api /repos/o/r/issues/3",
+        "ls | gh api 'repos/o/r/issues/3?per_page=1'",
     ];
     scripts.expect("none", &writes);
     write(
@@ -99,8 +117,14 @@ fn a_github_issue_write_asks_when_the_ticket_is_in_another_tracker() {
         "none",
         &[
             "gh issue view 3 --comments",
+            "gh issue list",
+            "gh issue status",
+            "gh issue create --title t --body b",
             "gh pr comment 3 --body done",
             "gh issue view 3; gh pr edit 3",
+            "gh api repos/o/r/issues/30/comments -f body=done",
+            "gh api repos/o/r/pulls/3/comments -f body=done",
+            "gh api repos/o/r/issues",
         ],
     );
 }
@@ -144,6 +168,26 @@ fn a_trunk_script_that_another_command_can_write_asks() {
             "bash same.sh & cp new.sh same.sh",
             "cp new.sh same.sh && ./same.sh",
             "bash same.sh | tee same.sh",
+        ],
+    );
+}
+
+#[test]
+fn a_sed_that_can_write_still_counts_as_a_write_and_a_print_only_one_does_not() {
+    Scripts::new("sed-writes").expect(
+        "ask",
+        &[
+            "sed -i s/a/b/ same.sh; bash same.sh",
+            "sed -n 'w same.sh' x; bash same.sh",
+            "sed -n 1p x > same.sh; bash same.sh",
+            "awk '{print > \"same.sh\"}' x; bash same.sh",
+        ],
+    );
+    Scripts::new("sed-prints").expect(
+        "none",
+        &[
+            "sed -n 1p same.sh; bash same.sh",
+            "awk '{print $1}' same.sh; bash same.sh",
         ],
     );
 }

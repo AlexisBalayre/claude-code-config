@@ -703,3 +703,100 @@ fn strips_line_separators_and_bidi_marks_from_a_title() {
         Some("INFO pr: #1 OPEN abcdef1 feature/issue-1 abcdef")
     );
 }
+
+/// The summary comment the poster edits each round, as `HEAD_STATE` lists it.
+fn summary(round: u64, at: &str, oid: &str) -> Value {
+    json!({
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": {"login": "github-actions"},
+        "body": format!(
+            "<!-- claude-review-summary -->\n<!-- review-round:{{\"sha\":\"{oid}\",\"round\":{round},\"at\":\"{at}\"}} -->\n## Claude code review"
+        ),
+    })
+}
+
+#[test]
+fn reads_a_round_that_left_only_its_summary_comment() {
+    for end in ["comments", "opening"] {
+        let mut fixture = ReadyCheck::new("rc-summary");
+        fixture.pr["reviews"] = json!([]);
+        fixture.state["data"]["repository"]["pullRequest"][end] =
+            json!({"nodes": [summary(1, "2026-10-29T10:00:00Z", PR_HEAD)]});
+        assert_eq!(
+            fixture.rows("review"),
+            ["PASS review: reviewed at 2026-10-29T10:00:00Z, on the head commit"],
+            "{end}"
+        );
+    }
+}
+
+// The poster's own tests hold its output to the same file.
+#[test]
+fn reads_the_record_the_poster_writes() {
+    let mut written = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
+    written["body"] = json!(include_str!(
+        "../../review/test/fixtures/summary-comment.txt"
+    ));
+    let mut fixture = ReadyCheck::new("rc-summary-written");
+    fixture.pr["reviews"] = json!([]);
+    fixture.state["data"]["repository"]["pullRequest"]["comments"] = json!({"nodes": [written]});
+    assert_eq!(
+        fixture.rows("review"),
+        ["PASS review: reviewed at 2026-10-29T10:00:00Z, on the head commit"]
+    );
+}
+
+// The canned reply holds these fields whatever the query asks for.
+#[test]
+fn asks_both_ends_of_the_comments_for_their_last_editor() {
+    let fixture = ReadyCheck::new("rc-summary-query");
+    fixture.rows("review");
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the calls");
+    for asked in [
+        "comments(last:100){nodes{body authorAssociation author{__typename login} editor{login}}}",
+        "opening:comments(first:100){nodes{body author{__typename login} editor{login}}}",
+    ] {
+        assert!(calls.contains(asked), "{calls}");
+    }
+}
+
+#[test]
+fn takes_the_later_of_the_summary_record_and_a_headed_review() {
+    let mut fixture = ReadyCheck::new("rc-summary-newest");
+    fixture.pr["reviews"] = json!([review("2026-10-29T11:00:00Z", OLD)]);
+    fixture.state["data"]["repository"]["pullRequest"]["comments"] =
+        json!({"nodes": [summary(1, "2026-10-29T10:00:00Z", PR_HEAD)]});
+    assert_eq!(
+        fixture.rows("review"),
+        ["FAIL review: last reviewed on 0123456, but the head is abcdef1"]
+    );
+}
+
+#[test]
+fn ignores_a_summary_record_the_poster_did_not_write_or_last_edit() {
+    let real = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
+    let mut by_user = real.clone();
+    by_user["author"] = json!({"__typename": "User", "login": "github-actions"});
+    let mut by_other_bot = real.clone();
+    by_other_bot["author"]["login"] = json!("dependabot");
+    let mut edited = real.clone();
+    edited["editor"] = json!({"login": "someone"});
+    let mut unmarked = real.clone();
+    unmarked["body"] = json!(format!("quoted:\n{}", real["body"].as_str().unwrap()));
+    let mut other_marker = real.clone();
+    other_marker["body"] = json!(real["body"]
+        .as_str()
+        .unwrap()
+        .replace("claude-review-summary", "another-comment"));
+    for comment in [by_user, by_other_bot, edited, unmarked, other_marker] {
+        let mut fixture = ReadyCheck::new("rc-summary-forged");
+        fixture.pr["reviews"] = json!([]);
+        fixture.state["data"]["repository"]["pullRequest"]["comments"] =
+            json!({"nodes": [comment]});
+        assert_eq!(
+            fixture.rows("review"),
+            ["FAIL review: the review bot has posted no review"],
+            "{comment}"
+        );
+    }
+}

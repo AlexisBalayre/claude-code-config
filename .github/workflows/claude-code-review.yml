@@ -93,6 +93,7 @@ jobs:
       mode_line: ${{ steps.preflight.outputs.mode_line }}
       changed_line: ${{ steps.preflight.outputs.changed_line }}
       skipped_line: ${{ steps.preflight.outputs.skipped_line }}
+      diff_type: ${{ steps.preflight.outputs.diff_type }}
       replay_prior: ${{ steps.preflight.outputs.replay_prior }}
       replay_sha: ${{ steps.preflight.outputs.replay_sha }}
       partial: ${{ steps.preflight.outputs.partial }}
@@ -616,7 +617,7 @@ jobs:
       - name: Run Claude Code Review
         id: claude-review
         # SHA-pinned (secrets); the tag comment tracks the version.
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         # The reviewer manifests keep their `opus` / `sonnet` aliases; these pin
         # the aliases to exact ids, so a Claude Code bump cannot move a tier
         # silently, while a local session that spawns them follows its own defaults.
@@ -639,6 +640,7 @@ jobs:
             Depth: ${{ needs.review-gate.outputs.depth }}
             Areas: ${{ needs.review-gate.outputs.areas }}
             ${{ needs.review-gate.outputs.changed_line }}
+            ${{ needs.review-gate.outputs.diff_type && format('Diff type: {0}', needs.review-gate.outputs.diff_type) || '' }}
             ${{ needs.review-gate.outputs.skipped_line }}
             ${{ needs.review-gate.outputs.ticket == 'true' && 'Ticket file: .review-ticket/ticket.md' || '' }}
           # Background tasks off: recent Claude Code runs a subagent in the
@@ -654,19 +656,18 @@ jobs:
           # `env` Claude Code applies at startup.
           settings: |
             {"env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "DISABLE_AUTOUPDATER": "1"}}
-          # Orchestrator model only: the reviewers take their tiers from their
-          # manifests through the aliases the env above pins. The orchestrator
-          # runs Opus at its default effort because its spawn and triage
-          # decisions decide what the review covers, raised to high when a
-          # comment asks for a deep review; the opus-tier reviewers ask for high
-          # in their manifests. Posted precision is still gated by the
-          # per-important opus validators.
+          # Orchestrator model only: it names each reviewer's model and effort on
+          # the Agent call (SKILL.md §4), as aliases the env above pins. It runs
+          # Sonnet with an Opus advisor it calls at most once, before consolidating (§6),
+          # at high effort only when a comment asks for a deep review. The metrics
+          # step records a reviewer under the floor and a skipped advisor call.
           # The permission rules live in the managed settings locked above, which
           # make --allowedTools count for nothing as a rule; it stays because
           # naming Glob and Grep here is what puts them in the tool set on Linux.
           claude_args: |
-            --model "claude-opus-5-5"
-            ${{ needs.review-gate.outputs.depth == 'deep' && '--effort high' || '' }}
+            --model "claude-sonnet-5-5"
+            --advisor "claude-opus-5-5"
+            --effort ${{ needs.review-gate.outputs.depth == 'deep' && 'high' || 'medium' }}
             --allowedTools "Glob,Grep"
             --strict-mcp-config
             --plugin-dir "${{ runner.temp }}/plugins/review"
@@ -838,6 +839,7 @@ jobs:
           REVIEW_COMMIT_SHA: ${{ needs.review-gate.outputs.sha }}
           REVIEW_POSTED_INPUT: ${{ runner.temp }}/posted.json
           REVIEW_COMMENT: ${{ github.event.comment.body }}
+          REVIEW_DIFF_TYPE: ${{ needs.review-gate.outputs.diff_type }}
           REVIEW_METRICS_OUTPUT: ${{ runner.temp }}/review-metrics.json
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/review-metrics.script.ts

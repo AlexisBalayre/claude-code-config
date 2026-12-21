@@ -1,7 +1,11 @@
 //! The calls the permission hook knows to change no file, and the one write it knows to be the
 //! worker's own: its status line.
 
-use crate::common::{git_command, neutral_config, refuse_worktree_config};
+use crate::common::{git_command, neutral_config, refuse_worktree_config, Config};
+use crate::unreviewed_script::main_checkout;
+use crate::worker_expand::{loops, marked, substitutions};
+use crate::worker_launch::{denied_reads, launch_denies};
+use crate::worker_merge::hidden_pattern;
 use regex_lite::Regex;
 use std::collections::{HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -93,83 +97,194 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
     Some(commands)
 }
 
+/// `WORKER_READ_ROOTS`: what a known read may name beside the worktree.
+pub(crate) struct Roots {
+    open: Vec<PathBuf>,
+    /// Every path the launch denies, and the paths the project reopens to the sandbox, which a
+    /// broad root would hold.
+    stores: Vec<PathBuf>,
+}
+
+impl Roots {
+    /// The space-separated absolute or `~/` paths of `WORKER_READ_ROOTS` in `config`. A relative
+    /// or missing one is dropped, and all of them when what the launch denies cannot be listed
+    /// (it needs the main checkout and the absolute state directory `work`), or
+    /// `WORKER_ALLOWED_READS` holds a glob or a relative path, which names no path to refuse.
+    pub(crate) fn new(config: &Config, work: Option<&Path>) -> Roots {
+        let [value, reopened] =
+            ["WORKER_READ_ROOTS", "WORKER_ALLOWED_READS"].map(|key| config.get(key));
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let real = |path: &str| {
+            let path = match path.strip_prefix("~/") {
+                Some(rest) => home.as_ref()?.join(rest),
+                None => PathBuf::from(path),
+            };
+            path.is_absolute().then(|| path.canonicalize().ok())?
+        };
+        let unnamed = reopened.split_whitespace().any(|path| {
+            path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
+        });
+        let open: Vec<PathBuf> = value.split_whitespace().filter_map(real).collect();
+        let launched = main_checkout()
+            .zip(work.filter(|work| work.is_absolute()))
+            .map(|(main, work)| launch_denies(&main, work, &config.get("WORKER_MCP_CONFIG")));
+        match (!unnamed && !open.is_empty()).then(|| denied_reads().ok().zip(launched)) {
+            Some(Some((denied, launched))) => Roots {
+                open,
+                stores: denied
+                    .iter()
+                    .chain(&launched)
+                    .map(String::as_str)
+                    .chain(reopened.split_whitespace())
+                    .filter_map(real)
+                    .collect(),
+            },
+            _ => Roots {
+                open: Vec::new(),
+                stores: Vec::new(),
+            },
+        }
+    }
+
+    /// Whether the real path `path` lies in a root and in no credential store, in any letter
+    /// case, with no name below that root that the sandbox hides.
+    fn hold(&self, path: &Path) -> bool {
+        let folded = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let Ok(hidden) = Regex::new(&format!("(?i){}", hidden_pattern())) else {
+            return false;
+        };
+        self.open.iter().any(|top| {
+            path.strip_prefix(top).is_ok_and(|rest| {
+                !rest
+                    .iter()
+                    .any(|name| hidden.is_match(&name.to_string_lossy()))
+            })
+        }) && !self
+            .stores
+            .iter()
+            .any(|store| folded(path).starts_with(folded(store)))
+    }
+}
+
 /// A call whose every command is a known read.
 pub(crate) struct Reads {
     /// The directories it may run git in.
     pub(crate) git_dirs: Vec<PathBuf>,
-    /// Whether every file it names lies in the worktree or is a handoff of the worker's own.
+    /// Whether every file it names lies in the worktree or a read root, or is a handoff of the
+    /// worker's own.
     pub(crate) contained: bool,
 }
 
 /// The call as known reads, run from `cwd` in the worktree `root` by `worker`, whose handoffs
-/// are in the state directory `work`.
+/// are in the state directory `work`. No git command and no `ls` with an unlisted option reads in `roots`.
 pub(crate) fn known_reads(
     command: &str,
     cwd: &str,
     root: &str,
+    roots: &Roots,
     work: Option<&Path>,
     worker: &str,
 ) -> Option<Reads> {
-    let commands = parse(command).filter(|commands| !commands.is_empty())?;
+    let (written, inner) = substitutions(&loops(command)?)?;
+    let commands = parse(&written).filter(|commands| !commands.is_empty())?;
     let mut dir = PathBuf::from(cwd);
     // Every directory the shell may be in: a `cd` in a pipe, after `&&` or `||`, or one that
     // fails, leaves it where it was, so each one adds to the list.
     let mut dirs = vec![dir.clone()];
     let mut git_dirs = Vec::new();
     let mut contained = true;
-    commands
-        .iter()
-        .all(|command| {
-            let words: Vec<&str> = command.iter().map(String::as_str).collect();
-            if let ["cd", target] = words.as_slice() {
-                // bash searches CDPATH, and zsh cdpath, for a target that starts with neither
-                // `/` nor `./`, and a shell can set either where this hook cannot see it.
-                let unsearched = target.starts_with('/') || target.starts_with("./");
-                // The shell drops a `..` from the text before it follows links, so a target
-                // with one could resolve here to another directory than it enters.
-                let plain = unsearched
-                    && !Path::new(target)
-                        .components()
-                        .any(|part| part == Component::ParentDir);
-                let entered = inside(&dir, target, root).filter(|path| plain && path.is_dir());
-                let Some(entered) = entered else {
+    let mut judged = 0;
+    let all_read = commands.iter().all(|command| {
+        let words: Vec<&str> = command.iter().map(String::as_str).collect();
+        let marks: Vec<usize> = words.iter().flat_map(|word| marked(word)).collect();
+        if !marks.is_empty() {
+            // Each `$(...)` is text for `echo` or `printf` to print, never its format, and
+            // a known read of its own wherever the shell may run it.
+            let format = if words.get(1) == Some(&"--") { 2 } else { 1 };
+            let format_is_text = marked(words.get(format).unwrap_or(&"")).is_empty();
+            let prints = match words.first() {
+                Some(&"echo") => true,
+                Some(&"printf") => format_is_text,
+                _ => false,
+            };
+            if !prints || !marked(words[0]).is_empty() {
+                return false;
+            }
+            for at in marks {
+                judged += 1;
+                let Some(text) = inner.get(at) else {
                     return false;
                 };
-                dir = entered;
                 for from in dirs.clone() {
-                    if from.join(target).is_dir() {
-                        let Some(path) = inside(&from, target, root) else {
-                            return false;
-                        };
-                        if !dirs.contains(&path) {
-                            dirs.push(path);
+                    let Some(reads) = from
+                        .to_str()
+                        .and_then(|from| known_reads(text, from, root, roots, work, worker))
+                    else {
+                        return false;
+                    };
+                    if !reads.contained {
+                        return false;
+                    }
+                    for at in reads.git_dirs {
+                        if !git_dirs.contains(&at) {
+                            git_dirs.push(at);
                         }
                     }
                 }
-                return true;
             }
-            if words.first() == Some(&"git") {
-                for at in &dirs {
-                    if !git_dirs.contains(at) {
-                        git_dirs.push(at.clone());
+        }
+        if let ["cd", target] = words.as_slice() {
+            // bash searches CDPATH, and zsh cdpath, for a target that starts with neither
+            // `/` nor `./`, and a shell can set either where this hook cannot see it.
+            let unsearched = target.starts_with('/') || target.starts_with("./");
+            // The shell drops a `..` from the text before it follows links, so a target
+            // with one could resolve here to another directory than it enters.
+            let plain = unsearched
+                && !Path::new(target)
+                    .components()
+                    .any(|part| part == Component::ParentDir);
+            let entered = inside(&dir, target, root).filter(|path| plain && path.is_dir());
+            let Some(entered) = entered else {
+                return false;
+            };
+            dir = entered;
+            for from in dirs.clone() {
+                if from.join(target).is_dir() {
+                    let Some(path) = inside(&from, target, root) else {
+                        return false;
+                    };
+                    if !dirs.contains(&path) {
+                        dirs.push(path);
                     }
                 }
             }
-            // git opens some option values from the top of the checkout, not from where it runs.
-            let top = (words.first() == Some(&"git")).then(|| PathBuf::from(root));
-            contained &= !searches(&words)
-                && file_operands(&words).iter().all(|(word, whole)| {
-                    dirs.iter().chain(&top).all(|at| {
-                        let path = at.join(word);
-                        !(*whole && path.is_dir()) && readable(&path, root, work, worker)
-                    })
-                });
-            read_only(&words)
-        })
-        .then_some(Reads {
-            git_dirs,
-            contained,
-        })
+            return true;
+        }
+        if words.first() == Some(&"git") {
+            for at in &dirs {
+                if !git_dirs.contains(at) {
+                    git_dirs.push(at.clone());
+                }
+            }
+        }
+        // git opens some option values from the top of the checkout, not from where it runs.
+        let top = (words.first() == Some(&"git")).then(|| PathBuf::from(root));
+        // Given two directories outside the checkout, git prints every file in them.
+        let roots = (top.is_none() && lists_named_only(&words)).then_some(roots);
+        contained &= !searches(&words)
+            && file_operands(&words).iter().all(|(word, whole)| {
+                dirs.iter().chain(&top).all(|at| {
+                    let path = at.join(word);
+                    !(*whole && path.is_dir()) && readable(&path, root, roots, work, worker)
+                })
+            });
+        read_only(&words)
+    });
+    // Every marker stands in a command that was judged.
+    (all_read && judged == inner.len()).then_some(Reads {
+        git_dirs,
+        contained,
+    })
 }
 
 /// Whether the command goes looking for files to read: a recursive grep, or a git search or
@@ -196,6 +311,38 @@ fn searches(command: &[&str]) -> bool {
     }
 }
 
+/// Whether the command lists only what its words name. An `ls` does when every option is one
+/// that neither walks down a directory nor follows a link: `ls` is often an alias of eza or
+/// lsd, whose `-R`, `-L`, `-T` and `--tree` list names that no word gives.
+fn lists_named_only(command: &[&str]) -> bool {
+    const LONG: [&str; 20] = [
+        "all",
+        "almost-all",
+        "author",
+        "classify",
+        "color",
+        "directory",
+        "file-type",
+        "format",
+        "group-directories-first",
+        "human-readable",
+        "inode",
+        "kibibytes",
+        "literal",
+        "no-group",
+        "numeric-uid-gid",
+        "quote-name",
+        "reverse",
+        "si",
+        "size",
+        "sort",
+    ];
+    match command {
+        ["ls", args @ ..] => listed_options(args, "1AaBbCcdFfGgHhiklmnopqrSstUuvx", "", &LONG),
+        _ => true,
+    }
+}
+
 /// The words of a command that it could open as a file, the value of a `--name=value` option
 /// included, each marked when a directory there would be read through.
 fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
@@ -215,8 +362,18 @@ fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
         .iter()
         .filter_map(|arg| Some(arg.strip_prefix("--")?.split_once('=')?.1));
     let through = matches!(program, "diff" | "grep" | "egrep" | "fgrep");
+    // The script of a sed or awk is text, which a `/` in it would make a path.
+    let script = matches!(program, "sed" | "awk")
+        .then(|| script_of(args))
+        .flatten();
+    let mut skipped = false;
     args.iter()
         .copied()
+        .filter(|arg| {
+            let is_script = !skipped && Some(*arg) == script;
+            skipped |= is_script;
+            !is_script
+        })
         .chain(values)
         .map(|word| (word, through))
         // With no file, a grep that does not recurse reads its input.
@@ -255,10 +412,17 @@ fn same_to_all(path: &Path) -> bool {
     true
 }
 
-/// Whether what `path` names, after links, lies in the worktree `root` or is a handoff of
-/// `worker`, and is no file with a second hard link, which could be any file of the user's. A
-/// path that names nothing is judged by the deepest part of it that exists.
-fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool {
+/// Whether what `path` names, after links, lies in the worktree `root` or in `roots`, or is a
+/// handoff of `worker`, and is no file with a second hard link, which could be any file of the
+/// user's. A path that names nothing is judged by the deepest part of it that exists, and lies
+/// in no root: what appears there later can be a name `hold` refuses.
+fn readable(
+    path: &Path,
+    root: &str,
+    roots: Option<&Roots>,
+    work: Option<&Path>,
+    worker: &str,
+) -> bool {
     let Some(found) = path.ancestors().find(|at| at.symlink_metadata().is_ok()) else {
         return false;
     };
@@ -280,7 +444,8 @@ fn readable(path: &Path, root: &str, work: Option<&Path>, worker: &str) -> bool 
     let linked = real
         .metadata()
         .map_or(true, |meta| !meta.is_dir() && meta.nlink() > 1);
-    same_to_all(path) && !climbs && !linked && (inside || found == path && own())
+    let shared = || roots.is_some_and(|roots| roots.hold(&real));
+    same_to_all(path) && !climbs && !linked && (inside || found == path && (shared() || own()))
 }
 
 /// Whether git, run in `dir`, reads the config of the session's own repository, takes the
@@ -383,6 +548,8 @@ pub(crate) fn read_only(command: &[&str]) -> bool {
         // --files0-from, by any prefix, takes the names of the files from another.
         "wc" => !args.iter().any(|arg| arg.starts_with("--f")),
         "jq" => jq_read(args),
+        "sed" => script_read(args, "nEr", SED),
+        "awk" => script_read(args, "", AWK),
         "git" => git_read(args),
         "sort" => sort_read(args),
         "uniq" => uniq_read(args),
@@ -409,6 +576,56 @@ fn listed_options(args: &[&str], flags: &str, valued: &str, long: &[&str]) -> bo
         let rest = cluster.trim_start_matches(|flag| flags.contains(flag));
         rest.is_empty() || rest.starts_with(|flag| valued.contains(flag))
     })
+}
+
+/// What a sed or awk script may be, to print and nothing else: an address (a line, `$`, or a
+/// regex of plain characters, with no bracket expression, whose `/` would end it for some seds
+/// and not for others) and `p`; a line or regex condition and `{print $N, ...}`. A script
+/// that can write, run or read another file (`w`, `r`, `e`, `system`, `getline`, a redirect or
+/// pipe) matches no part of this, and neither does anything the shell would expand.
+const SED: &str = r"^[ \t]*(?:ADDR(?:[ \t]*,[ \t]*ADDR)?)?[ \t]*p(?:[ \t]*;[ \t]*(?:ADDR(?:[ \t]*,[ \t]*ADDR)?)?[ \t]*p)*[ \t]*;?[ \t]*$";
+const AWK: &str = r"^[ \t]*(?:COND)?[ \t]*(?:\{[ \t]*print(?:[ \t]+FIELD(?:[ \t]*,[ \t]*FIELD)*)?[ \t]*;?[ \t]*\})?[ \t]*$";
+
+/// Whether the words of a sed or awk call are a print-only script and files: its options are
+/// the short flags in `flags` (sed must hold `-n`; awk takes `-F` and one of `,:;|`), no other.
+fn script_read(args: &[&str], flags: &str, shape: &str) -> bool {
+    let Some(script) = script_of(args) else {
+        return false;
+    };
+    let regex = r"[A-Za-z0-9 _.*+?^$|():@%=<>,-]+";
+    let addr = format!(r"(?:[0-9]+|\$|/{regex}/)");
+    let cond = format!(r"(?:NR[ \t]*(?:==|!=|<=|>=|<|>)[ \t]*[0-9]+|/{regex}/)");
+    let field = r"\$(?:[0-9]+|NF)";
+    let shape = shape
+        .replace("ADDR", &addr)
+        .replace("COND", &cond)
+        .replace("FIELD", field);
+    let sed = !flags.is_empty();
+    let options = args.iter().filter(|arg| is_option(arg));
+    let listed = options.clone().all(|arg| {
+        if sed {
+            let cluster = &arg[1..];
+            cluster.chars().all(|flag| flags.contains(flag))
+        } else {
+            arg.len() == 3 && arg.starts_with("-F") && ",:;|".contains(&arg[2..])
+        }
+    });
+    // A sed that prints each line twice, or one whose `-n` is no flag, is no print-only read.
+    let quiet = !sed || options.clone().any(|arg| arg[1..].contains('n'));
+    quiet
+        && listed
+        && !script.trim().is_empty()
+        && Regex::new(&shape).is_ok_and(|shape| shape.is_match(script))
+}
+
+/// Whether a word is an option: it starts with `-` and is no lone `-`, the name of the input.
+fn is_option(arg: &str) -> bool {
+    arg.starts_with('-') && arg != "-"
+}
+
+/// The script of a sed or awk call: its first word that is no option, and the files follow.
+fn script_of<'a>(args: &[&'a str]) -> Option<&'a str> {
+    args.iter().find(|arg| !is_option(arg)).copied()
 }
 
 fn git_read(mut rest: &[&str]) -> bool {

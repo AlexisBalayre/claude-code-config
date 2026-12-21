@@ -1,0 +1,9 @@
+<!-- claude-review-summary -->
+<!-- review-round:{"sha":"abcdef1234567890abcdef1234567890abcdef12","round":1,"at":"2026-10-29T10:00:00Z"} -->
+## Claude code review
+
+<!-- full-pass -->
+No issues found.
+
+<sub>Round 1 on `abcdef1` · [review run](https://example.test/run)</sub>
+<!-- /full-pass -->

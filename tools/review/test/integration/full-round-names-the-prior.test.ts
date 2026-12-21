@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
 /** The preflight's outputs for a PR at `trigger`, whose parent head has a record when `recorded`. */
-function preflight(comment: string, trigger = "comment", recorded = true) {
+function preflight(comment: string, trigger = "comment", recorded = true, file = "app.txt") {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const repo = mkdtempSync(join(tmpdir(), "preflight-repo-"));
   const git = (...args: string[]) =>
@@ -16,8 +16,8 @@ function preflight(comment: string, trigger = "comment", recorded = true) {
       encoding: "utf8",
     }).trim();
   const commit = (content: string) => {
-    writeFileSync(join(repo, "app.txt"), content);
-    git("add", "app.txt");
+    writeFileSync(join(repo, file), content);
+    git("add", file);
     git("commit", "-q", "-m", "c");
     return git("rev-parse", "HEAD");
   };
@@ -83,6 +83,11 @@ describe("the preflight's Mode line", () => {
 
   it("reads the generated paths from the base branch's profile", () => {
     expect(preflight("@claude review full")).toContain("skipped_line=Skipped files: app.txt\n");
+  });
+
+  it("types the delta for the reviewers' tiers", () => {
+    expect(preflight("@claude review full")).toContain("diff_type=mixed\n");
+    expect(preflight("@claude review full", "comment", true, "notes.md")).toContain("diff_type=docs-only\n");
   });
 
   it("resolves a push with no record without waiting for one", () => {

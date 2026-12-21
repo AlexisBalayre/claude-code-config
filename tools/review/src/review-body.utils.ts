@@ -216,7 +216,7 @@ export function bodyLines(
 
   const lines: string[] = [];
   if (anchoredCount > 0) {
-    lines.push(`${plural(anchoredCount, "important finding")} on the diff below.`);
+    lines.push(`${plural(anchoredCount, "important finding")} on the diff.`);
   }
   if (unanchored.length > 0) {
     if (lines.length > 0) lines.push("");

@@ -114,6 +114,8 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             {
                 None
             }
+            // Pages and the worker templates the binary reads: Claude Code loads neither.
+            ["docs", .., file] if plugin == "guards" && file.ends_with(".md") => None,
             ["skills", name, _, ..] => Some(("skills", name, parts[2..] == ["SKILL.md"])),
             ["agents", file] if file.ends_with(".md") => {
                 Some(("agents", file.trim_end_matches(".md"), true))

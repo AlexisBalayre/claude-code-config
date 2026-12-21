@@ -47,13 +47,14 @@ fn add_worktree(fixture: &LeadRepo, name: &str) {
 fn prints_a_ready_pr_as_one_row() {
     let fixture = LeadRepo::new("board-row");
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
-    // A watch that beat just now: the board adds no WATCH line.
+    // A watch that beat just now, on a one-day cycle so that a slow run cannot age it past
+    // three cycles: the board adds no WATCH line.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     write(
         &fixture.tmp.path().join("work/watch.beat"),
-        &format!("{now}\n"),
+        &format!("{now} 86400\n"),
     );
     let out = fixture.board(&[]);
     let trunk = git_stdout(&fixture.repo, &["rev-parse", "--short=7", "main"]);
@@ -358,6 +359,28 @@ fn shows_a_pr_with_no_review() {
         "{row}"
     );
     assert!(!row.contains("REVIEW UNSEEN"), "{row}");
+}
+
+#[test]
+fn counts_the_round_a_summary_comment_records_beside_the_headed_reviews() {
+    let fixture = LeadRepo::new("board-summary");
+    let mut pr = ready_pr(1, &fixture.head);
+    pr["reviews"] = json!([review("2026-10-29T08:00:00Z", OLD)]);
+    let mut state = head_state("SUCCESS", "no blocking issues", &[]);
+    state["data"]["repository"]["pullRequest"]["comments"] = json!({"nodes": [{
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": null,
+        "body": format!(
+            "<!-- claude-review-summary -->\n<!-- review-round:{{\"sha\":\"{}\",\"round\":2,\"at\":\"2026-10-29T10:00:00Z\"}} -->",
+            fixture.head
+        ),
+    }]});
+    // Under 100 comments, both ends of the list hold the summary.
+    state["data"]["repository"]["pullRequest"]["opening"] =
+        state["data"]["repository"]["pullRequest"]["comments"].clone();
+    fixture.serve(&[pr], &state);
+    let row = fixture.row("#1 ");
+    assert!(row.contains("| review r3, 0 important |"), "{row}");
 }
 
 #[test]

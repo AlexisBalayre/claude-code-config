@@ -180,6 +180,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 | `memory-lint [<dir>]` | none (run by hand) | Check the auto-memory directory: the `MEMORY.md` budget and links, each memory file listed once, its frontmatter and `[[name]]` links; exits 1 on an error, 0 on warnings alone, 2 when it cannot run. Pass `<dir>` when `autoMemoryDirectory` moves it |
 | `rule-audit [--dir <transcripts>]` | none (run by hand) | Count, from local transcripts, the calls that broke or tried to break a rule, with the session ids; prints no command, path or message |
 | `cost-retro [--dir <transcripts>] [--prices <file>]` | none (run by hand) | Price, from local transcripts, what sessions cost per month and per PR, by session and model, with cache reads apart and a compaction count; prints no command, path or message |
+| `scheduled-run --state <dir> --prompt <file> --snapshot <program> --max-budget-usd <usd>` | none (run by hand or a scheduler) | Run one headless, read-only `claude -p` job over the time since its last accepted run; the window moves only when the output passes its checks ([`scheduled-run`](../plugins/guards/docs/commands/scheduled-run.md)) |
 
 **Exit codes:**
 - `0` — success, continue

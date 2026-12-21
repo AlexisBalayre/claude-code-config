@@ -218,8 +218,6 @@ fn a_command_outside_the_known_reads_takes_the_grant_route() {
         "rm x",
         "ls && rm x",
         "rm x | cat",
-        "awk '{print}' a",
-        "sed -n 1p a",
         "python x.py",
         "python3 -c 'print(1)'",
         "bash x.sh",
@@ -745,6 +743,265 @@ fn a_read_of_a_file_outside_the_worktree_takes_the_grant_route() {
         let input = json!({"command": command});
         let verdict = reads.ask_as(&reads.lead.tmp.path().join("outside"), "Bash", input);
         assert!(!verdict.id().is_empty(), "{command}: {}", verdict.message);
+    }
+}
+
+/// Hold a worker whose main checkout sets `WORKER_READ_ROOTS`, with HOME at `home/` beside the
+/// worktree and `outside/`.
+struct Rooted(Reads);
+
+impl Rooted {
+    /// `value` is given the real path of the directory that holds them all.
+    fn new(test: &str, value: impl Fn(&str) -> String) -> Rooted {
+        let reads = Reads::new(test);
+        let tmp = reads.lead.tmp.path().canonicalize().expect("real tmp");
+        let value = value(&tmp.display().to_string());
+        let line = format!("WORKER_READ_ROOTS=\"{value}\"\n");
+        write(&reads.repo.join(".claude/project.env"), &line);
+        Rooted(reads)
+    }
+
+    /// Ask about `command`, with `{tmp}` standing for the directory that holds them all.
+    fn ask(&self, command: &str) -> Verdict {
+        self.ask_env(command, &[])
+    }
+
+    fn ask_env(&self, command: &str, envs: &[(&str, &str)]) -> Verdict {
+        let tmp = self.0.lead.tmp.path();
+        let real = |text: &str| text.replace("{tmp}", &tmp.display().to_string());
+        let input = json!({"command": real(command)});
+        let payload = json!({"cwd": self.0.repo, "tool_name": "Bash", "tool_input": input});
+        let mut hook = self.0.lead.hook(WORKER);
+        // In the repository, where a relative root would name a directory beside it.
+        hook.current_dir(&self.0.repo)
+            .env("CLAUDE_PROJECT_DIR", &self.0.repo)
+            .env("AGENT_GIT_COMMON_DIR", self.0.repo.join(".git"))
+            .env("HOME", tmp.join("home"))
+            .envs(envs.iter().map(|(name, value)| (name, real(value))));
+        verdict(&run(&mut hook, &payload.to_string()))
+    }
+
+    fn write(&self, path: &str) {
+        write(&self.0.lead.tmp.path().join(path), "k\n");
+    }
+
+    fn assert_allowed(&self, commands: &[&str]) {
+        for command in commands {
+            let verdict = self.ask(command);
+            assert_eq!(
+                verdict.behavior, "allow",
+                "command: {command:?}: {}",
+                verdict.message
+            );
+        }
+        assert_eq!(self.0.lead.requests(), 0);
+    }
+
+    fn assert_grant_route(&self, commands: &[&str]) {
+        for command in commands {
+            let verdict = self.ask(command);
+            assert!(
+                !verdict.id().is_empty(),
+                "command: {command:?}: want a request, got {} {}",
+                verdict.behavior,
+                verdict.message
+            );
+        }
+    }
+}
+
+#[test]
+fn a_read_of_a_file_in_a_read_root_is_allowed() {
+    let rooted = Rooted::new("wpk-roots", |tmp| format!("{tmp}/outside ~/shared"));
+    rooted.write("home/shared/c.rs");
+    rooted.assert_allowed(&[
+        "cat {tmp}/outside/b.rs",
+        "cat ../outside/b.rs",
+        "cat away/b.rs",
+        "grep -n main {tmp}/outside/b.rs src/a.rs",
+        "head -1 {tmp}/home/shared/c.rs | wc -c",
+        "ls {tmp}/outside",
+        "ls -lr --reverse {tmp}/outside",
+        "ls -- {tmp}/outside",
+        // Only an `ls` has its options judged: another program may carry a -R or -L.
+        "grep -L k {tmp}/outside/b.rs",
+        "ls -RL src",
+        "diff src/a.rs {tmp}/outside/b.rs",
+    ]);
+}
+
+#[test]
+fn a_read_beside_or_out_of_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-out", |tmp| format!("{tmp}/outside"));
+    rooted.write("outside-2/b.rs");
+    rooted.write("elsewhere/x");
+    rooted.write("outside/two");
+    let tmp = rooted.0.lead.tmp.path();
+    std::os::unix::fs::symlink("../elsewhere/x", tmp.join("outside/out")).expect("link out");
+    std::fs::hard_link(tmp.join("outside/two"), tmp.join("outside/one")).expect("hard link");
+    rooted.assert_grant_route(&[
+        "cat {tmp}/outside-2/b.rs",
+        "cat {tmp}/elsewhere/x",
+        "cat {tmp}/outside/out",
+        "cat {tmp}/outside/../elsewhere/x",
+        "cat {tmp}/outside/one",
+        // What appears there later can be a name the hook refuses.
+        "cat {tmp}/outside/missing.rs",
+        "tail -F {tmp}/outside/.env",
+        // These list names that no word gives, hidden ones and those behind a link.
+        "ls -R {tmp}/outside",
+        "ls -laL {tmp}/outside",
+        "ls --recurs {tmp}/outside",
+        "ls --dereference away",
+        // An alias of eza or lsd walks with these.
+        "ls --tree {tmp}/outside",
+        "ls -T {tmp}/outside",
+        "ls --level=2 {tmp}/outside",
+        "diff {tmp}/outside {tmp}/outside",
+        "grep -r k {tmp}/outside",
+        "cd {tmp}/outside && cat b.rs",
+        "git diff {tmp}/outside/b.rs src/a.rs",
+        "git diff --no-index {tmp}/outside/b.rs src/a.rs",
+        "rm {tmp}/outside/b.rs",
+    ]);
+}
+
+#[test]
+fn a_name_the_sandbox_hides_in_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-hidden", |tmp| format!("{tmp}/outside"));
+    let names = [
+        "outside/.env",
+        "outside/deep/.ENV.local",
+        "outside/credentials.json",
+        "outside/deep/Credentials/key",
+        "outside/deep/secrets.prod.env",
+    ];
+    names.iter().for_each(|name| rooted.write(name));
+    let tmp = rooted.0.lead.tmp.path();
+    std::os::unix::fs::symlink(".env", tmp.join("outside/plain")).expect("link to it");
+    for name in names.iter().chain(&["outside/plain"]) {
+        rooted.assert_grant_route(&[&format!("cat {{tmp}}/{name}")]);
+    }
+}
+
+#[test]
+fn a_credential_store_under_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-stores", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/.ssh/id_ed25519");
+    rooted.write("home/.docker/config.json");
+    rooted.assert_allowed(&["cat {tmp}/home/notes"]);
+    rooted.assert_grant_route(&[
+        "cat {tmp}/home/.ssh/id_ed25519",
+        "cat {tmp}/home/.docker/config.json",
+    ]);
+    // Another directory where the filesystem tells case apart, the store itself where not.
+    rooted.write("home/.SSH/id_ed25519");
+    rooted.assert_grant_route(&["cat {tmp}/home/.SSH/id_ed25519"]);
+}
+
+#[test]
+fn the_mcp_config_file_under_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-mcp", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/tokens.json");
+    let link = rooted.0.lead.tmp.path().join("home/mcp.json");
+    std::os::unix::fs::symlink("tokens.json", link).expect("link the config");
+    // From the main checkout, as the launch reads it.
+    let file = [("WORKER_MCP_CONFIG", "../home/mcp.json")];
+    let ask = |command| rooted.ask_env(command, &file);
+    assert_eq!(ask("cat {tmp}/home/notes").behavior, "allow");
+    for command in ["cat {tmp}/home/mcp.json", "cat {tmp}/home/tokens.json"] {
+        assert!(!ask(command).id().is_empty(), "{command}");
+    }
+    // With no main checkout to name it from, no root opens.
+    let lost = [("AGENT_GIT_COMMON_DIR", "")];
+    assert!(!rooted
+        .ask_env("cat {tmp}/home/notes", &lost)
+        .id()
+        .is_empty());
+}
+
+#[test]
+fn a_root_that_holds_the_launch_files_refuses_them_and_nothing_else() {
+    let rooted = Rooted::new("wpk-roots-launch", |tmp| tmp.into());
+    for name in [
+        "other/notes",
+        "other/mcp.json",
+        "state/private/names",
+        "state/launch/w.mcp.json",
+    ] {
+        rooted.write(name);
+    }
+    // `other/` is the main checkout, which holds no worktree of the worker's.
+    let main = ("AGENT_GIT_COMMON_DIR", "{tmp}/other/.git");
+    let ask = |command, key: &str| {
+        let mcp = ("WORKER_MCP_CONFIG", key);
+        rooted.ask_env(command, &[main, mcp])
+    };
+    // With no config file named, or inline JSON, the checkout itself is no store.
+    for key in ["", r#"{"mcpServers":{}}"#] {
+        assert_eq!(ask("cat {tmp}/other/notes", key).behavior, "allow", "{key}");
+        assert_eq!(
+            ask("cat {tmp}/other/mcp.json", key).behavior,
+            "allow",
+            "{key}"
+        );
+    }
+    // The config file, named from the main checkout, and what the launch keeps in the state.
+    assert_eq!(ask("cat {tmp}/other/notes", "mcp.json").behavior, "allow");
+    for command in [
+        "cat {tmp}/other/mcp.json",
+        "cat {tmp}/state/private/names",
+        "cat {tmp}/state/launch/w.mcp.json",
+        "ls {tmp}/state/launch",
+    ] {
+        assert!(!ask(command, "mcp.json").id().is_empty(), "{command}");
+    }
+}
+
+#[test]
+fn a_store_the_environment_moves_into_a_read_root_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-moved", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/gpg/key");
+    let moved = [("GNUPGHOME", "{tmp}/home/gpg")];
+    let ask = |command, envs: &[_]| rooted.ask_env(command, envs);
+    assert_eq!(ask("cat {tmp}/home/notes", &moved).behavior, "allow");
+    assert!(!ask("cat {tmp}/home/gpg/key", &moved).id().is_empty());
+    // A relative one cannot be listed, so no root opens.
+    let unlisted = [("GNUPGHOME", "gpg")];
+    assert!(!ask("cat {tmp}/home/notes", &unlisted).id().is_empty());
+}
+
+#[test]
+fn a_path_the_project_reopens_to_the_sandbox_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-reopened", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/.vault-token");
+    let reopen = |reopened: &str| {
+        let env = rooted.0.repo.join(".claude/project.env");
+        let lines = format!("WORKER_READ_ROOTS=\"~/\"\nWORKER_ALLOWED_READS=\"{reopened}\"\n");
+        write(&env, &lines);
+    };
+    reopen("~/.vault-token");
+    rooted.assert_allowed(&["cat {tmp}/home/notes"]);
+    rooted.assert_grant_route(&["cat {tmp}/home/.vault-token"]);
+    // Neither names a path to refuse, so no root opens.
+    for reopened in ["~/.vault-*", "secrets/token"] {
+        reopen(reopened);
+        rooted.assert_grant_route(&["cat {tmp}/home/notes"]);
+    }
+}
+
+#[test]
+fn an_unset_relative_or_missing_read_root_opens_nothing() {
+    for (test, value) in [
+        ("wpk-roots-unset", ""),
+        ("wpk-roots-relative", "../outside outside"),
+        ("wpk-roots-missing", "/nowhere-to-be-found ~"),
+    ] {
+        Rooted::new(test, |_| value.into()).assert_grant_route(&["cat {tmp}/outside/b.rs"]);
     }
 }
 

@@ -1,7 +1,8 @@
 use crate::common::{agent_work, append_inbox, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
 use crate::unreviewed_script::{reviewed_skill, unreviewed_script};
-use crate::worker_reads::{known_reads, own_repository, read_only, status_append};
+use crate::worker_expand::loops;
+use crate::worker_reads::{known_reads, own_repository, read_only, status_append, Roots};
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -738,7 +739,8 @@ pub fn run_secrets() {
         secrets_deny("fish with inline code, which no text match reads", true);
         return;
     }
-    let issue_write = issue_write(split);
+    let worker = worker_from_env();
+    let issue_write = issue_write(split, worker.as_deref().and_then(issue_of));
     let unreadable = ["`", "$", "-exec", "\r"]
         .iter()
         .any(|text| command.contains(text) || decoded.contains(text))
@@ -898,24 +900,37 @@ pub fn run_secrets() {
         // Auto-allow runs a sandboxed `gh` with no dialog, so `run` alone would never see it.
         let tool = Config::load_main(project_dir()).get("WORKER_TRACKER_TOOL");
         if !tool.trim().is_empty() {
-            let head = "a write to a GitHub issue, while the worker's ticket is in another tracker";
+            let head = "a call that can write a GitHub issue, while the worker's ticket is in another tracker";
             pre_tool_use("ask", &named(head, &segment));
         }
     }
 }
 
-/// The `gh issue comment` or `gh issue edit` call the words hold, with options anywhere before
-/// the verb. It catches accidents: code a wrapper is handed in quotes is one word and goes unread.
-fn issue_write(words: &[String]) -> Option<String> {
+/// The `gh` call the words hold that can write a GitHub issue: a writing `gh issue` verb, or a
+/// `gh api` call of any method on `issues/<issue>`, with options anywhere before either. It
+/// catches accidents: a GraphQL or comment id names no issue number, and code a wrapper is handed
+/// in quotes is one word, which `push-gate` asks on.
+fn issue_write(words: &[String], issue: Option<&str>) -> Option<String> {
+    const VERBS: [&str; 11] = [
+        "close", "comment", "delete", "develop", "edit", "lock", "pin", "reopen", "transfer",
+        "unlock", "unpin",
+    ];
+    let own = issue.map(|issue| pattern(&format!(r"issues/{issue}\b")));
     let separator = |word: &String| matches!(word.as_str(), "|" | "||" | "&&" | ";" | "&");
     words.split(separator).find_map(|command| {
         let at = command
             .iter()
             .position(|word| basename(word).eq_ignore_ascii_case("gh"))?;
-        let mut rest = command[at + 1..].iter();
-        rest.find(|word| *word == "issue")?;
-        rest.any(|word| word == "comment" || word == "edit")
-            .then(|| command.join(" "))
+        let rest = &command[at + 1..];
+        let after = |group: &str| {
+            let at = rest.iter().position(|word| word == group);
+            at.map_or(&[][..], |at| &rest[at + 1..]).iter()
+        };
+        let verb = after("issue").any(|word| VERBS.contains(&word.as_str()));
+        let path = own
+            .as_ref()
+            .is_some_and(|own| after("api").any(|word| own.is_match(word)));
+        (verb || path).then(|| command.join(" "))
     })
 }
 
@@ -1141,7 +1156,8 @@ pub fn run() {
     // refused whatever it does.
     let root = project_dir();
     let work = agent_work(project_dir());
-    let reads = known_reads(command, cwd, &root, work.as_deref(), &worker);
+    let roots = Roots::new(&config, work.as_deref());
+    let reads = known_reads(command, cwd, &root, &roots, work.as_deref(), &worker);
     // A file tool runs no command, so only its path can aim it at the settings.
     let reads_only = tool != "Bash" || reads.is_some();
     let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
@@ -1243,11 +1259,15 @@ pub fn run() {
     }
 
     // A call of known reads changes no file, so the worker needs no one's go for it. One that
-    // names the settings still does, as does one that names a file outside the worktree and the
-    // worker's handoffs (a key or a token it could then post) or a git read outside the
+    // names the settings still does, as does one that names a file outside the worktree, the read
+    // roots and the worker's handoffs (a key or a token it could then post) or a git read outside the
     // session's own repository.
+    // A `for` loop can spell the name from its list and its body, so the text it expands to is
+    // checked too.
+    let looped = loops(command).unwrap_or_default().replace('\n', ";");
     if sandboxed
         && !names_settings(&format!("{cwd} {flat}"))
+        && !names_settings(&format!("{cwd} {looped}"))
         && reads.is_some_and(|reads| {
             reads.contained && reads.git_dirs.iter().all(|dir| own_repository(dir, &root))
         })
