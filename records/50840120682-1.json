@@ -1,0 +1,252 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T16:07:17.330Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50840120682",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50840120682",
+  "actor": "AlexisBalayre",
+  "commit_sha": "38951fceb8938c2174e014d3eab68f987ec07a5a",
+  "source": "pr",
+  "pr_number": 482,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "setup.sh",
+      "line": "237",
+      "description": "`--plugins` ignores a failed `claude plugin marketplace add \"mattpocock/skills#$ref\" || true`. If a marketplace named `mattpocock` already exists, the tag pin is skipped without a word, and `claude plugin install mattpocock-skills@mattpocock` installs whatever commit that existing marketplace tracks.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "168",
+      "description": "Moving review-retro into plugins/review/ puts the retro's own skill inside the CI retro's edit allowlist, so a run driven by untrusted PR comments can now rewrite its own skill and the skill's allowed-tools grant.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "12",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "never-small-plugin-list",
+      "description": "NEVER_SMALL lists plugin folders one by one (guards|lead-board|review), so files this PR moves into plugins/core and the new plugins/engineering, and .claude-plugin/, lose the small-PR skip's always-review protection; a closed rule covering every plugins/ folder and .claude-plugin/ would fix it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "238",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "setup-marketplace-source-unchecked",
+      "description": "The post-add check compares only the registered ref of the `mattpocock` marketplace, not its source repo, so a same-named marketplace from a fork at a same-named tag passes; the line-range sed on `list --json` also takes the last ref on a single-line output.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/unreviewed_script.rs",
+      "line": "130",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "workers-lose-skill-auto-allow",
+      "description": "`reviewed_skill` auto-allows only plain names under `.claude/skills/`, so after the move every repository skill is plugin-namespaced and a worker's call to `guards:ci-and-agent-config` or `engineering:house-writing-rules` now waits on a lead grant; no test covers it and the docs do not say so beyond the PR's declared merge danger.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "84",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "lead-no-double-load-check",
+      "description": "The lead always passes `--plugin-dir <guards>` without the wires-the-guards check the worker path does, so a downstream that template-syncs keeps its settings.json hooks block and may load every guards hook twice in the lead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/test-the-hooks-crate.md",
+      "line": "25",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-doc-path",
+      "description": "The doc says `src/push_gate.rs` reads `CARGO_MANIFEST_DIR/../../.claude/settings.json`, but that file no longer references it; its test reads plugins/guards/hooks/hooks.json (carried from the prior round).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/README.md",
+      "line": "30",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-doc-claim",
+      "description": "The doc says `\"guards@claude-code-config\": false` turns every hook off \"except in a worker\", but `lead.rs` also passes plugins/guards as `--plugin-dir`, so a lead session keeps every guards hook too (carried from the prior round).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "82",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-skill-name",
+      "description": "README names the skill `/review-retro`, but after the move into the `review` plugin it runs as `/review:review-retro` (carried from the prior round).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/README.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-adr-index-claim",
+      "description": "The line says no ADRs ship with the template and the first real decision is `0001`, yet the PR adds ADRs 0001 to 0003 in the same directory (the sentence predates the PR but is now false beside it).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "151",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-assertion",
+      "description": "`each_guard_matches_the_tools_it_guards` re-checks `onFailure == \"block\"`, which `every_pretooluse_hook_blocks_on_failure` in settings.rs already pins for the same file; dropping that clause keeps the matcher check (-1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "233",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-claude-missing",
+      "description": "No test runs `--plugins` with no `claude` on PATH, so deleting the `command -v claude` guard passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "255",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-guard-hint-conditions",
+      "description": "Only the positive case of the \"No guard runs until the plugins are installed\" hint is tested; the `.git`-is-a-directory and guards-enabled conditions behind it are not pinned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "25-31",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-arg-loop",
+      "description": "The new argument loop has no test for an unknown argument (exit 2 with usage) or for `--shortcuts --plugins` together.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The change is 1770 lines across 57 files, past the size gate, but correctness and security each ran as one instance, not two, and no instance carried the depth lens separately."
+    },
+    {
+      "component": "qa",
+      "description": "QA read only setup.sh and setup.rs; it did not cover worker_launch, check_plugins or the src test modules."
+    },
+    {
+      "component": "quality",
+      "description": "Quality did not verify plugin.json, the workflows, setup.sh --plugins or the other plugin READMEs against the code; a path-filtered `gh pr diff` was denied."
+    },
+    {
+      "component": "correctness",
+      "description": "Static review could not confirm how the claude CLI behaves: whether marketplace add accepts owner/repo#tag, the shape of `marketplace list --json`, whether identical hook commands run once, and whether --plugin-dir replaces an installed plugin."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.4796244,
+  "duration_ms": 466909,
+  "num_turns": 19,
+  "tokens": {
+    "input": 16,
+    "output": 11202,
+    "cache_read": 425019,
+    "cache_creation": 65074,
+    "total": 501311
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 54,
+      "output": 19357,
+      "cache_read": 737045,
+      "cache_creation": 156407,
+      "cost_usd": 0.7560110000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 176,
+      "output": 76069,
+      "cache_read": 7649472,
+      "cache_creation": 334327,
+      "cost_usd": 4.723613399999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git rev-parse HEAD; gh pr view 482 --json headRefOid -q .headRefOid 2>/dev/null; git log --oneline ad352fd..HEAD | head -20; git show refs/remotes/origin/ci/review-metrics:records/50818753958.json | p"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 482 -- .claude-plugin docs/adr/0003-install-matt-pococks-plugin-at-a-tag.md README.md plugins/guards/README.md plugins/guards/docs/README.md"
+    }
+  ]
+}
