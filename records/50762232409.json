@@ -1,0 +1,271 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T08:58:40.605Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50762232409",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50762232409",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8df9f1cc74877a2cf8dda1cfff52c48d7e026531",
+  "source": "pr",
+  "pr_number": 461,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/template_sync.rs",
+      "line": "18",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "template-sync-stranded-vendor-copy",
+      "description": "The first sync to this release runs the downstream project's old binary, whose HOME lacks plugins/guards/worker and plugins/lead-board, so those files land under vendor/claude-code-config/plugins/. Every later sync with the new binary moves those paths to the root, finds no root copy, prints `kept ... deleted: the template changed it` and never updates the vendor copy. The lookup then keeps reading that frozen vendor copy instead of the binary's newer built-in one: stale worker-settings.json, worker-prompt.md and lead board.",
+      "body": "**Root cause.** This PR changes `HOME` ([template_sync.rs:17-18](https://github.com/AlexisBalayre/claude-code-config/blob/8df9f1cc74877a2cf8dda1cfff52c48d7e026531/tools/hooks-rs/src/template_sync.rs#L17-L18)), which decides whether a template path lands at the root or under `vendor/`. Nothing moves a copy an earlier `HOME` already put under `vendor/`.\n\n**Trace (default empty `TEMPLATE_HOME`).**\n1. `template-sync.md` says to run `setup.sh` after a sync, so the sync that crosses this release runs the project's *old* binary, whose `HOME` lacks the two new folders.\n2. `placed()` sends `plugins/guards/worker/*` and `plugins/lead-board/*` to `vendor/claude-code-config/plugins/...` (\"added\"); the unedited `.claude/worker/*` and `.claude/mods/lead-board/*` are removed.\n3. `setup.sh` installs the new binary. `template()` finds `.claude/worker` gone and the root copy absent, so it reads the vendor copy. This works at first.\n4. The next release that changes one of these files: the new `placed()` gives home=true with the root as dest; `local()` is Absent and `base` is Some, so `apply()` (~401-404) prints `kept plugins/guards/worker/worker-settings.json deleted: the template changed it` and writes nothing. An unchanged file hits `old == next && home => continue` (~609). Nothing in `sync()` reads `VENDOR/<path>` for a home path, so the vendor copy is frozen for good.\n\n**Readers of the frozen copy** (it beats the binary's built-in copy in the lookup):\n- `tools/hooks-rs/src/worker_launch.rs` `template()` (~462-476), used for `worker-prompt.md` and `worker-settings.json`: workers launch with stale sandbox settings (`sandbox`, `permissions.deny`, network allowlist) and prompt; `bind()` (~489) for `workers.tmux.conf`.\n- `tools/hooks-rs/src/lead.rs:81` via `plugin_dirs.rs`: the lead loads the stale vendored board; a file a later release adds lands at the root, in a folder with no `plugin.json`, so the two copies drift.\n- `tools/hooks-rs/build.rs` (~19-22): a from-source build embeds the vendor copy; a project that git-ignores `vendor/` gets neither copy and the `expect` panics.\n- Docs that become false for migrated projects: `plugins/guards/docs/commands/worker-launch.md:19` and `plugins/lead-board/README.md:5`.\n\nThe PR body's Merge danger line says an old vendored copy \"is left unused\", but the base release had no vendored copy of these folders, so this is not the declared case. Tests miss it: `a_sync_updates_the_root_copy_of_the_worker_templates_and_the_board_in_place` starts with the root copies already in place.\n\nFix direction: in `sync()`, for a home path whose root copy is Absent while `VENDOR/<path>` exists, treat the vendor file as the local copy, merge and write at the root, and remove the vendor file (one-time move), plus a test laid out as the old binary leaves it.",
+      "suggestion": null
+    },
+    {
+      "file": ".claude/mods/lead-board/.gitignore",
+      "line": "1",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "leftover-untracked-generated-types",
+      "description": "The PR deletes .claude/mods/lead-board/.gitignore, the only rule ignoring `.claude-plugin/types/`. The engine writes that folder whenever the mod loads, and the root .gitignore has no rule for it. In every main checkout where `claude-hooks lead` loaded the old mod, trunk-update or template-sync removes the tracked files and leaves the generated types folder behind, now untracked.",
+      "body": "The ignore rule moved with the mod (the PR renames it unchanged to `plugins/lead-board/.gitignore`), but the generated output at the old path does not move. The base file reads `.claude-plugin/types/` under \"The engine writes the API types here when it loads the mod\"; `HEAD`'s root `.gitignore` has no rule for `.claude/mods`, and there is no `.claude/.gitignore`.\n\nAfter `trunk-update` or `template-sync` removes the tracked files, git leaves the non-empty `.claude/mods/lead-board/.claude-plugin/types/` behind, now untracked. Readers of that state:\n- `tools/hooks-rs/src/template_sync.rs` ~527-530: the clean-tree check (`--untracked-files=normal`) refuses the next sync with \"commit or remove your changes first\".\n- `tools/hooks-rs/src/verify.rs` ~18-26 (`clean()`): a plain `verify` in that checkout is refused.\n- `comment_pruner.rs` ~117-145, `quality_checks.rs` ~95 and `convention_spot_check.rs` ~76 list untracked files, so generated `.ts`/`.d.ts` reach the pruner, lint and spot checks in the lead's session.\n\nThis is reachable in this repo's own main checkout and any downstream project that synced the mod. Medium confidence: that the engine writes `types/` rests on the deleted `.gitignore` comment and `tsconfig.json` extending `./.claude-plugin/types/tsconfig.json`.\n\nFix direction: keep an ignore rule for `.claude/mods/lead-board/.claude-plugin/types/` in the root `.gitignore` until the follow-up PRs, or have the upgrade notes say to `rm -r .claude/mods/lead-board`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "72",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-input-outside-gate-paths",
+      "description": "The new test `the_quickstart_copies_the_plugins_the_crate_needs` reads the root README.md, but README.md is in neither verify.rs's `outside` pathspecs (~155-170) nor the Hooks workflow's `paths:` (.github/workflows/hooks-rs.yml), so a PR that only edits the README Quickstart `cp -R plugins/...` line skips the test written to catch that edit.",
+      "body": "Both lists exist to name what the crate's tests read outside `tools/hooks-rs` (their comments say the workflow's paths list the same). This PR adds a test at [guards_plugin.rs:72](https://github.com/AlexisBalayre/claude-code-config/blob/8df9f1cc74877a2cf8dda1cfff52c48d7e026531/tools/hooks-rs/tests/guards_plugin.rs#L72) that reads `README.md` but adds it to neither list.\n\n- `verify.rs` (~155-170): `git diff --quiet base HEAD -- tools/hooks-rs <outside...>` is clean for a README-only branch, so the crate tests are skipped and the tree is stamped green.\n- `.github/workflows/hooks-rs.yml`: no `paths:` entry or glob matches `README.md`, and `cargo test` runs in no other workflow (`TEST_CMD` is empty, so `quality.yml` runs none).\n- `every_file_the_crate_includes_from_outside_it_runs_its_gates` (`tests/verify.rs` ~421-439) scans only for `include_str!(`, so a runtime `read_to_string` of `README.md` escapes it.\n\nA README edit that breaks the Quickstart's `cp -R` line merges green and the next unrelated `tools/hooks-rs` PR goes red on it.\n\nFix direction: add `README.md` to `outside` in `verify.rs`, to `paths:` in `hooks-rs.yml`, and to the two comments listing what the tests read.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/sync-template-releases.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-moved-path-reference",
+      "description": "The link `../../.claude/hooks/commands/template-sync.md` points at a page this PR moved to plugins/guards/docs/commands/template-sync.md, so it no longer resolves.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "23",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-moved-path-reference",
+      "description": "Line 23 still links `../../.claude/hooks/commands/worker-permission.md`, which this PR moved to plugins/guards/docs/commands/worker-permission.md.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/skills/adapt-to-project/SKILL.md",
+      "line": "61",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-moved-path-reference",
+      "description": "It says to add checks to `.claude/spot-checks.tsv`, which the template no longer ships; it should say to create the file and point to plugins/guards/docs/commands/convention-spot-check.md for the format.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "245",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-moved-path-reference",
+      "description": "The 'Fine-tuning per project' row says to edit `.claude/spot-checks.tsv`, a file this PR deletes from the template; say 'create' it or name plugins/guards/docs/commands/convention-spot-check.md.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "81",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "silent-override-drop",
+      "description": "A downstream project that edited a file under .claude/mods/lead-board keeps it after the sync (`kept ...: the template removed it, and you changed it`), but `lead` no longer looks in .claude/mods, so that customization stops loading without a word and the plugins/ or vendor copy loads instead; no page says so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "232",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "moved-path-missing-from-review-lists",
+      "description": "INSTRUCTIONS still names only .claude/ and .github/, so a PR touching only plugins/guards/worker/worker-prompt.md, plugins/guards/docs/README.md or plugins/lead-board/README.md is now classed docs-only (it was mixed under .claude/), which lowers the reviewer floor; NEVER_SMALL was updated for the move but this list was not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3010",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "missing-precedence-test",
+      "description": "No test has both plugins/guards/worker and vendor/claude-code-config/plugins/guards/worker present for the worker template, so a local reversal of the plugins-then-vendor order in template() would go uncaught.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/small-pr-skip.test.ts",
+      "line": "180",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "missing-vendored-row",
+      "description": "The vendored never-small row covers only guards; a vendored plugins/review/ or plugins/lead-board/ path is not exercised, though the shared regex group makes the risk low.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "1135-1155",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "`lead_passes_over_a_board_folder_with_no_manifest` checks one `.is_file()` branch of plugin_dir that the other lead board tests already exercise; deleting it removes 21 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/plugin_dirs.rs",
+      "line": "1-17",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "The whole file re-includes src/plugin_dirs.rs to test precedence that lead_loads_the_vendored_board_mod_unless_the_checkout_has_its_own and the guards-template-vendored case already cover through real callers; deleting it removes 17 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/small-pr-skip.test.ts",
+      "line": "1552-1557",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "The new `it.each` over plugins/core and vendored core only checks that the regex does not widen, which its alternation already shows; dropping it removes 7 lines, or 3 if the vendored core row is kept.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The briefs omitted the 'No advisor call' instruction, and both correctness instances and one security instance called the advisor."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The first round spawned one security instance on a 89-file change, past the ~15-file gate; a second was spawned after the advisor flagged it, on the transition state, the review path lists and the verify/workflow filters."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Dropped as declared scope: correctness' worker_launch.rs:464 nit that an edited .claude/worker/worker-settings.json keeps winning and gets no more template merges, which the PR's Merge danger section declares."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The validator noted finding B's location is a rename with no content change (.claude/mods/lead-board/.gitignore to plugins/lead-board/.gitignore), not a deletion; the old path still loses its only ignore rule. The description is carried as the reviewer wrote it."
+    },
+    {
+      "component": "quality",
+      "description": "Several `git show HEAD:<path>` calls failed intermittently with a bwrap `.git/config.worktree.lock` error, and Grep omitted long lines (docs/how-to/move-to-the-plugins.md:34, worker-launch.md:19 and :30, lead SKILL.md:62), so the quality review of those lines was partial."
+    },
+    {
+      "component": "security",
+      "description": "The sandbox deny list shown to the first security instance was truncated, so it could not confirm whether Claude Code's built-in sandbox ever denied writes to .claude/mods or .claude/worker; that possible loss of a write-deny was not assessed."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 9.466568200000006,
+  "duration_ms": 998316,
+  "num_turns": 18,
+  "tokens": {
+    "input": 20,
+    "output": 16203,
+    "cache_read": 524468,
+    "cache_creation": 86322,
+    "total": 627013
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 114,
+      "output": 37304,
+      "cache_read": 1801505,
+      "cache_creation": 284314,
+      "cost_usd": 1.3907390000000004
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 338748,
+      "output": 148178,
+      "cache_read": 8783486,
+      "cache_creation": 400116,
+      "cost_usd": 8.0758292
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 461 -- tools/hooks-rs tools/review build.rs"
+    },
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 461 -- README.md .claude/README.md"
+    }
+  ]
+}
