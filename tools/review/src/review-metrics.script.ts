@@ -26,7 +26,7 @@ import {
 // Bump whenever the record's meaning changes (a field added or repurposed, a
 // pipeline change that alters what a field measures): the retro partitions
 // trends by schema_version, so a silent semantic change poisons its baselines.
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -304,8 +304,9 @@ function main(): void {
     review_depth: request.depth,
     review_areas: request.areas,
     prior_importants: posted?.prior_importants ?? summary?.prior_importants ?? null,
-    findings: summary?.findings ?? null,
+    findings: posted?.findings ?? summary?.findings ?? null,
     refuted_findings: summary?.refuted_findings ?? null,
+    suppressed_findings: posted?.suppressed_findings ?? null,
     process_issues: summary ? [...summary.process_issues, ...pipeline] : null,
     comments_posted_actual: posted?.comments_posted ?? null,
     is_error: platform.is_error || incomplete !== null,

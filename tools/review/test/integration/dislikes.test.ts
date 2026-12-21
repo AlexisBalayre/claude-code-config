@@ -1,0 +1,245 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { countedLine, findingId, findingMarker } from "@src/dislikes.utils";
+import { dislikeLogins } from "@src/opt-ins.utils";
+import { verdictFile } from "../fixtures/verdict-file";
+
+const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
+const LISTED = 'REVIEW_DISLIKE_LOGINS="Octo, hubot" # who may rule';
+
+const finding = (description: string, rule: string | null = "docs/conventions/review.md#naming") => ({
+  file: "a.ts",
+  line: "2",
+  area: "correctness",
+  confidence: "high",
+  tag: "important",
+  rule,
+  description,
+  body: null,
+  suggestion: null,
+});
+
+const carried = (description: string) => ({ file: "a.ts", line: "2", description, status: "unresolved" });
+
+const verdict = (findings: ReturnType<typeof finding>[], priors: ReturnType<typeof carried>[] = []) =>
+  JSON.stringify({
+    reviewers_spawned: ["correctness"],
+    reviewers_returned: ["correctness"],
+    review_mode: "full",
+    incremental_from_sha: null,
+    prior_importants: priors,
+    findings,
+    refuted_findings: [],
+    process_issues: [],
+  });
+
+/** An inline comment as the pull request lists it, with the 👎 it was given. */
+interface Disliked {
+  body: string;
+  by?: string[];
+  editor?: string;
+}
+
+/**
+ * Runs the poster with `gh` stubbed: `profile` is the default branch's project.env and `disliked`
+ * the repository's review comments. Calls are logged as `<arguments> <stdin>`, and those that
+ * match `refuse` fail.
+ */
+function post({
+  findings = [] as ReturnType<typeof finding>[],
+  priors = [] as ReturnType<typeof carried>[],
+  profile = LISTED,
+  disliked = [] as Disliked[],
+  refuse = "",
+  env = {} as Record<string, string>,
+} = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "review-dislikes-"));
+  const comments = disliked.map(({ body, by = ["octo"] }, index) => ({
+    node_id: `node${index}`,
+    id: index + 1,
+    pull_request_url: "https://api.github.com/repos/owner/repo/pulls/3",
+    path: "a.ts",
+    html_url: `https://github.com/owner/repo/pull/3#discussion_r${index + 1}`,
+    user: { login: "github-actions[bot]" },
+    body,
+    reactions: { "-1": by.length },
+  }));
+  const nodes = disliked.map(({ by = ["octo"], editor }) => ({
+    editor: editor ? { login: editor } : null,
+    reactions: { nodes: by.map((login) => ({ user: { login } })) },
+  }));
+  writeFileSync(join(dir, "profile"), `${profile}\n`);
+  writeFileSync(join(dir, "comments"), JSON.stringify(comments));
+  writeFileSync(join(dir, "reactors"), JSON.stringify({ data: { nodes } }));
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh
+dir="${dir}"
+input=
+case "$*" in *--input*) input=$(cat) ;; esac
+printf '%s %s\\n' "$*" "$input" >> "$dir/gh.log"
+if [ -n "$REFUSE" ] && printf '%s %s' "$*" "$input" | grep -qE -- "$REFUSE"; then exit 1; fi
+case "$*" in
+  *contents/.claude/project.env*) base64 < "$dir/profile" ;;
+  *pulls/comments\\?*) while [ "$1" != --jq ]; do shift; done; jq -c "$2" "$dir/comments" ;;
+  *"api graphql"*) cat "$dir/reactors" ;;
+  *--paginate*) ;;
+  *) echo '{}' ;;
+esac
+`,
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+    }).trim();
+  const commit = (content: string) => {
+    writeFileSync(join(dir, "a.ts"), content);
+    git("add", "a.ts");
+    git("commit", "-q", "-m", "a");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  const base = commit("one\ntwo\n");
+  const head = commit("one\nchanged\n");
+  const { GITHUB_STEP_SUMMARY: _summary, ...inherited } = process.env;
+  const result = spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/post-review.script.ts")], {
+    cwd: PACKAGE_DIR,
+    encoding: "utf8",
+    env: {
+      ...inherited,
+      PATH: `${dir}:${inherited.PATH ?? ""}`,
+      GITHUB_WORKSPACE: dir,
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_RUN_ID: "1",
+      REVIEW_PR_NUMBER: "1",
+      REVIEW_COMMIT_SHA: head,
+      REVIEW_MERGE_BASE: base,
+      REVIEW_STEP_OUTCOME: "success",
+      REVIEW_VERDICT_FILE: verdictFile(verdict(findings, priors)),
+      REVIEW_POSTED_OUTPUT: join(dir, "posted.json"),
+      REFUSE: refuse,
+      ...env,
+    },
+  });
+  const calls = readFileSync(join(dir, "gh.log"), "utf8").split("\n").filter(Boolean);
+  const sent = (pattern: RegExp) =>
+    calls.filter((call) => pattern.test(call)).map((call) => JSON.parse(call.slice(call.indexOf("--input - ") + 10)));
+  const summary: string = sent(/--method POST repos\/owner\/repo\/issues\/1\/comments /)[0].body;
+  return {
+    status: result.status,
+    head,
+    calls,
+    summary,
+    inline: sent(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /).flatMap((review) =>
+      review.comments.map((comment: { body: string }) => comment.body),
+    ) as string[],
+    verdict: sent(/--method POST repos\/owner\/repo\/statuses\//)[0].description as string,
+    posted: JSON.parse(readFileSync(join(dir, "posted.json"), "utf8")),
+  };
+}
+
+/** The inline comment a round posts for `raised`, as the next round finds it. */
+const postedComment = (raised: ReturnType<typeof finding>): string => post({ findings: [raised] }).inline[0];
+
+const first = finding("The name misleads.");
+const reworded = finding("This name says the opposite of what it holds.");
+
+describe("REVIEW_DISLIKE_LOGINS unset", () => {
+  it("posts no marker, reads no comment and counts a finding with a 👎", () => {
+    const run = post({ findings: [reworded], profile: "", disliked: [{ body: postedComment(first) }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.inline).toHaveLength(1);
+    expect(run.inline[0].startsWith("<!--")).toBe(false);
+    expect(run.summary).not.toContain("review-counted");
+    expect(run.calls.join("\n")).not.toMatch(/pulls\/comments\?|api graphql/);
+    expect(run.posted).not.toHaveProperty("findings");
+    expect(run.posted).not.toHaveProperty("suppressed_findings");
+  });
+
+  it("reads the logins from the default branch", () => {
+    const run = post({ profile: "" });
+    expect(run.calls.filter((call) => call.includes("project.env"))).toEqual([
+      "api repos/owner/repo/contents/.claude/project.env --jq .content ",
+    ]);
+  });
+});
+
+describe("a listed login's 👎", () => {
+  it("is ruled by what the round marks and counts", () => {
+    const run = post({ findings: [first] });
+    const id = findingId("a.ts", first.description);
+    expect(run.inline[0].split("\n")[0]).toMatch(new RegExp(`^<!-- review-finding:\\{"id":"${id}","fp":"[0-9a-f]{16}"\\} -->$`));
+    expect(run.summary).toContain(`${countedLine(run.head, [id])}\n<!-- /full-pass -->`);
+  });
+
+  it("stops the same rule on the same line from being posted or counted again", () => {
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first) }] });
+    expect(run.status).toBe(0);
+    expect(run.inline).toEqual([]);
+    expect(run.verdict).toBe("no blocking issues");
+    expect(run.summary).toContain("1 finding ruled a false positive by 👎");
+    expect(run.summary).not.toContain("review-counted");
+    expect(run.posted.findings).toEqual([]);
+    expect(run.posted.suppressed_findings).toEqual([{ file: "a.ts", line: "2", description: reworded.description }]);
+  });
+
+  it("drops a carried finding by the finding itself", () => {
+    const run = post({ priors: [carried("The name misleads.")], disliked: [{ body: postedComment(first) }] });
+    expect(run.verdict).toBe("no blocking issues");
+    expect(run.posted.prior_importants).toEqual([]);
+    expect(run.posted.suppressed_findings).toHaveLength(1);
+  });
+
+  it("matches a finding with no rule only when it is carried", () => {
+    const disliked = [{ body: postedComment(finding("The name misleads.", null)) }];
+    expect(disliked[0].body.split("\n")[0]).not.toContain('"fp"');
+    expect(post({ findings: [finding(reworded.description, null)], disliked }).verdict).toBe("1 important finding(s)");
+    expect(post({ priors: [carried("The name misleads.")], disliked }).verdict).toBe("no blocking issues");
+  });
+
+  it.each([
+    ["from a login that is not listed", { by: ["mallory"] }],
+    ["on a comment someone else edited", { editor: "mallory" }],
+  ])("rules nothing %s", (_case, how) => {
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first), ...how }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.posted).not.toHaveProperty("suppressed_findings");
+  });
+
+  // What validation refuted is listed in the summary comment and carries no marker.
+  it("rules nothing on a comment that only quotes a marker", () => {
+    const [marker] = postedComment(first).split("\n");
+    const run = post({ findings: [reworded], disliked: [{ body: `The reviewer wrote:\n${marker}` }] });
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.calls.join("\n")).not.toContain("api graphql");
+  });
+
+  it.each(["contents/", "pulls/comments\\?", "api graphql"])("suppresses nothing when the %s read fails", (refuse) => {
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first) }], refuse });
+    expect(run.status).toBe(0);
+    expect(run.verdict).toBe("1 important finding(s)");
+    expect(run.inline).toHaveLength(1);
+  });
+});
+
+describe("the hidden lines", () => {
+  // tools/hooks-rs/tests/ready_check.rs reads these same shapes.
+  it("are written as ready-check reads them", () => {
+    expect(findingMarker("0123456789abcdef", "fedcba9876543210")).toBe(
+      '<!-- review-finding:{"id":"0123456789abcdef","fp":"fedcba9876543210"} -->',
+    );
+    expect(findingMarker("0123456789abcdef", null)).toBe('<!-- review-finding:{"id":"0123456789abcdef"} -->');
+    expect(countedLine("abc", ["0123456789abcdef"])).toBe('<!-- review-counted:{"sha":"abc","ids":["0123456789abcdef"]} -->');
+  });
+
+  it("list the logins split on spaces and commas, lowercased, without the comment", () => {
+    expect(dislikeLogins(LISTED)).toEqual(["octo", "hubot"]);
+    expect(dislikeLogins('REVIEW_DISLIKE_LOGINS=""')).toEqual([]);
+    expect(dislikeLogins("# REVIEW_DISLIKE_LOGINS=octo")).toEqual([]);
+  });
+});

@@ -56,6 +56,8 @@ export interface Round {
    * round without one), which leaves the last full verdict in place.
    */
   notFull: "partial" | "no verdict" | null;
+  /** The hidden line of a full verdict: see `countedLine`. */
+  counted?: string;
 }
 
 export function summaryBody(previous: string | null, round: Round): string {
@@ -77,6 +79,6 @@ export function summaryBody(previous: string | null, round: Round): string {
     "",
     ...(round.notFull
       ? [`### Latest pass (${round.notFull})`, "", ...block, "", ...fullPass(previous ?? "")]
-      : [FULL_OPEN, ...block, FULL_CLOSE]),
+      : [FULL_OPEN, ...block, ...(round.counted ? [round.counted] : []), FULL_CLOSE]),
   ].join("\n");
 }
