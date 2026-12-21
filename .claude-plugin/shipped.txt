@@ -2,11 +2,15 @@ core/agents/architecture-explainer
 core/agents/convention-checker
 core/agents/migration-reviewer
 core/agents/security-reviewer
+core/skills/adapt-to-project
 core/skills/address-review-comments
 core/skills/file-ticket
 core/skills/pr-description
 core/skills/resolve-merge-conflicts
+engineering/skills/house-writing-rules
 guards/agents/comment-pruner
+guards/skills/ci-and-agent-config
+guards/skills/lead
 review/agents/review-correctness
 review/agents/review-perf
 review/agents/review-qa
@@ -17,4 +21,5 @@ review/agents/review-simplicity
 review/agents/review-validator
 review/skills/bugs-hunt
 review/skills/pr-ci-review
+review/skills/review-retro
 held lead-board

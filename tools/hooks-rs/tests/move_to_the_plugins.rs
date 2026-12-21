@@ -35,9 +35,11 @@ fn shipped_components() -> Vec<String> {
 fn local_path(line: &str) -> String {
     let mut parts = line.split('/');
     let (_, kind, name) = (parts.next(), parts.next(), parts.next());
-    match kind {
-        Some("skills") => format!(".claude/skills/{}/", name.expect("a name")),
-        Some("agents") => format!(".claude/agents/{}.md", name.expect("a name")),
+    match (kind, name.expect("a name")) {
+        // Renamed when it moved: Matt Pocock's plugin has a skill of the old name.
+        (Some("skills"), "house-writing-rules") => ".claude/skills/writing-for-agents/".to_owned(),
+        (Some("skills"), name) => format!(".claude/skills/{name}/"),
+        (Some("agents"), name) => format!(".claude/agents/{name}.md"),
         _ => panic!("{line} is neither a skill nor an agent"),
     }
 }

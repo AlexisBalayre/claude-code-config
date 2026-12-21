@@ -70,14 +70,14 @@ Present in one message: the detected stack, the proposed `.claude/project.env` v
 
 ## 7. Prune
 
-Present a keep-or-delete table for every skill and agent under `.claude/`, with a one-line reason each, and delete only after the user confirms. Coupled sets go together:
+Present a keep-or-delete table for each set below that the repository holds and for every skill and agent of its own under `.claude/`, with a one-line reason each, and delete only after the user confirms. Coupled sets go together:
 
 | Set | Delete when |
 | :-- | :---------- |
-| CI review pipeline: `.github/workflows/claude-code-review.yml`, `.github/workflows/review-retro.yml`, `tools/review/`, the `review` plugin (`pr-ci-review`, the `review-*` agents; also drop its `marketplace.json` entry), `review-retro` | the repo is not on GitHub, or the user doesn't want automated PR review |
-| This template's own marketplace: `.claude-plugin/` and `plugins/core/`, never the rest of `plugins/` | `.claude-plugin/marketplace.json` is present and named `claude-code-config`, as in a "Use this template" copy: the project installs `core` from the `AlexisBalayre/claude-code-config` marketplace; rewrite the Plugins section of `.claude/README.md` to say so |
+| CI review pipeline: `.github/workflows/claude-code-review.yml`, `.github/workflows/review-retro.yml`, `tools/review/`, the `review` plugin (its `enabledPlugins` line in `.claude/settings.json`) | the repo is not on GitHub, or the user doesn't want automated PR review |
+| This template's own marketplace: `.claude-plugin/`, `plugins/core/` and `plugins/engineering/`, never the rest of `plugins/` | `.claude-plugin/marketplace.json` is present and named `claude-code-config`, as in a "Use this template" copy: the project installs these plugins from the `AlexisBalayre/claude-code-config` marketplace; rewrite the Plugins section of `.claude/README.md` to say so |
 
-Then drop the matching keys from `.env.example` and update every catalog: `.claude/skills/README.md`, `.claude/agents/README.md`, the counts and trees in `.claude/README.md` and `README.md`.
+Then drop the matching keys from `.env.example` and update every catalog: the counts and trees in `.claude/README.md` and `README.md`.
 
 ## 8. Verify
 

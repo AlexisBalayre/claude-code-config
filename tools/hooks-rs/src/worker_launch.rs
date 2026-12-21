@@ -1,6 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::{agent_work, git, lock_within, main_pin, Config};
-use crate::plugin_dirs::PLUGINS;
+use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
 use crate::worker_tmux::Tmux;
@@ -473,6 +473,37 @@ fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
         }
     }
     Ok(built_in.to_owned())
+}
+
+/// The `guards` folder a worker must load for its git and push guards, from the main checkout.
+/// `settings` is its worktree's: none when it wires both guards itself, or never took them from
+/// the plugin and no folder is there. An error when it relies on a folder that is missing.
+fn guards_plugin(main: &Path, settings: &str) -> Result<Option<PathBuf>, String> {
+    let settings: Value = serde_json::from_str(settings).unwrap_or_default();
+    let commands: Vec<&str> = settings["hooks"]["PreToolUse"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|matcher| matcher["hooks"].as_array())
+        .flatten()
+        .filter_map(|hook| hook["command"].as_str())
+        .collect();
+    let wires = |guard: &str| {
+        let call = format!("claude-hooks {guard}");
+        commands.iter().any(|command| command.ends_with(&call))
+    };
+    if wires("git-safety") && wires("push-gate") {
+        return Ok(None);
+    }
+    let found = plugin_dir(main, "guards", ".claude-plugin/plugin.json");
+    let enabled = settings["enabledPlugins"].as_object().is_some_and(|set| {
+        set.iter()
+            .any(|(id, on)| id.starts_with("guards@") && *on == true)
+    });
+    if found.is_none() && enabled {
+        return Err("takes its git and push guards from the guards plugin, and the main checkout holds neither plugins/guards nor vendor/claude-code-config/plugins/guards".to_owned());
+    }
+    Ok(found)
 }
 
 /// Fill the workers server's status line and keys, from the worker template, with this binary and
@@ -1046,26 +1077,30 @@ pub fn run(args: &[String]) {
     if own.is_some() {
         // Before any read or write there.
         refuse_links(Path::new(&start)).unwrap_or_else(|error| refuse(&error));
-        // The worktree's own settings name its hooks, and the scripts from before claude-hooks
-        // run git with no pin.
-        let file = format!("{start}/.claude/settings.json");
-        // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
-        // dangling link, a pipe or a device, a directory.
-        let settings = if Path::new(&file)
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
-        {
-            String::new()
-        } else {
-            read_regular(&file, SETTINGS_LIMIT)
-                .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
-                .unwrap_or_else(|error| {
-                    refuse(&format!(
-                        "{file}: {error}; it must be a regular UTF-8 file of at most 1 MiB, or absent"
-                    ))
-                })
-        };
-        if settings.contains(".claude/hooks/") || settings.contains(".claude/statusline.sh") {
+    }
+    // The worktree's own settings name its hooks.
+    let file = format!("{start}/.claude/settings.json");
+    // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
+    // dangling link, a pipe or a device, a directory.
+    let project = if Path::new(&file)
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    {
+        String::new()
+    } else {
+        read_regular(&file, SETTINGS_LIMIT)
+            .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+            .unwrap_or_else(|error| {
+                refuse(&format!(
+                    "{file}: {error}; it must be a regular UTF-8 file of at most 1 MiB, or absent"
+                ))
+            })
+    };
+    let guards =
+        guards_plugin(&main, &project).unwrap_or_else(|reason| refuse(&format!("{file} {reason}")));
+    if own.is_some() {
+        // The scripts from before claude-hooks run git with no pin.
+        if project.contains(".claude/hooks/") || project.contains(".claude/statusline.sh") {
             refuse(&format!("{start}/.claude/settings.json runs the shell hooks from before claude-hooks, which do not pin git; merge the trunk into its branch first"))
         }
         // Last, so a launch refused above writes nothing in the worktree.
@@ -1342,14 +1377,15 @@ pub fn run(args: &[String]) {
         ("WORKER_MODEL", "sonnet"),
         ("WORKER_ADVISOR", "opus"),
     );
-    // The local review's agents live in the review plugin and the worker's own skills
-    // (address-review-comments, pr-description, resolve-merge-conflicts) in core. A worker loads
-    // both from the main checkout; a bare agent name does not resolve from a plugin, so
-    // `review:review-*`.
-    let plugins: Vec<String> = ["review", "core"]
+    // The local review's agents live in the review plugin, the worker's own skills
+    // (address-review-comments, pr-description, resolve-merge-conflicts) in core and
+    // the house writing rules in engineering. A worker loads them from the main checkout;
+    // a bare agent name does not resolve from a plugin, so `review:review-*`.
+    let plugins: Vec<String> = ["review", "core", "engineering"]
         .into_iter()
         .map(|name| main.join("plugins").join(name))
         .filter(|dir| dir.join(".claude-plugin/plugin.json").is_file())
+        .chain(guards)
         .flat_map(|dir| ["--plugin-dir".to_owned(), dir.display().to_string()])
         .collect();
     let opened = tmux()

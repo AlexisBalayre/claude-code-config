@@ -517,6 +517,43 @@ fn prints_the_claude_md_excludes_line_until_the_local_settings_hold_it() {
     assert!(!out.stdout.contains("claudeMdExcludes"), "{}", out.text());
 }
 
+// The stub logs each call: the real claude would install on the machine running the tests.
+#[test]
+fn installs_the_enabled_plugins_only_with_the_flag() {
+    let repo = Repo::new("setup-plugins", Some(0));
+    executable(
+        &repo.path("bin/claude"),
+        "#!/bin/sh\necho \"$*\" >>\"$T/claude.log\"\n",
+    );
+    write(
+        &repo.path("repo/.claude/settings.json"),
+        r#"{ "extraKnownMarketplaces": { "mattpocock": { "source": { "source": "github",
+  "repo": "mattpocock/skills",
+  "ref": "v1.3.2" } } },
+  "enabledPlugins": {
+    "guards@claude-code-config": true,
+    "review@claude-code-config": false,
+    "mattpocock-skills@mattpocock": true,
+    "other@elsewhere": true
+  } }
+"#,
+    );
+    let log = repo.path("claude.log");
+    let plain = repo.setup("fail", "fail");
+    assert_eq!(plain.code, 0, "{}", plain.text());
+    assert!(plain.stdout.contains("--plugins"), "{}", plain.text());
+    assert!(!log.exists(), "a plain run installs nothing");
+
+    let out = run(repo.command("fail", "fail").arg("--plugins"), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fs::read_to_string(&log).expect("read the calls"),
+        "plugin marketplace add mattpocock/skills#v1.3.2\n\
+         plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project\n\
+         plugin install mattpocock-skills@mattpocock --scope project\n"
+    );
+}
+
 #[test]
 fn removes_the_size_counter_an_earlier_setup_installed() {
     let repo = Repo::new("setup-counter", Some(0));

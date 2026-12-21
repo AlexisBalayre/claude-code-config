@@ -1,6 +1,6 @@
 # 0002. Offer chosen third-party skills as a plugin pinned to a commit
 
-- Status: accepted
+- Status: superseded by [0003](0003-install-matt-pococks-plugin-at-a-tag.md)
 - Date: 2026-12-13
 
 ## Context

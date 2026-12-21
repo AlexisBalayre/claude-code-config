@@ -1,4 +1,4 @@
-# The review retro (the review-retro skill), weekly: it mines past review runs and opens at most
+# The review retro (the review plugin's review-retro skill), weekly: it mines past review runs and opens at most
 # one pull request that tunes the reviewer. It never merges.
 #
 # Setup, on top of the CI review's secret and metrics branch: "Allow GitHub Actions to create and
@@ -138,8 +138,8 @@ jobs:
             You run this repository's review retro in a weekly GitHub Actions job. Nobody can answer
             you: the pull request is where the user signs off.
 
-            Read AGENTS.md, then the review-retro skill, at .claude/skills/review-retro/SKILL.md or
-            plugins/review/skills/review-retro/SKILL.md, and apply its Evidence and Judgment sections.
+            Read AGENTS.md, then the review-retro skill, at plugins/review/skills/review-retro/SKILL.md
+            or below vendor/claude-code-config/, and apply its Evidence and Judgment sections.
             Its Act section does not apply: no walk-through, worktree, branch, commit or PR. You only
             read and edit files.
 

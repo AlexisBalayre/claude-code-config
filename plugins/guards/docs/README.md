@@ -9,7 +9,7 @@ crashed binary blocks the tool call instead of letting it through; the `Stop`, `
 `SessionStart` hooks fail open.
 
 Stack-specific values (commands, generated paths, naming pattern, trunk) come from
-[`.claude/project.env`](../../../.claude/project.env), filled by `/adapt-to-project`. An empty value turns the
+[`.claude/project.env`](../../../.claude/project.env), filled by `/core:adapt-to-project`. An empty value turns the
 check off, so every hook no-ops harmlessly until the project is adapted.
 
 Each hook has its own file under [`commands/`](commands/), holding its description.

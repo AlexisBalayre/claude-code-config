@@ -10,7 +10,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | --- | --- | --- |
 | Default to one session. | Each parallel agent pays its own start-up context and its own coordination turns. Parallel work costs more tokens for the same tasks, so it must buy wall-clock time you need. | |
 | Grow in steps: one session, then subagents, then two or three sessions, then a lead session. | Add a lead only when relaying between sessions is the bottleneck. | |
-| Delegate reads to subagents, keep decisions and writes in the main session. | A subagent's file dumps stay out of the main context; only its conclusion comes back. A write needs one owner. | `.claude/agents/` |
+| Delegate reads to subagents, keep decisions and writes in the main session. | A subagent's file dumps stay out of the main context; only its conclusion comes back. A write needs one owner. | `plugins/*/agents/` |
 | One worktree per editing agent, created by command. | Two agents in one checkout overwrite each other. The remove command keeps a worktree that still holds unpushed work. | `claude-hooks worktree-create`, `claude-hooks worktree-remove` |
 | One agent per package or area at a time. | Sibling PRs in one area conflict and force repeated merges of the trunk. | |
 | A lead session routes, asks and merges. It is not a quality gate. | A lead that followed the work is not independent of it. The automated review judges. | `docs/workflow.md` |
@@ -29,8 +29,8 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Convention docs hold obligations only. | Tutorials and system description cost tokens on every load. No line tells the model to Read a doc: the rule already injected it. | `docs/conventions/` |
 | Hard rules live in hooks, not in prose. | Prose rules are broken under load. A rule broken twice moves into a hook. | `tools/hooks-rs/` |
 | Put each rule at the strongest layer that can hold it. | A rule a script can check becomes a hook. One that needs judgement becomes a convention loaded by path. A preference becomes a dated memory with its reason. | `tools/hooks-rs/`, `docs/conventions/` |
-| Keep skills short and router-style. | Keep `SKILL.md` under 500 lines and move detail to sibling files. Descriptions are capped (1,536 characters) and load into every session; `disable-model-invocation: true` keeps a user-only skill's description out. | `.claude/skills/` |
-| Write prompts as goal, constraint, check. | State the goal, the constraint and how to verify it; name the files; ask for the smallest diff. | `writing-for-agents` skill |
+| Keep skills short and router-style. | Keep `SKILL.md` under 500 lines and move detail to sibling files. Descriptions are capped (1,536 characters) and load into every session; `disable-model-invocation: true` keeps a user-only skill's description out. | `plugins/*/skills/` |
+| Write prompts as goal, constraint, check. | State the goal, the constraint and how to verify it; name the files; ask for the smallest diff. | `house-writing-rules` skill |
 
 ## Context
 
@@ -92,7 +92,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | Practice | Why | Where |
 | --- | --- | --- |
 | Split the review by privilege. | Text in a PR can steer the model. The model job is read-only; separate jobs write. | `.github/workflows/claude-code-review.yml` |
-| Area reviewers, then an adversarial validator. | Reviewers run only for the areas a diff touches, and the validator refutes findings before they are posted. | `.claude/agents/` |
+| Area reviewers, then an adversarial validator. | Reviewers run only for the areas a diff touches, and the validator refutes findings before they are posted. | `plugins/*/agents/` |
 | Minors never block. | A capped list of minors per round keeps the loop short. Each rides with another change, is declined, or is filed. | `pr-ci-review` skill |
 | Don't pay for a review twice. | A push that leaves the reviewed diff unchanged keeps its verdict. | |
 | Sweep the sibling sites. | A defect found at one call site often sits at the others. Check them before pushing the fix. | |

@@ -1,6 +1,6 @@
 # claude-code-config
 
-**A complete Claude Code setup you can drop into any repo: path-scoped rules, 7 skills, 12
+**A complete Claude Code setup you can drop into any repo: path-scoped rules, 11 skills, 13
 subagents, 7 deterministic hooks, and a multi-agent PR review that runs in GitHub Actions.**
 
 [![Use this template](https://img.shields.io/badge/use%20this-template-2ea44f?style=flat-square&logo=github)](https://github.com/AlexisBalayre/claude-code-config/generate)
@@ -10,15 +10,15 @@ subagents, 7 deterministic hooks, and a multi-agent PR review that runs in GitHu
 A complete, opinionated **[Claude Code](https://code.claude.com/docs)** configuration template: rules,
 skills, subagents, and deterministic hooks, wired together and documented end to end. It is
 **stack-agnostic**: nothing assumes a language, package manager, or layout. Copy it into any
-project, run **`/adapt-to-project`**, and the template fills in that project's commands,
-conventions, architecture docs, and prunes what the project can't use.
+project, install the plugins and run **`/core:adapt-to-project`**, and the template fills in that
+project's commands, conventions, architecture docs, and prunes what the project can't use.
 
 ![The bundled statusline: working directory, git branch, model, effort level, session name, a context-usage bar, 5-hour and 7-day rate limits, token counts, and live session cost](assets/statusline.png)
 
 <sub>The bundled status line, <a href="tools/hooks-rs/src/statusline.rs"><code>claude-hooks statusline</code></a>: directory, branch (red on <code>main</code>), model, effort, session name, a context-usage bar, 5h/7d rate limits with reset countdowns, token counts, and live session cost.</sub>
 
-> **TL;DR** — Copy the template into your repo, run `/adapt-to-project`, and you have path-scoped
-> conventions, a quality gate on every turn, a multi-agent PR review, and a worktree-first
+> **TL;DR**: copy the template into your repo, install the plugins, run `/core:adapt-to-project`,
+> and you have path-scoped conventions, a quality gate on every turn, a multi-agent PR review, and a worktree-first
 > workflow that never lets an agent commit to `main`.
 
 ---
@@ -29,7 +29,7 @@ Most published Claude Code configs are a personal `CLAUDE.md` plus a pile of com
 around one stack. This one is built on three different bets:
 
 - **Nothing assumes your stack.** Commands, conventions, naming rules and the trunk name live in
-  one `project.env` profile that `/adapt-to-project` fills in by surveying your codebase. You are
+  one `project.env` profile that `/core:adapt-to-project` fills in by surveying your codebase. You are
   not deleting someone else's Python hooks from a TypeScript repo.
 - **The important rules are deterministic, not prompted.** The hooks (0 tokens, no model in
   the loop) enforce formatting, the convention spot-check, file naming, generated-file protection
@@ -46,14 +46,15 @@ around one stack. This one is built on three different bets:
 | **`AGENTS.md`** + **`CLAUDE.md`** | 2 | Always-on project memory, layered: `AGENTS.md` is the tool-agnostic base (role, conventions map, comments/altitude discipline, git workflow) any coding agent can read; `CLAUDE.md` just imports it and adds Claude Code-only notes. Kept tiny on purpose. |
 | **`project.env`** | 1 | The project profile: format/lint/typecheck/test/install commands, generated paths, file-naming pattern, trunk. Every hook and script reads it; an empty key turns its check off. |
 | **`rules/`** | 2+ | Path-scoped symlinks (core, testing, plus one per project area once adapted) that load `docs/conventions/*.md` only when you touch files matching the doc's `paths:`. |
-| **`plugins/core/`** | 8 | The [`core` plugin](plugins/core/README.md): `pr-description`, `file-ticket`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
-| **`skills/`** | 5 | The workflows bound to this template's own machinery: setup (`adapt-to-project`), CI review tuning (`review-retro`; the review itself is the `review` plugin), worker sessions (`lead`) and agent config (`writing-for-agents`, `ci-and-agent-config`). General engineering skills (TDD, debugging, grilling, domain modeling, prototyping) come from the curated `pocock` plugin, installed in step 2 of the [Quickstart](#quickstart). |
-| **`agents/`** | 1 | `comment-pruner`, dispatched by its Stop hook. The 8 `review-*` agents (7 reviewers + validator) dispatched by `pr-ci-review` ship in the `review` plugin. |
+| **`plugins/core/`** | 9 | The [`core` plugin](plugins/core/README.md): `adapt-to-project`, `pr-description`, `file-ticket`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
+| **`plugins/review/`** | 11 | The [`review` plugin](plugins/review/README.md): `pr-ci-review` with its 8 `review-*` agents (7 reviewers and a validator), `bugs-hunt` and `review-retro`. |
+| **`plugins/guards/`** | 3 | The [`guards` plugin](plugins/guards/README.md): the hooks below, the `comment-pruner` agent one of them dispatches, and the `lead` and `ci-and-agent-config` skills. |
+| **`plugins/engineering/`** | 1 | The [`engineering` plugin](plugins/engineering/README.md): `house-writing-rules`, read on top of Matt Pocock's `writing-for-agents`. General engineering skills (TDD, debugging, grilling, domain modeling, prototyping) come from [his plugin](https://github.com/mattpocock/skills), installed in step 2 of the [Quickstart](#quickstart). |
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
 
 The full architecture — what loads when, the context budget, and how to extend each layer — is
-documented in **[`.claude/README.md`](.claude/README.md)**. For when and how to use each skill,
-see the **[skill catalog](.claude/skills/README.md)**.
+documented in **[`.claude/README.md`](.claude/README.md)**. For what each skill and agent does,
+see the README of its plugin under **[`plugins/`](plugins/)**.
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -181,40 +182,45 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    bash reads (`~/.bashrc`; on macOS the first of `~/.bash_profile`, `~/.bash_login` and
    `~/.profile` that exists, else `~/.bash_profile`); without the flag no startup file is touched. From the main checkout, while your `.claude/settings.local.json` lacks it, setup also prints the `claudeMdExcludes` line to add there (it writes nothing). On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
    builds the binary with cargo, or prints the `cargo build` line when cargo is missing.
-2. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
-   `/adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
-   every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule
-   loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
-   the skills and agents the project can't use (no database, no GitHub PR review...).
-   Re-run it whenever the project grows a new area. The git hooks pin `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` as step 1 found them, so run `bash setup.sh` again in that worktree before the first commit, and in the main checkout after the merge.
-   Then install the plugins you want, one line each, at project scope:
+2. **Install the plugins.** The copied `.claude/settings.json` names both marketplaces and enables
+   the set, but wires no hook: **until the plugins are installed, no guard runs.** Install them once
+   in each clone with `bash setup.sh --plugins`, from your repo's main checkout. It installs what
+   `.claude/settings.json` enables, at project scope; with the whole set, it runs:
    ```bash
+   claude plugin marketplace add mattpocock/skills#v1.3.2
+   claude plugin install mattpocock-skills@mattpocock --scope project
    claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    claude plugin install review@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
-   claude plugin install pocock@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install engineering@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
    ```
-   - `pocock`: eleven skills from [mattpocock/skills](https://github.com/mattpocock/skills), fetched from that repository at one pinned commit: `diagnosing-bugs`, `tdd`, `prototype`, `codebase-design`, `improve-codebase-architecture`, `domain-modeling`, `retro`, `wizard`, `grilling`, `grill-me` and `handoff`. It leaves out the rest, including that repository's setup skill, its ticket and spec flow, `pr`, `code-review`, `writing-for-agents` and `research`. New upstream versions arrive only when the `sha` in this marketplace's `pocock` entry is moved. If you have the full `mattpocock-skills` plugin, uninstall it, or these skills load twice.
-   - `core`: the PR and issue skills and the proactive review agents.
-   - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt`, run by hand on one area of the trunk.
-   - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project and refuse blocked calls until that binary is there; install it with the plugin's setup script, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Step 1 already copied the same hooks into `.claude/settings.json`, so enable `guards` only in a project that drops that hooks block, or each hook runs twice.
+   - `mattpocock-skills`: [Matt Pocock's plugin](https://github.com/mattpocock/skills), his skills such as `tdd`, `diagnosing-bugs` and `grilling`, pinned to a tag. A new version arrives only when you move the tag. If you installed `pocock@claude-code-config`, uninstall it: the marketplace no longer lists it.
+   - `core`: setup, the PR and issue skills and the proactive review agents.
+   - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt` and `review-retro`, run by hand.
+   - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project, which step 1 installed, and refuse blocked calls until that binary is there, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
+   - `engineering`: `house-writing-rules`, on top of Matt Pocock's `writing-for-agents`.
 
    The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Later changes to them reach your copy with [`claude-hooks template-sync`](docs/how-to/sync-template-releases.md), or, for a private fork or mirror, [`scripts/upstream-sync.sh`](docs/how-to/upstream-sync.md).
 
-   **Updates and pinning.** Check this into `.claude/settings.json` so each teammate gets the
-   marketplace and the plugins when they trust the project:
+   **Updates and pinning.** The copied `.claude/settings.json` holds both marketplaces and the set.
+   Add `"autoUpdate": true` there if you want this template's plugins to update by themselves:
    ```json
    {
      "extraKnownMarketplaces": {
        "claude-code-config": {
          "source": { "source": "github", "repo": "AlexisBalayre/claude-code-config" },
          "autoUpdate": true
+       },
+       "mattpocock": {
+         "source": { "source": "github", "repo": "mattpocock/skills", "ref": "v1.3.2" }
        }
      },
      "enabledPlugins": {
        "core@claude-code-config": true,
        "review@claude-code-config": true,
-       "guards@claude-code-config": true
+       "guards@claude-code-config": true,
+       "engineering@claude-code-config": true,
+       "mattpocock-skills@mattpocock": true
      }
    }
    ```
@@ -226,9 +232,16 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    `template-vX.Y.Z` tags mark the files the plugins cannot carry, so a pin waits for the first
    plugin tag. A headless `claude -p` run updates explicitly, one plugin per call:
    `claude plugin update core@claude-code-config`.
-3. **Opt into your tools.** Copy `.claude/settings.local.json.example` to
-   `.claude/settings.local.json` (gitignored) and add your personal permissions / MCP servers.
-4. **Personalize.** Copy `.env.example` to `.env` (gitignored) and fill in your
+3. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
+   `/core:adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
+   every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule
+   loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
+   the skills and agents the project can't use (no database, no GitHub PR review...).
+   Re-run it whenever the project grows a new area. The git hooks pin `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` as step 1 found them, so run `bash setup.sh` again in that worktree before the first commit, and in the main checkout after the merge.
+4. **Opt into your tools.** Copy [`settings.local.json.example`](plugins/core/skills/adapt-to-project/settings.local.json.example)
+   from your clone of the template to your repo's `.claude/settings.local.json` (gitignored) and add
+   your personal permissions / MCP servers.
+5. **Personalize.** Copy `.env.example` to `.env` (gitignored) and fill in your
    tracker's ticket prefix.
 
 Until `.claude/project.env` names a command, every hook no-ops, so nothing breaks before the
@@ -260,17 +273,16 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
 ├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
-├── plugins/                   # the core, review, guards and lead-board plugins
+├── plugins/                   # the core, review, guards, engineering and lead-board plugins
 ├── tools/review/              # deterministic review tooling (schema, poster, metrics)
-├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs or .claude/template.lock; `--shortcuts` also installs the lead and workers shell functions)
+├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs or .claude/template.lock; `--shortcuts` also installs the lead and workers shell functions, `--plugins` the enabled plugins)
 ├── scripts/
 │   └── upstream-sync.sh       # merges the template's main into a private fork or mirror, as a draft PR
 ├── .claude/
 │   ├── README.md              # architecture deep-dive (start here)
-│   ├── settings.json          # permissions + hook wiring
+│   ├── settings.json          # permissions, sandbox, status line and the plugins to enable
 │   ├── project.env            # project profile read by hooks and scripts
-│   ├── settings.local.json.example
-│   ├── rules/  skills/  agents/
+│   ├── rules/
 └── docs/
     ├── README.md              # Diátaxis index
     ├── glossary.md            # shared vocabulary
@@ -283,17 +295,17 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 
 ## Make it yours
 
-- **New area or stack change?** Re-run `/adapt-to-project` with a focus, e.g.
-  `/adapt-to-project the new mobile app`.
+- **New area or stack change?** Re-run `/core:adapt-to-project` with a focus, e.g.
+  `/core:adapt-to-project the new mobile app`.
 - **Don't want a rule/skill/agent?** Delete the file. Each piece is independent.
 - **Add your own?** [`.claude/README.md`](.claude/README.md) has an "Adding new extensions"
-  recipe for every layer, and the `writing-for-agents` skill covers writing new skills.
+  recipe for every layer, and the `house-writing-rules` skill covers writing new skills.
 
 ## Acknowledgments & sources
 
 This config stands on ideas and patterns from:
 
-- **[mattpocock/skills](https://github.com/mattpocock/skills)**: Matt Pocock's library of Claude Code skills and the progressive-disclosure approach to skill design. This template vendors no copy: the `pocock` plugin fetches the chosen skills from that repository.
+- **[mattpocock/skills](https://github.com/mattpocock/skills)**: Matt Pocock's library of Claude Code skills and the progressive-disclosure approach to skill design. This template vendors no copy: it installs his plugin, pinned to a tag.
 - **[shanraisshan/claude-code-best-practice](https://github.com/shanraisshan/claude-code-best-practice)** — a practical catalog of Claude Code best practices.
 - **[Claude Code documentation](https://code.claude.com/docs)** — the official reference for settings, hooks, skills, subagents, and slash commands.
 
