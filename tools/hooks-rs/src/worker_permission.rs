@@ -1,6 +1,7 @@
 use crate::common::{agent_work, append_inbox, git, grep, payload, project_dir, Config};
 use crate::push_gate::{gh_listed, is_word, planned, push_url, remapped};
 use crate::unreviewed_script::{reviewed_skill, unreviewed_script};
+use crate::worker_expand::loops;
 use crate::worker_reads::{known_reads, own_repository, read_only, status_append, Roots};
 use regex_lite::Regex;
 use serde_json::{json, Value};
@@ -1261,8 +1262,12 @@ pub fn run() {
     // names the settings still does, as does one that names a file outside the worktree, the read
     // roots and the worker's handoffs (a key or a token it could then post) or a git read outside the
     // session's own repository.
+    // A `for` loop can spell the name from its list and its body, so the text it expands to is
+    // checked too.
+    let looped = loops(command).unwrap_or_default().replace('\n', ";");
     if sandboxed
         && !names_settings(&format!("{cwd} {flat}"))
+        && !names_settings(&format!("{cwd} {looped}"))
         && reads.is_some_and(|reads| {
             reads.contained && reads.git_dirs.iter().all(|dir| own_repository(dir, &root))
         })

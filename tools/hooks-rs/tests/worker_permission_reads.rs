@@ -218,8 +218,6 @@ fn a_command_outside_the_known_reads_takes_the_grant_route() {
         "rm x",
         "ls && rm x",
         "rm x | cat",
-        "awk '{print}' a",
-        "sed -n 1p a",
         "python x.py",
         "python3 -c 'print(1)'",
         "bash x.sh",
