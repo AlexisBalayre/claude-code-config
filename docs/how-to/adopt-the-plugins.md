@@ -64,7 +64,7 @@ Creates: `docs/conventions/<area>.md` (written), the `## Conventions` table in `
 To run the review without copying any of it, call the workflow from yours instead: [Use the CI review from another repository](use-the-ci-review.md). The rest of this section is for a copy that you edit.
 
 1. Copy `tools/review/` from this template into your project, whole. It holds the preflight, the schema and the poster.
-2. Copy `.github/workflows/claude-code-review.yml` and adapt it: the pinned action SHAs stay, the owner-only `if:` is yours to widen, together with the same condition in `concurrency.group` (see the README, "The CI review pipeline").
+2. Copy `.github/workflows/claude-code-review.yml` and adapt it: the pinned action SHAs stay, it runs for the repository owner only unless the repository variable `REVIEW_ALLOW_WRITE_ACTORS` is `true` (see the README, "The CI review pipeline").
 3. Set up the GitHub App, the `CLAUDE_CODE_OAUTH_TOKEN` secret and the metrics branch with the three commands in the same README section.
 
 What makes the plugin safe to run is a subset of that workflow, and it is the part that differs from running `review` in your own session. The review plugin comes from the default branch, never from the pull request, so a PR cannot change the reviewer that judges it:

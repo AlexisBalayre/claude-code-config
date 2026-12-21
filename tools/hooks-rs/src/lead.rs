@@ -77,6 +77,8 @@ pub fn lead(args: &[String]) {
     let (main, work) = enter("lead");
     let name = lead_name(&main);
     let mut claude = Command::new("claude");
+    // The mod reads the inbox only in the session that claims this mark.
+    claude.env("LEAD_SESSION", "launch");
     // Flags, not CLAUDE_CODE_PLUGIN_DIRS, which every claude this session starts would inherit.
     // `guards` holds the `/guards:lead` command the session starts on.
     for plugin in ["guards", "lead-board"] {

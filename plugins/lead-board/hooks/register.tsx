@@ -1,8 +1,9 @@
 // lead-board: /board shows `claude-hooks board` in a pane, a 5-minute poll toasts once when a PR's
 // ready check flips to PASS and keeps a summary in the status line, and a 1-minute clock submits
-// the unread lead-inbox lines (`board --inbox`) to its own session. claude-hooks, run from the
-// session's project root, is the only process it starts; the inbox's read mark is that command's
-// write.
+// the unread lead-inbox lines (`board --inbox`) to its own session. The poll, the clock and the
+// system-prompt note run only in the session `claude-hooks lead` started. claude-hooks, run from
+// the session's project root, is the only process it starts; the inbox's read mark is that
+// command's write.
 import type { EngineInterface, ProcessRunInit, Register } from 'claude-code'
 
 // The lead skill reads this: in the system prompt only while the mod is loaded, so a lead without
@@ -15,6 +16,19 @@ const POLL_MS = 300_000
 const INBOX_MS = 60_000
 // board runs the ready check once per open PR, past process.run's 30 s default.
 const BOARD_TIMEOUT_MS = 120_000
+
+// True in the lead: only it reads the inbox.
+let isLead = false
+
+// The launcher sets LEAD_SESSION=launch, rewritten here to this session's id: every process the
+// session starts inherits the variable, and reads another session's id there.
+async function claimLead($: EngineInterface) {
+  const mark = await $.env.get('LEAD_SESSION')
+  const id = await $.session.id()
+  if (mark !== 'launch' && mark !== id) return false
+  await $.env.set('LEAD_SESSION', id)
+  return true
+}
 
 // The project root, read once. A shell `cd` moves the session's directory, into folders a worker
 // writes, so BIN is never resolved against that one.
@@ -144,25 +158,36 @@ export function parsePr(line: string) {
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     root = await $.session.root()
-    $.clock.every(POLL_MS, () => refresh($))
-    $.clock.every(INBOX_MS, async () => {
-      if (draining) return
-      draining = true
-      try {
-        await drainInbox($)
-        await showStatus($)
-      } finally {
-        draining = false
-      }
-    })
     await $.command.register({ name: 'board', description: 'Show the PR board in a pane', immediate: true })
-    void refresh($)
+    isLead = await claimLead($)
+    if (isLead) {
+      $.clock.every(POLL_MS, () => refresh($))
+      $.clock.every(INBOX_MS, async () => {
+        if (draining) return
+        draining = true
+        try {
+          await drainInbox($)
+          await showStatus($)
+        } finally {
+          draining = false
+        }
+      })
+      void refresh($)
+    }
+    return next(e)
+  })
+
+  // A /clear or /resume gives the lead a new id with no session.start: kept, so a reload still
+  // finds the lead. Every session raises this event at its start too.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (isLead) await $.env.set('LEAD_SESSION', e.session_id)
     return next(e)
   })
 
   on('prompt.compose', async ($, e, next) => {
-    const { sections } = await next(e)
-    return { sections: [...sections, { id: 'lead-board:inbox', text: INBOX_NOTE, scope: 'session' }] }
+    const composed = await next(e)
+    if (!isLead) return composed
+    return { sections: [...composed.sections, { id: 'lead-board:inbox', text: INBOX_NOTE, scope: 'session' }] }
   })
 
   // Answers at once: awaiting the refresh (seconds) left the engine with no answer. The pane

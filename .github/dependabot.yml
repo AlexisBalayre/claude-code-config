@@ -5,8 +5,8 @@
 # The 7-day cooldown lets a compromised release surface before it runs with
 # the review's secrets, so a bump trails its release by a week. Security
 # updates skip the cooldown.
-# The review job is owner-only, so it skips a Dependabot PR: the first review
-# after merging a bump is that bump's real test.
+# The review job skips a Dependabot push: the first review after merging a bump
+# is that bump's real test.
 version: 2
 updates:
   - package-ecosystem: github-actions

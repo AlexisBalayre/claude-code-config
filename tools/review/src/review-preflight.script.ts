@@ -234,6 +234,7 @@ function main(): void {
     .baseRefName;
   const mergeBase = git("merge-base", `refs/remotes/origin/${baseRef}`, "HEAD");
   out("merge_base", mergeBase);
+  out("base_ref", baseRef);
 
   if (trigger === "synchronize" && carryOverVerdict(headSha, baseRef, mergeBase)) {
     process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
