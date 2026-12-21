@@ -1,0 +1,113 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T18:53:18.696Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50873573346",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50873573346",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bc5c416b6d40e9f2f957e706b1e01f761614732e",
+  "source": "pr",
+  "pr_number": 495,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor: correctness on opus at medium for a small workflow change"
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor: security on opus at high; the change handles secret redaction in CI"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs and convention audit of a small diff; simplicity does not run so quality keeps Altitude"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "181",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "retro-patch-unredacted",
+      "description": "The verdict is now redacted before upload, but retro.patch goes into the same artifact unchecked and open-pr pushes it to a public branch; a model-written literal token under plugins/review or tools/review would be published (predates this PR; could fail the job when the patch contains either literal token).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-retro-workflow.test.ts",
+      "line": "298-313",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §One reason to fail per test",
+      "description": "The test 'takes the verdict from the artifact, never from a job output' makes four assertions, two of which pin the Keep the verdict step and the artifact path text verbatim; behavior is already covered by the keep and openPr tests, so consider keeping only the no-job-output invariant.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8708158000000001,
+  "duration_ms": 93319,
+  "num_turns": 7,
+  "tokens": {
+    "input": 6,
+    "output": 3566,
+    "cache_read": 90811,
+    "cache_creation": 55369,
+    "total": 149752
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 4999,
+      "cache_read": 104496,
+      "cache_creation": 83845,
+      "cost_usd": 0.35312960000000004
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 18,
+      "output": 11610,
+      "cache_read": 122921,
+      "cache_creation": 52166,
+      "cost_usd": 0.5176862000000001
+    }
+  ],
+  "permission_denials": []
+}
