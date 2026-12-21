@@ -1,7 +1,7 @@
 # Hook catalog
 
 Hooks are deterministic subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, wired
-in [`settings.json`](../../../.claude/settings.json) and run on lifecycle events: zero LLM cost, zero context, no
+by the `guards` plugin in [`hooks.json`](../hooks/hooks.json) and run on lifecycle events: zero LLM cost, zero context, no
 hallucination. You never invoke them; they fire automatically. Exit code `2` blocks the operation,
 `0` allows it. `setup.sh` fetches the binary built from the checkout's sources and `claude-hooks worktree-create` copies it into
 each new worktree. Every `PreToolUse` hook is registered with `onFailure: block`, so a missing or
@@ -26,7 +26,9 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 - [`post-compact-state`](commands/post-compact-state.md): `SessionStart(compact)`
 - [`source-check`](commands/source-check.md): `SessionStart`
 
-**Configure / disable:** edit the entry under `hooks` in `settings.json`. To add a hook, see
+**Configure / disable:** an empty value in `project.env` turns its check off, and
+`"guards@claude-code-config": false` under `enabledPlugins` in `.claude/settings.json` turns every hook off,
+except in a worker: `worker-launch` still loads the main checkout's copy of the plugin. To add a hook, see
 [`.claude/README.md`](../../../.claude/README.md) ("New hook").
 
 **Source:** the binary is built from [`tools/hooks-rs`](../../../tools/hooks-rs). The git hooks

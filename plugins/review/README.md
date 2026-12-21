@@ -2,7 +2,7 @@
 
 The multi-agent pull-request review of the claude-code-config template.
 
-Install: `claude plugin install review@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project`. The skill runs as `/review:pr-ci-review` and dispatches the reviewers by their namespaced names, `review:review-correctness` and so on: a bare agent name does not resolve from a plugin.
+Install: `claude plugin install review --marketplace AlexisBalayre/claude-code-config --scope project`. The skill runs as `/review:pr-ci-review` and dispatches the reviewers by their namespaced names, `review:review-correctness` and so on: a bare agent name does not resolve from a plugin.
 
 | Component | Use |
 | --- | --- |

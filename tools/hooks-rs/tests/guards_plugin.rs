@@ -128,6 +128,33 @@ fn this_repository_takes_its_hooks_from_the_guards_plugin() {
     }
 }
 
+/// A guard under the wrong matcher runs on none of the calls it must refuse.
+#[test]
+fn each_guard_matches_the_tools_it_guards() {
+    if is_a_copy() {
+        return;
+    }
+    let hooks = hooks_of("plugins/guards/hooks/hooks.json");
+    for (matcher, name) in [
+        ("Bash", "git-safety"),
+        ("Bash", "push-gate"),
+        ("Edit|Write|NotebookEdit", "frozen-paths"),
+        ("Edit|Write", "protect-generated"),
+        ("Write", "validate-file-naming"),
+    ] {
+        let command = format!("{PREFIX}{name}");
+        assert!(
+            hooks.iter().any(|(event, matched, hook)| {
+                event == "PreToolUse"
+                    && matched.as_deref() == Some(matcher)
+                    && hook["command"] == command.as_str()
+                    && hook["onFailure"] == "block"
+            }),
+            "no blocking {name} hook on {matcher}"
+        );
+    }
+}
+
 /// The match is on the text `"<name>" =>` in the pinned `main.rs`, not on the release's real
 /// command table: a name in a comment or another match arm would pass too.
 #[test]

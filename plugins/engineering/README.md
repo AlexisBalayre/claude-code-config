@@ -5,7 +5,7 @@ How the claude-code-config template changes [Matt Pocock's skills](https://githu
 ```bash
 claude plugin marketplace add mattpocock/skills#v1.3.2
 claude plugin install mattpocock-skills@mattpocock --scope project
-claude plugin install engineering@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
+claude plugin install engineering --marketplace AlexisBalayre/claude-code-config --scope project
 ```
 
 The tag pins his plugin: move it on purpose, after reading what changed.

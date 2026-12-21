@@ -1691,6 +1691,45 @@ fn a_worker_whose_settings_wire_the_guards_loads_no_second_copy() {
 }
 
 #[test]
+fn a_first_launch_loads_guards_in_the_worktree_it_creates() {
+    let fixture = Fixture::new("guards-new-tree");
+    let plugin = fixture.repo.join("plugins/guards");
+    write(&plugin.join(".claude-plugin/plugin.json"), "{}");
+    fixture.settings(&["w5-1"]);
+    assert_eq!(
+        plugin_dirs(&fixture.claude_args()),
+        [&plugin.display().to_string()]
+    );
+}
+
+#[test]
+fn settings_that_wire_one_guard_or_none_still_load_the_folder() {
+    let only_git = WIRED.replace("push-gate", "tool-result-size");
+    let only_push = WIRED.replace("git-safety", "tool-result-size");
+    for (name, settings) in [
+        ("guards-only-git", only_git.as_str()),
+        ("guards-only-push", only_push.as_str()),
+        ("guards-empty", "{}"),
+    ] {
+        let fixture = guarded(name, settings, &["plugins/guards"]);
+        fixture.settings(&["w5-1"]);
+        assert_eq!(
+            plugin_dirs(&fixture.claude_args()),
+            [&fixture.repo.join("plugins/guards").display().to_string()],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_disabled_guards_plugin_with_no_folder_refuses_nothing() {
+    let settings = r#"{"enabledPlugins": {"guards@claude-code-config": false}}"#;
+    let fixture = guarded("guards-disabled", settings, &[]);
+    fixture.settings(&["w5-1"]);
+    assert!(plugin_dirs(&fixture.claude_args()).is_empty());
+}
+
+#[test]
 fn a_launch_that_would_leave_the_worker_without_guards_is_refused() {
     let fixture = guarded("guards-missing", FROM_PLUGIN, &[]);
     let out = fixture.launch(&["w5-1"]);

@@ -189,10 +189,10 @@ run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/wor
    ```bash
    claude plugin marketplace add mattpocock/skills#v1.3.2
    claude plugin install mattpocock-skills@mattpocock --scope project
-   claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
-   claude plugin install review@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
-   claude plugin install guards@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
-   claude plugin install engineering@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install core --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install review --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install guards --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install engineering --marketplace AlexisBalayre/claude-code-config --scope project
    ```
    - `mattpocock-skills`: [Matt Pocock's plugin](https://github.com/mattpocock/skills), his skills such as `tdd`, `diagnosing-bugs` and `grilling`, pinned to a tag. A new version arrives only when you move the tag. If you installed `pocock@claude-code-config`, uninstall it: the marketplace no longer lists it.
    - `core`: setup, the PR and issue skills and the proactive review agents.

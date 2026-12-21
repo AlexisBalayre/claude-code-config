@@ -184,7 +184,7 @@ A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hoo
 `.claude-plugin/marketplace.json` publishes the plugins under `plugins/`; this repository keeps one copy of each skill and agent, so its own sessions install them as any project does. `.claude/settings.json` enables them, and each clone installs each one once, as the [Quickstart](../README.md#quickstart) lists:
 
 ```bash
-claude plugin install core@claude-code-config --marketplace AlexisBalayre/claude-code-config --scope project
+claude plugin install core --marketplace AlexisBalayre/claude-code-config --scope project
 ```
 
 A plugin can carry hooks and MCP servers, which run outside the sandbox. Install from GitHub, never from a checkout: Claude Code reads a local marketplace in place, so whatever a session writes under its `plugins/` loads in your next one. A merge reaches you once it raises the version and you run `claude plugin update core@claude-code-config`, or turn on auto-update.
@@ -268,3 +268,4 @@ In this repository, a new skill or agent goes under a plugin, is listed in `.cla
 2. Wire `"$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks <name>` in `plugins/guards/hooks/hooks.json` under the appropriate event, with `onFailure: block` on a `PreToolUse` hook
 3. Use exit code `2` to block operations
 4. Describe it in `plugins/guards/docs/commands/<name>.md`, with an index line in `plugins/guards/docs/README.md`
+5. Installed from the marketplace, the plugin runs the release its `PIN` names: a new subcommand works there only once a release ships it and `PIN` moves to that release

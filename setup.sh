@@ -233,10 +233,16 @@ if [ "$PLUGINS" -eq 1 ]; then
   command -v claude >/dev/null 2>&1 || { echo "Error: --plugins needs the claude command" >&2; exit 1; }
   ref=$(sed -n '/"mattpocock\/skills"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p' .claude/settings.json)
   # A second add of a marketplace may be refused; the install below fails if it is missing.
-  claude plugin marketplace add "mattpocock/skills${ref:+#$ref}" || true
+  if [ -n "$ref" ]; then
+    claude plugin marketplace add "mattpocock/skills#$ref" || true
+  elif grep -qE '"[a-z-]+@mattpocock": *true' .claude/settings.json; then
+    echo "Error: .claude/settings.json pins no tag for mattpocock/skills" >&2
+    exit 1
+  fi
   for id in $(grep -oE '"[a-z-]+@(claude-code-config|mattpocock)": *true' .claude/settings.json | cut -d'"' -f2); do
     case $id in
-      *@claude-code-config) claude plugin install "$id" --marketplace AlexisBalayre/claude-code-config --scope project ;;
+      # --marketplace takes the plugin's bare name: name@marketplace is refused with it.
+      *@claude-code-config) claude plugin install "${id%@*}" --marketplace AlexisBalayre/claude-code-config --scope project ;;
       *) claude plugin install "$id" --scope project ;;
     esac
   done
