@@ -1,0 +1,85 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T14:21:57.851Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50820763944",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50820763944",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cd055f7cbd4f623328d7f200934a7e450da45fed",
+  "source": "pr",
+  "pr_number": 483,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "10 changed lines of skill prose and a pinning test; the manifest default for quality fits"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "82",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "skill-floor-vs-areas-ambiguity",
+      "description": "The new at-least-one-reviewer fallback is unconditional, so it does not say whether it yields to an `Areas:` list that spawns exactly the named areas (or to a named `requirements` that is not spawned), and \"if code changed\" does not say whether a tests-only diff counts as code.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Only quality was spawned: the change is a one-paragraph skill prose addition plus a string-match test and a version bump, so correctness, qa, security, perf, simplicity and requirements (no ticket read) were skipped as not applicable."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.22196689999999997,
+  "duration_ms": 27655,
+  "num_turns": 5,
+  "tokens": {
+    "input": 6,
+    "output": 1841,
+    "cache_read": 103225,
+    "cache_creation": 28536,
+    "total": 133608
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 3530,
+      "cache_read": 188994,
+      "cache_creation": 49971,
+      "cost_usd": 0.22196689999999997
+    }
+  ],
+  "permission_denials": []
+}
