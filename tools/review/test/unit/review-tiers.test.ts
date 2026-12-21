@@ -26,6 +26,12 @@ describe("the roster's limits", () => {
     expect(skill).toContain("**> ~800 changed lines OR > ~15 files** -> 2 instances; **hard cap 2**");
   });
 
+  it("asks a full round for at least one reviewer, as the poster does, and lets an incremental one spawn none", () => {
+    expect(skill).toContain("**A full round spawns at least one reviewer**");
+    expect(skill).toContain("spawn `review:review-correctness` if code changed, else `review:review-quality`");
+    expect(skill).toContain("An incremental round may spawn none");
+  });
+
   it("starts the validator on Sonnet at medium", () => {
     expect(read("plugins/review/agents/review-validator.md")).toMatch(/^model: sonnet\neffort: medium$/m);
   });
