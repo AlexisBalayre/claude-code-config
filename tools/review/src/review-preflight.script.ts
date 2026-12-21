@@ -83,7 +83,7 @@ function headRefOid(prNumber: string): string {
 function headReview(sha: string): HeadReview | null {
   const line = gh(
     "api",
-    `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status`,
+    `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`,
     "--jq",
     '.statuses[] | select(.context == "claude-review") | .state + "\\t" + (.description // "")',
   );

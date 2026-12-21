@@ -88,7 +88,8 @@ echo "$*" >> "${log}"
 case "$*" in
   *headRefOid*) echo '{"headRefOid":"${head}"}' ;;
   *baseRefName*) echo '{"baseRefName":"${baseRef}"}' ;;
-  *--jq*) printf '${status}\\n' ;;
+  # One full page: the default 30 statuses could leave claude-review out.
+  */commits/*/status"?per_page=100"*) printf '${status}\\n' ;;
 esac
 `,
   );
