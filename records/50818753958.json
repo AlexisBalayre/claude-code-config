@@ -1,0 +1,291 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T14:21:30.769Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50818753958",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50818753958",
+  "actor": "AlexisBalayre",
+  "commit_sha": "789488910d81200ef3844d97e8aecc2648f042e6",
+  "source": "pr",
+  "pr_number": 482,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff, 1700 lines/56 files: instance A on Rust src and setup.sh with the depth lens"
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff, size gate: instance B on settings, manifests, moved skills, docs and tests"
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "floor for a mixed diff; settings, setup.sh and plugin loading touch trust boundaries"
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "second instance past the size gate, on protections lost by the move out of .claude/"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "substantial Rust test changes, manifest default"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "new ADR, README and docs prose plus conventions"
+    },
+    {
+      "area": "simplicity",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "over ~1,000 changed lines"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "full review with ticket #439 read"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "importants in a supply-chain pin and a trust boundary"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "setup.sh",
+      "line": "237",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "setup-pin-swallowed-marketplace-add",
+      "description": "`--plugins` ignores a failed `claude plugin marketplace add \"mattpocock/skills#$ref\" || true`. If a marketplace named `mattpocock` already exists, the tag pin is skipped without a word, and `claude plugin install mattpocock-skills@mattpocock` installs whatever commit that existing marketplace tracks.",
+      "body": "The PR body says the `ref` in `extraKnownMarketplaces` is unverified and that \"the tag in the install command is what the README relies on\". ADR 0003 makes the tag the only control on what upstream code (hooks, MCP servers) loads into sessions.\n\n`<https://github.com/AlexisBalayre/claude-code-config/blob/789488910d81200ef3844d97e8aecc2648f042e6/setup.sh#L237>` discards the add's failure with `|| true`. The comment above it (\"the install below fails if it is missing\") only covers a missing marketplace, not one already registered at another ref. Cases:\n\n- **Tag bump:** a later change to `ref` and a rerun of `bash setup.sh --plugins` is refused if the name exists; the install then runs on the old registration and the script exits 0.\n- **Pre-existing registration:** Claude Code may already have added `mattpocock` from `settings.json` (if `ref` is not honoured, it tracks the default branch), or the user added it untagged elsewhere. The re-add is refused, silently, and the install takes the default-branch commit.\n- The README's install lines have the same gap.\n\nThis goes beyond the declared \"ref unverified\" item: it defeats the fallback the PR relies on to cover it. Tests (`installs_the_enabled_plugins_only_with_the_flag`, `installs_this_repositorys_enabled_plugins_at_their_tag` in `tools/hooks-rs/tests/setup.rs`) use a fake `claude` that accepts everything, so they never reach the refused-add branch.\n\nFix: do not swallow the add. Detect an existing `mattpocock` marketplace and re-point it to the pinned ref (remove then re-add), or tolerate only the explicit \"already added\" outcome after confirming its ref equals `$ref`, and exit non-zero otherwise. Also note the `for id in $(grep ...)` loop installs nothing and exits 0 if `settings.json` has no matching entries.",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "168",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "review-retro-edits-own-skill",
+      "description": "Moving review-retro into plugins/review/ puts the retro's own skill inside the CI retro's edit allowlist, so a run driven by untrusted PR comments can now rewrite its own skill and the skill's allowed-tools grant.",
+      "body": "The CI retro reads `.review-retro/prs/*.json`, which holds PR comments anyone can write, and its edit scope is the folder glob `Edit(./plugins/review/**)` at `<https://github.com/AlexisBalayre/claude-code-config/blob/789488910d81200ef3844d97e8aecc2648f042e6/.github/workflows/review-retro.yml#L168>`. The `open-pr` path check (`^(plugins|tools)/review/`, ~line 219) accepts the same prefix. Before this PR the skill sat at `.claude/skills/review-retro/SKILL.md`, outside both; now `plugins/review/skills/review-retro/SKILL.md` is inside both.\n\nConsequences:\n1. **Not declared:** the weekly job can edit the skill it is told to apply, including its Judgment guardrails (\"the review's philosophy ... is not yours to rewrite\"), and the next run reads that skill from the trunk. Nothing in the prompt forbids it; the prompt only says to edit under `plugins/review/` and `tools/review/`. The change reaches the trunk only through a person merging the retro PR.\n2. Its frontmatter `allowed-tools: Bash(git *), Bash(gh *), Read, Edit, Write, Glob, Grep` can be widened the same way. This extends the PR body's declared merge-danger item (review-retro now ships in `review` and runs local sessions without a prompt): a widened grant now reaches every adopter.\n\nFix: add `Edit(./plugins/review/skills/review-retro/**)` to `--disallowedTools` and make the line-219 check refuse that path, or list it in the prompt's forbidden fixes next to workflows and `.claude/`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "12",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "never-small-plugin-list",
+      "description": "NEVER_SMALL names only plugins/(guards|lead-board|review), so files this PR moves from `.claude/` into plugins/core (adapt-to-project, settings.local.json.example) and the new plugins/engineering lose the small-PR skip's always-review protection; inert here while `REVIEW_SMALL_PR_LINES` is empty, but a downstream repo that sets it can skip review on them (a closed `plugins/` prefix would fix it).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1099",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "refusal-after-create",
+      "description": "The guards_plugin refusal runs on a first launch after `create` has already made `.worktrees/issue-N` and its branch, so a refused launch (guards enabled, no plugins/guards folder) leaves a stray worktree; the check's inputs are known before `create`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/test-the-hooks-crate.md",
+      "line": "26",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-doc-path",
+      "description": "The doc says `src/push_gate.rs` reads `CARGO_MANIFEST_DIR/../../.claude/settings.json`, but its `budget_ends_before_the_hook_timeout` test now reads `WORKER_TEMPLATES/../hooks/hooks.json` (plugins/guards/hooks/hooks.json).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/README.md",
+      "line": "30",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-doc-claim",
+      "description": "The doc says `\"guards@claude-code-config\": false` turns every hook off \"except in a worker\", but `lead.rs` also passes plugins/guards as `--plugin-dir` whenever the folder exists, so a lead session keeps every guards hook too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "82",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-skill-name",
+      "description": "README names the skill `/review-retro`, but after the move into the `review` plugin it runs as `/review:review-retro`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-skill-name",
+      "description": "The install paragraph says to rerun setup after `/adapt-to-project` fills the lines, but the skill is now `/core:adapt-to-project`, as README.md has it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "1",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-asymmetry",
+      "description": "The duplicate-name check matches `.claude/agents` files at any depth but plugin agents only as direct children, so a nested plugins/x/agents/sub/pruner.md duplicating .claude/agents/pruner.md passes; no test pins whether that asymmetry is intended.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-guards-first-launch",
+      "description": "No test covers a first launch whose settings enable guards while plugins/guards is missing (should refuse), nor malformed settings JSON passing silently through `guards_plugin`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup.rs",
+      "line": "557-591",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-logic",
+      "description": "`installs_this_repositorys_enabled_plugins_at_their_tag` re-implements setup.sh's plugin selection (tag lookup, marketplace split, filter, sort) already pinned by the fixture test; running `--plugins` on the real settings and asserting two log lines would keep what it adds (-24 +4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "483-495",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "over-built-parse",
+      "description": "The 9-line walk of hooks.PreToolUse[].hooks[].command in `guards_plugin` could be a text match like `project.contains(&format!(\"claude-hooks {guard}\\\"\"))` (-8 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "setup.sh",
+      "line": "233",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-check",
+      "description": "The `command -v claude` check can go: under `set -euo pipefail` the first `claude plugin install` already stops the script (only the exit code and message change) (-1).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Both correctness instances were split by subsystem (Rust src and setup.sh vs everything else), not as the depth lens requires (one reading the whole change through the lens, one reviewing the whole change)."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The first security instance missed that the PR moves paths into plugins/core and plugins/engineering outside the small-PR never-small list and into review-retro's edit glob; a second security instance (class: protections keyed on the old .claude/ prefix) was spawned late to cover it."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.814540299999997,
+  "duration_ms": 621721,
+  "num_turns": 14,
+  "tokens": {
+    "input": 16,
+    "output": 13359,
+    "cache_read": 445240,
+    "cache_creation": 62396,
+    "total": 521011
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 74,
+      "output": 29567,
+      "cache_read": 1062515,
+      "cache_creation": 226609,
+      "cost_usd": 1.0595895
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 70539,
+      "output": 90991,
+      "cache_read": 7865549,
+      "cache_creation": 415973,
+      "cost_usd": 5.7549508000000005
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 482 -- docs/adr README.md"
+    }
+  ]
+}
