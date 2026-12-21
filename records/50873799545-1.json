@@ -1,0 +1,98 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-21T18:53:31.095Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "50873799545",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/50873799545",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a80145db7e569196a58929f0724c4e749e155760",
+  "source": "pr",
+  "pr_number": 496,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "tests-only fix diff of 31 lines; manifest default model, fix title makes gaps important"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "tests-only diff of 31 lines; conventions check only"
+    }
+  ],
+  "diff_type": "tests-only",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/test/unit/review-manifest.test.ts",
+      "line": "40-44",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "testing.md §Principles",
+      "description": "The test \"takes a project's rules once the slot line is gone\" holds two opposite behaviours (filled manifest yields [], skeleton with a stray rule yields [rule]) under a name that reads backwards; split into two tests named for the gate's behaviour.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/review-manifest.test.ts",
+      "line": "13-19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "core.md §Altitude / YAGNI",
+      "description": "The rulesInSkeleton helper has one real caller, and its second caller is a test of the helper itself; it earns its place as the slot-line gate needs fixtures, so keep unless the extra test is cut.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.2585592,
+  "duration_ms": 31862,
+  "num_turns": 6,
+  "tokens": {
+    "input": 6,
+    "output": 2225,
+    "cache_read": 103491,
+    "cache_creation": 29909,
+    "total": 135631
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 5662,
+      "cache_read": 170017,
+      "cache_creation": 56012,
+      "cost_usd": 0.2585592
+    }
+  ],
+  "permission_denials": []
+}
