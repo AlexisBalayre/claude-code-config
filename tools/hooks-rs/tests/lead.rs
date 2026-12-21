@@ -29,6 +29,7 @@ fn with_defaults(rest: &[&str]) -> Vec<String> {
 const CLAUDE: &str = r#"#!/bin/sh
 { pwd -P; printf '%s\n' "$PWD"; } > "$FAKE/cwd"
 printf '%s\n' "$@" > "$FAKE/claude.args"
+printf '%s\n' "${LEAD_SESSION-unset}" > "$FAKE/lead_session"
 "#;
 
 // Logs each call with the TMUX and LC_ALL it got. has-session succeeds once new-session ran
@@ -101,7 +102,9 @@ impl Fixture {
             .env("AGENT_WORK", &self.work)
             .env("FAKE", &self.root)
             // verify runs these tests from Claude sessions, where `workers` starts no server.
-            .env_remove("CLAUDECODE");
+            .env_remove("CLAUDECODE")
+            // A lead that runs verify carries its own mark.
+            .env_remove("LEAD_SESSION");
         command
     }
 
@@ -127,6 +130,7 @@ impl Fixture {
             "from {}",
             dir.display()
         );
+        assert_eq!(self.record("lead_session"), ["launch"], "{args:?}");
         self.record("claude.args")
     }
 
