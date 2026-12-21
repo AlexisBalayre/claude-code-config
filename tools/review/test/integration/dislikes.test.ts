@@ -228,7 +228,7 @@ describe("a listed login's 👎", () => {
 });
 
 describe("the hidden lines", () => {
-  // tools/hooks-rs/tests/ready_check.rs reads these same shapes.
+  // `ready-check`'s tests use these same shapes.
   it("are written as ready-check reads them", () => {
     expect(findingMarker("0123456789abcdef", "fedcba9876543210")).toBe(
       '<!-- review-finding:{"id":"0123456789abcdef","fp":"fedcba9876543210"} -->',

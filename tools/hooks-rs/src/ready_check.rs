@@ -15,7 +15,9 @@ pub(crate) const PR_FIELDS: &str =
 // with another's verdict.
 const HEAD_STATE: &str = "query($owner:String!,$name:String!,$n:Int!,$oid:GitObjectID!){\
 repository(owner:$owner,name:$name){\
-pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} \
+pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved \
+comments(first:1){nodes{body author{__typename login} editor{login} \
+reactions(content:THUMBS_DOWN,first:100){nodes{user{login}}}}}}} \
 comments(last:100){nodes{body authorAssociation author{__typename login} editor{login}}} \
 opening:comments(first:100){nodes{body author{__typename login} editor{login}}}}\
 object(oid:$oid){... on Commit{status{context(name:\"claude-review\"){state description targetUrl}}\
@@ -298,26 +300,85 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
     Err(refused)
 }
 
-/// The round a summary comment records on its second line, as `(number, time, commit id)`. The
-/// poster edits one comment a round, so one anyone else wrote or last edited counts for nothing.
-fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
+/// Whether the review bot wrote the comment and nobody else last edited it.
+fn bots_own(comment: &Value) -> bool {
     let bot = |actor: &Value| actor["login"] == "github-actions";
     let author = &comment["author"];
     let edited_by_other = !comment["editor"].is_null() && !bot(&comment["editor"]);
-    if author["__typename"] != "Bot" || !bot(author) || edited_by_other {
+    author["__typename"] == "Bot" && bot(author) && !edited_by_other
+}
+
+/// The JSON of a hidden line the poster writes, `<!-- review-<kind>:{..} -->`.
+fn hidden_record(line: &str, kind: &str) -> Option<Value> {
+    let record = line
+        .strip_prefix("<!-- review-")?
+        .strip_prefix(kind)?
+        .strip_prefix(':')?
+        .strip_suffix(" -->")?;
+    serde_json::from_str(record).ok()
+}
+
+/// The round a summary comment records on its second line, as `(number, time, commit id)`. The
+/// poster edits one comment a round, so one anyone else wrote or last edited counts for nothing.
+fn summary_round(comment: &Value) -> Option<(u64, String, String)> {
+    if !bots_own(comment) {
         return None;
     }
     let mut lines = comment["body"].as_str()?.lines();
     if lines.next()? != "<!-- claude-review-summary -->" {
         return None;
     }
-    let record = lines
-        .next()?
-        .strip_prefix("<!-- review-round:")?
-        .strip_suffix(" -->")?;
-    let record: Value = serde_json::from_str(record).ok()?;
+    let record = hidden_record(lines.next()?, "round")?;
     let text = |key: &str| record[key].as_str().map(str::to_owned);
     Some((record["round"].as_u64()?, text("at")?, text("sha")?))
+}
+
+/// How many of the importants the head's status counts a listed login's 👎 ruled false
+/// positives. The ids counted are those of the summary comment's hidden line, when `judged`
+/// accepts the commit it names; one is ruled when each inline comment marked with it has such a
+/// 👎. `logins` is read only when a counted finding has a 👎 at all.
+fn ruled_out(pull: &Value, judged: impl Fn(&str) -> bool, logins: &dyn Fn() -> Vec<String>) -> u64 {
+    let counted = ["opening", "comments"]
+        .iter()
+        .filter_map(|end| pull[end]["nodes"].as_array())
+        .flatten()
+        .filter_map(|comment| Some((summary_round(comment)?.0, comment["body"].as_str()?)))
+        .max_by_key(|(round, _)| *round)
+        .and_then(|(_, body)| body.lines().find_map(|line| hidden_record(line, "counted")))
+        .filter(|record| record["sha"].as_str().is_some_and(judged));
+    let Some(ids) = counted.as_ref().and_then(|record| record["ids"].as_array()) else {
+        return 0;
+    };
+    // The marker is the comment's first line: a finding's text can quote one further down.
+    let marked: Vec<(Value, &Vec<Value>)> = pull["reviewThreads"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|thread| &thread["comments"]["nodes"][0])
+        .filter(|comment| bots_own(comment))
+        .filter_map(|comment| {
+            let marker = hidden_record(comment["body"].as_str()?.lines().next()?, "finding")?;
+            Some((
+                marker["id"].clone(),
+                comment["reactions"]["nodes"].as_array()?,
+            ))
+        })
+        .filter(|(id, _)| ids.contains(id))
+        .collect();
+    if marked.iter().all(|(_, reactions)| reactions.is_empty()) {
+        return 0;
+    }
+    let logins = logins();
+    let listed = |reaction: &Value| {
+        reaction["user"]["login"]
+            .as_str()
+            .is_some_and(|login| logins.contains(&login.to_lowercase()))
+    };
+    let ruled = |id: &Value| {
+        let mut threads = marked.iter().filter(|(marked, _)| marked == id).peekable();
+        threads.peek().is_some() && threads.all(|(_, reactions)| reactions.iter().any(listed))
+    };
+    ids.iter().filter(|id| ruled(id)).count() as u64
 }
 
 /// One PR's verdict: a `(level, check, detail)` per printed line, and the counts behind them.
@@ -342,33 +403,51 @@ pub(crate) struct Report {
     pub importants: Option<u64>,
 }
 
-/// Whether the default branch's profile turns the review's small-PR skip on. Read through the
-/// contents API with no `ref`, which answers from the default branch: neither the PR's copy
-/// nor a local ref, which a worker can move, counts. A failed read leaves it off.
-pub(crate) fn small_skip_set() -> bool {
+/// A key of the default branch's profile. Read through the contents API with no `ref`, which
+/// answers from the default branch: neither the PR's copy nor a local ref, which a worker can
+/// move, counts. None when the key is unset or the read fails.
+fn default_setting(key: &str) -> Option<String> {
     let reply = gh_json(&[
         "api",
         "repos/{owner}/{repo}/contents/.claude/project.env",
         "--jq",
         r#"{text: (.content | gsub("\n"; "") | @base64d)}"#,
-    ]);
-    let Ok(reply) = reply else { return false };
+    ])
+    .ok()?;
     let profile = Config::parse(reply["text"].as_str().unwrap_or_default());
     // A comment after the value, which the shell and the preflight drop, is dropped here too.
-    profile
-        .own("REVIEW_SMALL_PR_LINES")
-        .and_then(|value| value.split('#').next())
-        .and_then(|value| value.trim().trim_matches(['"', '\'']).parse::<u64>().ok())
+    let value = profile.own(key)?.split('#').next()?;
+    Some(value.trim().trim_matches(['"', '\'']).to_owned())
+}
+
+/// Whether the default branch's profile turns the review's small-PR skip on.
+pub(crate) fn small_skip_set() -> bool {
+    default_setting("REVIEW_SMALL_PR_LINES")
+        .and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|lines| lines > 0)
 }
 
+/// The logins whose 👎 rules a finding a false positive, lowercased: none unless the default
+/// branch's profile lists them in `REVIEW_DISLIKE_LOGINS`.
+pub(crate) fn dislike_logins() -> Vec<String> {
+    default_setting("REVIEW_DISLIKE_LOGINS")
+        .unwrap_or_default()
+        .to_lowercase()
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|login| !login.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Judge one PR from its `PR_FIELDS` JSON and its `HEAD_STATE` reply. `small_skip` is asked
-/// only about a head the review left as small.
+/// only about a head the review left as small, and `logins` only about a counted finding with
+/// a 👎.
 pub(crate) fn evaluate(
     pr: &Value,
     state: &Value,
     waived: &[String],
     small_skip: &dyn Fn() -> bool,
+    logins: &dyn Fn() -> Vec<String>,
 ) -> Report {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let (head, branch) = (text(&pr["headRefOid"]), text(&pr["headRefName"]));
@@ -583,13 +662,26 @@ pub(crate) fn evaluate(
         Some(count) => count.parse::<u64>().ok(),
         None => (counted == "no blocking issues").then_some(0),
     };
-    let detail = match importants {
+    let ruled = match importants {
+        Some(count) if count > 0 => ruled_out(
+            &state["pullRequest"],
+            |sha| sha == head || kept_from == Some(sha7(sha)),
+            logins,
+        )
+        .min(count),
+        _ => 0,
+    };
+    let importants = importants.map(|count| count - ruled);
+    let mut detail = match importants {
         Some(0) => "no blocking important in the head's verdict".to_owned(),
         Some(count) => format!("{count} blocking important finding(s) in the head's verdict"),
         None if reviewed => format!("the status counts no importants: {description}"),
         None if description.is_empty() => "no verdict on the head".to_owned(),
         None => format!("no verdict on the head: {description}"),
     };
+    if ruled > 0 {
+        detail += &format!("; {ruled} ruled a false positive by 👎");
+    }
     rows.push(judge("importants", importants == Some(0), detail));
 
     let threads = &state["pullRequest"]["reviewThreads"];
@@ -720,7 +812,14 @@ pub fn run(args: &[String]) {
         eprintln!("ready-check: {error}");
         exit(2)
     });
-    let rows = evaluate(&pr, &state, &waived_branches(), &small_skip_set).rows;
+    let rows = evaluate(
+        &pr,
+        &state,
+        &waived_branches(),
+        &small_skip_set,
+        &dislike_logins,
+    )
+    .rows;
     for (level, check, detail) in &rows {
         println!("{}", clean(&format!("{level} {check}: {detail}")));
     }

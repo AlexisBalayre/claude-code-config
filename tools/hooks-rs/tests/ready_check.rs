@@ -80,7 +80,7 @@ fn asks_for_a_hundred_threads_and_their_total() {
     let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
     assert!(
         calls.contains(
-            "pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved}} "
+            "pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved comments(first:1){nodes{body author{__typename login} editor{login} reactions(content:THUMBS_DOWN,first:100){nodes{user{login}}}}}}} "
         ),
         "{calls}"
     );
@@ -799,4 +799,169 @@ fn ignores_a_summary_record_the_poster_did_not_write_or_last_edit() {
             "{comment}"
         );
     }
+}
+
+const RULED: &str = "1111111111111111";
+const UNRULED: &str = "2222222222222222";
+const LISTED: Option<&str> = Some("REVIEW_DISLIKE_LOGINS=\"Octo, hubot\" # who may rule\n");
+const ONE: &str = "1 important finding(s)";
+
+/// The bot's resolved inline comment on finding `id`, with a 👎 from each of `by`.
+fn thread(id: &str, by: &[&str]) -> Value {
+    let reactions: Vec<Value> = by
+        .iter()
+        .map(|login| json!({"user": {"login": login}}))
+        .collect();
+    json!({"isResolved": true, "comments": {"nodes": [{
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": null,
+        "body": format!("<!-- review-finding:{{\"id\":\"{id}\",\"fp\":\"3333333333333333\"}} -->\n**important**"),
+        "reactions": {"nodes": reactions},
+    }]}})
+}
+
+/// A head with the status `description`, whose summary comment counts `ids` on `sha`.
+fn counted(
+    test: &str,
+    description: &str,
+    sha: &str,
+    ids: &[&str],
+    threads: &[Value],
+    profile: Option<&str>,
+) -> ReadyCheck {
+    let mut fixture = ReadyCheck::new(test).with_status("SUCCESS", description);
+    let mut comment = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
+    let record = json!({"sha": sha, "ids": ids});
+    comment["body"] = json!(format!(
+        "{}\n<!-- review-counted:{record} -->",
+        comment["body"].as_str().expect("a body")
+    ));
+    let pull = &mut fixture.state["data"]["repository"]["pullRequest"];
+    pull["comments"] = json!({"nodes": [comment]});
+    pull["reviewThreads"] = json!({"totalCount": threads.len(), "nodes": threads});
+    if let Some(profile) = profile {
+        let served = fixture.tmp.path().join("gh/profile.json");
+        std::fs::write(served, json!({"text": profile}).to_string()).expect("the profile");
+    }
+    fixture
+}
+
+#[test]
+fn passes_a_counted_finding_a_listed_login_ruled_a_false_positive() {
+    let threads = [thread(RULED, &["mallory", "HuBot"])];
+    let fixture = counted("rc-ruled", ONE, PR_HEAD, &[RULED], &threads, LISTED);
+    let out = fixture.check();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fixture.rows("importants"),
+        ["PASS importants: no blocking important in the head's verdict; 1 ruled a false positive by 👎"]
+    );
+}
+
+#[test]
+fn still_counts_what_no_thumbs_down_ruled() {
+    let threads = [thread(RULED, &["octo"]), thread(UNRULED, &[])];
+    let fixture = counted(
+        "rc-partly-ruled",
+        "2 important finding(s)",
+        PR_HEAD,
+        &[RULED, UNRULED],
+        &threads,
+        LISTED,
+    );
+    assert_eq!(
+        fixture.rows("importants"),
+        ["FAIL importants: 1 blocking important finding(s) in the head's verdict; 1 ruled a false positive by 👎"]
+    );
+}
+
+#[test]
+fn subtracts_from_a_kept_verdict_the_ids_counted_on_the_commit_it_names() {
+    let threads = [thread(RULED, &["octo"])];
+    let kept = format!("Verdict kept from {}; {ONE}", &OLD[..7]);
+    let fixture = counted("rc-ruled-kept", &kept, OLD, &[RULED], &threads, LISTED);
+    let rows = fixture.rows("importants");
+    assert!(rows[0].starts_with("PASS "), "{rows:?}");
+}
+
+#[test]
+fn counts_a_disliked_finding_while_no_login_is_listed() {
+    for profile in [None, Some("REVIEW_DISLIKE_LOGINS=\"\"\n")] {
+        let threads = [thread(RULED, &["octo"])];
+        let fixture = counted("rc-unlisted", ONE, PR_HEAD, &[RULED], &threads, profile);
+        assert_eq!(
+            fixture.rows("importants"),
+            ["FAIL importants: 1 blocking important finding(s) in the head's verdict"],
+            "{profile:?}"
+        );
+    }
+}
+
+#[test]
+fn rules_nothing_on_a_thumbs_down_that_is_not_a_listed_logins_on_the_counted_finding() {
+    let ruled = thread(RULED, &["octo"]);
+    let with = |field: &str, value: Value| {
+        let mut thread = ruled.clone();
+        thread["comments"]["nodes"][0][field] = value;
+        thread
+    };
+    let quoted = format!(
+        "quoted:\n{}",
+        ruled["comments"]["nodes"][0]["body"]
+            .as_str()
+            .expect("a body")
+    );
+    for threads in [
+        vec![thread(RULED, &["mallory"])],
+        vec![with("editor", json!({"login": "mallory"}))],
+        vec![with(
+            "author",
+            json!({"__typename": "User", "login": "github-actions"}),
+        )],
+        vec![with("body", json!(quoted))],
+        // An older finding's thread, fixed since: its id is not among the counted.
+        vec![thread(UNRULED, &["octo"])],
+        // Raised again with the same text, and not ruled there.
+        vec![ruled.clone(), thread(RULED, &[])],
+    ] {
+        let fixture = counted("rc-ruled-not", ONE, PR_HEAD, &[RULED], &threads, LISTED);
+        let rows = fixture.rows("importants");
+        assert!(rows[0].starts_with("FAIL "), "{threads:?}");
+    }
+}
+
+#[test]
+fn takes_the_counted_ids_from_the_bots_summary_of_the_reviewed_commit_alone() {
+    let threads = [thread(RULED, &["octo"])];
+    let elsewhere = counted("rc-counted-sha", ONE, OLD, &[RULED], &threads, LISTED);
+    let mut edited = counted("rc-counted-edit", ONE, PR_HEAD, &[RULED], &threads, LISTED);
+    edited.state["data"]["repository"]["pullRequest"]["comments"]["nodes"][0]["editor"] =
+        json!({"login": "mallory"});
+    for fixture in [elsewhere, edited] {
+        let rows = fixture.rows("importants");
+        assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+    }
+}
+
+#[test]
+fn reads_the_logins_only_for_a_counted_finding_with_a_thumbs_down() {
+    let threads = [thread(RULED, &[])];
+    let fixture = counted("rc-no-reaction", ONE, PR_HEAD, &[RULED], &threads, LISTED);
+    fixture.check();
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
+    assert!(!calls.contains("project.env"), "{calls}");
+}
+
+#[test]
+fn asks_a_query_whose_braces_balance() {
+    let fixture = ReadyCheck::new("rc-query-braces");
+    fixture.check();
+    let calls = std::fs::read_to_string(fixture.tmp.path().join("gh/calls")).expect("the call log");
+    let (_, query) = calls.split_once("-f query=").expect("the query");
+    let mut depth = 0_i32;
+    let balanced = query.lines().next().expect("one line").chars().all(|c| {
+        depth += i32::from(c == '{') - i32::from(c == '}');
+        depth >= 0
+    });
+    assert!(balanced && depth == 0, "{query}");
 }

@@ -5,7 +5,7 @@ import { dislikeLogins } from "./opt-ins.utils";
 /**
  * A 👎 on an inline finding, from a login in `REVIEW_DISLIKE_LOGINS`, rules it a false
  * positive: `ready-check` stops counting it and later rounds, on any PR, suppress it. The
- * poster writes the markers this reads, and `tools/hooks-rs/src/ready_check.rs` reads them too.
+ * poster writes the markers this reads, and `ready-check` reads them too.
  * Only a reaction rules: what validation refuted is posted with no marker.
  */
 
