@@ -12,10 +12,12 @@ import { dislikeLogins } from "./opt-ins.utils";
 export type Gh = (args: string[], input?: string) => string;
 
 const MARKER_PREFIX = "<!-- review-finding:";
-const MARKER = /^<!-- review-finding:\{"id":"([0-9a-f]{16})"(?:,"fp":"([0-9a-f]{16})")?\} -->$/;
+const MARKER = /^<!-- review-finding:\{"id":"([0-9a-f]{32})"(?:,"fp":"([0-9a-f]{32})")?\} -->$/;
 
+// 128 bits: a fingerprint is also made by whoever writes the line it covers, so a short one
+// could be ground to collide with another finding's.
 function hash(parts: (string | null)[]): string {
-  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 }
 
 /**

@@ -29,12 +29,16 @@ function setting(profile: string, key: string): string | null {
 }
 
 /**
- * The logins of `REVIEW_DISLIKE_LOGINS`, lowercased, comma or space separated. Read as
- * `ready-check` reads them: a login holds no `#` and no quote.
+ * The logins of `REVIEW_DISLIKE_LOGINS`, lowercased, comma or space separated, each with one
+ * leading `@` dropped. Read as `ready-check` reads them: a login holds no `#` and no quote.
  */
 export function dislikeLogins(profile: string): string[] {
   const value = (setting(profile, "REVIEW_DISLIKE_LOGINS") ?? "").split("#")[0];
-  return value.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  return value
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .map((login) => login.replace(/^@/, ""))
+    .filter(Boolean);
 }
 
 /**

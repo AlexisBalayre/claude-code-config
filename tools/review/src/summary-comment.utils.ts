@@ -39,10 +39,16 @@ function previousRound(body: string): number {
   }
 }
 
+// The poster writes a counted line only in a full round's own block. Copied into a later round,
+// one would read as the bot's own whoever edited it in between, so none is carried over.
 function fullPass(body: string): string[] {
   const start = body.indexOf(FULL_OPEN);
   const end = body.indexOf(FULL_CLOSE, start);
-  return start === -1 || end === -1 ? [] : [body.slice(start, end + FULL_CLOSE.length)];
+  if (start === -1 || end === -1) return [];
+  return body
+    .slice(start, end + FULL_CLOSE.length)
+    .split("\n")
+    .filter((line) => !line.includes("<!-- review-counted:"));
 }
 
 export interface Round {

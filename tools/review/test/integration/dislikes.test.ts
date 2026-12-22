@@ -192,7 +192,7 @@ describe("REVIEW_DISLIKE_LOGINS unset", { timeout: 30_000 }, () => {
   });
 
   it("posts no marker that the model wrote at the top of a finding", () => {
-    const forged = { ...first, body: `${findingMarker("0123456789abcdef", null)}\nSee line 2.` };
+    const forged = { ...first, body: `${findingMarker("0123456789abcdef0123456789abcdef", null)}\nSee line 2.` };
     const run = post({ findings: [forged], profile: "" });
     expect(run.inline[0].startsWith("<!--")).toBe(false);
     expect(run.inline[0]).toContain("See line 2.");
@@ -210,7 +210,7 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
   it("is ruled by what the round marks and counts", () => {
     const run = post({ findings: [first] });
     const id = findingId("a.ts", first.description);
-    expect(run.inline[0].split("\n")[0]).toMatch(new RegExp(`^<!-- review-finding:\\{"id":"${id}","fp":"[0-9a-f]{16}"\\} -->$`));
+    expect(run.inline[0].split("\n")[0]).toMatch(new RegExp(`^<!-- review-finding:\\{"id":"${id}","fp":"[0-9a-f]{32}"\\} -->$`));
     const [, at] = /"at":"([^"]+)"\} -->\n<!-- \/full-pass -->/.exec(run.summary) ?? [];
     expect(run.summary).toContain(`${countedLine(run.head, [id], new Date(at))}\n<!-- /full-pass -->`);
     expect(run.summary).toContain(`"round":1,"at":"${at}"`);
@@ -368,7 +368,7 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
   });
 
   it("puts its own marker above one the model wrote", () => {
-    const forged = { ...first, body: `${findingMarker("0123456789abcdef", null)}\nSee line 2.` };
+    const forged = { ...first, body: `${findingMarker("0123456789abcdef0123456789abcdef", null)}\nSee line 2.` };
     const [top] = post({ findings: [forged] }).inline[0].split("\n");
     expect(top).toContain(findingId("a.ts", first.description));
   });
@@ -416,18 +416,18 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
 describe("the hidden lines", () => {
   // `ready-check`'s tests use these same shapes.
   it("are written as ready-check reads them", () => {
-    expect(findingMarker("0123456789abcdef", "fedcba9876543210")).toBe(
-      '<!-- review-finding:{"id":"0123456789abcdef","fp":"fedcba9876543210"} -->',
+    expect(findingMarker("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210")).toBe(
+      '<!-- review-finding:{"id":"0123456789abcdef0123456789abcdef","fp":"fedcba9876543210fedcba9876543210"} -->',
     );
-    expect(findingMarker("0123456789abcdef", null)).toBe('<!-- review-finding:{"id":"0123456789abcdef"} -->');
-    expect(countedLine("abc", ["0123456789abcdef"], new Date("2026-10-29T10:00:00.123Z"))).toBe(
-      '<!-- review-counted:{"sha":"abc","ids":["0123456789abcdef"],"at":"2026-10-29T10:00:00Z"} -->',
+    expect(findingMarker("0123456789abcdef0123456789abcdef", null)).toBe('<!-- review-finding:{"id":"0123456789abcdef0123456789abcdef"} -->');
+    expect(countedLine("abc", ["0123456789abcdef0123456789abcdef"], new Date("2026-10-29T10:00:00.123Z"))).toBe(
+      '<!-- review-counted:{"sha":"abc","ids":["0123456789abcdef0123456789abcdef"],"at":"2026-10-29T10:00:00Z"} -->',
     );
   });
 
   it("fingerprint a finding by its file, its rule and the line's trimmed text", () => {
     const fp = fingerprint("a.ts", "rule", "const a = b;");
-    expect(fp).toMatch(/^[0-9a-f]{16}$/);
+    expect(fp).toMatch(/^[0-9a-f]{32}$/);
     expect(fingerprint("a.ts", "rule", "  const a = b;\t")).toBe(fp);
     expect(fingerprint("b.ts", "rule", "const a = b;")).not.toBe(fp);
     expect(fingerprint("a.ts", "other", "const a = b;")).not.toBe(fp);
@@ -441,6 +441,7 @@ describe("the hidden lines", () => {
 
   it("list the logins split on spaces and commas, lowercased, without the comment", () => {
     expect(dislikeLogins(LISTED)).toEqual(["octo", "hubot"]);
+    expect(dislikeLogins('REVIEW_DISLIKE_LOGINS="@Octo, @hubot"')).toEqual(["octo", "hubot"]);
     expect(dislikeLogins('REVIEW_DISLIKE_LOGINS=""')).toEqual([]);
     expect(dislikeLogins("# REVIEW_DISLIKE_LOGINS=octo")).toEqual([]);
   });

@@ -453,13 +453,14 @@ pub(crate) fn small_skip_set() -> bool {
         .is_some_and(|lines| lines > 0)
 }
 
-/// The logins whose 👎 rules a finding a false positive, lowercased: none unless the default
-/// branch's profile lists them in `REVIEW_DISLIKE_LOGINS`.
+/// The logins whose 👎 rules a finding a false positive, lowercased, each with one leading `@`
+/// dropped: none unless the default branch's profile lists them in `REVIEW_DISLIKE_LOGINS`.
 pub(crate) fn dislike_logins() -> Vec<String> {
     default_setting("REVIEW_DISLIKE_LOGINS")
         .unwrap_or_default()
         .to_lowercase()
         .split(|c: char| c == ',' || c.is_whitespace())
+        .map(|login| login.strip_prefix('@').unwrap_or(login))
         .filter(|login| !login.is_empty())
         .map(str::to_owned)
         .collect()

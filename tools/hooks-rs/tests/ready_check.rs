@@ -864,6 +864,19 @@ fn passes_a_counted_finding_a_listed_login_ruled_a_false_positive() {
 }
 
 #[test]
+fn takes_a_login_written_with_an_at_sign_for_the_login() {
+    let profile = Some("REVIEW_DISLIKE_LOGINS=\"@Octo, @hubot\"\n");
+    let threads = [thread(RULED, &["HuBot"])];
+    let fixture = counted("rc-ruled-at", ONE, PR_HEAD, &[RULED], &threads, profile);
+    let out = fixture.check();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fixture.rows("importants"),
+        ["PASS importants: no blocking important in the head's verdict; 1 ruled a false positive by 👎"]
+    );
+}
+
+#[test]
 fn still_counts_what_no_thumbs_down_ruled() {
     let threads = [thread(RULED, &["octo"]), thread(UNRULED, &[])];
     let fixture = counted(
