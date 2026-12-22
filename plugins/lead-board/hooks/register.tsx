@@ -127,6 +127,18 @@ async function run($: EngineInterface) {
 // read, and merge-poll writes a MERGED line once.
 let held: string[] = []
 
+// A held request can close after its read, withdrawn or granted. Exit 1 is grant's refusal of a
+// closed id; any other failure keeps the line. A fresh line was checked by the read.
+async function dropClosed($: EngineInterface, lines: string[], fresh: string[]) {
+  const isClosed = await Promise.all(
+    lines.map(async (line) => {
+      const id = /^GRANT\? \S+ ([0-9a-f]{64}) /.exec(line)?.[1]
+      return !!id && !fresh.includes(line) && (await claudeHooks($, ['grant', 'show', id])).exitCode === 1
+    }),
+  )
+  return lines.filter((_, at) => !isClosed[at])
+}
+
 // The lines carry worker and PR text: the prefix marks them as data, and no control byte reaches
 // the session. A prompt, not a send: a name can be another session's too.
 async function drainInbox($: EngineInterface) {
@@ -154,9 +166,12 @@ async function drainInbox($: EngineInterface) {
   // A line can come again: a retried request, or a PR state that cleared and came back. The last
   // copy stays, so the lines still end on each PR's current state.
   const all = [...(Array.isArray(stored) ? (stored as string[]) : []), ...held, ...fresh]
-  const lines = all.filter((line, at) => all.lastIndexOf(line) === at)
+  const lines = await dropClosed($, all.filter((line, at) => all.lastIndexOf(line) === at), fresh)
   held = []
-  if (lines.length === 0) return
+  if (lines.length === 0) {
+    if (isStoreRead && stored !== undefined) await $.store.delete(key).catch(() => {})
+    return
+  }
   // Saved before the submit: a session that ends or leaves the lead first leaves them to the
   // project's next one.
   // After a failed read the key is left alone: writing it would erase lines not seen.

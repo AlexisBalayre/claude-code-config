@@ -1,13 +1,22 @@
 mod common;
 
-use common::{hook, run};
+use common::{hook, run, write, TempDir};
 use serde_json::{json, Value};
+use std::path::Path;
 
 fn decision(message: Value) -> String {
+    decision_in(None, message)
+}
+
+/// The decision on `w-1`'s message, with `state` as its state directory.
+fn decision_in(state: Option<&Path>, message: Value) -> String {
     let payload =
         json!({"tool_name": "SendMessage", "tool_input": {"to": "lead", "message": message}});
     let mut cmd = hook("message-form");
     cmd.env("AGENT_WORKER", "w-1");
+    if let Some(state) = state {
+        cmd.env("AGENT_WORK", state);
+    }
     let out = run(&mut cmd, &payload.to_string());
     assert_eq!(out.code, 0, "{}", out.text());
     if out.stdout.is_empty() {
@@ -62,6 +71,8 @@ fn a_line_that_does_not_parse_is_denied_with_the_form() {
         "w-1 PLAN",
         "w-1 DRAFTS",
         "w-1 GRANT",
+        "w-1 WITHDRAW",
+        "w-1 WITHDRAW id=r7",
         "w-1 PUSHED head=w1x",
         "w-1 APPROVE user=\"yes\"",
         "w-1 APPROVE q=\"ok?\"",
@@ -70,6 +81,36 @@ fn a_line_that_does_not_parse_is_denied_with_the_form() {
     ] {
         assert_eq!(decision(json!(line)), "deny", "{line:?}");
     }
+}
+
+#[test]
+fn a_withdrawal_removes_the_senders_own_request_and_no_other() {
+    let tmp = TempDir::new("withdraw");
+    let [own, other] = ["a", "b"].map(|c| c.repeat(64));
+    let file = |id: &str| tmp.path().join(format!("requests/{id}.json"));
+    write(&file(&own), "{\"worker\": \"w-1\"}\n");
+    write(&file(&other), "{\"worker\": \"w-2\"}\n");
+    let withdraw = |id: &str| {
+        let line = format!("w-1 WITHDRAW id={id}");
+        decision_in(Some(tmp.path()), json!(line))
+    };
+    assert_eq!(withdraw(&other), "deny");
+    assert!(file(&other).is_file());
+    assert_eq!(withdraw(&own), "allow");
+    assert!(!file(&own).exists());
+    // Already closed: a repeated message passes.
+    assert_eq!(withdraw(&own), "allow");
+}
+
+#[test]
+fn an_id_that_would_leave_the_requests_directory_is_denied() {
+    let tmp = TempDir::new("withdraw-path");
+    let note = tmp.path().join("note.json");
+    write(&note, "{\"worker\": \"w-1\"}\n");
+    std::fs::create_dir_all(tmp.path().join("requests")).expect("requests");
+    let decision = decision_in(Some(tmp.path()), json!("w-1 WITHDRAW id=../note"));
+    assert_eq!(decision, "deny");
+    assert!(note.is_file());
 }
 
 #[test]

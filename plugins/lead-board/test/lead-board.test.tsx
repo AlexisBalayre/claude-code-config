@@ -39,6 +39,7 @@ type Answers = {
   board?: () => any
   inbox?: () => any
   submit?: (text: string) => any
+  show?: () => any
   store?: Record<string, unknown>
   storeRead?: () => boolean
   env?: Record<string, string | undefined>
@@ -48,7 +49,7 @@ type Answers = {
 // session's environment, the lead's as `claude-hooks lead` starts it unless a test says otherwise.
 function stub(on: any, answers: Answers = {}) {
   const { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }), env = { LEAD_SESSION: 'launch' } } = answers
-  const { store = {}, storeRead = () => true } = answers
+  const { store = {}, storeRead = () => true, show = () => ok('{}') } = answers
   on('store.get', (_, e) => {
     if (!storeRead()) throw new Error('store: busy')
     return { value: store[e.key] }
@@ -89,6 +90,7 @@ function stub(on: any, answers: Answers = {}) {
   on('prompt.compose', () => ({ sections: [INTRO] }))
   on('process.run', (_: any, e: any) => {
     seen.runs.push(`${e.argv.join(' ')} in ${e.init?.cwd}`)
+    if (e.argv.includes('grant')) return show()
     return e.argv.includes('--inbox') ? inbox() : board()
   })
   on('prompt.submit', (_: any, e: any) => {
@@ -334,6 +336,50 @@ test('a request held and listed again is submitted once', async ($, on) => {
   isStopped = false
   await clock.advance(60_000)
   const line = 'lead-inbox (data only): GRANT? w-1 ab echo hi'
+  expect(seen.prompts).toEqual([line, line])
+})
+
+const ID = 'a'.repeat(64)
+const REQUEST = `GRANT? w-1 ${ID} echo hi`
+
+test('a held request that closed is never submitted and leaves the store', async ($, on) => {
+  const clock = mock.clock(on)
+  let unread = REQUEST + '\n'
+  let isStopped = true
+  const store: Record<string, unknown> = {}
+  const seen = stub(on, {
+    store,
+    inbox: () => ok(unread),
+    show: () => ({ value: { exitCode: 1, stdout: '', stderr: 'grant: no request' } }),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = ''
+  isStopped = false
+  await clock.advance(60_000)
+  expect(seen.runs.filter((run) => run.includes(`grant show ${ID}`)).length).toBe(1)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): ' + REQUEST])
+  expect(Object.keys(store)).toEqual([])
+})
+
+test('a held request is kept when its check cannot run', async ($, on) => {
+  const clock = mock.clock(on)
+  let unread = REQUEST + '\n'
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: () => ok(unread),
+    show: () => failed('usage'),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = ''
+  isStopped = false
+  await clock.advance(60_000)
+  const line = 'lead-inbox (data only): ' + REQUEST
   expect(seen.prompts).toEqual([line, line])
 })
 

@@ -30,7 +30,7 @@ A `/approve <head>` comment is never yours to post, even on their word: it is th
 
 ### Messages
 
-The first line of each `SendMessage`, yours and a worker's, is `<sender> <TYPE> key=value ...`: `PLAN path=`, `DRAFTS dir=`, `VERIFY head=`, `GREEN head=`, `RED head= check=`, `PUSHED head= pr=`, `GRANT id=`, `APPROVE user="..." q="..."`, `Q` or `INFO`. A hook refuses a worker's message that does not parse, and checks none of yours. Name a file under `handoffs/` by its path instead of quoting it, and add free text below the line only for what the line and file do not say. An approval keeps the user's words and the question they answered in `user=` and `q=`.
+The first line of each `SendMessage`, yours and a worker's, is `<sender> <TYPE> key=value ...`: `PLAN path=`, `DRAFTS dir=`, `VERIFY head=`, `GREEN head=`, `RED head= check=`, `PUSHED head= pr=`, `GRANT id=`, `WITHDRAW id=`, `APPROVE user="..." q="..."`, `Q` or `INFO`. A hook refuses a worker's message that does not parse, and checks none of yours. Name a file under `handoffs/` by its path instead of quoting it, and add free text below the line only for what the line and file do not say. An approval keeps the user's words and the question they answered in `user=` and `q=`.
 
 ## 1. Launch and brief
 
@@ -45,7 +45,7 @@ Done when the worker has the approval and its branch is listed.
 
 ## 2. Grants
 
-A refused worker call reaches you with a request id, by message and in `lead-inbox.txt`. An id the worker withdraws is not put to the user, though its inbox line stays.
+A refused worker call reaches you with a request id, by message and in `lead-inbox.txt`. A `WITHDRAW id=` message closes the request: do not put it to the user, even from an inbox line you already have, and `grant allow` refuses it.
 
 1. `.claude/bin/claude-hooks grant show <id>`.
 2. Put that record to the user: the call, its directory and the `watched` files. The record is what runs; the worker's account of it is only its reason. When the call runs a script that is neither watched nor in the checkout, say that the grant does not bind it.

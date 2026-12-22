@@ -192,6 +192,28 @@ fn the_prune_takes_every_stale_request_and_no_other_file() {
 }
 
 #[test]
+fn a_withdrawn_request_cannot_be_granted() {
+    let requested = Requested::new("grant-withdrawn");
+    let line = format!("{WORKER} WITHDRAW id={}", requested.id);
+    let payload = serde_json::json!({"tool_name": "SendMessage", "tool_input": {"message": line}});
+    let mut command = hook("message-form");
+    command
+        .env("AGENT_WORKER", WORKER)
+        .env("AGENT_WORK", requested.lead.state());
+    let sent = run(&mut command, &payload.to_string());
+    assert_eq!(
+        (sent.code, sent.stdout.as_str()),
+        (0, ""),
+        "{}",
+        sent.stderr
+    );
+    let out = requested.lead.grant("allow", &requested.id);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("withdrawn"), "{}", out.stderr);
+    assert!(!requested.grant_file().exists());
+}
+
+#[test]
 fn an_id_the_hook_never_recorded_is_refused() {
     let requested = Requested::new("grant-unknown");
     let out = requested.lead.grant("allow", &"a".repeat(64));
