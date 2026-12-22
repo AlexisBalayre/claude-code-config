@@ -1,0 +1,137 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-22T12:55:46.233Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51062313132",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51062313132",
+  "actor": "AlexisBalayre",
+  "commit_sha": "aded55366475f2a1044fe08dd7e50cd01180d002",
+  "source": "pr",
+  "pr_number": 510,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor; 56-line delta adds managed-settings read logic and tests"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "one doc line and small code delta"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "9025abff9ecc78076f73e9dbaa7981023adbb449",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "86-90",
+      "description": "The skip for a settings-file `env` key named GIT_CONFIG* has no test: deleting the clause leaves the suite green.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "108-110",
+      "description": "The `allowAllUnixSockets` clause that counts as an agent has no test: only `allowUnixSockets` is exercised.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "16-18",
+      "description": "The main checkout's `.claude/settings.json` and `settings.local.json` are never tested as sources, and the user's file is tested only for `excludedCommands`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1673",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-leaks-claude-config-dir",
+      "description": "Fixture::verb sets HOME but does not remove CLAUDE_CONFIG_DIR, so with it exported the signing tests (e.g. sign-u-read) read the real user settings instead of the fixture's and can fail; other test files call .env_remove(\"CLAUDE_CONFIG_DIR\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "12-26",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-managed-settings",
+      "description": "The new managed-settings sources (managed-settings.json and managed-settings.d) have no test, since the OS paths are hard-coded and a fixture cannot redirect them; the tests also depend on the host having no managed sandbox keys.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Incremental round with a 56-line delta: security, perf and qa were not spawned (no new trust boundary; the tests were checked by correctness); simplicity and requirements do not run on incremental rounds. No review manifest was found, so reviewers were briefed without one."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read docs/conventions/core.md or testing.md, so its one nit quotes no clause."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5896001999999999,
+  "duration_ms": 67509,
+  "num_turns": 8,
+  "tokens": {
+    "input": 8,
+    "output": 4224,
+    "cache_read": 164476,
+    "cache_creation": 42716,
+    "total": 211424
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 14,
+      "output": 5401,
+      "cache_read": 197165,
+      "cache_creation": 62367,
+      "cost_usd": 0.293746
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 16,
+      "output": 4592,
+      "cache_read": 121376,
+      "cache_creation": 35935,
+      "cost_usd": 0.2958542
+    }
+  ],
+  "permission_denials": []
+}
