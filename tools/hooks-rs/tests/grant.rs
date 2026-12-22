@@ -207,9 +207,12 @@ fn a_withdrawn_request_cannot_be_granted() {
         "{}",
         sent.stderr
     );
-    let out = requested.lead.grant("allow", &requested.id);
-    assert_eq!(out.code, 1);
-    assert!(out.stderr.contains("withdrawn"), "{}", out.stderr);
+    // The lead-board mod drops a held line on this exit code of `show`.
+    for verb in ["show", "allow"] {
+        let out = requested.lead.grant(verb, &requested.id);
+        assert_eq!(out.code, 1, "{verb}");
+        assert!(out.stderr.contains("withdrawn"), "{verb}: {}", out.stderr);
+    }
     assert!(!requested.grant_file().exists());
 }
 

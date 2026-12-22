@@ -85,6 +85,7 @@ fn a_request_withdrawn_before_or_after_its_read_is_not_shown() {
     let mut text = line(&read);
     assert_eq!(read_inbox(&fixture, &text), line(&read));
     withdraw(&fixture, &read);
+    assert!(!requests.join(format!("{read}.json")).exists());
     withdraw(&fixture, &unread);
     text += &line(&unread);
     assert_eq!(read_inbox(&fixture, &text), "");

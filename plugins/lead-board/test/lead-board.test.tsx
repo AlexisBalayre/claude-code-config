@@ -342,7 +342,7 @@ test('a request held and listed again is submitted once', async ($, on) => {
 const ID = 'a'.repeat(64)
 const REQUEST = `GRANT? w-1 ${ID} echo hi`
 
-test('a held request that closed is never submitted and leaves the store', async ($, on) => {
+test('a held request that closed is not submitted again and leaves the store', async ($, on) => {
   const clock = mock.clock(on)
   let unread = REQUEST + '\n'
   let isStopped = true
@@ -722,4 +722,44 @@ test('the lead keeps its mark on the new id a /clear gives it', async ($, on) =>
   await clock.settle()
   await $.classic.SessionStart({ source: 'clear', session_id: 'after-clear' })
   expect(env.LEAD_SESSION).toBe('after-clear')
+})
+
+test('only the closed request leaves the held lines, and no other line is checked', async ($, on) => {
+  const clock = mock.clock(on)
+  const merged = 'MERGED 7 feature/issue-7 abc'
+  let unread = `${REQUEST}\n${merged}\n`
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: () => ok(unread),
+    show: () => ({ value: { exitCode: 1, stdout: '', stderr: 'grant: no request' } }),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = ''
+  isStopped = false
+  await clock.advance(60_000)
+  expect(seen.prompts.at(-1)).toBe('lead-inbox (data only): ' + merged)
+  expect(seen.runs.filter((run) => run.includes('grant show')).length).toBe(1)
+})
+
+test('the inbox is read only once the held requests are checked', async ($, on) => {
+  const clock = mock.clock(on)
+  let release = () => {}
+  const gate = new Promise<void>((done) => (release = done))
+  let unread = ''
+  const seen = stub(on, {
+    store: { 'held:/repo': [REQUEST] },
+    inbox: () => ok(unread),
+    show: () => gate.then(() => ok('{}')),
+  })
+
+  await $.session.start(START)
+  unread = 'MERGED 7 feature/issue-7 abc\n'
+  await clock.advance(60_000)
+  expect(seen.runs.filter((run) => run.includes('--inbox'))).toEqual([])
+  release()
+  await clock.settle()
+  expect(seen.prompts).toEqual([`lead-inbox (data only): ${REQUEST}\nlead-inbox (data only): MERGED 7 feature/issue-7 abc`])
 })

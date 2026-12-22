@@ -128,12 +128,12 @@ async function run($: EngineInterface) {
 let held: string[] = []
 
 // A held request can close after its read, withdrawn or granted. Exit 1 is grant's refusal of a
-// closed id; any other failure keeps the line. A fresh line was checked by the read.
-async function dropClosed($: EngineInterface, lines: string[], fresh: string[]) {
+// closed id; any other failure keeps the line.
+async function dropClosed($: EngineInterface, lines: string[]) {
   const isClosed = await Promise.all(
     lines.map(async (line) => {
       const id = /^GRANT\? \S+ ([0-9a-f]{64}) /.exec(line)?.[1]
-      return !!id && !fresh.includes(line) && (await claudeHooks($, ['grant', 'show', id])).exitCode === 1
+      return !!id && (await claudeHooks($, ['grant', 'show', id])).exitCode === 1
     }),
   )
   return lines.filter((_, at) => !isClosed[at])
@@ -142,6 +142,14 @@ async function dropClosed($: EngineInterface, lines: string[], fresh: string[]) 
 // The lines carry worker and PR text: the prefix marks them as data, and no control byte reaches
 // the session. A prompt, not a send: a name can be another session's too.
 async function drainInbox($: EngineInterface) {
+  // The store outlives the session and is the plugin's for every project, hence the root.
+  const key = 'held:' + root
+  let isStoreRead = true
+  const stored = await $.store.get(key).catch(() => {
+    isStoreRead = false
+  })
+  // Before the read, which checks its own lines: what it takes is saved without waiting on these.
+  const kept = await dropClosed($, [...(Array.isArray(stored) ? (stored as string[]) : []), ...held])
   const out = await claudeHooks($, ['board', '--inbox'])
   // The mod is the only reader, so a silent failure would hold every worker request.
   const isRead = out.exitCode === 0
@@ -157,19 +165,13 @@ async function drainInbox($: EngineInterface) {
     // No @ either: a worker writes part of a line, and a mention names something to attach.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
     .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/@/g, '(at)'))
-  // The store outlives the session and is the plugin's for every project, hence the root.
-  const key = 'held:' + root
-  let isStoreRead = true
-  const stored = await $.store.get(key).catch(() => {
-    isStoreRead = false
-  })
   // A line can come again: a retried request, or a PR state that cleared and came back. The last
   // copy stays, so the lines still end on each PR's current state.
-  const all = [...(Array.isArray(stored) ? (stored as string[]) : []), ...held, ...fresh]
-  const lines = await dropClosed($, all.filter((line, at) => all.lastIndexOf(line) === at), fresh)
+  const all = [...kept, ...fresh]
+  const lines = all.filter((line, at) => all.lastIndexOf(line) === at)
   held = []
   if (lines.length === 0) {
-    if (isStoreRead && stored !== undefined) await $.store.delete(key).catch(() => {})
+    if (stored !== undefined) await $.store.delete(key).catch(() => {})
     return
   }
   // Saved before the submit: a session that ends or leaves the lead first leaves them to the

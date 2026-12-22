@@ -114,6 +114,45 @@ fn an_id_that_would_leave_the_requests_directory_is_denied() {
 }
 
 #[test]
+fn a_withdrawal_that_cannot_remove_the_request_is_denied() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new("withdraw-stuck");
+    let [stuck, unreadable] = ["a", "b"].map(|c| c.repeat(64));
+    let requests = tmp.path().join("requests");
+    let file = requests.join(format!("{stuck}.json"));
+    write(&file, "{\"worker\": \"w-1\"}\n");
+    // A directory in the request's place fails the read with something other than NotFound.
+    std::fs::create_dir_all(requests.join(format!("{unreadable}.json"))).expect("block the read");
+    let withdraw = |id: &str| {
+        let line = format!("w-1 WITHDRAW id={id}");
+        decision_in(Some(tmp.path()), json!(line))
+    };
+    assert_eq!(withdraw(&unreadable), "deny");
+    let mode = |bits| std::fs::set_permissions(&requests, std::fs::Permissions::from_mode(bits));
+    mode(0o555).expect("lock");
+    let decision = withdraw(&stuck);
+    mode(0o755).expect("unlock");
+    assert_eq!(decision, "deny");
+    assert!(file.is_file());
+}
+
+#[test]
+fn a_withdrawal_with_no_state_directory_is_denied() {
+    let tmp = TempDir::new("withdraw-no-state");
+    let line = format!("w-1 WITHDRAW id={}", "a".repeat(64));
+    let payload = json!({"tool_name": "SendMessage", "tool_input": {"message": line}});
+    let mut command = hook("message-form");
+    command
+        .env("AGENT_WORKER", "w-1")
+        .env_remove("AGENT_WORK")
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .env("HOME", tmp.path())
+        .current_dir(tmp.path());
+    let out = run(&mut command, &payload.to_string());
+    assert!(out.stdout.contains("no state directory"), "{}", out.text());
+}
+
+#[test]
 fn a_structured_message_is_exempt() {
     assert_eq!(
         decision(json!({"type": "shutdown_response", "request_id": "1", "approve": true})),
