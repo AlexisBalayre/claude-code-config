@@ -1631,14 +1631,18 @@ fn signing_turned_on_as_yes_is_checked() {
     refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
 }
 
-/// Launch with SSH signing, a hidden key and the sandbox keys `sandbox` added to the settings
-/// file `file`, which starts as the template.
-fn launched_with_settings(test: &str, file: &str, sandbox: Value, warns: bool) {
+/// Launch with SSH signing, a hidden key and `added` in the settings file `file`, which starts
+/// as the template. `env` is added at the top level, every other key under `sandbox`.
+fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
     let fixture = Fixture::new(test);
     ssh_signing(&fixture, ".ssh");
     let mut merged: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
-    for (key, value) in sandbox.as_object().expect("an object") {
-        merged["sandbox"][key] = value.clone();
+    for (key, value) in added.as_object().expect("an object") {
+        if key == "env" {
+            merged[key] = value.clone();
+        } else {
+            merged["sandbox"][key] = value.clone();
+        }
     }
     write(&fixture.root.join(file), &merged.to_string());
     launched_signing(&fixture, warns);
@@ -1655,6 +1659,22 @@ fn the_templates_sandbox_keys_count() {
     // A socket may be an agent's, so the hidden key only warns.
     let socket = json!({"network": {"allowUnixSockets": ["/a"]}});
     launched_with_settings("sign-t-sock", template, socket, true);
+    let every = json!({"network": {"allowAllUnixSockets": true}});
+    launched_with_settings("sign-t-socks", template, every, true);
+    let env = json!({"env": {"GIT_CONFIG_GLOBAL": "/x"}});
+    launched_with_settings("sign-t-env", template, env, false);
+}
+
+#[test]
+fn each_settings_file_claude_loads_counts() {
+    for (test, file) in [
+        ("sign-m", "repo/.claude/settings.json"),
+        ("sign-m-local", "repo/.claude/settings.local.json"),
+        ("sign-u-read", "home/.claude/settings.json"),
+    ] {
+        let read = json!({"filesystem": {"allowRead": ["~/.ssh"]}});
+        launched_with_settings(test, file, read, false);
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Whether a worker's sandbox leaves it a way to sign its commits.
 
-use crate::common::{git, Config};
+use crate::common::{claude_dir, git, Config};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -9,16 +9,24 @@ const OFF: &str = "or turn commit.gpgsign off in this repository";
 /// The settings a worker's sandbox is built from beside `project.env`: its template, which the
 /// launch appends to, and the files Claude Code loads.
 fn settings_files(main: &Path, template: &Value) -> Vec<Value> {
-    let user = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".claude")));
+    let managed = Path::new(if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    });
+    let dropped = std::fs::read_dir(managed.join("managed-settings.d"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|file| file.extension().is_some_and(|ext| ext == "json"));
     [
-        Some(main.join(".claude/settings.json")),
-        Some(main.join(".claude/settings.local.json")),
-        user.map(|dir| dir.join("settings.json")),
+        main.join(".claude/settings.json"),
+        main.join(".claude/settings.local.json"),
+        claude_dir().join("settings.json"),
+        managed.join("managed-settings.json"),
     ]
     .into_iter()
-    .flatten()
+    .chain(dropped)
     .filter_map(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok())
     .chain([template.clone()])
     .collect()
