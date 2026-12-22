@@ -8,14 +8,7 @@ use std::process::Command;
 const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 
 /// What a new lead runs on when `project.env` names nothing.
-const DEFAULTS: [&str; 6] = [
-    "--advisor",
-    "fable",
-    "--model",
-    "sonnet",
-    "--autocompact",
-    "200000",
-];
+const DEFAULTS: [&str; 4] = ["--model", "sonnet", "--autocompact", "200000"];
 
 /// `DEFAULTS`, then `rest`.
 fn with_defaults(rest: &[&str]) -> Vec<String> {
@@ -225,18 +218,16 @@ fn lead_starts_from_the_handoff_of_the_state_directory() {
 }
 
 #[test]
-fn lead_takes_its_models_and_window_from_the_main_checkouts_project_env() {
+fn lead_takes_its_model_and_window_from_the_main_checkouts_project_env() {
     let fixture = Fixture::new("lead-models");
     write(
         &fixture.repo.join(".claude/project.env"),
-        "LEAD_MODEL=opus\nLEAD_ADVISOR=fable\nLEAD_AUTOCOMPACT=150000\n",
+        "LEAD_MODEL=opus\nLEAD_AUTOCOMPACT=150000\n",
     );
     for dir in fixture.starts() {
         assert_eq!(
             fixture.lead(&dir, &[]),
             [
-                "--advisor",
-                "fable",
                 "--model",
                 "opus",
                 "--autocompact",
@@ -250,41 +241,15 @@ fn lead_takes_its_models_and_window_from_the_main_checkouts_project_env() {
 }
 
 #[test]
-fn lead_runs_with_no_advisor_when_it_is_off_or_the_lead_model_itself() {
-    for advisor in ["off", "sonnet"] {
-        let fixture = Fixture::new("lead-no-advisor");
-        write(
-            &fixture.repo.join(".claude/project.env"),
-            &format!("LEAD_ADVISOR={advisor}\n"),
-        );
-        assert_eq!(
-            fixture.lead(&fixture.repo, &[]),
-            [
-                "--model",
-                "sonnet",
-                "--autocompact",
-                "200000",
-                "--name",
-                "lead-repo",
-                "/guards:lead"
-            ],
-            "{advisor}"
-        );
-    }
-}
-
-#[test]
 fn lead_adds_no_flag_the_user_passed() {
     let fixture = Fixture::new("lead-passed");
     assert_eq!(
-        fixture.lead(&fixture.repo, &["--advisor=opus", "--autocompact", "auto"]),
+        fixture.lead(&fixture.repo, &["--model=opus", "--autocompact", "auto"]),
         [
-            "--model",
-            "sonnet",
             "--name",
             "lead-repo",
             "/guards:lead",
-            "--advisor=opus",
+            "--model=opus",
             "--autocompact",
             "auto"
         ]
@@ -292,32 +257,11 @@ fn lead_adds_no_flag_the_user_passed() {
 }
 
 #[test]
-fn lead_given_an_advisor_still_adds_its_model_and_window() {
-    let fixture = Fixture::new("lead-passed-advisor");
-    assert_eq!(
-        fixture.lead(&fixture.repo, &["--advisor", "opus"]),
-        [
-            "--model",
-            "sonnet",
-            "--autocompact",
-            "200000",
-            "--name",
-            "lead-repo",
-            "/guards:lead",
-            "--advisor",
-            "opus"
-        ]
-    );
-}
-
-#[test]
-fn lead_given_a_window_still_adds_its_advisor_and_model() {
+fn lead_given_a_window_still_adds_its_model() {
     let fixture = Fixture::new("lead-passed-window");
     assert_eq!(
         fixture.lead(&fixture.repo, &["--autocompact=auto"]),
         [
-            "--advisor",
-            "fable",
             "--model",
             "sonnet",
             "--name",

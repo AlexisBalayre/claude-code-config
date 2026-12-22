@@ -95,12 +95,12 @@ const FLOORS = {
 };
 
 /**
- * Where the orchestrator left the tier and advisor rules (SKILL.md §4 and §6).
+ * Where the orchestrator left the tier and adjudicator rules (SKILL.md §4 and §6).
  * The record lists them as process issues and the round keeps its verdict: the
  * review is billed and its findings hold. `diffType` is the preflight's, since
  * the floor cannot rest on the model's own reading of the diff.
  */
-export function pipelineIssues(summary: ReviewSummary, diffType: string, advisorCalls: number | null): ProcessIssue[] {
+export function pipelineIssues(summary: ReviewSummary, diffType: string, adjudicatorCalls: number | null): ProcessIssue[] {
   const found: string[] = [];
   if (summary.reviewers_spawned.length > 0) {
     const expected = diffType || "mixed";
@@ -121,8 +121,8 @@ export function pipelineIssues(summary: ReviewSummary, diffType: string, advisor
     }
   }
   const importants = summary.findings.filter((f) => f.tag === "important").length + summary.refuted_findings.length;
-  if (advisorCalls === 0 && importants > 0) {
-    found.push(`no advisor call before consolidating ${importants} important finding(s)`);
+  if (adjudicatorCalls === 0 && importants > 0) {
+    found.push(`no adjudicator call before consolidating ${importants} important finding(s)`);
   }
   return found.map((description) => ({ component: "orchestrator", description }));
 }
