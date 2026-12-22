@@ -429,6 +429,7 @@ const skill = (name: string, pluginName?: string) =>
 for (const [name, pluginName] of [
   ['lead', undefined],
   ['lead', 'another'],
+  ['guards:lead', undefined],
   ['guards:ci-and-agent-config', 'guards'],
 ] as const) {
   test(`the ${name} skill of ${pluginName ?? 'the project'} claims no lead`, async ($, on) => {
@@ -498,7 +499,76 @@ test('a /resume of another session drops the lead, and one back restores it', as
   expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
 })
 
-test('the resume a launch with --continue raises at its start keeps the lead', async ($, on) => {
+// A promise the test settles by hand, to hold a call open across a /resume.
+const held = () => {
+  let release = () => {}
+  const gate = new Promise<void>((done) => (release = done))
+  return { gate, release }
+}
+
+const leave = ($: any) => $.session.end({ reason: 'resume', sessionId: SESSION, resume: { id: SESSION } })
+
+// `run` awaits the clock before its toasts, and `showStatus` before its status.
+for (const [at, call] of [['before its toasts', 1], ['before its status', 2]] as const) {
+  test('a /resume while a board run waits ' + at + ' leaves it silent', async ($, on) => {
+    let waits = -1
+    const { gate, release } = held()
+    on('clock.now', {}, async (_, e, next) => {
+      if (waits >= 0 && ++waits === call) await gate
+      return next(e)
+    })
+    const clock = mock.clock(on)
+    let verdict = 'FAIL [ci]'
+    const seen = stub(on, { board: () => ok(ROW(5, verdict) + '\n') })
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+
+    await $.session.start(START)
+    await clock.settle()
+    verdict = 'PASS'
+    waits = 0
+    await $.command.run({ command: 'board' })
+    await clock.settle()
+    // The run is held at the clock call this case names.
+    expect(waits).toBe(call)
+    const toasts = [...seen.toasts]
+    await leave($)
+    release()
+    await clock.settle()
+    await clock.settle()
+    expect(seen.toasts).toEqual(toasts)
+    expect(seen.status).toBeUndefined()
+  })
+}
+
+test('an inbox read that fails after a /resume toasts nothing and sets no status', async ($, on) => {
+  const clock = mock.clock(on)
+  const { gate, release } = held()
+  const seen = stub(on, { inbox: () => gate.then(() => failed('board: no state directory\n')) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await leave($)
+  release()
+  await clock.settle()
+  expect(seen.toasts).toEqual([])
+  expect(seen.status).toBeUndefined()
+})
+
+test('a submit that drops after a /resume toasts nothing and sets no status', async ($, on) => {
+  const clock = mock.clock(on)
+  const { gate, release } = held()
+  const seen = stub(on, { inbox: () => ok('w-1: done\n'), submit: () => gate.then(() => ({ drop: 'a Stop stands' })) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await leave($)
+  release()
+  await clock.settle()
+  expect(seen.toasts).toEqual([])
+  expect(seen.status).toBeUndefined()
+})
+
+test('the resume a launch with --continue raises at its start keeps the lead', async($, on) => {
   const clock = mock.clock(on)
   const env = { LEAD_SESSION: 'launch' }
   const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })

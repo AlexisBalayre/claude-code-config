@@ -89,9 +89,11 @@ let draining = false
 let inboxFailed = false
 
 async function showStatus($: EngineInterface) {
+  const age = boardAt === null ? 0 : Math.floor(((await $.clock.now()) - boardAt) / 60_000)
+  // A /resume may have left the lead during an await, here or in the caller.
+  if (!isLead) return
   if (inboxFailed) return $.ui.status('inbox: failed')
   if (boardAt === null) return $.ui.status(error ? 'board: failed' : 'board: loading')
-  const age = Math.floor(((await $.clock.now()) - boardAt) / 60_000)
   const merge = [...readyPrs(board, new Set())].map((n) => '#' + n).join(' ') || 'none'
   return $.ui.status('ready: ' + merge + ' · board ' + age + 'm' + (error ? ' · last run failed' : ''))
 }
@@ -109,7 +111,12 @@ async function run($: EngineInterface) {
     boardAt = await $.clock.now()
     error = ''
     const now = readyPrs(board, ready)
-    if (ready !== null) for (const pr of now) if (!ready.has(pr)) await $.ui.toast('#' + pr + ' ready')
+    for (const pr of now) {
+      if (ready === null || ready.has(pr)) continue
+      // Left unrecorded, so a lead that comes back still hears of it.
+      if (!isLead) return
+      await $.ui.toast('#' + pr + ' ready')
+    }
     ready = now
   }
   await showStatus($)
@@ -126,8 +133,11 @@ async function drainInbox($: EngineInterface) {
   const out = await claudeHooks($, ['board', '--inbox'])
   // The mod is the only reader, so a silent failure would hold every worker request.
   const isRead = out.exitCode === 0
-  if (!isRead && !inboxFailed) await $.ui.toast('inbox: failed (exit ' + out.exitCode + '): ' + out.stderr.trim())
-  inboxFailed = !isRead
+  // Outside the lead the failure stays unrecorded, so it toasts once the lead is back.
+  if (isLead) {
+    if (!isRead && !inboxFailed) await $.ui.toast('inbox: failed (exit ' + out.exitCode + '): ' + out.stderr.trim())
+    inboxFailed = !isRead
+  }
   // A failed read adds nothing, and the held lines are still submitted.
   const fresh = (isRead ? out.stdout : '')
     .split('\n')
@@ -152,7 +162,7 @@ async function drainInbox($: EngineInterface) {
   if (sent.drop === undefined) return
   held = [...lines, ...held]
   // Once per line, however many ticks it is held.
-  for (const line of fresh) await $.ui.toast('lead-inbox: ' + line)
+  for (const line of fresh) if (isLead) await $.ui.toast('lead-inbox: ' + line)
 }
 
 // One board row: "#N sha | branch | CI .. | review .. | ready VERDICT [fails] | merge .. | owner ..[ | REVIEW UNSEEN ..]".
@@ -185,7 +195,7 @@ export const register: Register = (on) => {
       draining = true
       try {
         await drainInbox($)
-        if (isLead) await showStatus($)
+        await showStatus($)
       } finally {
         draining = false
       }
@@ -199,7 +209,8 @@ export const register: Register = (on) => {
   // before its first step.
   on('skill.prompt', async ($, e, next) => {
     const out = await next(e)
-    if (e.skill !== 'guards:lead' && !(e.skill === 'lead' && e.pluginName === 'guards')) return out
+    const isGuards = e.source === 'plugin' && e.pluginName === 'guards'
+    if (!isGuards || (e.skill !== 'guards:lead' && e.skill !== 'lead')) return out
     await becomeLead($)
     return { ...out, text: out.text + '\n\n' + INBOX_NOTE }
   })
