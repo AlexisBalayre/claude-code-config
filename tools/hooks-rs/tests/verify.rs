@@ -23,6 +23,11 @@ const CARGO: &str = "#!/bin/bash
 echo \"${GATE_LOCK_HELD:+locked }$(basename \"$PWD\"): cargo $*\" >>\"$STUB_CALLS\"
 [ \"cargo $1\" != \"${STUB_FAIL:-}\" ]
 ";
+// Stands in for the real pnpm, so a tooling gate installs nothing, and logs the same way.
+const PNPM: &str = "#!/bin/bash
+echo \"${GATE_LOCK_HELD:+locked }pnpm $*\" >>\"$STUB_CALLS\"
+[ \"pnpm $*\" != \"${STUB_FAIL:-}\" ]
+";
 
 struct Repo(TempDir);
 
@@ -37,9 +42,11 @@ impl Repo {
         let stub = repo.0.path().join("bin/stub");
         write(&stub, STUB);
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod the stub");
-        let cargo = repo.0.path().join("bin/cargo");
-        write(&cargo, CARGO);
-        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).expect("chmod cargo");
+        for (name, script) in [("cargo", CARGO), ("pnpm", PNPM)] {
+            let tool = repo.0.path().join("bin").join(name);
+            write(&tool, script);
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("chmod a tool");
+        }
         repo.commit(&[(".claude/project.env", env), ("a.ts", "let a\n")]);
         repo
     }
@@ -535,6 +542,93 @@ fn names_a_red_crate_gate_and_stamps_nothing() {
     );
     assert!(
         !repo.calls().iter().any(|call| call.contains("cargo test")),
+        "{:?}",
+        repo.calls()
+    );
+    assert_eq!(repo.stamp(), "");
+}
+
+const TOOLING_GATES: [&str; 3] = [
+    "locked pnpm install --dir tools/review --frozen-lockfile",
+    "locked pnpm --dir tools/review typecheck",
+    "locked pnpm --dir tools/review test",
+];
+
+/// A repo whose trunk holds the review package, then one commit of `path`.
+fn tooling_repo(test: &str, path: &str) -> Repo {
+    let repo = Repo::new(&format!("{test}-{}", path.replace('/', "-")));
+    repo.commit(&[("tools/review/package.json", "{}\n")]);
+    git(
+        &repo.dir(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    repo.commit(&[(path, "changed\n")]);
+    repo
+}
+
+fn assert_tooling_input(test: &str, path: &str) {
+    let repo = tooling_repo(test, path);
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{path}: {}", out.stderr);
+    let calls = repo.calls();
+    assert!(
+        calls.windows(3).any(|run| run == TOOLING_GATES),
+        "verify runs no tooling gate for {path}: {calls:?}"
+    );
+}
+
+#[test]
+fn runs_the_tooling_gates_under_the_lock_before_the_suites() {
+    let repo = tooling_repo("tooling", "tools/review/README.md");
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let mut expected = TOOLING_GATES.to_vec();
+    expected.extend(["typecheck", "test"]);
+    assert_eq!(repo.calls(), expected);
+}
+
+#[test]
+fn runs_the_tooling_gates_when_the_range_touches_one_file_the_tooling_tests_read() {
+    for path in [
+        "tools/review/src/a.txt",
+        ".github/workflows/claude-code-review.yml",
+        ".github/workflows/review-retro.yml",
+        "docs/how-to/use-the-ci-review.md",
+        "plugins/review/skills/pr-ci-review/SKILL.md",
+        "plugins/review/agents/review-validator.md",
+    ] {
+        assert_tooling_input("read", path);
+    }
+}
+
+#[test]
+fn runs_no_tooling_gate_when_the_range_leaves_the_tooling_alone() {
+    let repo = tooling_repo("tooling-untouched", "docs/how-to/other.md");
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(repo.calls(), ["typecheck", "test"]);
+}
+
+#[test]
+fn runs_no_tooling_gate_without_the_review_package() {
+    let repo = Repo::new("tooling-absent");
+    repo.commit(&[(".github/workflows/claude-code-review.yml", "on: push\n")]);
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(repo.calls(), ["lint", "typecheck", "test"]);
+}
+
+#[test]
+fn names_a_red_tooling_gate_and_stamps_nothing() {
+    let repo = tooling_repo("tooling-red", "tools/review/a.txt");
+    let out = repo.verify(&[("STUB_FAIL", "pnpm --dir tools/review typecheck")]);
+    assert_eq!(out.code, 1);
+    assert_eq!(
+        last_line(&out),
+        "verify: red: pnpm --dir tools/review typecheck"
+    );
+    assert!(
+        !repo.calls().contains(&TOOLING_GATES[2].to_owned()),
         "{:?}",
         repo.calls()
     );

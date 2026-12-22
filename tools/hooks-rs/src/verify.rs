@@ -79,6 +79,16 @@ pub fn run(args: &[String]) {
     }
 }
 
+/// Whether the range from `base` to HEAD changed one of `paths`. A diff that fails counts as a
+/// change.
+fn changed(base: &str, paths: &[&str]) -> bool {
+    !git_command()
+        .args(["diff", "--quiet", base, "HEAD", "--"])
+        .args(paths)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// Run the gates on the checkout in the current directory, whose HEAD is `head`, for the range
 /// from `base`; `stamps` holds the green trees seen so far. `lead_stamps` says `stamps` is the
 /// lead's own file, which no worker can write: only then may a green tree in it let a docs-only
@@ -153,7 +163,8 @@ pub fn gates(
     // in files of plugins/guards/worker/ and the review package's kept-verdict line and summary
     // comment. The Hooks workflow's paths list the same. The plugin's pages are read by none of
     // them.
-    let outside = [
+    let read_by_crate = [
+        krate,
         "setup.sh",
         "README.md",
         "plugins/guards",
@@ -170,12 +181,8 @@ pub fn gates(
         "tools/review/test/fixtures/kept-verdict.txt",
         "tools/review/test/fixtures/summary-comment.txt",
     ];
-    let untouched = !Path::new(krate).join("Cargo.toml").is_file()
-        || git_command()
-            .args(["diff", "--quiet", base, "HEAD", "--", krate])
-            .args(outside)
-            .status()
-            .is_ok_and(|status| status.success());
+    let untouched =
+        !Path::new(krate).join("Cargo.toml").is_file() || !changed(base, &read_by_crate);
     let untouched = untouched || (lead_stamps && docs_only_since_stamp(stamps, head, krate));
     let mut steps: Vec<String> = if untouched {
         Vec::new()
@@ -189,6 +196,27 @@ pub fn gates(
         .map(|gate| format!("cd {krate} && {gate}"))
         .collect()
     };
+    // The review tooling's own gates, the Review tooling job's three commands: no project.env key
+    // could hold them, since a value there ships to adopters. Its tests read these files too, and
+    // the review manifest, left out on purpose: they expect the shipped empty one.
+    let read_by_tooling = [
+        "tools/review",
+        ".github/workflows/claude-code-review.yml",
+        ".github/workflows/review-retro.yml",
+        "docs/how-to/use-the-ci-review.md",
+        "plugins/review/skills/pr-ci-review/SKILL.md",
+        "plugins/review/agents/review-validator.md",
+    ];
+    if Path::new("tools/review/package.json").is_file() && changed(base, &read_by_tooling) {
+        steps.extend(
+            [
+                "pnpm install --dir tools/review --frozen-lockfile",
+                "pnpm --dir tools/review typecheck",
+                "pnpm --dir tools/review test",
+            ]
+            .map(String::from),
+        );
+    }
     steps.extend(
         ["TYPECHECK_CMD", "TEST_CMD"]
             .iter()
@@ -468,7 +496,7 @@ pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{named_by_the_crate, red_detail, step_output, tee, unread_doc};
+    use super::{changed, named_by_the_crate, red_detail, step_output, tee, unread_doc};
     use std::process::Command;
 
     #[test]
@@ -497,6 +525,11 @@ mod tests {
         assert!(named_by_the_crate(text, "docs/how-to/adopt.md"));
         assert!(named_by_the_crate(text, "docs/other/adopt.md"));
         assert!(!named_by_the_crate(text, "docs/how-to/other.md"));
+    }
+
+    #[test]
+    fn a_diff_that_fails_counts_as_a_change() {
+        assert!(changed("no-such-base", &["src"]));
     }
 
     #[test]
