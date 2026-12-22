@@ -143,6 +143,8 @@ impl Fixture {
         for (variable, _) in MOVED {
             command.env_remove(variable);
         }
+        // Or the launch reads the user's real settings in place of the fixture's.
+        command.env_remove("CLAUDE_CONFIG_DIR");
         command
     }
 
@@ -1400,6 +1402,327 @@ fn an_mcp_config_leaves_ssh_auth_sock_to_the_agent_socket_once_set() {
         settings["sandbox"]["credentials"]["envVars"],
         json!([{"name": "KEY", "mode": "deny"}])
     );
+}
+
+/// Turn commit signing on in the fixture's repository, with each `(key, value)` of `settings`.
+fn signing(fixture: &Fixture, settings: &[(&str, &str)]) {
+    for (key, value) in [("commit.gpgsign", "true")].iter().chain(settings) {
+        git(&fixture.repo, &["config", key, value]);
+    }
+}
+
+/// SSH signing with the key pair `<folder>/k` under the fixture's home.
+fn ssh_signing(fixture: &Fixture, folder: &str) {
+    let key = fixture.root.join("home").join(folder).join("k");
+    write(&key, "private\n");
+    write(&key.with_extension("pub"), "public\n");
+    let public = format!("~/{folder}/k.pub");
+    signing(
+        fixture,
+        &[("gpg.format", "ssh"), ("user.signingkey", &public)],
+    );
+}
+
+/// A launch that must refuse, saying `words`, before anything is created.
+fn refused_unsigned(fixture: &Fixture, args: &[&str], words: &[&str]) {
+    let out = fixture.launch(args);
+    refused(fixture, &out);
+    for word in words {
+        assert!(out.text().contains(word), "{word}: {}", out.text());
+    }
+    assert!(!fixture.repo.join(".worktrees/issue-1").exists());
+    assert!(!fixture.work.exists());
+}
+
+/// A launch that must start a worker, warning about signing only when `warns`.
+fn launched_signing(fixture: &Fixture, warns: bool) {
+    fixture.worktree("issue-1");
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(out.text().contains("gpgsign"), warns, "{}", out.text());
+}
+
+#[test]
+fn a_hidden_signing_key_with_no_agent_refuses_before_anything() {
+    let fixture = Fixture::new("sign-hidden");
+    ssh_signing(&fixture, ".ssh");
+    let words = [".ssh/k", "WORKER_ALLOWED_READS", "WORKER_SSH_AGENT_SOCK"];
+    refused_unsigned(&fixture, &["w5-1"], &words);
+    refused_unsigned(&fixture, &["--queue", "w5-1"], &words);
+}
+
+#[test]
+fn a_listed_public_key_alone_refuses_without_an_agent() {
+    let fixture = Fixture::new("sign-pub");
+    ssh_signing(&fixture, ".ssh");
+    fixture.project_env("WORKER_ALLOWED_READS=\"~/.ssh/k.pub\"\n");
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k. Set"]);
+}
+
+#[test]
+fn a_literal_signing_key_with_no_agent_refuses() {
+    let fixture = Fixture::new("sign-literal");
+    let literal = ("user.signingkey", "key::ssh-ed25519 A");
+    signing(&fixture, &[("gpg.format", "ssh"), literal]);
+    refused_unsigned(&fixture, &["w5-1"], &["literal", "WORKER_SSH_AGENT_SOCK"]);
+}
+
+#[test]
+fn a_hidden_gnupg_folder_refuses() {
+    let fixture = Fixture::new("sign-gpg");
+    signing(&fixture, &[]);
+    refused_unsigned(&fixture, &["w5-1"], &[".gnupg", "gpg.format=ssh"]);
+}
+
+#[test]
+fn a_reopened_gnupg_folder_warns_and_launches() {
+    for (test, listed) in [
+        ("sign-gpg-dir", "~/.gnupg"),
+        ("sign-gpg-file", "~/.gnupg/k"),
+    ] {
+        let fixture = Fixture::new(test);
+        signing(&fixture, &[]);
+        fixture.project_env(&format!("WORKER_ALLOWED_READS=\"{listed}\"\n"));
+        launched_signing(&fixture, true);
+    }
+}
+
+#[test]
+fn a_worker_that_can_read_its_signing_key_launches() {
+    let both = "WORKER_ALLOWED_READS=\"~/.ssh/k ~/.ssh/k.pub\"\n";
+    for (test, folder, env) in [
+        ("sign-listed", ".ssh", both),
+        ("sign-folder", ".ssh", "WORKER_ALLOWED_READS=\"~/.ssh\"\n"),
+        ("sign-outside", "keys", ""),
+        (
+            "sign-excluded",
+            ".ssh",
+            "WORKER_EXCLUDED_COMMANDS=\"git:*\"\n",
+        ),
+    ] {
+        let fixture = Fixture::new(test);
+        ssh_signing(&fixture, folder);
+        fixture.project_env(env);
+        launched_signing(&fixture, false);
+    }
+}
+
+#[test]
+fn a_hidden_key_launches_with_signing_off_or_a_custom_program() {
+    for (test, key, value) in [
+        ("sign-off", "commit.gpgsign", "false"),
+        ("sign-program", "gpg.ssh.program", "op-ssh-sign"),
+    ] {
+        let fixture = Fixture::new(test);
+        ssh_signing(&fixture, ".ssh");
+        git(&fixture.repo, &["config", key, value]);
+        launched_signing(&fixture, false);
+    }
+}
+
+#[test]
+fn a_listed_private_key_alone_refuses_without_an_agent() {
+    let fixture = Fixture::new("sign-priv");
+    ssh_signing(&fixture, ".ssh");
+    fixture.project_env("WORKER_ALLOWED_READS=\"~/.ssh/k\"\n");
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k.pub. Set"]);
+}
+
+/// Name the certificate `home/.ssh/k-cert.pub` as the signing key.
+fn sign_with_certificate(fixture: &Fixture) {
+    ssh_signing(fixture, ".ssh");
+    write(&fixture.root.join("home/.ssh/k-cert.pub"), "cert");
+    git(
+        &fixture.repo,
+        &["config", "user.signingkey", "~/.ssh/k-cert.pub"],
+    );
+}
+
+#[test]
+fn a_certificate_needs_its_private_key_readable() {
+    let fixture = Fixture::new("sign-cert");
+    sign_with_certificate(&fixture);
+    fixture.project_env("WORKER_ALLOWED_READS=\"~/.ssh/k-cert.pub\"\n");
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k. Set"]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_does_not_read_a_certificates_key_from_the_pub_beside_it() {
+    let fixture = Fixture::new("sign-a-cert");
+    sign_with_certificate(&fixture);
+    let socket = fixture.root.join("s");
+    let _agent = UnixListener::bind(&socket).expect("bind the socket");
+    fixture.project_env(&format!(
+        "WORKER_ALLOWED_READS=\"~/.ssh/k.pub\"\nWORKER_SSH_AGENT_SOCK=\"{}\"\n",
+        socket.display()
+    ));
+    launched_signing(&fixture, true);
+}
+
+#[test]
+fn a_bare_literal_key_and_x509_refuse() {
+    let literal = [("gpg.format", "ssh"), ("user.signingkey", "ssh-ed25519 A")];
+    let x509 = [("gpg.format", "x509")];
+    for (test, settings, word) in [
+        ("sign-bare", &literal[..], "literal"),
+        ("sign-x509", &x509[..], ".gnupg"),
+    ] {
+        let fixture = Fixture::new(test);
+        signing(&fixture, settings);
+        refused_unsigned(&fixture, &["w5-1"], &[word]);
+    }
+}
+
+#[test]
+fn the_check_is_skipped_only_where_it_cannot_judge() {
+    for (test, env) in [
+        ("sign-glob", "WORKER_ALLOWED_READS=\"~/.ssh/*\"\n"),
+        ("sign-rel", "WORKER_ALLOWED_READS=\"keys/k\"\n"),
+        ("sign-git", "WORKER_EXCLUDED_COMMANDS=\"git\"\n"),
+    ] {
+        let fixture = Fixture::new(test);
+        ssh_signing(&fixture, ".ssh");
+        fixture.project_env(env);
+        launched_signing(&fixture, false);
+    }
+    let fixture = Fixture::new("sign-gpg-program");
+    signing(&fixture, &[("gpg.program", "x")]);
+    launched_signing(&fixture, false);
+
+    // An absolute entry, openpgp's program under SSH signing and the stock tool skip nothing.
+    let fixture = Fixture::new("sign-unskipped");
+    ssh_signing(&fixture, ".ssh");
+    git(&fixture.repo, &["config", "gpg.program", "x"]);
+    let stock = "/usr/bin/ssh-keygen";
+    git(&fixture.repo, &["config", "gpg.ssh.program", stock]);
+    fixture.project_env("WORKER_ALLOWED_READS=\"/nowhere\"\n");
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+}
+
+#[test]
+fn the_gnupg_folder_checked_is_gnupghome_unless_empty() {
+    let fixture = Fixture::new("sign-gpg-moved");
+    signing(&fixture, &[]);
+    let moved = fixture.root.join("gpg").display().to_string();
+    for (home, word) in [(moved.as_str(), moved.as_str()), ("", ".gnupg")] {
+        let out = run(fixture.command(&["w5-1"]).env("GNUPGHOME", home), "");
+        refused(&fixture, &out);
+        assert!(out.text().contains(word), "{}", out.text());
+    }
+}
+
+#[test]
+fn a_key_named_through_a_link_into_a_hidden_folder_refuses() {
+    let fixture = Fixture::new("sign-link");
+    ssh_signing(&fixture, ".ssh");
+    let home = fixture.root.join("home");
+    symlink(home.join(".ssh"), home.join("keys")).expect("link the folder");
+    git(
+        &fixture.repo,
+        &["config", "user.signingkey", "~/keys/k.pub"],
+    );
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+}
+
+#[test]
+fn signing_turned_on_as_yes_is_checked() {
+    let fixture = Fixture::new("sign-yes");
+    ssh_signing(&fixture, ".ssh");
+    git(&fixture.repo, &["config", "commit.gpgsign", "yes"]);
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+}
+
+/// Launch with SSH signing, a hidden key and `added` in the settings file `file`, which starts
+/// as the template. `env` is added at the top level, every other key under `sandbox`.
+fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
+    let fixture = Fixture::new(test);
+    ssh_signing(&fixture, ".ssh");
+    let mut merged: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
+    for (key, value) in added.as_object().expect("an object") {
+        if key == "env" {
+            merged[key] = value.clone();
+        } else {
+            merged["sandbox"][key] = value.clone();
+        }
+    }
+    write(&fixture.root.join(file), &merged.to_string());
+    launched_signing(&fixture, warns);
+}
+
+#[test]
+fn the_templates_sandbox_keys_count() {
+    let template = "repo/.claude/worker/worker-settings.json";
+    let read = json!({"filesystem": {"allowRead": ["~/.ssh"]}});
+    launched_with_settings("sign-t-read", template, read, false);
+    let excluded = json!({"excludedCommands": ["git commit:*"]});
+    launched_with_settings("sign-t-git", template, excluded, false);
+    launched_with_settings("sign-t-off", template, json!({"enabled": false}), false);
+    // A socket may be an agent's, so the hidden key only warns.
+    let socket = json!({"network": {"allowUnixSockets": ["/a"]}});
+    launched_with_settings("sign-t-sock", template, socket, true);
+    let every = json!({"network": {"allowAllUnixSockets": true}});
+    launched_with_settings("sign-t-socks", template, every, true);
+    let env = json!({"env": {"GIT_CONFIG_GLOBAL": "/x"}});
+    launched_with_settings("sign-t-env", template, env, false);
+}
+
+#[test]
+fn each_settings_file_claude_loads_counts() {
+    for (test, file) in [
+        ("sign-m", "repo/.claude/settings.json"),
+        ("sign-m-local", "repo/.claude/settings.local.json"),
+        ("sign-u-read", "home/.claude/settings.json"),
+    ] {
+        let read = json!({"filesystem": {"allowRead": ["~/.ssh"]}});
+        launched_with_settings(test, file, read, false);
+    }
+}
+
+#[test]
+fn the_users_excluded_git_commands_count() {
+    let excluded = json!({"excludedCommands": ["git*"]});
+    launched_with_settings("sign-u", "home/.claude/settings.json", excluded, false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_needs_only_one_readable_key_file_or_a_literal_key() {
+    for (test, key, listed) in [
+        ("sign-a-pub", "~/.ssh/k", "~/.ssh/k.pub"),
+        ("sign-a-priv", "~/.ssh/k", "~/.ssh/k"),
+        ("sign-a-lit", "key::ssh-ed25519 A", ""),
+    ] {
+        let fixture = Fixture::new(test);
+        ssh_signing(&fixture, ".ssh");
+        git(&fixture.repo, &["config", "user.signingkey", key]);
+        let socket = fixture.root.join("s");
+        let _agent = UnixListener::bind(&socket).expect("bind the socket");
+        fixture.project_env(&format!(
+            "WORKER_ALLOWED_READS=\"{listed}\"\nWORKER_SSH_AGENT_SOCK=\"{}\"\n",
+            socket.display()
+        ));
+        launched_signing(&fixture, false);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_socket_launches_and_warns_only_with_no_readable_public_key() {
+    for (test, listed, warns) in [
+        ("sign-agent", "~/.ssh/k.pub", false),
+        ("sign-agent-hidden", "", true),
+    ] {
+        let fixture = Fixture::new(test);
+        ssh_signing(&fixture, ".ssh");
+        let socket = fixture.root.join("s");
+        let _agent = UnixListener::bind(&socket).expect("bind the socket");
+        fixture.project_env(&format!(
+            "WORKER_ALLOWED_READS=\"{listed}\"\nWORKER_SSH_AGENT_SOCK=\"{}\"\n",
+            socket.display()
+        ));
+        launched_signing(&fixture, warns);
+    }
 }
 
 /// A launch that must refuse, naming the key, before any worktree exists.

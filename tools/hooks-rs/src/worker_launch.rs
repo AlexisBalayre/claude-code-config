@@ -3,6 +3,7 @@ use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
+use crate::worker_sign;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
 use regex_lite::Regex;
@@ -837,6 +838,19 @@ pub fn run(args: &[String]) {
     };
     // Before anything is created too.
     let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
+    let read = |file: &str, built_in: &str| {
+        template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
+    };
+    let settings = read(
+        "worker-settings.json",
+        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
+    );
+    let mut settings: Value = serde_json::from_str(&settings)
+        .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
+    let signing = worker_sign::check(&main, &config, &settings, agent.is_some(), &denied_reads);
+    if let Some(warning) = signing.unwrap_or_else(|error| refuse(&error)) {
+        eprintln!("worker-launch: {warning}");
+    }
     // Before anything is created: a worktree or a queue line must not outlive a refusal.
     // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
     // missing file stops the launch: falling back to no server would hide the mistake. The file
@@ -981,9 +995,6 @@ pub fn run(args: &[String]) {
         refuse(&format!("a {name} window is already open"))
     }
 
-    let read = |file: &str, built_in: &str| {
-        template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
-    };
     let prompt = read(
         "worker-prompt.md",
         include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md")),
@@ -1001,13 +1012,6 @@ pub fn run(args: &[String]) {
             "worker-prompt.md holds {names}, which this binary cannot fill; run `bash setup.sh` to update the binary"
         ))
     }
-    let settings = read(
-        "worker-settings.json",
-        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
-    );
-    let mut settings: Value = serde_json::from_str(&settings)
-        .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
-
     let trees = format!("{root}/.worktrees/");
     let mut siblings = worktrees(&main, &trees);
     siblings.sort();
