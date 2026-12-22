@@ -80,6 +80,7 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 | `.claude/agents/review-security.md` | `review:review-security` |
 | `.claude/agents/review-simplicity.md` | `review:review-simplicity` |
 | `.claude/agents/review-validator.md` | `review:review-validator` |
+| `.claude/agents/review-adjudicator.md` | `review:review-adjudicator` |
 
 ### guards
 

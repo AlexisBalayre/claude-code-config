@@ -226,8 +226,6 @@ function review(
       prompt,
       "--model",
       "claude-sonnet-5-5",
-      "--advisor",
-      "claude-opus-5-5",
       "--effort",
       "medium",
       "--json-schema",

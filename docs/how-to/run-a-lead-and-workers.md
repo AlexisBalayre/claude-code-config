@@ -21,7 +21,7 @@ Start with one session. Add a lead only once relaying between sessions has becom
 
 1. In a terminal of your own, run `.claude/bin/claude-hooks workers`. It opens the `workers` tmux session. Its `watch` window runs `merge-poll` and `board --changes` every minute and writes each merge and PR event to the lead's inbox.
 2. Start a fresh lead with `.claude/bin/claude-hooks lead`. When the state directory holds a `lead-handoff.md`, the new lead reads it and carries on. A fresh lead each day, started from a handoff, costs less than one session compacted all day. `lead --continue` resumes the last one instead.
-3. Pick the issues. The lead launches one worker per issue with `worker-launch --queue <handle>-<N>`. `WORKER_CAP` in `.claude/project.env` caps how many run at once, and the rest wait in the queue. Workers run on `WORKER_MODEL` (default `sonnet`), advised by `WORKER_ADVISOR` (default `opus`).
+3. Pick the issues. The lead launches one worker per issue with `worker-launch --queue <handle>-<N>`. `WORKER_CAP` in `.claude/project.env` caps how many run at once, and the rest wait in the queue. Workers run on `WORKER_MODEL` (default `sonnet`) and ask an Opus subagent for the hard calls.
 
 ## One issue, start to finish
 

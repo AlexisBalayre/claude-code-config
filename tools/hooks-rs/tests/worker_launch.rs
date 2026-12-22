@@ -1828,7 +1828,7 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 Start on issue #1: read it and your newest handoff if there is one, then follow your standing instructions. --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {launch}.mcp.json --settings {launch}.settings.json --advisor opus --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 Start on issue #1: read it and your newest handoff if there is one, then follow your standing instructions. --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {launch}.mcp.json --settings {launch}.settings.json --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
         tree = fixture.tree("issue-1"),
         work = fixture.work.display(),
@@ -2466,7 +2466,7 @@ fn the_prompt_checks_the_issue_against_the_trunk_and_shapes_the_plan() {
         assert!(PROMPT.contains(kept), "no {kept:?} in {PROMPT}");
     }
     // Every worker reads the whole prompt: growing it past this is a decision to take, not drift.
-    assert!(PROMPT.len() <= 10_900, "{} bytes", PROMPT.len());
+    assert!(PROMPT.len() <= 11_200, "{} bytes", PROMPT.len());
 }
 
 #[test]
@@ -3480,62 +3480,33 @@ fn a_guards_plugins_worker_template_wins_over_the_built_in_one_not_over_the_chec
 }
 
 #[test]
-fn a_worker_runs_sonnet_with_an_opus_advisor_unless_told_otherwise() {
+fn a_worker_runs_sonnet_and_no_advisor_unless_told_otherwise() {
     let fixture = Fixture::new("model-default");
     assert_eq!(fixture.launch(&["w5-123"]).code, 0);
     assert_eq!(passed(&fixture, "--model"), ["sonnet"]);
-    assert_eq!(passed(&fixture, "--advisor"), ["opus"]);
+    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
 }
 
 #[test]
-fn an_unrelated_extra_argument_keeps_the_default_model_and_advisor() {
+fn an_unrelated_extra_argument_keeps_the_default_model() {
     let fixture = Fixture::new("model-unrelated");
     assert_eq!(fixture.launch(&["w5-123", "--effort", "high"]).code, 0);
     assert_eq!(passed(&fixture, "--model"), ["sonnet"]);
-    assert_eq!(passed(&fixture, "--advisor"), ["opus"]);
 }
 
 #[test]
-fn the_project_profile_names_the_default_worker_model_and_advisor() {
+fn the_project_profile_names_the_default_worker_model() {
     let fixture = Fixture::new("model-profile");
-    fixture.project_env("WORKER_MODEL=haiku\nWORKER_ADVISOR=sonnet\n");
+    fixture.project_env("WORKER_MODEL=haiku\n");
     assert_eq!(fixture.launch(&["w5-123"]).code, 0);
     assert_eq!(passed(&fixture, "--model"), ["haiku"]);
-    assert_eq!(passed(&fixture, "--advisor"), ["sonnet"]);
 }
 
 #[test]
-fn a_model_among_the_extra_arguments_replaces_the_default_and_gets_no_advisor() {
+fn a_model_among_the_extra_arguments_replaces_the_default() {
     let fixture = Fixture::new("model-extra");
     assert_eq!(fixture.launch(&["w5-123", "--model", "opus"]).code, 0);
     assert_eq!(passed(&fixture, "--model"), ["opus"]);
-    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
-}
-
-#[test]
-fn an_advisor_among_the_extra_arguments_replaces_the_default() {
-    let fixture = Fixture::new("advisor-extra");
-    assert_eq!(fixture.launch(&["w5-123", "--advisor=sonnet"]).code, 0);
-    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
-    assert!(fixture
-        .claude_args()
-        .contains(&"--advisor=sonnet".to_owned()));
-}
-
-#[test]
-fn the_profile_can_turn_the_advisor_off() {
-    let fixture = Fixture::new("advisor-off");
-    fixture.project_env("WORKER_ADVISOR=off\n");
-    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
-    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
-}
-
-#[test]
-fn a_default_model_equal_to_the_advisor_gets_none() {
-    let fixture = Fixture::new("advisor-same");
-    fixture.project_env("WORKER_MODEL=opus\n");
-    assert_eq!(fixture.launch(&["w5-123"]).code, 0);
-    assert_eq!(passed(&fixture, "--advisor"), [""; 0]);
 }
 
 #[test]
