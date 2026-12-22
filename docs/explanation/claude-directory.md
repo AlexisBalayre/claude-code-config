@@ -139,7 +139,7 @@ Specialized AI workers that run in their own context window. Claude delegates to
 | `core:migration-reviewer` | Sonnet | Read, Glob, Grep | Schema change safety review |
 | `core:security-reviewer` | Opus | Read, Glob, Grep, Bash | Deep security analysis |
 | `core:architecture-explainer` | Sonnet | Read, Glob, Grep | Answer why/how architecture questions, grounded in `docs/` |
-| `review:review-*` (8 agents, `review` plugin) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers + adversarial validator, dispatched by the `review:pr-ci-review` skill |
+| `review:review-*` (9 agents, `review` plugin) | Sonnet/Opus | Read, Glob, Grep, Bash | Area reviewers, adjudicator + adversarial validator, dispatched by the `review:pr-ci-review` skill |
 | `guards:comment-pruner` | Sonnet | Read, Edit, Grep, Glob, Bash | Prune low-value comments; dispatched by the `comment-pruner` Stop hook |
 
 **Frontmatter options:**

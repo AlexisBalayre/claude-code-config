@@ -26,7 +26,7 @@ import {
 // Bump whenever the record's meaning changes (a field added or repurposed, a
 // pipeline change that alters what a field measures): the retro partitions
 // trends by schema_version, so a silent semantic change poisons its baselines.
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 14;
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -97,20 +97,23 @@ function findResultEntry(parsed: unknown): Record<string, unknown> | null {
 }
 
 // One `tool_use` block per call, repeated across the lines of one message, so
-// counted by id; a subagent's own calls carry its parent's tool use id.
+// counted by id; a subagent's own calls carry its parent's tool use id. A call
+// answered with `is_error` failed; one that died partway yet returned text counts.
 function adjudicatorCalls(parsed: unknown): number {
-  const ids = new Set<unknown>();
+  const calls = new Set<unknown>();
+  const failed = new Set<unknown>();
   for (const raw of Array.isArray(parsed) ? parsed : [parsed]) {
     const entry = asRecord(raw);
-    if (entry?.type !== "assistant" || entry.parent_tool_use_id) continue;
-    const content = asRecord(entry.message)?.content;
-    for (const block of Array.isArray(content) ? content : []) {
-      const use = asRecord(block);
-      if (use?.type !== "tool_use" || use.name !== "Agent") continue;
-      if (asRecord(use.input)?.subagent_type === "review:review-adjudicator") ids.add(use.id);
+    const content = asRecord(entry?.message)?.content;
+    for (const item of Array.isArray(content) ? content : []) {
+      const block = asRecord(item);
+      if (block?.type === "tool_result" && block.is_error === true) failed.add(block.tool_use_id);
+      if (entry?.type !== "assistant" || entry.parent_tool_use_id) continue;
+      if (block?.type !== "tool_use" || block.name !== "Agent") continue;
+      if (asRecord(block.input)?.subagent_type === "review:review-adjudicator") calls.add(block.id);
     }
   }
-  return ids.size;
+  return [...calls].filter((id) => !failed.has(id)).length;
 }
 
 function tokensFromUsage(usage: Record<string, unknown> | null): Tokens | null {
