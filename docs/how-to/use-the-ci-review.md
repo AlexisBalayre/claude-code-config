@@ -75,7 +75,8 @@ REVIEW_DISLIKE_LOGINS="your-login"
 A listed login's 👎 on an inline finding then does two things:
 
 - `claude-hooks ready-check` stops counting it, at once. The `claude-review` status keeps its count until the next round.
-- Later rounds neither post nor count a finding under the same rule on the same line of the same file, on the PR the 👎 was given on or on any other PR of the repository, also after the first one closes. That reach is the design: a 👎 rules what the code says, not where it was raised. To narrow it, list no login. A finding that cites no rule, sits on a line its file holds more than once (indentation aside) or whose comment had to go on another line is matched only as itself, in the rounds of its own PR. Each round's summary comment lists what it suppressed.
+- Later rounds neither post nor count a new finding under the same rule on the same line of the same file, on the PR the 👎 was given on or on any other PR of the repository, also after the first one closes. That reach is the design: a 👎 rules what the code says, not where it was raised. To narrow it, list no login. A finding carried from an earlier round of its own PR is dropped only by the 👎 on its own comment, on that PR. A finding that cites no rule, sits on a line its file holds more than once (indentation aside) or whose comment had to go on another line has no such match: raised again as a new finding, it is posted and counted again. Each round's summary comment lists what it suppressed.
+- A round that dropped a finding writes it out of the record, so taking the 👎 back afterwards does not bring it back: ask for a full round with `@claude review full`.
 
 Each finding is ruled on its own. One that reads exactly like another of the same file on the PR, new or carried, gets a number after its description. When the earlier comments cannot be listed, every new finding gets the reviewed commit instead.
 

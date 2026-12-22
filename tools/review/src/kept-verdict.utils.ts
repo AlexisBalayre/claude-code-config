@@ -13,15 +13,17 @@ export interface MinorRange {
 
 /**
  * The status description a kept verdict carries: the reviewed head it came
- * from, which `ready-check` and `board` match against the newest round, then
- * that round's count text after the last `; `, which they read the importants
- * from. A verdict that was kept already names the same reviewed head again.
+ * from in full, which `ready-check` and `board` match against the newest round
+ * and the counted line, then that round's count text after the last `; `,
+ * which they read the importants from. A verdict that was kept already names
+ * the same reviewed head again. The full id is the bot's own record: 7
+ * characters of it would be shared by a commit an author can grind.
  */
 export function keptDescription(before: string, verdict: string): string {
-  const kept = /^Verdict kept from ([0-9a-f]{7}); /.exec(verdict);
+  const kept = /^Verdict kept from ([0-9a-f]{7,40}); /.exec(verdict);
   const cut = verdict.lastIndexOf("; ");
   const count = cut < 0 ? verdict : verdict.slice(cut + 2);
-  return `Verdict kept from ${kept?.[1] ?? before.slice(0, 7)}; ${count}`;
+  return `Verdict kept from ${kept?.[1] ?? before}; ${count}`;
 }
 
 /**

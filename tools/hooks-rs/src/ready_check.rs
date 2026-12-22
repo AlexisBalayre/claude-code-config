@@ -518,24 +518,15 @@ pub(crate) fn evaluate(
     // could not be written, by a bot review whose body opens with the poster's heading: the
     // reviews that only carry inline comments do not open with it. The comment can be older than
     // the last 100 comments, or newer than the first 100, so both ends are read.
-    let by_bot = |review: &&Value| {
-        ["github-actions", "github-actions[bot]"]
-            .contains(&text(&review["author"]["login"]).as_str())
-    };
-    // The commits GitHub records a review of the bot on, whatever the review's body.
-    let bot_reviewed: Vec<String> = pr["reviews"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(by_bot)
-        .map(|review| text(&review["commit"]["oid"]))
-        .collect();
     let mut rounds: Vec<(String, String)> = pr["reviews"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(by_bot)
-        .filter(|review| text(&review["body"]).starts_with("## Claude code review"))
+        .filter(|review| {
+            ["github-actions", "github-actions[bot]"]
+                .contains(&text(&review["author"]["login"]).as_str())
+                && text(&review["body"]).starts_with("## Claude code review")
+        })
         .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
         .collect();
     let fell_back = rounds.iter().map(|round| round.0.clone()).max();
@@ -661,7 +652,7 @@ pub(crate) fn evaluate(
     let newest = rounds.last().cloned();
     let kept = newest
         .as_ref()
-        .is_some_and(|(_, oid)| kept_from == Some(sha7(oid)));
+        .is_some_and(|(_, oid)| kept_from == Some(oid.as_str()));
     let (on_head, mut detail) = match &newest {
         None => (false, "the review bot has posted no review".to_owned()),
         Some((at, oid)) if *oid == head => (true, format!("reviewed at {at}, on the head commit")),
@@ -674,7 +665,8 @@ pub(crate) fn evaluate(
             let last = if oid.is_empty() { "?" } else { sha7(oid) };
             let why = match kept_from {
                 Some(named) => format!(
-                    "the status keeps the verdict of {named}, but the last round is on {last}; comment @claude review"
+                    "the status keeps the verdict of {}, but the last round is on {last}; comment @claude review",
+                    sha7(named)
                 ),
                 None => format!("last reviewed on {last}, but the head is {}", sha7(&head)),
             };
@@ -702,12 +694,7 @@ pub(crate) fn evaluate(
         Some(count) if count > 0 => ruled_out(
             &state["pullRequest"],
             count,
-            // The status names a kept commit by 7 characters, which another commit can share:
-            // the counted line's full sha must also be one the bot reviewed.
-            |sha| {
-                sha == head
-                    || (kept_from == Some(sha7(sha)) && bot_reviewed.iter().any(|oid| oid == sha))
-            },
+            |sha| sha == head || kept_from == Some(sha),
             fell_back.as_deref().unwrap_or_default(),
             logins,
         ),

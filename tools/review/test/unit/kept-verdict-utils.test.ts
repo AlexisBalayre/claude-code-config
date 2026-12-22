@@ -19,10 +19,14 @@ describe("keptDescription", () => {
     // ready-check's own test reads the same file, so the two sides cannot drift apart.
     const fixture = new URL("../fixtures/kept-verdict.txt", import.meta.url);
     expect(keptDescription(BEFORE, "no blocking issues")).toBe(readFileSync(fixture, "utf8").trim());
-    expect(keptDescription(BEFORE, "2 important finding(s)")).toBe("Verdict kept from 0123456; 2 important finding(s)");
+    expect(keptDescription(BEFORE, "2 important finding(s)")).toBe(`Verdict kept from ${BEFORE}; 2 important finding(s)`);
   });
 
   it("keeps the reviewed head, and the count alone after the last semicolon, when the verdict was kept already", () => {
+    const earlier = "a".repeat(40);
+    expect(keptDescription(BEFORE, `Verdict kept from ${earlier}; 2 important finding(s)`)).toBe(
+      `Verdict kept from ${earlier}; 2 important finding(s)`,
+    );
     expect(keptDescription(BEFORE, "Verdict kept from aaaaaaa; 2 important finding(s)")).toBe(
       "Verdict kept from aaaaaaa; 2 important finding(s)",
     );
@@ -143,7 +147,7 @@ describe("parseHeadReview", () => {
 
 describe("hasOwnVerdict", () => {
   const review = (state: string, description = "no blocking issues") => ({ state, description });
-  const CARRIED = "Verdict kept from 0123456; no blocking issues";
+  const CARRIED = `Verdict kept from ${BEFORE}; no blocking issues`;
 
   it("is true for a head with a success, failure or error claude-review state", () => {
     expect(hasOwnVerdict(review("success"), CARRIED)).toBe(true);
@@ -231,7 +235,7 @@ describe("keepVerdict", () => {
       expect(kept).toBe(true);
       expect(posts).toHaveLength(1);
       expect(posts[0]).toContain(`repos/owner/repo/statuses/${HEAD}`);
-      expect(posts[0]).toContain("description=Verdict kept from 0123456; no blocking issues");
+      expect(posts[0]).toContain(`description=Verdict kept from ${BEFORE}; no blocking issues`);
       expect(posts[0]).toContain("target_url=https://github.com/owner/repo/actions/runs/7?pr=1");
     });
 
@@ -248,7 +252,7 @@ describe("keepVerdict", () => {
     });
 
     it("posts again when the head's status is this carry's own, so a re-run keeps it for free", () => {
-      const own = { state: "success", description: "Verdict kept from 0123456; no blocking issues" };
+      const own = { state: "success", description: `Verdict kept from ${BEFORE}; no blocking issues` };
       const { kept, posts } = run(samePush, { headReview: own });
       expect(kept).toBe(true);
       expect(posts).toHaveLength(1);

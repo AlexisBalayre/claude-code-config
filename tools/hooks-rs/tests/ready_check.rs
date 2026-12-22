@@ -207,8 +207,10 @@ fn passes_the_review_of_a_head_whose_verdict_ci_kept() {
 
 #[test]
 fn keeps_no_verdict_from_a_status_that_is_not_a_success() {
-    let mut fixture = ReadyCheck::new("rc-kept-pending")
-        .with_status("PENDING", "Verdict kept from 0123456; no blocking issues");
+    let mut fixture = ReadyCheck::new("rc-kept-pending").with_status(
+        "PENDING",
+        &format!("Verdict kept from {OLD}; no blocking issues"),
+    );
     fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", OLD)]);
     assert_eq!(
         fixture.rows("review"),
@@ -221,8 +223,10 @@ fn keeps_no_verdict_from_a_status_that_is_not_a_success() {
 #[test]
 fn fails_a_kept_verdict_that_names_an_older_round() {
     let newer = "fedcba9876543210fedcba9876543210fedcba98";
-    let mut fixture = ReadyCheck::new("rc-kept-older")
-        .with_status("SUCCESS", "Verdict kept from 0123456; no blocking issues");
+    let mut fixture = ReadyCheck::new("rc-kept-older").with_status(
+        "SUCCESS",
+        &format!("Verdict kept from {OLD}; no blocking issues"),
+    );
     fixture.pr["reviews"] = json!([
         review("2026-10-29T10:00:00Z", OLD),
         review("2026-10-29T11:00:00Z", newer),
@@ -879,44 +883,53 @@ fn still_counts_what_no_thumbs_down_ruled() {
 #[test]
 fn subtracts_from_a_kept_verdict_the_ids_counted_on_the_commit_it_names() {
     let threads = [thread(RULED, &["octo"])];
-    let kept = format!("Verdict kept from {}; {ONE}", &OLD[..7]);
-    let mut fixture = counted("rc-ruled-kept", &kept, OLD, &[RULED], &threads, LISTED);
-    fixture.pr["reviews"] = json!([
-        review("2026-10-29T09:00:00Z", OLD),
-        review("2026-10-29T10:00:00Z", PR_HEAD)
-    ]);
+    let kept = format!("Verdict kept from {OLD}; {ONE}");
+    let fixture = counted("rc-ruled-kept", &kept, OLD, &[RULED], &threads, LISTED);
     let rows = fixture.rows("importants");
     assert!(rows[0].starts_with("PASS "), "{rows:?}");
 }
 
-/// The status holds 7 characters of the kept commit, which another commit can share: the counted
-/// line's sha must be the full id of a commit the bot reviewed.
+/// A commit an author grinds can share 7 characters with the kept one, so the status names it in
+/// full and a status or a counted line that holds only a prefix of it subtracts nothing.
 #[test]
-fn subtracts_from_a_kept_verdict_only_when_a_bot_review_is_at_the_commit_counted() {
+fn subtracts_from_a_kept_verdict_only_on_the_full_id_of_the_commit_it_names() {
     let threads = [thread(RULED, &["octo"])];
-    let kept = format!("Verdict kept from {}; {ONE}", &OLD[..7]);
     let shares_the_prefix = format!("{}{}", &OLD[..7], "f".repeat(33));
-    let at_old = review("2026-10-29T09:00:00Z", OLD);
-    let at_head = review("2026-10-29T10:00:00Z", PR_HEAD);
-    let mut by_someone = review("2026-10-29T09:00:00Z", OLD);
-    by_someone["author"]["login"] = json!("mallory");
-    for (counted_at, reviews) in [
-        (OLD, vec![at_head.clone()]),
-        (OLD, vec![by_someone, at_head.clone()]),
-        (shares_the_prefix.as_str(), vec![at_old, at_head]),
+    for (status, counted_at) in [
+        (format!("Verdict kept from {}; {ONE}", &OLD[..7]), OLD),
+        (
+            format!("Verdict kept from {OLD}; {ONE}"),
+            shares_the_prefix.as_str(),
+        ),
+        (format!("Verdict kept from {shares_the_prefix}; {ONE}"), OLD),
     ] {
-        let mut fixture = counted(
+        let fixture = counted(
             "rc-kept-prefix",
-            &kept,
+            &status,
             counted_at,
             &[RULED],
             &threads,
             LISTED,
         );
-        fixture.pr["reviews"] = json!(reviews);
         let rows = fixture.rows("importants");
-        assert!(rows[0].starts_with("FAIL "), "{counted_at}: {rows:?}");
+        assert!(
+            rows[0].starts_with("FAIL "),
+            "{status} {counted_at}: {rows:?}"
+        );
     }
+}
+
+/// The review row matches the newest round to the status in full too.
+#[test]
+fn fails_a_kept_verdict_that_names_the_newest_round_by_a_prefix() {
+    let shares_the_prefix = format!("{}{}", &OLD[..7], "f".repeat(33));
+    let mut fixture = ReadyCheck::new("rc-kept-grind").with_status(
+        "SUCCESS",
+        &format!("Verdict kept from {OLD}; no blocking issues"),
+    );
+    fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", &shares_the_prefix)]);
+    let rows = fixture.rows("review");
+    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
 }
 
 #[test]
@@ -1046,7 +1059,7 @@ fn rules_no_more_counted_entries_of_an_id_than_it_has_ruled_comments() {
 #[test]
 fn reads_no_ids_counted_on_a_commit_a_kept_verdict_does_not_name() {
     let threads = [thread(RULED, &["octo"])];
-    let kept = format!("Verdict kept from {}; {ONE}", &OLD[..7]);
+    let kept = format!("Verdict kept from {OLD}; {ONE}");
     let other = "9999999999999999999999999999999999999999";
     let fixture = counted("rc-kept-other", &kept, other, &[RULED], &threads, LISTED);
     let rows = fixture.rows("importants");
