@@ -20,7 +20,7 @@ The marketplace is `claude-code-config` (`.claude-plugin/marketplace.json`), and
 | Plugin | Contents | State |
 | --- | --- | --- |
 | `core` | `pr-description`, `file-ticket`, `address-review-comments`, `resolve-merge-conflicts`, and the agents `architecture-explainer`, `convention-checker`, `security-reviewer`, `migration-reviewer` | built (#150) |
-| `review` | the `pr-ci-review` and `bugs-hunt` skills, seven reviewers and a validator | built (#262, #283) |
+| `review` | the `pr-ci-review` and `bugs-hunt` skills, seven reviewers, an adjudicator and a validator | built (#262, #283) |
 | `guards` | the session hooks, `guards:comment-pruner` and `PIN`, the binary tag | built (#303) |
 
 `review` is separate so that only a project that wants the multi-agent review pays for its context. `guards` is the part that blocks tool calls and needs the `claude-hooks` binary; the other two are advice only. `review` is the single source of the review: this repository's own CI and its workers' local review load it too (see Self-consumption).

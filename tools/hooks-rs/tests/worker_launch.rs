@@ -19,6 +19,10 @@ use std::time::{Duration, Instant};
 const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 const SETTINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json"));
 const PROMPT: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md"));
+const LEAD_SKILL: &str = include_str!(concat!(
+    env!("WORKER_TEMPLATES"),
+    "/../skills/lead/SKILL.md"
+));
 // A name holding each kind of character the launcher takes.
 const LEAD: &str = "Repo.lead_2-x";
 
@@ -2450,6 +2454,18 @@ fn the_prompt_checks_the_issue_against_the_trunk_and_shapes_the_plan() {
     }
     // Every worker reads the whole prompt: growing it past this is a decision to take, not drift.
     assert!(PROMPT.len() <= 11_200, "{} bytes", PROMPT.len());
+}
+
+#[test]
+fn the_worker_and_the_lead_take_their_hard_calls_to_a_stronger_subagent() {
+    for (text, kept) in [
+        (PROMPT, "before your plan, when a failure comes back twice and before you change approach, get a second opinion from one Agent call (`subagent_type: Plan`, `model: opus`)"),
+        (PROMPT, "Skip this on Opus or stronger."),
+        (LEAD_SKILL, "Before you put a worker's plan to the user (§1), clear an audit (§5) or report a PR green (§7), get a second opinion: one Agent call with `subagent_type: Plan` and `model: fable`."),
+        (LEAD_SKILL, "Skip it when you already run on Fable."),
+    ] {
+        assert!(text.contains(kept), "no {kept:?} in {text}");
+    }
 }
 
 #[test]
