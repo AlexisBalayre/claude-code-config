@@ -406,6 +406,12 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
     expect(run.posted).not.toHaveProperty("suppressed_findings");
   });
 
+  it("asks once for the reactors of a comment both listings hold", () => {
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first) }] });
+    const call = run.calls.find((line) => line.startsWith("api graphql")) ?? "";
+    expect(JSON.parse(call.slice(call.indexOf("{"))).variables.ids).toEqual(["node0"]);
+  });
+
   it("gets no mark to rule by on what validation refuted", () => {
     const run = post({ refuted: [refutation(first.description)] });
     expect(run.summary).toContain("1 finding refuted by validation");
