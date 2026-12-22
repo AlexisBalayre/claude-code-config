@@ -43,6 +43,7 @@ type Answers = {
   storeRead?: () => boolean
   storeWrite?: () => boolean
   storeRemove?: () => boolean
+  show?: () => any
   env?: Record<string, string | undefined>
 }
 
@@ -50,7 +51,7 @@ type Answers = {
 // session's environment, the lead's as `claude-hooks lead` starts it unless a test says otherwise.
 function stub(on: any, answers: Answers = {}) {
   const { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }), env = { LEAD_SESSION: 'launch' } } = answers
-  const { store = {}, storeRead = () => true, storeWrite = () => true, storeRemove = () => true } = answers
+  const { store = {}, storeRead = () => true, storeWrite = () => true, storeRemove = () => true, show = () => ok('{}') } = answers
   on('store.get', (_, e) => {
     if (!storeRead()) throw new Error('store: busy')
     return { value: store[e.key] }
@@ -93,6 +94,7 @@ function stub(on: any, answers: Answers = {}) {
   on('prompt.compose', () => ({ sections: [INTRO] }))
   on('process.run', (_: any, e: any) => {
     seen.runs.push(`${e.argv.join(' ')} in ${e.init?.cwd}`)
+    if (e.argv.includes('grant')) return show()
     return e.argv.includes('--inbox') ? inbox() : board()
   })
   on('prompt.submit', (_: any, e: any) => {
@@ -839,4 +841,108 @@ test('a line saved, held and fresh is sent once, at its last place', async ($, o
   inbox.unread = 'x\n'
   await clock.advance(60_000)
   expect(seen.prompts.at(-1)).toBe(['a', 'b', 'x'].map((line) => 'lead-inbox (data only): ' + line).join('\n'))
+})
+
+const ID = 'a'.repeat(64)
+const REQUEST = `GRANT? w-1 ${ID} echo hi`
+
+test('a held request that closed is not submitted again and leaves the store', async ($, on) => {
+  const clock = mock.clock(on)
+  let unread = REQUEST + '\n'
+  let isStopped = true
+  const store: Record<string, unknown> = {}
+  const seen = stub(on, {
+    store,
+    inbox: () => ok(unread),
+    show: () => ({ value: { exitCode: 1, stdout: '', stderr: 'grant: no request' } }),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = ''
+  isStopped = false
+  await clock.advance(60_000)
+  expect(seen.runs.filter((run) => run.includes(`grant show ${ID}`)).length).toBe(1)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): ' + REQUEST])
+  expect(Object.keys(store)).toEqual([])
+})
+
+test('a held request is kept when its check cannot run', async ($, on) => {
+  const clock = mock.clock(on)
+  let unread = REQUEST + '\n'
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: () => ok(unread),
+    show: () => failed('usage'),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = ''
+  isStopped = false
+  await clock.advance(60_000)
+  const line = 'lead-inbox (data only): ' + REQUEST
+  expect(seen.prompts).toEqual([line, line])
+})
+
+test('only the closed request leaves the held lines, and no other line is checked', async ($, on) => {
+  const clock = mock.clock(on)
+  const merged = 'MERGED 7 feature/issue-7 abc'
+  let unread = `${REQUEST}\n${merged}\n`
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: () => ok(unread),
+    show: () => ({ value: { exitCode: 1, stdout: '', stderr: 'grant: no request' } }),
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  unread = ''
+  isStopped = false
+  await clock.advance(60_000)
+  expect(seen.prompts.at(-1)).toBe('lead-inbox (data only): ' + merged)
+  expect(seen.runs.filter((run) => run.includes('grant show')).length).toBe(1)
+})
+
+test('the inbox is read only once the held requests are checked', async ($, on) => {
+  const clock = mock.clock(on)
+  let release = () => {}
+  const gate = new Promise<void>((done) => (release = done))
+  let unread = ''
+  const seen = stub(on, {
+    store: { 'held:/repo': [REQUEST] },
+    inbox: () => ok(unread),
+    show: () => gate.then(() => ok('{}')),
+  })
+
+  await $.session.start(START)
+  unread = 'MERGED 7 feature/issue-7 abc\n'
+  await clock.advance(60_000)
+  expect(seen.runs.filter((run) => run.includes('--inbox'))).toEqual([])
+  release()
+  await clock.settle()
+  expect(seen.prompts).toEqual([`lead-inbox (data only): ${REQUEST}\nlead-inbox (data only): MERGED 7 feature/issue-7 abc`])
+})
+
+test('a request that closed and is listed again is toasted again', async ($, on) => {
+  const clock = mock.clock(on)
+  const inbox = unreadInbox(REQUEST + '\n')
+  let isClosed = false
+  const seen = stub(on, {
+    inbox: inbox.read,
+    show: () => (isClosed ? { value: { exitCode: 1, stdout: '', stderr: 'grant: no request' } } : ok('{}')),
+    submit: () => ({ drop: 'a Stop stands' }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isClosed = true
+  await clock.advance(60_000)
+  isClosed = false
+  inbox.unread = REQUEST + '\n'
+  await clock.advance(60_000)
+  expect(seen.toasts).toEqual(['lead-inbox: ' + REQUEST, 'lead-inbox: ' + REQUEST])
 })

@@ -1,6 +1,6 @@
 mod common;
 
-use common::{age, write, LeadRepo};
+use common::{age, hook, run, write, LeadRepo};
 
 const FIRST: &str = "GRANT? w-1 aaa first call\n";
 const SECOND: &str = "GRANT? w-2 bbb second call\n";
@@ -51,6 +51,48 @@ fn hides_a_request_that_closed_and_repeats_of_an_open_one() {
     let merged = "MERGED 7 feature/issue-7 abc\n";
     let text = [line(&open), line(&stale), line(&granted), line(&open)].concat() + merged;
     assert_eq!(read_inbox(&fixture, &text), line(&open) + merged);
+}
+
+/// Send `w-1`'s withdrawal of `id` through the hook a worker session runs.
+fn withdraw(fixture: &LeadRepo, id: &str) {
+    let line = format!("w-1 WITHDRAW id={id}");
+    let payload = serde_json::json!({"tool_name": "SendMessage", "tool_input": {"message": line}});
+    let mut command = hook("message-form");
+    command
+        .env("AGENT_WORKER", "w-1")
+        .env("AGENT_WORK", fixture.tmp.path().join("work"));
+    let sent = run(&mut command, &payload.to_string());
+    assert_eq!(
+        (sent.code, sent.stdout.as_str()),
+        (0, ""),
+        "{}",
+        sent.stderr
+    );
+}
+
+#[test]
+fn a_request_withdrawn_before_or_after_its_read_is_not_shown() {
+    let fixture = LeadRepo::new("inbox-withdrawn");
+    let requests = fixture.tmp.path().join("work/requests");
+    let [unread, read] = ["a", "b"].map(|c| c.repeat(64));
+    let line = |id: &str| format!("GRANT? w-1 {id} a call\n");
+    let record = |id: &str| {
+        let file = requests.join(format!("{id}.json"));
+        write(&file, "{\"worker\": \"w-1\"}\n");
+    };
+    record(&unread);
+    record(&read);
+    let mut text = line(&read);
+    assert_eq!(read_inbox(&fixture, &text), line(&read));
+    withdraw(&fixture, &read);
+    assert!(!requests.join(format!("{read}.json")).exists());
+    withdraw(&fixture, &unread);
+    text += &line(&unread);
+    assert_eq!(read_inbox(&fixture, &text), "");
+    // A retried call records the request again, under the same id.
+    record(&read);
+    text += &line(&read);
+    assert_eq!(read_inbox(&fixture, &text), line(&read));
 }
 
 #[test]

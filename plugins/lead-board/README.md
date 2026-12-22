@@ -6,6 +6,6 @@ A mod for the lead session: `/board` shows `claude-hooks board` in a pane, a pol
 
 It acts only in the lead: a session `claude-hooks lead` started (`LEAD_SESSION`), or one where you typed `/guards:lead`. In any other it adds no `/board` and starts no process.
 
-An inbox line that has not entered the lead's session is saved, per project, in the plugin's Claude Code store: the project's next lead delivers it, labelled `lead-inbox (data only):` as ever, and removes it. Where the store fails to remove a delivered line, a later lead can deliver it a second time.
+An inbox line that has not entered the lead's session is saved, per project, in the plugin's Claude Code store: the project's next lead delivers it, labelled `lead-inbox (data only):` as ever, and removes it. Where the store fails to remove a delivered line, a later lead can deliver it a second time. A saved `GRANT?` line whose request has closed since (withdrawn, granted or expired) is dropped, not delivered.
 
 In the lead it runs the project's `.claude/bin/claude-hooks` outside the sandbox.
