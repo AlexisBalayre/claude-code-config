@@ -1,0 +1,336 @@
+{
+  "schema_version": 12,
+  "timestamp": "2026-12-22T14:59:04.985Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51086282131",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51086282131",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1727c85abdcff56f4ee3b34bbba8a6efb17d8d36",
+  "source": "pr",
+  "pr_number": 493,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff over the floor, about 1,450 lines and 26 files: data-layer and lifecycle lens instance."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance past the size gate; reviews the whole change plainly."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Trust boundary: the merge gate and who can edit its inputs. Floor on a mixed diff; the Rust slice."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Trust boundary: poster-side gh calls, hidden markers and fingerprints; the TypeScript slice."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Large new test files and a cross-language hidden-line format to check."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Written rules plus new how-to, security-model and README prose."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "About 560 production lines added; under the 1,000-line gate for opus."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #394 item 2 and the PR's Done list were read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "One important in a trust boundary (the merge gate), so raised above the sonnet default."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "653-655, 692-702",
+      "description": "When the head's status is a kept verdict, ruled_out accepts the summary's counted ids if the first 7 hex characters of their commit id match `kept_from`. A PR author can make a commit that shares those 7 characters with another (about 2^28 SHA-1 tries). That lets one round's 👎-ruled ids cancel the count of a different round on different code. Together with the existing 7-character test in the review row's `kept` (line 653-655), ready-check and board then pass a head whose verdict still holds real importants. Fixed at 1727c85: the kept status now names the full commit id and ready-check compares it by equality in both places.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "180-186",
+      "description": "Fingerprint suppression takes rulings from every PR in the repository, closed and fork PRs included. Everything in the fingerprint except the rule slug is chosen by the PR author. So one PR can borrow a 👎 a listed login gave on another PR, in a harmless context, and silence a real important that drops out of the status count and ready-check. The owner overruled it (review-overrule: tools/review/src/post-review.script.ts:180).",
+      "status": "resolved",
+      "resolution": "overruled"
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "91",
+      "description": "Every round lists every review comment the repository has ever had and filters them on the client. On a large repository this can use up the job token's API budget or run past the poster job's timeout, and the round's verdict is lost. Cut by the owner to #502 (review-cut: tools/review/src/dislikes.utils.ts:91 #502).",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "180-208, 507-513",
+      "description": "If a round runs while a 👎 stands, the ruled finding is deleted from the record that the next round carries forward. Removing the 👎 afterwards never brings it back, so a real important stays uncounted. The owner overruled it (review-overrule: tools/review/src/post-review.script.ts:180); the docs now name the full round a taken-back 👎 needs.",
+      "status": "resolved",
+      "resolution": "overruled"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "352-360",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "counted-line-copied-by-partial-round",
+      "description": "ready-check reads the review-counted line from the newest summary comment once the bot was its last editor, but a partial or no-verdict round copies the previous full-pass block, counted line included, through fullPass(previous) with no check on who last edited it; a write collaborator can edit the line (sha = head, far-future at, ids of earlier 👎'd findings) and the next partial round re-posts it as the bot's own, so real importants are subtracted.",
+      "body": "**A partial round re-posts an edited `review-counted` line as the bot's own, and ready-check then subtracts real importants.**\n\n[`ruled_out`](https://github.com/AlexisBalayre/claude-code-config/blob/1727c85abdcff56f4ee3b34bbba8a6efb17d8d36/tools/hooks-rs/src/ready_check.rs#L352-L360) takes the counted ids from the newest summary comment once `bots_own` passes, that is, once the bot was the last editor. The poster does not write that line fresh every round. A partial (`@claude review quick` or an area-restricted) or no-verdict round copies the previous full-pass block verbatim ([`summaryBody`](https://github.com/AlexisBalayre/claude-code-config/blob/1727c85abdcff56f4ee3b34bbba8a6efb17d8d36/tools/review/src/summary-comment.utils.ts#L79-L82) via [`fullPass`](https://github.com/AlexisBalayre/claude-code-config/blob/1727c85abdcff56f4ee3b34bbba8a6efb17d8d36/tools/review/src/summary-comment.utils.ts#L42-L46)). The `previous` body comes from [`writeSummary`](https://github.com/AlexisBalayre/claude-code-config/blob/1727c85abdcff56f4ee3b34bbba8a6efb17d8d36/tools/review/src/post-review.script.ts#L303-L310), whose filter checks only the author and the opening marker, never the last editor; the poster's PATCH then makes the bot the editor again.\n\nSequence: head H's status says `2 important finding(s)` (real findings B and C). A listed login earlier 👎'd A1 and A2. Someone with write access edits the summary comment and replaces the counted line inside `<!-- full-pass -->` with `sha = H`, `ids = [A1, A2]`, `at` far in the future. ready-check ignores the edit at first, because the editor is not the bot. A partial round then runs on H (the owner's quick pass, or any write actor with `REVIEW_ALLOW_WRITE_ACTORS`; the attacker can wait for any such round). It copies the block, so the bot is the editor. Every check in `ruled_out` passes: sha equals the head, 2 ids match the count of 2, `at` is after `fell_back`, and each id has a marked thread with a listed 👎. `importants` reads 0 while B and C are open; the author can resolve those threads, which clears the threads line too. `board` runs the same code. The declared merge danger covers a holder of a listed login's token, not a non-listed collaborator reusing earlier 👎s.\n\nBefore this PR the full-pass block was display text only, so the exposure is new.\n\nFix: have `fullPass` drop any `<!-- review-counted:` line when it copies a previous block, so a copied block never carries one. Ready-check then counts the importants in full after a partial round until the next full round, which fails closed. (Matching the line's `at`/`sha` to the comment's round record alone would also reject a genuine carried line, since a partial round rewrites that record.)",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-body.utils.ts",
+      "line": "83-87",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rule-hidden-from-thumbs-down",
+      "description": "The fingerprint a 👎 rules is keyed on the model-written `rule`, which `commentBody` and the suppressed list never show, so the login giving the 👎 judges the visible text while a hidden rule decides what is suppressed; show `Rule: <rule>` in the inline comment and in `placedLine` (the suppressed list does list each suppression, which bounds the harm).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "17-19",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "short-fingerprint-hash",
+      "description": "`hash` keeps 16 hex characters (64 bits) of SHA-256 and fingerprints are matched repository-wide on author-chosen file and line text, so an author can grind two lines to one fingerprint in about 2^32 hashes; keep 32 or more hex characters (the MARKER regex and the Rust reader follow).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "23-26",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "legacy-short-kept-sha-recarried",
+      "description": "`keptDescription` still accepts and re-carries a 7-character `Verdict kept from <sha7>` written before this PR, which ready-check can no longer match, so a PR open at upgrade keeps an unusable verdict through every rebase-only push until someone comments `@claude review`, and the failing detail prints the same 7 hex twice; refuse to carry a kept name that is not 40 hex so the push is reviewed instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "111-119",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "failed-login-read-leaves-unmarked-comments",
+      "description": "When the contents read of REVIEW_DISLIKE_LOGINS fails once, `readRulings` returns null, so that round writes no `review-finding` markers and no counted line, and later rounds carry those findings under ids no comment holds, so a 👎 on those comments does nothing for good on that PR; it fails closed, but marking the comments regardless of the read would avoid it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "458-466",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "at-prefixed-login-never-matches",
+      "description": "A REVIEW_DISLIKE_LOGINS entry written GitHub-style as `@octocat` never matches, because both parsers (`dislike_logins` here and `dislikeLogins` in tools/review/src/opt-ins.utils.ts:35-38) keep the leading `@`, so the feature silently does nothing; strip one leading `@` in both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "232-241",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-board-ruling",
+      "description": "Test adequacy: no test covers `board` subtracting a ruled important, so replacing the `dislike_logins` closure with `Vec::new()` passes the suite; add a case in tools/hooks-rs/tests/board.rs next to `counts_the_importants_of_a_kept_verdict` with a counted line, a bot thread carrying a listed 👎 and a profile listing that login.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "95-110",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-ruling-batching",
+      "description": "Test adequacy: nothing exercises the 100-candidate batching in `rulings` (every integration case sends at most 2 comments), so dropping the loop or slicing `start + 100` wrongly passes; add a case with 101 disliked marked comments where only the 101st carries a listed login and assert two graphql calls.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "29",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "prose-thread-resolved-claim",
+      "description": "The added row says a thread must still be resolved for `ready-check` to subtract its finding at once (and `plugins/guards/docs/commands/ready-check.md:99` says \"Its thread must still be resolved\"), but `ruled_out` never reads `isResolved`; only the separate threads row (ready_check.rs:721) fails on an unresolved thread, so say the importants line stops counting it and the threads line still wants it resolved.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "58-68",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unused-ruling-fields",
+      "description": "`Ruling.path`, `Ruling.url` and `Ruling.logins` are never read; cut the three fields, `path, url:` from the `MARKED` jq, and `ruled` plus `logins: ruled` in `rulings()`, which turns the `.flatMap` into a plain `.some(...)` (about -6 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "51-55",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-wrapper",
+      "description": "`defaultDislikeLogins` has one caller (`readRulings`, post-review.script.ts:114) and only base64-decodes the profile before `dislikeLogins`; inline it there (about -5 +3).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "111-119",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-try-in-read-rulings",
+      "description": "`readRulings` has two try/catch blocks, each with its own `warn` and a different failure shape (`null` and `{ruled: [], held: null}`); one try around both would do (about -6), unless the commit suffix `describeApart` adds when comments cannot be listed is wanted, in which case keep the split.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "369-407",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-bot-author-check",
+      "description": "The two `.filter` lines in `ruled_out`'s `marked` check `author.__typename == \"Bot\"` and `author.login == \"github-actions\"`, which `bots_own` repeats a few lines later; fold them into one `is_bot` filter or split `bots_own` into an author check plus an edited check (about -2).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The owner's `review-overrule: tools/review/src/post-review.script.ts:180` names one line that sits inside two carried prior importants (180-186 and 180-208, 507-513); both were marked overruled."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The qa reviewer tagged two Test adequacy gaps important on a `feat` PR (not a fix) and the validator was not run on them: the board.rs gap is carried as a nit, and the cross-package format test gap was dropped because the prior round's validator refuted the same claim and each side pins the format in its own suite."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The adjudicator advised downgrading the security reviewer's finding on the invisible `rule` in the fingerprint (review-body.utils.ts) to a nit, which is how it is recorded; the other security important was confirmed by the validator."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The skipped perf area was routine: no hot path in the PR and no review manifest."
+    },
+    {
+      "component": "platform",
+      "description": "No `.claude/review-manifest.md` exists on origin/main, so reviewers worked without project review rules."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not Read docs/conventions/testing.md or the remaining ~250 lines of tools/review/test/integration/dislikes.test.ts, so the new tests were not audited against it by that area."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.885540900000003,
+  "duration_ms": 705069,
+  "num_turns": 22,
+  "tokens": {
+    "input": 20,
+    "output": 25778,
+    "cache_read": 723187,
+    "cache_creation": 93519,
+    "total": 842504
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 90,
+      "output": 41640,
+      "cache_read": 1772846,
+      "cache_creation": 274336,
+      "cost_usd": 1.4199831
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 218,
+      "output": 149881,
+      "cache_read": 6043979,
+      "cache_creation": 451654,
+      "cost_usd": 6.4655578
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cat > $TMPDIR/brief.txt <<'EOF'\n(placeholder)\nEOF\ngh pr diff 493 --name-only | head -40"
+    }
+  ]
+}
