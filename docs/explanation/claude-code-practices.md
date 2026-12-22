@@ -14,7 +14,7 @@ A row with a path is enforced or wired by this template. A row without one is a 
 | One worktree per editing agent, created by command. | Two agents in one checkout overwrite each other. The remove command keeps a worktree that still holds unpushed work. | `claude-hooks worktree-create`, `claude-hooks worktree-remove` |
 | One agent per package or area at a time. | Sibling PRs in one area conflict and force repeated merges of the trunk. | |
 | A lead session routes, asks and merges. It is not a quality gate. | A lead that followed the work is not independent of it. The automated review judges. | `docs/workflow.md` |
-| Run workers on a smaller model with a stronger advisor, and cap the pool. | Most of the work is well specified, and an advisor call is cheaper than running the whole worker on the largest model. A pool past what you can review only queues PRs. | `WORKER_MODEL`, `WORKER_ADVISOR`, `WORKER_CAP` |
+| Run workers on a smaller model that asks a stronger subagent for the hard calls, and cap the pool. | Most of the work is well specified, and a subagent call is cheaper than running the whole worker on the largest model. A pool past what you can review only queues PRs. | `WORKER_MODEL`, the worker prompt, `WORKER_CAP` |
 | One plan approval covers the build, never a merge, a delete or a refused call. | Asking at every push stalls the work. The irreversible steps still need a word each time. | `lead` skill, `claude-hooks grant` |
 
 ## Instructions and precedence
