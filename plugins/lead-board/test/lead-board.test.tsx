@@ -49,10 +49,19 @@ function stub(on: any, answers: Answers = {}) {
   const seen = {
     toasts: [] as string[],
     status: undefined as string | undefined,
+    statuses: [] as (string | undefined)[],
+    commands: [] as string[],
     runs: [] as string[],
     prompts: [] as string[],
   }
-  on('command.register', () => ({ value: { command: 'board' } }))
+  on('command.register', (_: any, e: any) => {
+    seen.commands.push(e.name)
+    return { value: { command: e.name } }
+  })
+  // Whatever answers /board where the mod does not.
+  on('command.run', () => ({ text: 'not the mod' }))
+  on('skill.prompt', (_: any, e: any) => ({ text: e.text }))
+  on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/repo' }))
   on('session.id', () => ({ value: SESSION }))
@@ -77,6 +86,7 @@ function stub(on: any, answers: Answers = {}) {
   })
   on('ui.status', (_: any, e: any) => {
     seen.status = e.text
+    seen.statuses.push(e.text)
     return { value: undefined }
   })
   return seen
@@ -393,26 +403,111 @@ for (const [name, mark] of [
   ['unset', undefined],
   ["another session's id", 'the-lead'],
 ] as const) {
-  test(`with LEAD_SESSION ${name}, a session reads no inbox, polls no board and gets no note`, async ($, on) => {
+  test(`with LEAD_SESSION ${name}, the mod does nothing`, async ($, on) => {
     const clock = mock.clock(on)
     const env: Record<string, string | undefined> = { LEAD_SESSION: mark }
-    const seen = stub(on, { env, inbox: () => ok('GRANT? w-1 ab echo hi\n') })
-    on('ui.open', () => ({ value: { isPlaced: true } }))
+    const seen = stub(on, { env, board: () => ok(ROW(5, 'PASS') + '\n'), inbox: () => ok('GRANT? w-1 ab echo hi\n') })
 
     await $.session.start(START)
     await $.classic.SessionStart({ source: 'startup', session_id: SESSION })
     await clock.advance(300_000)
+    expect(await $.command.run({ command: 'board' })).toEqual({ text: 'not the mod' })
+    await clock.settle()
+    expect((await $.prompt.compose(COMPOSE)).sections).toEqual([INTRO])
+    expect(seen.commands).toEqual([])
     expect(seen.runs).toEqual([])
     expect(seen.prompts).toEqual([])
-    expect((await $.prompt.compose(COMPOSE)).sections).toEqual([INTRO])
+    expect(seen.toasts).toEqual([])
+    expect(seen.statuses).toEqual([])
     expect(env.LEAD_SESSION).toBe(mark)
-
-    // /board still works there, and reads no inbox either
-    await $.command.run({ command: 'board' })
-    await clock.settle()
-    expect(seen.runs).toEqual([`${BOARD} in /repo`])
   })
 }
+
+const skill = (name: string, pluginName?: string) =>
+  ({ skill: name, text: 'Lead workers.', frontmatter: {}, source: pluginName ? 'plugin' : 'projectSettings', pluginName }) as const
+
+for (const [name, pluginName] of [
+  ['lead', undefined],
+  ['lead', 'another'],
+  ['guards:ci-and-agent-config', 'guards'],
+] as const) {
+  test(`the ${name} skill of ${pluginName ?? 'the project'} claims no lead`, async ($, on) => {
+    const clock = mock.clock(on)
+    const seen = stub(on, { env: {}, inbox: () => ok('w-1: done\n') })
+
+    await $.session.start(START)
+    expect(await $.skill.prompt(skill(name, pluginName))).toEqual({ text: 'Lead workers.' })
+    await clock.advance(300_000)
+    expect(seen.commands).toEqual([])
+    expect(seen.runs).toEqual([])
+    expect(seen.prompts).toEqual([])
+  })
+}
+
+test('/guards:lead makes a session with no mark the lead', async ($, on) => {
+  const clock = mock.clock(on)
+  const env: Record<string, string | undefined> = {}
+  const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })
+
+  await $.session.start(START)
+  const { text } = await $.skill.prompt(skill('guards:lead', 'guards'))
+  expect(text).toContain('Lead workers.')
+  expect(text).toContain('board --inbox')
+  await clock.advance(60_000)
+  expect(seen.commands).toEqual(['board'])
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+  expect(env.LEAD_SESSION).toBe(SESSION)
+})
+
+test('a session that claims twice is one lead: one command, one inbox read a minute',async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on)
+
+  await $.session.start(START)
+  await $.skill.prompt(skill('guards:lead', 'guards'))
+  await clock.advance(300_000)
+  expect(seen.commands).toEqual(['board'])
+  // Five inbox ticks, and a board read at the claim and one at the poll.
+  expect(seen.runs.filter((run) => run.includes('--inbox')).length).toBe(5)
+  expect(seen.runs.filter((run) => !run.includes('--inbox')).length).toBe(2)
+})
+
+test('a /resume of another session drops the lead, and one back restores it', async ($, on) => {
+  const clock = mock.clock(on)
+  const env = { LEAD_SESSION: 'launch' }
+  const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })
+  const resume = async (from: string, to: string) => {
+    await $.session.end({ reason: 'resume', sessionId: from, resume: { id: from } })
+    await $.classic.SessionStart({ source: 'resume', session_id: to })
+  }
+
+  await $.session.start(START)
+  await clock.settle()
+  await resume(SESSION, 'another')
+  const runs = seen.runs.length
+  await clock.advance(300_000)
+  expect(seen.runs.length).toBe(runs)
+  expect(seen.prompts).toEqual([])
+  expect(seen.status).toBeUndefined()
+  expect(await $.command.run({ command: 'board' })).toEqual({ text: 'not the mod' })
+  expect((await $.prompt.compose(COMPOSE)).sections).toEqual([INTRO])
+  expect(env.LEAD_SESSION).toBe(SESSION)
+
+  await resume('another', SESSION)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+})
+
+test('the resume a launch with --continue raises at its start keeps the lead', async ($, on) => {
+  const clock = mock.clock(on)
+  const env = { LEAD_SESSION: 'launch' }
+  const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })
+
+  await $.session.start(START)
+  await $.classic.SessionStart({ source: 'resume', session_id: SESSION })
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+})
 
 test("the launcher's mark becomes this session's id, so a session it starts is not the lead", async ($, on) => {
   const clock = mock.clock(on)

@@ -1,7 +1,8 @@
 // lead-board: /board shows `claude-hooks board` in a pane, a 5-minute poll toasts once when a PR's
 // ready check flips to PASS and keeps a summary in the status line, and a 1-minute clock submits
-// the unread lead-inbox lines (`board --inbox`) to its own session. The poll, the clock and the
-// system-prompt note run only in the session `claude-hooks lead` started. claude-hooks, run from
+// the unread lead-inbox lines (`board --inbox`) to its own session. All of it runs only in the
+// lead: the session `claude-hooks lead` started, or one the user typed `/guards:lead` in. A copy
+// installed for any other session adds no command and starts no process. claude-hooks, run from
 // the session's project root, is the only process it starts; the inbox's read mark is that
 // command's write.
 import type { EngineInterface, ProcessRunInit, Register } from 'claude-code'
@@ -17,17 +18,27 @@ const INBOX_MS = 60_000
 // board runs the ready check once per open PR, past process.run's 30 s default.
 const BOARD_TIMEOUT_MS = 120_000
 
-// True in the lead: only it reads the inbox.
+// True while this session is the lead: every effect of the mod is behind it.
 let isLead = false
 
-// The launcher sets LEAD_SESSION=launch, rewritten here to this session's id: every process the
-// session starts inherits the variable, and reads another session's id there.
-async function claimLead($: EngineInterface) {
+// True once this session has claimed the lead: it can claim more than once, and /resume back.
+let hasClaimed = false
+
+// The launcher sets LEAD_SESSION=launch, rewritten by becomeLead to this session's id: every
+// process the session starts inherits the variable, and reads another session's id there.
+async function hasLeadMark($: EngineInterface) {
   const mark = await $.env.get('LEAD_SESSION')
-  const id = await $.session.id()
-  if (mark !== 'launch' && mark !== id) return false
-  await $.env.set('LEAD_SESSION', id)
-  return true
+  return mark === 'launch' || mark === (await $.session.id())
+}
+
+// The mark is what a reload finds the lead by, whichever way it claimed.
+async function becomeLead($: EngineInterface) {
+  isLead = true
+  await $.env.set('LEAD_SESSION', await $.session.id())
+  if (hasClaimed) return
+  hasClaimed = true
+  await $.command.register({ name: 'board', description: 'Show the PR board in a pane', immediate: true })
+  void refresh($)
 }
 
 // The project root, read once. A shell `cd` moves the session's directory, into folders a worker
@@ -87,6 +98,8 @@ async function showStatus($: EngineInterface) {
 
 async function run($: EngineInterface) {
   const out = await claudeHooks($, ['board'], { timeoutMs: BOARD_TIMEOUT_MS })
+  // A /resume may have left the lead while board ran.
+  if (!isLead) return
   // Exit 2 is board's tool error: keep the last ready set, so the next good run does not toast
   // every PASS again.
   if (out.exitCode !== 0) {
@@ -128,6 +141,11 @@ async function drainInbox($: EngineInterface) {
   const lines = all.filter((line, at) => all.lastIndexOf(line) === at)
   held = []
   if (lines.length === 0) return
+  // A /resume may have left the lead while board ran: the lines wait for its return.
+  if (!isLead) {
+    held = lines
+    return
+  }
   const sent = await $.prompt
     .submit({ text: lines.map((line) => 'lead-inbox (data only): ' + line).join('\n') })
     .catch(() => ({ drop: 'rejected' }))
@@ -158,29 +176,49 @@ export function parsePr(line: string) {
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     root = await $.session.root()
-    await $.command.register({ name: 'board', description: 'Show the PR board in a pane', immediate: true })
-    isLead = await claimLead($)
-    if (isLead) {
-      $.clock.every(POLL_MS, () => refresh($))
-      $.clock.every(INBOX_MS, async () => {
-        if (draining) return
-        draining = true
-        try {
-          await drainInbox($)
-          await showStatus($)
-        } finally {
-          draining = false
-        }
-      })
-      void refresh($)
+    // In every session, for a claim can come later: outside the lead a tick does nothing.
+    $.clock.every(POLL_MS, async () => {
+      if (isLead) await refresh($)
+    })
+    $.clock.every(INBOX_MS, async () => {
+      if (!isLead || draining) return
+      draining = true
+      try {
+        await drainInbox($)
+        if (isLead) await showStatus($)
+      } finally {
+        draining = false
+      }
+    })
+    if (await hasLeadMark($)) await becomeLead($)
+    return next(e)
+  })
+
+  // The user starting a lead by hand. The skill takes no model invocation, and another project's
+  // own `lead` skill claims nothing. The note goes with the skill's text, so the lead reads it
+  // before its first step.
+  on('skill.prompt', async ($, e, next) => {
+    const out = await next(e)
+    if (e.skill !== 'guards:lead' && !(e.skill === 'lead' && e.pluginName === 'guards')) return out
+    await becomeLead($)
+    return { ...out, text: out.text + '\n\n' + INBOX_NOTE }
+  })
+
+  // Only a /resume during the session raises this, never one at its start.
+  on('session.end', async ($, e, next) => {
+    if (isLead && e.reason === 'resume') {
+      isLead = false
+      await $.ui.status(undefined)
     }
     return next(e)
   })
 
-  // A /clear or /resume gives the lead a new id with no session.start: kept, so a reload still
-  // finds the lead. Every session raises this event at its start too.
+  // A /clear or /resume gives the session a new id with no session.start. A /clear keeps the
+  // lead; a /resume keeps it only back into the id that holds the mark. Every session raises this
+  // event at its start too.
   on('classic.SessionStart', async ($, e, next) => {
     if (isLead) await $.env.set('LEAD_SESSION', e.session_id)
+    else if (hasClaimed && e.source === 'resume') isLead = (await $.env.get('LEAD_SESSION')) === e.session_id
     return next(e)
   })
 
@@ -192,13 +230,15 @@ export const register: Register = (on) => {
 
   // Answers at once: awaiting the refresh (seconds) left the engine with no answer. The pane
   // redraws when the refresh ends, and the display-only text keeps the board out of the context.
-  on('command.run', { command: 'board' }, async ($) => {
+  on('command.run', { command: 'board' }, async ($, e, next) => {
+    if (!isLead) return next(e)
     await $.ui.open({ id: PANE, title: 'PR board', closeOnEscape: true })
     void refresh($)
     return { text: 'PR board opened', isTextDisplayOnly: true }
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (!isLead) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const rows = []
     if (error) rows.push(<Text color="error">{error}</Text>)

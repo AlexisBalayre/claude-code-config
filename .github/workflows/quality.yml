@@ -97,6 +97,10 @@ jobs:
           for target in . plugins/*/; do
             npx --yes @anthropic-ai/claude-code@2.1.332 plugin validate --strict "$target"
           done
+          # A mod's tests run in Claude Code's own engine, which TEST_CMD does not reach.
+          if [ -d plugins/lead-board/test ]; then
+            npx --yes @anthropic-ai/claude-code@2.1.332 plugin test plugins/lead-board
+          fi
 
       - name: Install
         if: steps.scope.outputs.docs_only != 'true'

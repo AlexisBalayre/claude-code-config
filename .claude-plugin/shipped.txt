@@ -22,4 +22,3 @@ review/agents/review-validator
 review/skills/bugs-hunt
 review/skills/pr-ci-review
 review/skills/review-retro
-held lead-board

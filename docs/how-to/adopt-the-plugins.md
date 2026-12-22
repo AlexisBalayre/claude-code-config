@@ -12,6 +12,8 @@ Install lines, project scope, updates and pinning: [README, "Updates and pinning
 
 Creates: `.claude/settings.json` entries (`extraKnownMarketplaces`, `enabledPlugins`), written by `claude plugin install --scope project`.
 
+`lead-board`, from the same marketplace, is optional: the PR board and inbox delivery of a [lead session](run-a-lead-and-workers.md). It needs `guards` and its binary. It acts only in the lead, a session `claude-hooks lead` started or one where you typed `/guards:lead`, and there it runs `.claude/bin/claude-hooks` outside the sandbox.
+
 ### The `guards` binary
 
 Until `.claude/bin/claude-hooks` is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, including those you make in steps 2 to 7. So if you installed `guards`, install the binary before you use Claude Code in the project, but after step 2: the script hashes the `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` lines of `.claude/project.env` into the git hooks, which refuse to run once those lines change, so copy and fill that file first, in your editor. Then run the plugin's setup script in a plain terminal, not through a session's Bash tool, from the git root:
