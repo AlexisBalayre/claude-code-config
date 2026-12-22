@@ -1,0 +1,270 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-22T09:40:30.959Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51022044566",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51022044566",
+  "actor": "AlexisBalayre",
+  "commit_sha": "02bb819583a97d01b268c62c05086b7e3d1df840",
+  "source": "pr",
+  "pr_number": 493,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "1361 changed lines on a mixed diff; instance A owns the TypeScript poster side and the prior important"
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance reads the whole change through the data-layer, lifecycle and callers lens"
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor on a mixed diff; instance A owns the poster side and trust-boundary text injection"
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor on a mixed diff; instance B owns the Rust merge gate and what it parses from the poster"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; source with extensive new tests"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; docs, ADR and plugin version surfaces touched"
+    },
+    {
+      "area": "simplicity",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Full review adding code, over 1,000 changed lines"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #394 read"
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Importants sit in a merge gate and a trust boundary"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "398",
+      "description": "A ruling still reaches past the comment its 👎 was given to. `ruled_out` matches each counted id against the inline comments that carry it and counts every occurrence in `ids`. But `counted` also holds findings that have no inline comment: unanchored ones, rejected `postEach` ones and carried priors. When such an entry has the same `findingId(file, description)` as a ruled comment, it is subtracted too. One 👎 on one comment can therefore drop two counted importants. The poster has the same gap in `applyRulings`: `unanimous` only counts marked comments, so several carried priors with that id are all dropped. Both contradict the doc's rule that a summary-listed finding cannot be ruled.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "653-655, 692-702",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "kept-from-short-prefix-forgeable",
+      "description": "When the head's status is a kept verdict, ruled_out accepts the summary's counted ids if the first 7 hex characters of their commit id match `kept_from`. A PR author can make a commit that shares those 7 characters with another (about 2^28 SHA-1 tries). That lets one round's 👎-ruled ids cancel the count of a different round on different code. Together with the existing 7-character test in the review row's `kept` (line 653-655), ready-check and board then pass a head whose verdict still holds real importants.",
+      "body": "**A kept verdict ties the counted ids to the status by a 7-character commit prefix, which the PR author can forge.**\n\n[`evaluate`](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/hooks-rs/src/ready_check.rs#L692-L702) passes `ruled_out` this test:\n\n```rust\n|sha| sha == head || kept_from == Some(sha7(sha)),\n```\n\n`kept_from` is the 7 hex characters that [`keptDescription`](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/review/src/kept-verdict.utils.ts#L20-L25) writes into the status. The counted line holds the full id of the round that wrote it, but only its prefix is compared. The review row's `kept` test at [L653-L655](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/hooks-rs/src/ready_check.rs#L653-L655) uses the same prefix, and before this PR a prefix match there still left `importants` failing on A's count. This PR is what turns it into a full pass.\n\nHow it plays out, with the 👎 given in good faith:\n1. A round on head A finds 2 real importants. A's status reads `2 important finding(s)`.\n2. The author pushes a rebase C. CI keeps A's verdict on C: `Verdict kept from <a7>; 2 important finding(s)`.\n3. The author grinds a commit D whose id starts with `<a7>` and writes D so the review raises exactly 2 importants that really are false positives. A listed login rightly gives both a 👎.\n4. The author force-pushes C back. No new round runs and C's status is unchanged.\n5. ready-check on C reads the newest summary's counted line, which names D. `sha7(D) == kept_from`, 2 ids equal a count of 2, both have a listed 👎, so `importants` = 0. The review row also passes. `board` reaches the same code through `evaluate`.\n\nFix: compare full commit ids. Make `keptDescription` write the full 40-hex id (it fits GitHub's 140-character limit) and match it in full in `judged` and in the review row's `kept`. A smaller fix: subtract only when `record.sha == head`, so a kept verdict is never reduced.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "180-186",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "cross-pr-ruling-source-unscoped",
+      "description": "Fingerprint suppression takes rulings from every PR in the repository, closed and fork PRs included. Everything in the fingerprint except the rule slug is chosen by the PR author. So one PR can borrow a 👎 a listed login gave on another PR, in a harmless context, and silence a real important that drops out of the status count and ready-check. The security-model row does not name this reach and says a thread must still be resolved, which is not true for a suppressed finding.",
+      "body": "**A 👎 given on one PR can be reused by an unrelated PR to suppress a real important.**\n\n[`applyRulings`](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/review/src/post-review.script.ts#L180-L186) builds `fps` from every ruling `rulings()` returns. [`rulings`](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/review/src/dislikes.utils.ts#L90-L93) lists `repos/{repo}/pulls/comments` across the whole repository: any author, closed and unmerged PRs, fork PRs. The [`fingerprint`](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/review/src/dislikes.utils.ts#L34-L36) is `hash([file, rule, line.trim()])`. The PR author picks the file path and the line text. The surrounding code, which decides whether the line is actually dangerous, is not part of it.\n\nAttack, using only the feature's normal use:\n1. Throwaway PR A (a fork) adds `eval(code)` to `src/x.ts`, with `code` a constant. The review flags it. A listed login correctly 👎s it. PR A is closed.\n2. PR B adds the same `eval(code)` to `src/x.ts`, now with `code` built from input. The line is added and appears once, so `onlyOnce` and `anchor === target` both pass and the fingerprint matches. The finding is never posted or counted, and `ready-check` and `board` pass.\n\nCross-PR suppression itself is declared design (PR body, ticket #394 item 2). What the PR does not weigh is where a ruling may come from. The Merge-danger section names only two cases of a 👎 reaching a finding it was not given to, and this is a third. The new row in `docs/explanation/security-model.md` also says \"the thread must still be resolved\", but a finding suppressed by fingerprint never gets a thread (`applyRulings` removes it from `anchored`).\n\nFix: take fingerprints only from rulings on merged PRs, so closed and fork PRs cannot prime the list, and correct the security-model row to name the cross-PR reach and drop the thread-resolution claim for fingerprint-suppressed findings.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "91",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "unbounded-repo-comment-listing",
+      "description": "Every round lists every review comment the repository has ever had and filters them on the client. On a large repository this can use up the job token's API budget or run past the poster job's timeout, and the round's verdict is lost.",
+      "body": "**Every round of every PR with a verdict pages through every review comment the repository has ever had.**\n\n[`rulings`](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/review/src/dislikes.utils.ts#L91) runs `gh api --paginate repos/<repo>/pulls/comments?per_page=100 --jq MARKED`. The jq filter runs on the client, so every page is fetched: human comments, every PR ever opened and the full `diff_hunk` of each. [`readRulings`](https://github.com/AlexisBalayre/claude-code-config/blob/02bb819583a97d01b268c62c05086b7e3d1df840/tools/review/src/post-review.script.ts#L421) calls it on every round with a verdict. It only runs when `REVIEW_DISLIKE_LOGINS` lists a login, but the cost then grows with the repository's history and never stops growing.\n\n- **Job timeout.** The call is synchronous with no timeout and sits before the `try/finally` that sets the status (L439). If pagination reaches `post-review`'s `timeout-minutes: 10` (`.github/workflows/claude-code-review.yml:850`), the job is killed and the head has no verdict. A thrown error, such as the 256 MB `maxBuffer` overflow, is caught and suppresses nothing, so that case is safe.\n- **API budget.** The job's `GITHUB_TOKEN` gets about 1,000 REST requests per hour per repository (from GitHub's documentation, not observed here). A repository with tens of thousands of review comments spends hundreds of requests per round, after which the poster's own writes fail too.\n- **Unneeded scope.** `held` and `unanimous` only need this PR's comments. Only the cross-PR fingerprint set needs other PRs.\n\nFix: read `held` and `unanimous` from `repos/<repo>/pulls/<n>/comments`, bound the cross-PR lookup (newest first with a page cap or time window, or a store such as the follow-up workflow's metrics), and skip the repository-wide read when the round has no anchored important that carries a fingerprint.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "114-117",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unset-project-env-404-warns",
+      "description": "In a repository with no `.claude/project.env`, which the how-to says the review runs without, the contents API returns 404, so every round raises `::warning::could not read REVIEW_DISLIKE_LOGINS; suppressing nothing` although the key is simply unset; a 404 could be read as no logins without a warning (the read is in `dislikes.utils.ts:52`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "108-110",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "login-string-only-authority",
+      "description": "Authority comes from the login string alone: the reactor's database id and repository permission are never checked here or in `ready_check.rs` `ruled_out`, so if a listed user renames their account and `.claude/project.env` is not updated, anyone who registers the freed login can rule findings, including on their own fork PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "236-241",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-board-dislike-logins",
+      "description": "Test adequacy: the `dislike_logins` wiring in `board.rs` has no test, so changing its closure to `&|| Vec::new()` passes the suite and the board would count a ruled finding that `ready-check` passes; add a board test with a counted id, a listed login's 👎 and a profile listing that login.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "340-350",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-first-comment-rule",
+      "description": "Test adequacy: only the query text is pinned (`asks_for_a_hundred_threads_and_their_total`), so reading the last comment instead of the first passes; add a case where the marker comment has no 👎 and a reply carries a listed login's 👎, and expect the finding to still count.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "135-150",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-null-file-important",
+      "description": "Test adequacy: no test uses a carried or new important with `file: null`, so the `finding.file === null` path through `findingId(null, ...)` in `describeApart` and `prepare` has no ruling test; add one that asserts no crash, one counted id and the expected verdict.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "61-71, 108-112",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unused-ruling-fields",
+      "description": "`Ruling.path`, `Ruling.url` and `Ruling.logins` are never read by `readRulings` or `applyRulings`; drop them, the `path, url: .html_url` jq projection and the matching test-stub lines (about -8 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "51-55",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-caller-wrapper",
+      "description": "`defaultDislikeLogins` has one caller (`readRulings`) and only wraps a `gh` contents read around `dislikeLogins`; inline it inside the existing `try` (about -5 +2).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The quality reviewer read only the non-test hunks in detail and did not audit the changed test files (`tools/hooks-rs/tests/ready_check.rs`, `tools/review/test/`) against `docs/conventions/testing.md`."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The requirements brief misquoted the Rust test name as `counted_a_disliked_finding_while_no_login_is_listed`; the PR body says `counts_a_disliked_finding_while_no_login_is_listed`, which exists. The 'typo in the PR body' the reviewer reported is not a PR problem."
+    },
+    {
+      "component": "orchestrator",
+      "description": "A quality nit that the guards plugin.json 1.4.0 to 1.4.1 bump was unneeded was dropped: ready-check's behaviour changed in this PR and the plugin's ready-check command runs the hooks binary, so the prose-only premise is not safe to assume."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.761111300000003,
+  "duration_ms": 724532,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 21127,
+    "cache_read": 402210,
+    "cache_creation": 92261,
+    "total": 515612
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 64,
+      "output": 31247,
+      "cache_read": 1051135,
+      "cache_creation": 198421,
+      "cost_usd": 1.0492755
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 83905,
+      "output": 144703,
+      "cache_read": 5705354,
+      "cache_creation": 468217,
+      "cost_usd": 6.711835800000002
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr diff 493 -- tools/review/src/post-review.script.ts tools/review/src/review-body.utils.ts tools/review/src/opt-ins.utils.ts tools/review/src/diff-anchor.utils.ts tools/review/src/summary-comment."
+    }
+  ]
+}
