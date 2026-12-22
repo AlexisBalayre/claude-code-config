@@ -62,7 +62,9 @@ function warn(message: string): void {
 // and gh are pointed back at the checkout; unset (tests, a local run), they
 // inherit the working directory.
 function gh(args: string[], input?: string): string {
-  return execFileSync("gh", args, { encoding: "utf8", input, cwd: process.env.GITHUB_WORKSPACE });
+  // The read of the PR's conversation, every body unfiltered, can outgrow the default buffer.
+  const maxBuffer = 256 * 1024 * 1024;
+  return execFileSync("gh", args, { encoding: "utf8", input, cwd: process.env.GITHUB_WORKSPACE, maxBuffer });
 }
 
 function parseSummary(raw: string): ReviewSummary | null {

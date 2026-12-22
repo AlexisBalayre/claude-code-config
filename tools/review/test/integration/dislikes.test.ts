@@ -72,6 +72,7 @@ function post({
   disliked = [] as Disliked[],
   refuse = "",
   content = "one\nconst changed = two;\n",
+  conversation = [] as string[],
   env = {} as Record<string, string>,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "review-dislikes-"));
@@ -95,6 +96,10 @@ function post({
   writeFileSync(join(dir, "comments"), JSON.stringify(comments));
   writeFileSync(join(dir, "reactors"), JSON.stringify(reactors));
   writeFileSync(
+    join(dir, "conversation"),
+    JSON.stringify({ comments: conversation.map((body) => ({ authorAssociation: "NONE", includesCreatedEdit: false, body })) }),
+  );
+  writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
 dir="${dir}"
@@ -105,14 +110,17 @@ if [ -n "$REFUSE" ] && printf '%s %s' "$*" "$input" | grep -qE -- "$REFUSE"; the
 case "$*" in
   *contents/.claude/project.env*) base64 < "$dir/profile" ;;
   *pulls/comments\\?*)
-    page=1 order=.
+    page=1 size=30 order=.
     case "$2" in *'&page='*) page=\${2##*&page=} ;; esac
+    case "$2" in *per_page=*) size=\${2##*per_page=}; size=\${size%%&*} ;; esac
     case "$2" in *'sort=created&direction=desc'*) order='sort_by(-.id)' ;; esac
     while [ "$1" != --jq ]; do shift; done
-    jq -c "$order | .[($page - 1) * 100:$page * 100] | $2" "$dir/comments" ;;
+    jq -c "$order | .[($page - 1) * $size:$page * $size] | $2" "$dir/comments" ;;
   *pulls/1/comments\\?*)
+    case "$*" in *--paginate*) slice=. ;; *) slice='.[:100]' ;; esac
     while [ "$1" != --jq ]; do shift; done
-    jq -c 'map(select(.pull_request_url | endswith("/1"))) | '"$2" "$dir/comments" ;;
+    jq -c 'map(select(.pull_request_url | endswith("/1"))) | '"$slice | $2" "$dir/comments" ;;
+  *"pr view"*comments*) cat "$dir/conversation" ;;
   *"api graphql"*) printf '%s' "$input" | jq -c --slurpfile all "$dir/reactors" '{data: {nodes: [.variables.ids[] | $all[0][.]]}}' ;;
   *--paginate*) ;;
   *) echo '{}' ;;
@@ -447,6 +455,18 @@ describe("a history longer than the bound", { timeout: 60_000 }, () => {
     expect(run.posted.findings).toMatchObject([{ description: `${first.description} (2)` }]);
   });
 
+  it("rules by another PR's comment on the last page read", () => {
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first), pr: 3 }, ...unmarked(2999)] });
+    expect(run.verdict).toBe("no blocking issues");
+  });
+
+  it("reads every page of the PR's own comments", () => {
+    const own = Array.from({ length: 100 }, () => ({ body: "LGTM", by: [] }));
+    const disliked = [...own, { body: postedComment(first) }, ...unmarked(3000)];
+    const run = post({ priors: [carried(first.description)], disliked });
+    expect(run.verdict).toBe("no blocking issues");
+  });
+
   it("rules by another PR's comment among the newest", () => {
     const run = post({ findings: [reworded], disliked: [...unmarked(3000), { body: postedComment(first), pr: 3 }] });
     expect(run.verdict).toBe("no blocking issues");
@@ -457,6 +477,14 @@ describe("a history longer than the bound", { timeout: 60_000 }, () => {
     const run = post({ findings: [reworded], disliked: [{ body: postedComment(first), pr: 3 }] });
     expect(listings(run.calls)).toHaveLength(1);
     expect(run.summary).not.toContain(notice);
+  });
+});
+
+describe("a conversation past the default output buffer", { timeout: 30_000 }, () => {
+  it("still reopens a finding the model calls overruled with no owner marker", () => {
+    const overruled = { ...carried(first.description), status: "resolved", resolution: "overruled" };
+    const run = post({ priors: [overruled], conversation: ["x".repeat(2_000_000)] });
+    expect(run.verdict).toBe("1 important finding(s)");
   });
 });
 
