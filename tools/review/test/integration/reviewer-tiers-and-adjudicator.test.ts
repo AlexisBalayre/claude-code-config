@@ -46,6 +46,11 @@ const agentCall = (id: string, subagent_type = "review:review-adjudicator") => (
   name: "Agent",
   input: { subagent_type },
 });
+const failure = (id: string) => ({
+  type: "user",
+  parent_tool_use_id: null,
+  message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: "API Error" }] },
+});
 const result = { type: "result", subtype: "success", total_cost_usd: 1 };
 
 const descriptions = (issues: { description: string }[]) => issues.map((issue) => issue.description);
@@ -86,6 +91,12 @@ describe("the record of a round's tiers and adjudicator calls", () => {
     expect(record(messages).adjudicator_calls).toBe(1);
   });
 
+  it("counts no failed call, and the retry that follows one", () => {
+    const failed = [assistant(agentCall("toolu_1")), failure("toolu_1")];
+    expect(record([...failed, result]).adjudicator_calls).toBe(0);
+    expect(record([...failed, assistant(agentCall("toolu_2")), result]).adjudicator_calls).toBe(1);
+  });
+
   it("lists a floor miss and a skipped adjudicator call without failing the round", () => {
     const written = record([assistant({ type: "text", text: "done" }), result]);
     expect(written).toMatchObject({
@@ -97,7 +108,7 @@ describe("the record of a round's tiers and adjudicator calls", () => {
     });
     expect(descriptions(written.process_issues)).toEqual([
       "correctness ran on sonnet at medium, below the Opus medium floor for a mixed diff: small",
-      "no adjudicator call before consolidating 1 important finding(s)",
+      "no adjudicator call returned before consolidating 1 important finding(s)",
     ]);
   });
 

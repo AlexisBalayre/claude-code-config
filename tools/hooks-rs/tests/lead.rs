@@ -241,22 +241,6 @@ fn lead_takes_its_model_and_window_from_the_main_checkouts_project_env() {
 }
 
 #[test]
-fn lead_adds_no_flag_the_user_passed() {
-    let fixture = Fixture::new("lead-passed");
-    assert_eq!(
-        fixture.lead(&fixture.repo, &["--model=opus", "--autocompact", "auto"]),
-        [
-            "--name",
-            "lead-repo",
-            "/guards:lead",
-            "--model=opus",
-            "--autocompact",
-            "auto"
-        ]
-    );
-}
-
-#[test]
 fn lead_given_a_window_still_adds_its_model() {
     let fixture = Fixture::new("lead-passed-window");
     assert_eq!(

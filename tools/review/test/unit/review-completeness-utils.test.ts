@@ -249,7 +249,7 @@ describe("pipelineIssues", () => {
       findings: [important, { ...important, tag: "nit" }],
       refuted_findings: [{ ...refuted, refutation: "no" }],
     });
-    expect(said(found, "mixed", 0)).toEqual(["no adjudicator call before consolidating 2 important finding(s)"]);
+    expect(said(found, "mixed", 0)).toEqual(["no adjudicator call returned before consolidating 2 important finding(s)"]);
     expect(said(found, "mixed", 1)).toEqual([]);
     expect(said(found, "mixed", null)).toEqual([]);
   });

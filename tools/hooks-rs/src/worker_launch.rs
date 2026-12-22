@@ -336,18 +336,13 @@ pub(crate) fn passed(args: &[String], flag: &str) -> bool {
         .any(|arg| arg == flag || arg.starts_with(&joined))
 }
 
-/// The `--model` argument a launch adds from `config`'s `key`, or `default`: none when `args`
-/// pass one.
-pub(crate) fn model_args(
-    config: &Config,
-    args: &[String],
-    key: &str,
-    default: &str,
-) -> Vec<String> {
+/// The `--model` argument a launch adds from `config`'s `key`, Sonnet when it names none: nothing
+/// when `args` pass one.
+pub(crate) fn model_args(config: &Config, args: &[String], key: &str) -> Vec<String> {
     if passed(args, "--model") {
         return Vec::new();
     }
-    vec!["--model".to_owned(), or_default(config, key, default)]
+    vec!["--model".to_owned(), or_default(config, key, "sonnet")]
 }
 
 fn extend<T: Into<Value>>(settings: &mut Value, path: &[&str], items: Vec<T>) {
@@ -1364,7 +1359,7 @@ pub fn run(args: &[String]) {
 
     // The cheap tier unless the lead names a model: most tickets need no more, and the worker
     // prompt sends the hard calls to a stronger subagent.
-    let model = model_args(&config, &extra, "WORKER_MODEL", "sonnet");
+    let model = model_args(&config, &extra, "WORKER_MODEL");
     // The local review's agents live in the review plugin, the worker's own skills
     // (address-review-comments, pr-description, resolve-merge-conflicts) in core and
     // the house writing rules in engineering. A worker loads them from the main checkout;

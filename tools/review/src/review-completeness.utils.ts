@@ -122,7 +122,7 @@ export function pipelineIssues(summary: ReviewSummary, diffType: string, adjudic
   }
   const importants = summary.findings.filter((f) => f.tag === "important").length + summary.refuted_findings.length;
   if (adjudicatorCalls === 0 && importants > 0) {
-    found.push(`no adjudicator call before consolidating ${importants} important finding(s)`);
+    found.push(`no adjudicator call returned before consolidating ${importants} important finding(s)`);
   }
   return found.map((description) => ({ component: "orchestrator", description }));
 }
