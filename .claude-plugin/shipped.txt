@@ -11,6 +11,7 @@ engineering/skills/house-writing-rules
 guards/agents/comment-pruner
 guards/skills/ci-and-agent-config
 guards/skills/lead
+review/agents/review-adjudicator
 review/agents/review-correctness
 review/agents/review-perf
 review/agents/review-qa
@@ -22,4 +23,3 @@ review/agents/review-validator
 review/skills/bugs-hunt
 review/skills/pr-ci-review
 review/skills/review-retro
-held lead-board

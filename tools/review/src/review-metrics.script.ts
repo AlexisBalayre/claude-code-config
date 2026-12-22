@@ -71,7 +71,7 @@ interface PlatformMetrics {
   tokens: Tokens | null;
   model_usage: ModelUsage[] | null;
   permission_denials: PermissionDenial[] | null;
-  advisor_calls: number | null;
+  adjudicator_calls: number | null;
 }
 
 const EMPTY_PLATFORM: PlatformMetrics = {
@@ -82,7 +82,7 @@ const EMPTY_PLATFORM: PlatformMetrics = {
   tokens: null,
   model_usage: null,
   permission_denials: null,
-  advisor_calls: null,
+  adjudicator_calls: null,
 };
 
 function findResultEntry(parsed: unknown): Record<string, unknown> | null {
@@ -96,9 +96,9 @@ function findResultEntry(parsed: unknown): Record<string, unknown> | null {
   return null;
 }
 
-// One `server_tool_use` block per call, repeated across the lines of one message,
-// so counted by id; a subagent's own calls carry its parent's tool use id.
-function advisorCalls(parsed: unknown): number {
+// One `tool_use` block per call, repeated across the lines of one message, so
+// counted by id; a subagent's own calls carry its parent's tool use id.
+function adjudicatorCalls(parsed: unknown): number {
   const ids = new Set<unknown>();
   for (const raw of Array.isArray(parsed) ? parsed : [parsed]) {
     const entry = asRecord(raw);
@@ -106,7 +106,8 @@ function advisorCalls(parsed: unknown): number {
     const content = asRecord(entry.message)?.content;
     for (const block of Array.isArray(content) ? content : []) {
       const use = asRecord(block);
-      if (use?.type === "server_tool_use" && use.name === "advisor") ids.add(use.id);
+      if (use?.type !== "tool_use" || use.name !== "Agent") continue;
+      if (asRecord(use.input)?.subagent_type === "review:review-adjudicator") ids.add(use.id);
     }
   }
   return ids.size;
@@ -178,7 +179,7 @@ function platformMetrics(executionFile: string | undefined): PlatformMetrics {
           };
         })
       : null,
-    advisor_calls: advisorCalls(parsed),
+    adjudicator_calls: adjudicatorCalls(parsed),
   };
 }
 
@@ -240,7 +241,7 @@ function summaryTable(record: MetricsRecord): string {
     ["Tokens (orchestrator)", record.tokens?.total ?? "-"],
     ["Permission denials", record.permission_denials?.length ?? "-"],
     ["Diff type", record.diff_type ?? "-"],
-    ["Advisor calls", record.advisor_calls ?? "-"],
+    ["Adjudicator calls", record.adjudicator_calls ?? "-"],
     ["Turns", record.num_turns ?? "-"],
     ["Errored", String(record.is_error)],
   ];
@@ -278,7 +279,7 @@ function main(): void {
   if (incomplete) warn(`${incomplete}; marking the record errored`);
 
   const diffType = env.REVIEW_DIFF_TYPE ?? "";
-  const pipeline = summary ? pipelineIssues(summary, diffType, platform.advisor_calls) : [];
+  const pipeline = summary ? pipelineIssues(summary, diffType, platform.adjudicator_calls) : [];
 
   const record: MetricsRecord = {
     schema_version: SCHEMA_VERSION,
@@ -296,7 +297,7 @@ function main(): void {
     reviewers_skipped: summary ? reviewersSkipped(summary.reviewers_spawned) : [],
     reviewer_tiers: summary?.reviewer_tiers ?? null,
     diff_type: metricsRecordSchema.shape.diff_type.catch(null).parse(diffType),
-    advisor_calls: platform.advisor_calls,
+    adjudicator_calls: platform.adjudicator_calls,
     // A summary-less (errored) run defaults to "full": mode is unknowable without
     // the orchestrator's report, and full is the population errored runs belong in.
     review_mode: summary?.review_mode ?? "full",

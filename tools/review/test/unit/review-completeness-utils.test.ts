@@ -243,13 +243,13 @@ describe("pipelineIssues", () => {
     expect(pipelineIssues(none, "mixed", 0)).toEqual([]);
   });
 
-  it("counts the importants no advisor call preceded, the refuted ones too", () => {
+  it("counts the importants no adjudicator call preceded, the refuted ones too", () => {
     const { body: _body, suggestion: _suggestion, rule: _rule, ...refuted } = important;
     const found = round({
       findings: [important, { ...important, tag: "nit" }],
       refuted_findings: [{ ...refuted, refutation: "no" }],
     });
-    expect(said(found, "mixed", 0)).toEqual(["no advisor call before consolidating 2 important finding(s)"]);
+    expect(said(found, "mixed", 0)).toEqual(["no adjudicator call before consolidating 2 important finding(s)"]);
     expect(said(found, "mixed", 1)).toEqual([]);
     expect(said(found, "mixed", null)).toEqual([]);
   });

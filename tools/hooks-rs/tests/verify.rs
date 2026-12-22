@@ -598,6 +598,7 @@ fn runs_the_tooling_gates_when_the_range_touches_one_file_the_tooling_tests_read
         "docs/how-to/use-the-ci-review.md",
         "plugins/review/skills/pr-ci-review/SKILL.md",
         "plugins/review/agents/review-validator.md",
+        "plugins/review/agents/review-adjudicator.md",
     ] {
         assert_tooling_input("read", path);
     }

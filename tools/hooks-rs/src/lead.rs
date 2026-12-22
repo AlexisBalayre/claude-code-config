@@ -120,14 +120,9 @@ pub fn lead(args: &[String]) {
                 "/guards:lead".to_owned()
             };
             let config = Config::load(&main);
-            // As for workers: the lead mostly relays, and its hard calls (an audit, a plan, a
-            // merge) go to the advisor.
-            claude.args(model_args(
-                &config,
-                args,
-                ("LEAD_MODEL", "sonnet"),
-                ("LEAD_ADVISOR", "fable"),
-            ));
+            // As for workers: the lead mostly relays, and the lead skill sends its hard calls
+            // (an audit, a plan, a merge) to a stronger subagent.
+            claude.args(model_args(&config, args, "LEAD_MODEL", "sonnet"));
             if !passed(args, "--autocompact") {
                 claude.args([
                     "--autocompact",

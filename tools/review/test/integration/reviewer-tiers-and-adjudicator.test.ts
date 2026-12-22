@@ -40,7 +40,12 @@ const assistant = (block: object, parent: string | null = null) => ({
   parent_tool_use_id: parent,
   message: { content: [block] },
 });
-const advisorCall = (id: string) => ({ type: "server_tool_use", id, name: "advisor", input: {} });
+const agentCall = (id: string, subagent_type = "review:review-adjudicator") => ({
+  type: "tool_use",
+  id,
+  name: "Agent",
+  input: { subagent_type },
+});
 const result = { type: "result", subtype: "success", total_cost_usd: 1 };
 
 const descriptions = (issues: { description: string }[]) => issues.map((issue) => issue.description);
@@ -68,30 +73,31 @@ function record(messages: object[], { summary = {}, env = {} } = {}) {
   return JSON.parse(readFileSync(output, "utf8"));
 }
 
-describe("the record of a round's tiers and advisor calls", () => {
-  it("counts the orchestrator's advisor calls once each, and no subagent's", () => {
+describe("the record of a round's tiers and adjudicator calls", () => {
+  it("counts the orchestrator's adjudicator calls once each, and no subagent's", () => {
     const messages = [
-      assistant(advisorCall("srvtoolu_1")),
-      assistant(advisorCall("srvtoolu_1")),
-      assistant(advisorCall("srvtoolu_2"), "toolu_reviewer"),
-      assistant({ type: "server_tool_use", id: "srvtoolu_3", name: "web_search", input: {} }),
+      assistant(agentCall("toolu_1")),
+      assistant(agentCall("toolu_1")),
+      assistant(agentCall("toolu_2"), "toolu_reviewer"),
+      assistant(agentCall("toolu_3", "review:review-validator")),
+      assistant({ ...agentCall("toolu_4"), name: "Skill" }),
       result,
     ];
-    expect(record(messages).advisor_calls).toBe(1);
+    expect(record(messages).adjudicator_calls).toBe(1);
   });
 
-  it("lists a floor miss and a skipped advisor call without failing the round", () => {
+  it("lists a floor miss and a skipped adjudicator call without failing the round", () => {
     const written = record([assistant({ type: "text", text: "done" }), result]);
     expect(written).toMatchObject({
       reviewer_tiers: tiers,
       diff_type: "mixed",
-      advisor_calls: 0,
+      adjudicator_calls: 0,
       is_error: false,
       incomplete_reason: null,
     });
     expect(descriptions(written.process_issues)).toEqual([
       "correctness ran on sonnet at medium, below the Opus medium floor for a mixed diff: small",
-      "no advisor call before consolidating 1 important finding(s)",
+      "no adjudicator call before consolidating 1 important finding(s)",
     ]);
   });
 
@@ -110,9 +116,9 @@ describe("the record of a round's tiers and advisor calls", () => {
     expect(written.process_issues).toHaveLength(3);
   });
 
-  it("claims no advisor count, and no skipped call, without an execution log", () => {
+  it("claims no adjudicator count, and no skipped call, without an execution log", () => {
     const written = record([result], { env: { REVIEW_EXECUTION_FILE: "/nonexistent" } });
-    expect(written.advisor_calls).toBeNull();
+    expect(written.adjudicator_calls).toBeNull();
     expect(descriptions(written.process_issues)).toEqual([
       "correctness ran on sonnet at medium, below the Opus medium floor for a mixed diff: small",
     ]);

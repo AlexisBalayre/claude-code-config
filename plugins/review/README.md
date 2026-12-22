@@ -8,11 +8,12 @@ Install: `claude plugin install review --marketplace AlexisBalayre/claude-code-c
 | --- | --- |
 | `pr-ci-review` | The orchestrator a CI workflow runs: sizes the review, spawns the reviewers, validates and consolidates |
 | `review-correctness`, `review-perf`, `review-qa`, `review-quality`, `review-requirements`, `review-security`, `review-simplicity` | The reviewers |
+| `review-adjudicator` | The orchestrator's second opinion on the findings, on Opus, before it consolidates them |
 | `review-validator` | Refutes findings that do not hold against the code |
 | `bugs-hunt` | Run by hand: points four reviewers and the validator at one area of trunk code and files what holds, through `core:file-ticket` (install `core` too) |
 | `review-retro` | Run by hand, or read by `review-retro.yml`: mines past review runs and proposes changes to the review setup |
 
-`pr-ci-review` picks each reviewer's model and effort from the diff, with a floor on a diff that is not docs-only or tests-only (`security` on Opus at high effort, `correctness` on Opus at medium or high), runs at most two instances of an area, and calls the advisor once when findings need a second opinion. A manifest's own model and effort are where a run starts, and what `bugs-hunt` uses: the validator's is Sonnet at medium.
+`pr-ci-review` picks each reviewer's model and effort from the diff, with a floor on a diff that is not docs-only or tests-only (`security` on Opus at high effort, `correctness` on Opus at medium or high), runs at most two instances of an area, and calls `review-adjudicator` once when findings need a second opinion. A manifest's own model and effort are where a run starts, and what `bugs-hunt` uses: the validator's is Sonnet at medium.
 
 The reviewers read the project's own `.claude/project.env` and `docs/`: that is where a project changes what they enforce.
 

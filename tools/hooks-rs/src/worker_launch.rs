@@ -3,6 +3,7 @@ use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
+use crate::worker_sign;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
 use regex_lite::Regex;
@@ -335,29 +336,18 @@ pub(crate) fn passed(args: &[String], flag: &str) -> bool {
         .any(|arg| arg == flag || arg.starts_with(&joined))
 }
 
-/// The `--advisor` and `--model` arguments a launch adds from `config`'s `(key, default)` pairs:
-/// none when `args` pass `--model`, and no advisor when they pass one or it is `off` or the
-/// model itself.
-// An advisor must be at least as capable as the model it advises, so a model the caller picked
-// gets none.
+/// The `--model` argument a launch adds from `config`'s `key`, or `default`: none when `args`
+/// pass one.
 pub(crate) fn model_args(
     config: &Config,
     args: &[String],
-    model: (&str, &str),
-    advisor: (&str, &str),
+    key: &str,
+    default: &str,
 ) -> Vec<String> {
-    let mut added = Vec::new();
-    if !passed(args, "--model") {
-        let (model, advisor) = (
-            or_default(config, model.0, model.1),
-            or_default(config, advisor.0, advisor.1),
-        );
-        if !passed(args, "--advisor") && advisor != "off" && advisor != model {
-            added.extend(["--advisor".to_owned(), advisor]);
-        }
-        added.extend(["--model".to_owned(), model]);
+    if passed(args, "--model") {
+        return Vec::new();
     }
-    added
+    vec!["--model".to_owned(), or_default(config, key, default)]
 }
 
 fn extend<T: Into<Value>>(settings: &mut Value, path: &[&str], items: Vec<T>) {
@@ -837,6 +827,19 @@ pub fn run(args: &[String]) {
     };
     // Before anything is created too.
     let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
+    let read = |file: &str, built_in: &str| {
+        template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
+    };
+    let settings = read(
+        "worker-settings.json",
+        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
+    );
+    let mut settings: Value = serde_json::from_str(&settings)
+        .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
+    let signing = worker_sign::check(&main, &config, &settings, agent.is_some(), &denied_reads);
+    if let Some(warning) = signing.unwrap_or_else(|error| refuse(&error)) {
+        eprintln!("worker-launch: {warning}");
+    }
     // Before anything is created: a worktree or a queue line must not outlive a refusal.
     // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
     // missing file stops the launch: falling back to no server would hide the mistake. The file
@@ -981,9 +984,6 @@ pub fn run(args: &[String]) {
         refuse(&format!("a {name} window is already open"))
     }
 
-    let read = |file: &str, built_in: &str| {
-        template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
-    };
     let prompt = read(
         "worker-prompt.md",
         include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md")),
@@ -1001,13 +1001,6 @@ pub fn run(args: &[String]) {
             "worker-prompt.md holds {names}, which this binary cannot fill; run `bash setup.sh` to update the binary"
         ))
     }
-    let settings = read(
-        "worker-settings.json",
-        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
-    );
-    let mut settings: Value = serde_json::from_str(&settings)
-        .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
-
     let trees = format!("{root}/.worktrees/");
     let mut siblings = worktrees(&main, &trees);
     siblings.sort();
@@ -1369,14 +1362,9 @@ pub fn run(args: &[String]) {
             .replace("@REPO@", &repo),
     );
 
-    // The cheap tier with a stronger advisor for the hard calls, unless the lead names a model:
-    // most tickets need no more.
-    let model = model_args(
-        &config,
-        &extra,
-        ("WORKER_MODEL", "sonnet"),
-        ("WORKER_ADVISOR", "opus"),
-    );
+    // The cheap tier unless the lead names a model: most tickets need no more, and the worker
+    // prompt sends the hard calls to a stronger subagent.
+    let model = model_args(&config, &extra, "WORKER_MODEL", "sonnet");
     // The local review's agents live in the review plugin, the worker's own skills
     // (address-review-comments, pr-description, resolve-merge-conflicts) in core and
     // the house writing rules in engineering. A worker loads them from the main checkout;

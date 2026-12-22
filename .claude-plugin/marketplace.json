@@ -11,7 +11,7 @@
     {
       "name": "review",
       "source": "./plugins/review",
-      "description": "The multi-agent pull-request review: an orchestrator skill, seven reviewers and a validator, for a CI workflow to run, and a by-hand bug hunt."
+      "description": "The multi-agent pull-request review: an orchestrator skill, seven reviewers, an adjudicator and a validator, for a CI workflow to run, and a by-hand bug hunt."
     },
     {
       "name": "guards",
@@ -22,6 +22,11 @@
       "name": "engineering",
       "source": "./plugins/engineering",
       "description": "The house writing rules for skills, agents and AGENTS.md, on top of Matt Pocock's writing-for-agents."
+    },
+    {
+      "name": "lead-board",
+      "source": "./plugins/lead-board",
+      "description": "The lead session's PR board and inbox delivery. Acts only in the lead's session; needs guards and the claude-hooks binary."
     }
   ]
 }
