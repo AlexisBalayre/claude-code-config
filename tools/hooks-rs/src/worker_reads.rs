@@ -97,6 +97,11 @@ pub(crate) fn parse(command: &str) -> Option<Vec<Vec<String>>> {
     Some(commands)
 }
 
+/// Whether `path` is a glob or relative, so it names no file or folder to compare with.
+pub(crate) fn names_no_path(path: &str) -> bool {
+    path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
+}
+
 /// `WORKER_READ_ROOTS`: what a known read may name beside the worktree.
 pub(crate) struct Roots {
     open: Vec<PathBuf>,
@@ -121,9 +126,7 @@ impl Roots {
             };
             path.is_absolute().then(|| path.canonicalize().ok())?
         };
-        let unnamed = reopened.split_whitespace().any(|path| {
-            path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
-        });
+        let unnamed = reopened.split_whitespace().any(names_no_path);
         let open: Vec<PathBuf> = value.split_whitespace().filter_map(real).collect();
         let launched = main_checkout()
             .zip(work.filter(|work| work.is_absolute()))
