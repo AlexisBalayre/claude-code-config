@@ -1,5 +1,7 @@
 mod common;
-use common::{executable, git, hook, path_with, run, write, Output, TempDir};
+use common::{
+    executable, git, hook, path_with, run, sandbox_refuses, write, Output, Refused, TempDir,
+};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -248,6 +250,9 @@ fn a_file_removed_upstream_goes_unless_it_was_edited() {
 
 #[test]
 fn settings_json_is_printed_and_never_written() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let repo = fixture("sync-settings", &[(".claude/settings.json", "{}\n")]);
     write(&repo.template.join(".claude/settings.json"), "{\"a\": 1}\n");
     repo.release();
@@ -477,6 +482,9 @@ fn a_worktree_cannot_choose_the_template_repository() {
 
 #[test]
 fn other_spellings_of_settings_are_not_written() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let repo = fixture("sync-spelling", &[("tools/a", "a\n")]);
     write(&repo.template.join(".claude/Settings.json"), "{}\n");
     repo.release();

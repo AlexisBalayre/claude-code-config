@@ -296,7 +296,10 @@ pub fn run_steps(exe: &Path, steps: &[String]) -> Result<(), i32> {
     let mut command = Command::new(exe);
     command
         .args(["gate-lock", "bash", "-c", script, "_", &nonce])
-        .args(steps);
+        .args(steps)
+        // With the marker, a suite may skip what a worker's sandbox refuses, and verify would then
+        // stamp a tree whose tests did not all run.
+        .env_remove("AGENT_WORKER");
     let (status, output) = tee(&mut command).map_err(|err| {
         eprintln!("verify: red: could not run the gates: {err}");
         1

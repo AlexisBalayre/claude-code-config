@@ -8,6 +8,7 @@ The git hooks `pre-commit` and `pre-push` that `setup.sh` writes run the main ch
 Where there is no main checkout (a separate git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule), the commands and the git hooks' binary are the checkout's own.
 A green run stamps the tree in the checkout's `verify-stamp`.
 A dirty tree, or a HEAD or tree that changed during the run, stamps nothing.
+The locked gates run without `AGENT_WORKER`, so no suite leaves a test out because a worker started the run.
 With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gates side by side, each in its own checkout.
 The crate's cargo gates always run when the branch touches the crate or a file its tests read: this run never skips them for docs, because `verify-stamp` is a file the worktree's worker can write. Only the lead's run of `verify <commit id>`, below, may skip them.
 A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing: <names>` when the gate's output names a failure: the failing cargo test binaries and, after a colon, up to three failing tests (`+N more` for the rest), else the first `error` or `Diff in` line of the output, else its first line, cut to 160 characters.

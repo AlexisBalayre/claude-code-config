@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, git, git_stdout, hook, path_with, run, wait_for_line, write, Lead, Output, TempDir,
-    TmuxServer,
+    executable, git, git_stdout, hook, path_with, run, sandbox_refuses, wait_for_line, write, Lead,
+    Output, Refused, TempDir, TmuxServer,
 };
 use serde_json::{json, Value};
 use std::ffi::OsStr;
@@ -430,6 +430,9 @@ fn a_refresh_refuses_a_pipe_in_place_of_the_binary_without_reading_it() {
 
 #[test]
 fn a_relaunch_refuses_settings_that_are_not_a_regular_file_without_reading_them() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     type Plant = fn(&Fixture, &Path);
     let cases: [(&str, Plant); 7] = [
         ("link-pipe", |fixture, file| {
@@ -489,6 +492,9 @@ fn a_relaunch_refuses_a_link_at_each_path_under_claude_the_launch_relies_on() {
         "settings.local.json",
         "project.env",
     ] {
+        if path.starts_with("settings") && sandbox_refuses(Refused::ClaudeSettings) {
+            continue;
+        }
         let fixture = Fixture::new(&format!("link-{path}"));
         fixture.worktree("issue-1-own");
         let outside = fixture.root.join("outside");
@@ -686,6 +692,9 @@ fn a_relaunch_refuses_a_worktree_whose_claude_directory_is_a_link() {
 
 #[test]
 fn a_relaunch_refuses_a_worktree_whose_settings_still_run_the_shell_hooks() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     for (name, settings) in [
         (
             "shell-hooks",
@@ -1338,6 +1347,9 @@ fn the_sandbox_opens_no_unix_socket() {
 #[cfg(target_os = "macos")]
 #[test]
 fn the_agent_socket_alone_is_opened_under_its_resolved_path() {
+    if sandbox_refuses(Refused::UnixSocket) {
+        return;
+    }
     // Short names: a socket's path holds at most 103 bytes on macOS.
     for (test, home) in [("s-abs", false), ("s-home", true)] {
         let fixture = Fixture::new(test);
@@ -1389,6 +1401,9 @@ fn an_mcp_config_hides_ssh_auth_sock_while_no_agent_socket_is_set() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_mcp_config_leaves_ssh_auth_sock_to_the_agent_socket_once_set() {
+    if sandbox_refuses(Refused::UnixSocket) {
+        return;
+    }
     let fixture = Fixture::new("s-mcp");
     fixture.worktree("issue-1");
     let socket = fixture.root.join("s");
@@ -1688,6 +1703,9 @@ fn the_users_excluded_git_commands_count() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_needs_only_one_readable_key_file_or_a_literal_key() {
+    if sandbox_refuses(Refused::UnixSocket) {
+        return;
+    }
     for (test, key, listed) in [
         ("sign-a-pub", "~/.ssh/k", "~/.ssh/k.pub"),
         ("sign-a-priv", "~/.ssh/k", "~/.ssh/k"),
@@ -1709,6 +1727,9 @@ fn an_agent_needs_only_one_readable_key_file_or_a_literal_key() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_socket_launches_and_warns_only_with_no_readable_public_key() {
+    if sandbox_refuses(Refused::UnixSocket) {
+        return;
+    }
     for (test, listed, warns) in [
         ("sign-agent", "~/.ssh/k.pub", false),
         ("sign-agent-hidden", "", true),
@@ -1741,6 +1762,9 @@ fn refused_agent_socket(fixture: &Fixture, value: &str) {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_socket_that_is_relative_missing_or_no_socket_refuses() {
+    if sandbox_refuses(Refused::UnixSocket) {
+        return;
+    }
     let fixture = Fixture::new("s-bad");
     // The launch runs in the main checkout, so only the form of `s` is wrong.
     let _agent = UnixListener::bind(fixture.root.join("s")).expect("bind the socket");
@@ -1996,6 +2020,9 @@ fn guarded(test: &str, settings: &str, held: &[&str]) -> Fixture {
 
 #[test]
 fn a_worker_whose_settings_take_their_hooks_from_guards_loads_the_main_checkouts_copy() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     for dir in ["plugins/guards", "vendor/claude-code-config/plugins/guards"] {
         let fixture = guarded("guards-plugin", FROM_PLUGIN, &[dir]);
         fixture.settings(&["w5-1"]);
@@ -2008,6 +2035,9 @@ fn a_worker_whose_settings_take_their_hooks_from_guards_loads_the_main_checkouts
 
 #[test]
 fn a_worker_whose_settings_wire_the_guards_loads_no_second_copy() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let fixture = guarded("guards-wired", WIRED, &["plugins/guards"]);
     fixture.settings(&["w5-1"]);
     assert!(plugin_dirs(&fixture.claude_args()).is_empty());
@@ -2027,6 +2057,9 @@ fn a_first_launch_loads_guards_in_the_worktree_it_creates() {
 
 #[test]
 fn settings_that_wire_one_guard_or_none_still_load_the_folder() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let only_git = WIRED.replace("push-gate", "tool-result-size");
     let only_push = WIRED.replace("git-safety", "tool-result-size");
     for (name, settings) in [
@@ -2046,6 +2079,9 @@ fn settings_that_wire_one_guard_or_none_still_load_the_folder() {
 
 #[test]
 fn a_disabled_guards_plugin_with_no_folder_refuses_nothing() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let settings = r#"{"enabledPlugins": {"guards@claude-code-config": false}}"#;
     let fixture = guarded("guards-disabled", settings, &[]);
     fixture.settings(&["w5-1"]);
@@ -2054,6 +2090,9 @@ fn a_disabled_guards_plugin_with_no_folder_refuses_nothing() {
 
 #[test]
 fn a_launch_that_would_leave_the_worker_without_guards_is_refused() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let fixture = guarded("guards-missing", FROM_PLUGIN, &[]);
     let out = fixture.launch(&["w5-1"]);
     refused(&fixture, &out);

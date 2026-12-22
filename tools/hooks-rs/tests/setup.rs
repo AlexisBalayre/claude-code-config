@@ -1,6 +1,8 @@
 mod common;
 
-use common::{executable, git, git_command, path_with, run, write, Output, TempDir};
+use common::{
+    executable, git, git_command, path_with, run, sandbox_refuses, write, Output, Refused, TempDir,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -479,6 +481,9 @@ fn prints_functions_that_run_the_binary_of_the_main_checkout() {
 // The line is printed, never written, and only while the main checkout's local settings lack it.
 #[test]
 fn prints_the_claude_md_excludes_line_until_the_local_settings_hold_it() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let repo = Repo::new("setup-excludes", Some(0));
     let main = repo.path("repo");
     let line = r#""claudeMdExcludes": ["**/.worktrees/**"]"#;
@@ -534,6 +539,9 @@ esac
 
 #[test]
 fn installs_a_pinned_set_only_from_this_marketplace_at_its_tag() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     for (own, code) in [(None, 0), (Some("core--v1.0.0"), 1)] {
         let repo = Repo::new(&format!("setup-plugins-own-{code}"), Some(0));
         executable(&repo.path("bin/claude"), CLAUDE);
@@ -576,6 +584,9 @@ fn installs_a_pinned_set_only_from_this_marketplace_at_its_tag() {
 
 #[test]
 fn installs_only_from_a_marketplace_registered_at_the_pinned_tag() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     for (at, code) in [("v1.3.2", 0), ("v1.0.0", 1), ("", 1)] {
         let repo = Repo::new(&format!("setup-plugins-at-{at}"), Some(0));
         executable(&repo.path("bin/claude"), CLAUDE);
@@ -603,6 +614,9 @@ fn installs_only_from_a_marketplace_registered_at_the_pinned_tag() {
 
 #[test]
 fn installs_the_enabled_plugins_only_with_the_flag() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let repo = Repo::new("setup-plugins", Some(0));
     executable(&repo.path("bin/claude"), CLAUDE);
     write(
@@ -638,6 +652,9 @@ fn installs_the_enabled_plugins_only_with_the_flag() {
 // The real settings, so a tag or a plugin id that setup.sh cannot read fails here.
 #[test]
 fn installs_this_repositorys_enabled_plugins_at_their_tag() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let settings = fs::read_to_string(root.join(".claude/settings.json")).expect("read settings");
     let json: serde_json::Value = serde_json::from_str(&settings).expect("parse the settings");
@@ -674,6 +691,9 @@ fn installs_this_repositorys_enabled_plugins_at_their_tag() {
 
 #[test]
 fn refuses_an_enabled_third_party_plugin_with_no_tag() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let repo = Repo::new("setup-plugins-untagged", Some(0));
     executable(&repo.path("bin/claude"), CLAUDE);
     write(

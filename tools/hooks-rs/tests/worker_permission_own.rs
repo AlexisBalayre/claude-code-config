@@ -1,6 +1,6 @@
 mod common;
 
-use common::{run, verdict, Lead, WORKER};
+use common::{run, sandbox_refuses, verdict, Lead, Refused, WORKER};
 use serde_json::json;
 
 const NO_ROUTE: &str = "no grant route";
@@ -758,6 +758,9 @@ fn a_file_tool_aimed_at_the_settings_has_no_grant_route() {
 
 #[test]
 fn a_file_tool_aimed_at_the_settings_through_a_link_or_a_dot_has_no_grant_route() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let lead = Lead::new("wpo-settings-linked");
     let root = lead.tmp.path();
     std::fs::create_dir(root.join(".claude")).unwrap();
