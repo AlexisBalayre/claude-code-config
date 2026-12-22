@@ -1,0 +1,226 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-22T11:02:48.333Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51039554088",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51039554088",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2f0c14caac6c09ee9213eebbe785a30b9b0c998e",
+  "source": "pr",
+  "pr_number": 505,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff; async lifecycle changes in the lead-board mod. Floor is opus, medium or high; high for the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor for a mixed diff. The change touches the lead claim boundary, the inbox prompt delivery and a CI workflow step."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Doc, plugin metadata and convention audit across 5 prose files."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "About 100 added test lines; the new guards need a test-adequacy check. Title is `feat`."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #500 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "One important on async lifecycle around prompt delivery."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "144-148",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "inbox-lines-lost-silently-on-drop",
+      "description": "Inbox lines read during the drop window are held in memory with no notice; if the lead is never resumed back, they are lost.",
+      "body": "**Root cause:** `board --inbox` marks lines read the moment it prints them (`drainInbox`). The new `!isLead` branch keeps them only in the module's `held` array, and nothing shows the user ([L144-L148](https://github.com/AlexisBalayre/claude-code-config/blob/2f0c14caac6c09ee9213eebbe785a30b9b0c998e/plugins/lead-board/hooks/register.tsx#L144-L148)).\n\nThe failed-submit path toasts each such line once, so the user knows they are waiting. The drop path does not.\n\n**What happens:**\n- `held` is drained only by a tick that runs with `isLead` true.\n- After a drop, that needs a `/resume` back into the id holding the mark, or a new `/guards:lead`.\n- If the user quits instead and starts a fresh `claude-hooks lead`, the lines are gone. The read mark already moved past them, so the new lead's `board --inbox` never prints them again.\n- That includes a one-shot `MERGED` line and `GRANT?` requests.\n\n**Trigger:** a `/resume` landing while `board --inbox` is in flight. The window is one short process a minute, so it is rare but reachable. Validation confirmed the mechanism and rated it low severity.\n\nPossible fix, outside a committable block: tell the user once that lines are waiting for the lead's return. Do it in a way that does not act in the non-lead session, since that would breach #500. For example, keep the lines pending in the status of the lead on return, or write them back for the next reader.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "102",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "islead-checked-then-awaited",
+      "description": "`isLead` is checked once, then awaited past: a `session.end` (resume) landing after the check lets `run` toast and `showStatus` set a stale status in the new non-lead session (also the tick's `if (isLead) await showStatus` at L188 and `inbox: failed` toast in `drainInbox`); re-check `isLead` right before each `ui.status` and `ui.toast`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "221",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "restore-does-not-repaint",
+      "description": "After a /resume drop clears the status line, the restore in `classic.SessionStart` (and a re-claim by `/guards:lead`, where `becomeLead` returns early on `hasClaimed`) only flips `isLead`, so the status stays blank until the next inbox tick (up to 60 s) and the board until the next poll (up to 5 min); a `void refresh($)` on both would repaint at once.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "202",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "lead-claim-trusts-skill-name",
+      "description": "The `skill.prompt` claim checks the owner for the bare `lead` form but not for `e.skill === 'guards:lead'`, so a non-plugin skill resolving to that name could claim the lead; require `e.source === 'plugin' && e.pluginName === 'guards'` for both forms and add a `guards:lead` project-skill case to the 'claims no lead' test table.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "102, 144-148, 188",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-midflight-islead-guards",
+      "description": "Test adequacy: no test holds a `board` or inbox run open across `session.end`, so deleting the `if (!isLead) return` in `run`, the `if (!isLead) { held = lines; return }` block in `drainInbox`, or the tick's `if (isLead) await showStatus` leaves the suite green; a gated-process test (like the existing `gate.then` pattern) that fires `session.end` mid-run would pin all three.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "205",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-session-end-reason",
+      "description": "Test adequacy: the `e.reason === 'resume'` filter in the `session.end` handler is unpinned, since the only test raising `session.end` uses `reason: 'resume'`; changing it to `if (isLead)` would drop the lead on `/clear` or exit and the suite still passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "207",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-status-clear-on-drop",
+      "description": "Test adequacy: `await $.ui.status(undefined)` on leaving the lead is unpinned, because in the resume test the stub's default board answer sets no status beforehand, so `expect(seen.status).toBeUndefined()` passes with or without the clear; return `ROW(5, 'PASS')` there and assert the status is set before the resume.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "240",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-pane-render-guard",
+      "description": "The `if (!isLead) return next(e)` guard in the `ui.render` Pane handler has no test (no non-lead test renders the pane, and the stub has no `ui.render` fallback).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/test/lead-board.test.tsx",
+      "line": "463",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-test-cases",
+      "description": "The 'claims no lead' loop has two cases (a project `lead` skill and another plugin's `lead`) that exercise the same `e.skill !== 'guards:lead' && ...` condition; one negative case is enough (about -5 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The advisor said Test adequacy findings stay important on a `feat` PR, but review-qa's rule makes them important only when the PR title is `fix`. I followed the rule and downgraded the four QA findings (L102 merged with L146, L205, L207) to nit. Simplicity's cuts of the `run` and `showStatus` guards and of the restore branch were dropped, because they contradict ticket #500's 'acts only in the lead' and the PR body's declared 'one back restores it'."
+    },
+    {
+      "component": "orchestrator",
+      "description": "I did not run the §2 second freshness check (`git rev-parse HEAD` against `gh pr view 505 --json headRefOid`). Reviewers read the head 2f0c14ca, which matched the head `gh pr view` reported at the start."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3578163,
+  "duration_ms": 315829,
+  "num_turns": 13,
+  "tokens": {
+    "input": 14,
+    "output": 12076,
+    "cache_read": 371464,
+    "cache_creation": 60465,
+    "total": 444019
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 48,
+      "output": 23230,
+      "cache_read": 599488,
+      "cache_creation": 173884,
+      "cost_usd": 0.8156253000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 74109,
+      "output": 32669,
+      "cache_read": 428625,
+      "cache_creation": 101330,
+      "cost_usd": 1.5421909999999999
+    }
+  ],
+  "permission_denials": []
+}
