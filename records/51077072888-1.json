@@ -1,0 +1,83 @@
+{
+  "schema_version": 12,
+  "timestamp": "2026-12-22T14:06:26.221Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51077072888",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51077072888",
+  "actor": "AlexisBalayre",
+  "commit_sha": "752fb187f975c0f6a520af37484db64d7d025a8b",
+  "source": "pr",
+  "pr_number": 514,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa"
+  ],
+  "reviewers_returned": [
+    "qa"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "tests-only delta of 37 lines adding two tests that answer prior test-adequacy importants; mutation trace needed"
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "10bcdf45e4a89d3036a8e27c4f3ab07a6fc0d1af",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "201",
+      "description": "Test adequacy: `toasted.delete(line)` on entry has no test. Revert it and the suite still passes, because no test enters a line that was already toasted and then sees it dropped again.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "177",
+      "description": "Test adequacy: the `isStoreRead &&` guard on the empty-lines `removeSaved` is untested. Drop it and the suite still passes, because no test has `entered` non-empty and an empty drain alongside a failed store read.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.2606446,
+  "duration_ms": 37026,
+  "num_turns": 8,
+  "tokens": {
+    "input": 8,
+    "output": 2374,
+    "cache_read": 156258,
+    "cache_creation": 32649,
+    "total": 191289
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 20,
+      "output": 4664,
+      "cache_read": 209336,
+      "cache_creation": 57623,
+      "cost_usd": 0.2606446
+    }
+  ],
+  "permission_denials": []
+}
