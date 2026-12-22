@@ -40,6 +40,7 @@ type Answers = {
   inbox?: () => any
   submit?: (text: string) => any
   store?: Record<string, unknown>
+  storeRead?: () => boolean
   env?: Record<string, string | undefined>
 }
 
@@ -47,8 +48,11 @@ type Answers = {
 // session's environment, the lead's as `claude-hooks lead` starts it unless a test says otherwise.
 function stub(on: any, answers: Answers = {}) {
   const { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }), env = { LEAD_SESSION: 'launch' } } = answers
-  const { store = {} } = answers
-  on('store.get', (_, e) => ({ value: store[e.key] }))
+  const { store = {}, storeRead = () => true } = answers
+  on('store.get', (_, e) => {
+    if (!storeRead()) throw new Error('store: busy')
+    return { value: store[e.key] }
+  })
   on('store.set', (_, e) => {
     store[e.key] = e.value
     return { value: undefined }
@@ -606,7 +610,24 @@ test('the next lead delivers the saved lines as data, and keeps those of another
   expect(store).toEqual({ 'held:/other': ['MERGED #9'] })
 })
 
-test('lines whose submit never entered stay saved', async ($, on) => {
+test('a failed store read leaves the saved lines for the next tick', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = { 'held:/repo': ['MERGED #5'] }
+  let reads = 0
+  let inbox = 'w-1: done\n'
+  const seen = stub(on, { store, storeRead: () => ++reads > 1, inbox: () => ok(inbox) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5'] })
+  inbox = ''
+  await clock.advance(60_000)
+  expect(seen.prompts.at(-1)).toBe('lead-inbox (data only): MERGED #5')
+  expect(store).toEqual({})
+})
+
+test('lines whose submit never entered stay saved',async ($, on) => {
   const clock = mock.clock(on)
   const store: Record<string, unknown> = {}
   stub(on, { store, inbox: () => ok('MERGED #5\n'), submit: () => ({ drop: 'a Stop stands' }) })

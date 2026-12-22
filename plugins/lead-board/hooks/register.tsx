@@ -147,7 +147,10 @@ async function drainInbox($: EngineInterface) {
     .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/@/g, '(at)'))
   // The store outlives the session and is the plugin's for every project, hence the root.
   const key = 'held:' + root
-  const stored = await $.store.get(key).catch(() => undefined)
+  let isStoreRead = true
+  const stored = await $.store.get(key).catch(() => {
+    isStoreRead = false
+  })
   // A line can come again: a retried request, or a PR state that cleared and came back. The last
   // copy stays, so the lines still end on each PR's current state.
   const all = [...(Array.isArray(stored) ? (stored as string[]) : []), ...held, ...fresh]
@@ -156,9 +159,14 @@ async function drainInbox($: EngineInterface) {
   if (lines.length === 0) return
   // Saved before the submit: a session that ends or leaves the lead first leaves them to the
   // project's next one.
-  await $.store.set(key, lines).catch(() => {
-    held = lines
-  })
+  // After a failed read the key is left alone: writing it would erase lines not seen.
+  const isSaved =
+    isStoreRead &&
+    (await $.store.set(key, lines).then(
+      () => true,
+      () => false,
+    ))
+  if (!isSaved) held = lines
   // A /resume may have left the lead during an await above.
   if (!isLead) return
   const sent = await $.prompt
@@ -166,7 +174,7 @@ async function drainInbox($: EngineInterface) {
     .catch(() => ({ drop: 'rejected' }))
   if (sent.drop === undefined) {
     held = []
-    await $.store.delete(key).catch(() => {})
+    if (isStoreRead) await $.store.delete(key).catch(() => {})
     return
   }
   // Once per line, however many ticks it is held.
