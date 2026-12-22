@@ -1,0 +1,111 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-22T10:07:10.584Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51029245707",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51029245707",
+  "actor": "AlexisBalayre",
+  "commit_sha": "70d6668a585ea5bffb3f4723db02c8f077bbdaee",
+  "source": "pr",
+  "pr_number": 503,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff floor: correctness runs on opus at medium or higher; small 52-line change."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default for quality; small test-only change checked against conventions."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/test/unit/package-standalone.test.ts",
+      "line": "50",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "error-message-lost",
+      "description": "The .catch rebuilds the error from error.stdout and error.stderr only, so a child that fails before producing output (missing node_modules/.bin/vitest ENOENT, maxBuffer exceeded) fails with the message \"undefinedundefined\"; include error.message.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/package-standalone.test.ts",
+      "line": "47",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "nested-run-not-cleaned-up",
+      "description": "When the 300 s test timeout fires the nested vitest child is never killed, and the adopter-* tmp copy is never removed; pass a timeout/AbortSignal to execFile and remove the tmp directory in a finally.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "qa was not spawned: the diff only changes test files and test config, so there is no source for a test suite to cover; the new nested-run test was read by correctness and quality instead."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.7491793999999998,
+  "duration_ms": 117255,
+  "num_turns": 9,
+  "tokens": {
+    "input": 10,
+    "output": 3000,
+    "cache_read": 195816,
+    "cache_creation": 33372,
+    "total": 232198
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 4082,
+      "cache_read": 227490,
+      "cache_creation": 52534,
+      "cost_usd": 0.244994
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 28,
+      "output": 9310,
+      "cache_read": 398867,
+      "cache_creation": 47620,
+      "cost_usd": 0.5041854
+    }
+  ],
+  "permission_denials": []
+}
