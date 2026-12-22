@@ -42,7 +42,7 @@ the model buys three guarantees a model-posted review cannot make:
 
 With `REVIEW_DISLIKE_LOGINS` set on the default branch, the poster marks each inline important
 with a hidden id (and, where its line is the only one of its kind in the file, a fingerprint), gives no two findings of a PR one id,
-and does not post or count one a listed login's 👎 has ruled a false positive ([how it matches](../../docs/how-to/use-the-ci-review.md#rule-a-finding-a-false-positive)).
+and does not post or count one a listed login's 👎 has ruled a false positive, whichever PR of the repository the 👎 was given on, closed ones included ([how it matches](../../docs/how-to/use-the-ci-review.md#rule-a-finding-a-false-positive)).
 `ready-check` reads the same marks ([`src/dislikes.utils.ts`](src/dislikes.utils.ts)).
 
 ## Threat model, in short
