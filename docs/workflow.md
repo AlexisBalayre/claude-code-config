@@ -177,6 +177,16 @@ gh workflow run template-release.yml --ref main -f version=template-v1.3.0
 
 It pushes the tag and nothing else: no GitHub release or notes, so `releases/latest` stays on the `claude-hooks` binary. It refuses a run from another branch, a version that is not `template-vX.Y.Z` or whose tag exists, a trunk whose `claude-hooks next-version` still has a binary to release, and a crate that changed since the last `vX.Y.Z` tag. Run `release.yml` first in those two cases.
 
+### Plugin releases
+
+A merge that raises a plugin's version tags nothing. `.github/workflows/plugin-tag.yml` tags that release as `<plugin>--vX.Y.Z`, for the projects that [pin the marketplace](how-to/adopt-the-plugins.md#pin-the-marketplace-to-a-plugin-tag). Run it on the trunk after the merge:
+
+```bash
+gh workflow run plugin-tag.yml --ref main -f plugin=core
+```
+
+It tags the trunk commit that last changed the `version` in that plugin's `plugin.json`, and refuses a run from another branch, a name that is no plugin and a tag that exists. If its `Tag` job fails with `Resource not accessible by integration`, push the tag yourself, with the name and commit the `Check` job printed: `git push origin <sha>:refs/tags/<tag>`.
+
 ## Dispatching agents into worktrees
 
 For independent tasks, subagents can run in their own worktree so their edits never collide

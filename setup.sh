@@ -231,25 +231,38 @@ fi
 # Only on request: an install writes settings.json, so a plain rerun must leave it alone.
 if [ "$PLUGINS" -eq 1 ]; then
   command -v claude >/dev/null 2>&1 || { echo "Error: --plugins needs the claude command" >&2; exit 1; }
-  ref=$(sed -n '/"mattpocock\/skills"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p' .claude/settings.json)
-  if [ -n "$ref" ]; then
+  # The tag settings.json pins for a GitHub repository, empty for none, read from the source
+  # object that names it, whatever the order and layout of its keys.
+  pinned() { # <repository>
+    tr -d '\n' <.claude/settings.json | { grep -o '{[^{}]*"repo": *"'"$1"'"[^{}]*}' || true; } |
+      sed -n 's/.*"ref": *"\([^"]*\)".*/\1/p'
+  }
+  add_at() { # <repository> <marketplace> <tag>
     # A second add may be refused and keep an earlier ref: what counts is what is registered.
-    claude plugin marketplace add "mattpocock/skills#$ref" || true
-    at=$(claude plugin marketplace list --json | sed -n '/"name": *"mattpocock"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p')
-    if [ "$at" != "$ref" ]; then
-      echo "Error: the mattpocock marketplace is not registered at $ref: run 'claude plugin marketplace remove mattpocock', undo what that changed in .claude/settings.json, and rerun" >&2
+    claude plugin marketplace add "$1#$3" || true
+    at=$(claude plugin marketplace list --json | sed -n '/"name": *"'"$2"'"/,/}/s/.*"ref": *"\([^"]*\)".*/\1/p')
+    if [ "$at" != "$3" ]; then
+      echo "Error: the $2 marketplace is not registered at $3: run 'claude plugin marketplace remove $2', undo what that changed in .claude/settings.json, and rerun" >&2
       exit 1
     fi
+  }
+  ref=$(pinned mattpocock/skills)
+  if [ -n "$ref" ]; then
+    add_at mattpocock/skills mattpocock "$ref"
   elif grep -qE '"[a-z-]+@mattpocock": *true' .claude/settings.json; then
     echo "Error: .claude/settings.json pins no tag for mattpocock/skills" >&2
     exit 1
   fi
+  own=$(pinned AlexisBalayre/claude-code-config)
+  [ -z "$own" ] || add_at AlexisBalayre/claude-code-config claude-code-config "$own"
   for id in $(grep -oE '"[a-z-]+@(claude-code-config|mattpocock)": *true' .claude/settings.json | cut -d'"' -f2); do
-    case $id in
-      # --marketplace takes the plugin's bare name: name@marketplace is refused with it.
-      *@claude-code-config) claude plugin install "${id%@*}" --marketplace AlexisBalayre/claude-code-config --scope project ;;
-      *) claude plugin install "$id" --scope project ;;
-    esac
+    # --marketplace adds this marketplace with no tag, so only an unpinned set takes it. It takes
+    # the plugin's bare name: name@marketplace is refused with it.
+    if [ -z "$own" ] && [ "${id#*@}" = claude-code-config ]; then
+      claude plugin install "${id%@*}" --marketplace AlexisBalayre/claude-code-config --scope project
+    else
+      claude plugin install "$id" --scope project
+    fi
   done
 elif [ -d .git ] && grep -qsE '"guards@claude-code-config": *true' .claude/settings.json; then
   printf '\nNo guard runs until the plugins are installed, once per clone: bash setup.sh --plugins\n'

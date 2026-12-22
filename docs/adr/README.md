@@ -9,7 +9,8 @@ ADRs are append-only. To change a past decision, write a new ADR that supersedes
 ## Naming
 
 `NNNN-short-kebab-title.md`, e.g. `0001-use-postgres-for-primary-store.md`. Numbers are sequential and
-never reused. No ADRs ship with the template; the first real decision is `0001`.
+never reused. The ADRs of the template's own decisions come with a copy of `docs/`; a project's first
+one takes the next free number.
 
 ## Template
 

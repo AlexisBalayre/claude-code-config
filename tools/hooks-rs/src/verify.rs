@@ -157,12 +157,12 @@ pub fn gates(
     // release build. A diff that fails counts as a change. A green ancestor in the lead's stamps
     // with only unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
-    // What the tests read outside the crate: they run setup.sh, read the settings, the guards
-    // plugin, the shipped list, the move-to-the-plugins page and the adopter guide, the README's
-    // Quickstart, the Hooks, review, PR size, Quality and Template release workflows, and compile
-    // in files of plugins/guards/worker/ and the review package's kept-verdict line and summary
-    // comment. The Hooks workflow's paths list the same. The plugin's pages are read by none of
-    // them.
+    // What the tests read outside the crate: they run setup.sh, read the settings and the files
+    // tracked under .claude/, the guards plugin, the shipped list, the move-to-the-plugins page
+    // and the adopter guide, the README's Quickstart, the Hooks, review, PR size, Quality,
+    // Template release and Plugin tag workflows, and compile in files of plugins/guards/worker/
+    // and the review package's kept-verdict line and summary comment. The Hooks workflow's paths
+    // list the same. The plugin's pages are read by none of them.
     let read_by_crate = [
         krate,
         "setup.sh",
@@ -171,9 +171,10 @@ pub fn gates(
         ":(exclude)plugins/guards/docs",
         ".claude-plugin/shipped.txt",
         "docs/how-to/move-to-the-plugins.md",
-        ".claude/settings.json",
+        ".claude",
         ".github/workflows/hooks-rs.yml",
         ".github/workflows/claude-code-review.yml",
+        ".github/workflows/plugin-tag.yml",
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
         ".github/workflows/template-release.yml",
