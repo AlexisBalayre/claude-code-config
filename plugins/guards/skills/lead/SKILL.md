@@ -49,7 +49,7 @@ Done when the worker has the approval and its branch is listed.
 
 ## 2. Grants
 
-A refused worker call reaches you with a request id, by message and in `lead-inbox.txt`. A `WITHDRAW id=` message closes the request: do not put it to the user, even from an inbox line you already have, and `grant allow` refuses it.
+A refused worker call reaches you with a request id, by message and in `lead-inbox.txt`. A `WITHDRAW id=` message closes the request: do not put it to the user, even from an inbox line you already have, and `grant allow` refuses it. A retry of the same call records the same id again with a new `GRANT?` line, so an id listed again after a withdrawal may be open: `grant show` tells.
 
 1. `.claude/bin/claude-hooks grant show <id>`.
 2. Put that record to the user: the call, its directory and the `watched` files. The record is what runs; the worker's account of it is only its reason. When the call runs a script that is neither watched nor in the checkout, say that the grant does not bind it.
