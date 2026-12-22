@@ -104,7 +104,15 @@ printf '%s %s\\n' "$*" "$input" >> "$dir/gh.log"
 if [ -n "$REFUSE" ] && printf '%s %s' "$*" "$input" | grep -qE -- "$REFUSE"; then exit 1; fi
 case "$*" in
   *contents/.claude/project.env*) base64 < "$dir/profile" ;;
-  *pulls/comments\\?*) while [ "$1" != --jq ]; do shift; done; jq -c "$2" "$dir/comments" ;;
+  *pulls/comments\\?*)
+    page=1 order=.
+    case "$2" in *'&page='*) page=\${2##*&page=} ;; esac
+    case "$2" in *'sort=created&direction=desc'*) order='sort_by(-.id)' ;; esac
+    while [ "$1" != --jq ]; do shift; done
+    jq -c "$order | .[($page - 1) * 100:$page * 100] | $2" "$dir/comments" ;;
+  *pulls/1/comments\\?*)
+    while [ "$1" != --jq ]; do shift; done
+    jq -c 'map(select(.pull_request_url | endswith("/1"))) | '"$2" "$dir/comments" ;;
   *"api graphql"*) printf '%s' "$input" | jq -c --slurpfile all "$dir/reactors" '{data: {nodes: [.variables.ids[] | $all[0][.]]}}' ;;
   *--paginate*) ;;
   *) echo '{}' ;;
@@ -186,7 +194,7 @@ describe("REVIEW_DISLIKE_LOGINS unset", { timeout: 30_000 }, () => {
     expect(run.inline).toHaveLength(1);
     expect(run.inline[0].startsWith("<!--")).toBe(false);
     expect(run.summary).not.toContain("review-counted");
-    expect(run.calls.join("\n")).not.toMatch(/pulls\/comments\?|api graphql/);
+    expect(run.calls.join("\n")).not.toMatch(/pulls\/(1\/)?comments\?|api graphql/);
     expect(run.posted).not.toHaveProperty("findings");
     expect(run.posted).not.toHaveProperty("suppressed_findings");
   });
@@ -345,7 +353,7 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
   it("counts a new finding whose comment was rejected under an id of its own beside a ruled comment", () => {
     // Another rule, so the ruled comment's fingerprint does not take the finding out: only its id is shared.
     const other = finding(first.description, "docs/conventions/review.md#other");
-    const run = post({ findings: [other], disliked: [{ body: postedComment(first) }], refuse: "pulls/1/" });
+    const run = post({ findings: [other], disliked: [{ body: postedComment(first) }], refuse: "POST repos/owner/repo/pulls/1/" });
     expect(countedIds(run.summary)).toEqual([findingId("a.ts", `${first.description} (2)`)]);
   });
 
@@ -405,11 +413,50 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
     expect(run.calls.join("\n")).not.toContain("api graphql");
   });
 
-  it.each(["contents/", "pulls/comments\\?", "api graphql"])("suppresses nothing when the %s read fails", (refuse) => {
+  it.each(["contents/", "pulls/comments\\?", "pulls/1/comments\\?", "api graphql"])("suppresses nothing when the %s read fails", (refuse) => {
     const run = post({ findings: [reworded], disliked: [{ body: postedComment(first) }], refuse });
     expect(run.status).toBe(0);
     expect(run.verdict).toBe("1 important finding(s)");
     expect(run.inline).toHaveLength(1);
+  });
+});
+
+describe("a history longer than the bound", { timeout: 60_000 }, () => {
+  /** `count` unmarked comments of another PR. */
+  const unmarked = (count: number): Disliked[] => Array.from({ length: count }, () => ({ body: "LGTM", by: [], pr: 2 }));
+  const listings = (calls: string[]) => calls.filter((call) => call.includes("repos/owner/repo/pulls/comments?"));
+  const notice = "👎 rulings were read from the newest 3000 review comments";
+
+  it("stops after 30 pages, says so, and reads no older 👎 of another PR", () => {
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first), pr: 3 }, ...unmarked(3000)] });
+    expect(listings(run.calls)).toHaveLength(30);
+    expect(listings(run.calls).join("\n")).not.toContain("--paginate");
+    expect(run.summary).toContain(notice);
+    expect(run.verdict).toBe("1 important finding(s)");
+  });
+
+  it("rules by the PR's own comment older than the bound", () => {
+    const disliked = [{ body: postedComment(first) }, ...unmarked(3000)];
+    const run = post({ priors: [carried(first.description)], disliked });
+    expect(run.verdict).toBe("no blocking issues");
+  });
+
+  it("keeps the id of the PR's own comment older than the bound", () => {
+    const disliked = [{ body: postedComment(first), by: [] }, ...unmarked(3000)];
+    const run = post({ findings: [first], disliked });
+    expect(run.posted.findings).toMatchObject([{ description: `${first.description} (2)` }]);
+  });
+
+  it("rules by another PR's comment among the newest", () => {
+    const run = post({ findings: [reworded], disliked: [...unmarked(3000), { body: postedComment(first), pr: 3 }] });
+    expect(run.verdict).toBe("no blocking issues");
+    expect(run.summary).toContain(notice);
+  });
+
+  it("reads a short history in one page and says nothing", () => {
+    const run = post({ findings: [reworded], disliked: [{ body: postedComment(first), pr: 3 }] });
+    expect(listings(run.calls)).toHaveLength(1);
+    expect(run.summary).not.toContain(notice);
   });
 });
 
