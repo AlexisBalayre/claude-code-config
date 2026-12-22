@@ -1,7 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { movedBaseDescription } from "./base-moved.utils";
-import { commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
+import { addedLine, commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
+import {
+  countedLine,
+  defaultDislikeLogins,
+  findingId,
+  findingMarker,
+  fingerprint,
+  type Ruling,
+  rulings,
+} from "./dislikes.utils";
 import { carryOwnerCuts, standingMarkers } from "./owner-cut.utils";
 import { positiveInt } from "./preflight.utils";
 import { storedRecords } from "./prior-records.utils";
@@ -13,9 +22,16 @@ import {
   mergeDuplicateFindings,
   openPriors,
   outcomeDescription,
+  suppressedSection,
 } from "./review-body.utils";
 import { noVerdictReason, verdictText } from "./review-completeness.utils";
-import { type Finding, postedRecordSchema, type ReviewSummary, reviewSummarySchema } from "./review-metrics.schemas";
+import {
+  type Finding,
+  postedRecordSchema,
+  type ReviewSummary,
+  reviewSummarySchema,
+  type SuppressedFinding,
+} from "./review-metrics.schemas";
 import { type Round, SUMMARY_FILTER, summaryBody, summaryComment } from "./summary-comment.utils";
 
 /**
@@ -45,7 +61,9 @@ function warn(message: string): void {
 // and gh are pointed back at the checkout; unset (tests, a local run), they
 // inherit the working directory.
 function gh(args: string[], input?: string): string {
-  return execFileSync("gh", args, { encoding: "utf8", input, cwd: process.env.GITHUB_WORKSPACE });
+  // The listing of every marked comment outgrows the default buffer.
+  const maxBuffer = 256 * 1024 * 1024;
+  return execFileSync("gh", args, { encoding: "utf8", input, cwd: process.env.GITHUB_WORKSPACE, maxBuffer });
 }
 
 function parseSummary(raw: string): ReviewSummary | null {
@@ -82,6 +100,111 @@ interface AnchoredComment {
   side: "RIGHT";
   body: string;
   finding: Finding;
+  /** The finding's line as the head has it, "" when the comment sits on another. */
+  text: string;
+}
+
+/**
+ * The repository's 👎 rulings and the ids the PR's marked comments hold, or null when
+ * `REVIEW_DISLIKE_LOGINS` is unset. A read that fails suppresses nothing and knows no id.
+ */
+function readRulings(repository: string, prNumber: number): { ruled: Ruling[]; held: string[] | null } | null {
+  let logins: string[];
+  try {
+    logins = defaultDislikeLogins(repository, gh);
+  } catch {
+    warn("could not read REVIEW_DISLIKE_LOGINS; suppressing nothing");
+    return null;
+  }
+  if (logins.length === 0) return null;
+  try {
+    const { ruled, marked } = rulings(repository, logins, gh);
+    return { ruled, held: marked.flatMap(({ pr_number, id }) => (pr_number === prNumber && id ? [id] : [])) };
+  } catch {
+    warn("could not read the 👎 on earlier findings; suppressing nothing");
+    return { ruled: [], held: null };
+  }
+}
+
+/**
+ * Gives each counted important an id no other finding of the PR has, so that equal ids are one
+ * finding: a 👎 goes by the id, and `ready-check` takes off every counted entry of a ruled one.
+ * An id that a marked comment, a carried entry or an earlier new finding holds is told apart in
+ * the description, which later rounds copy; so is an open carried entry that repeats an earlier
+ * one. This is where a new finding without a comment, one whose comment is rejected and a
+ * carried one stay apart from a ruled comment. When the comments cannot be listed (`held` null),
+ * the commit tells every new finding apart from them.
+ */
+function describeApart(summary: ReviewSummary, held: string[] | null, sha: string): ReviewSummary {
+  const seen = new Set<string>();
+  const prior_importants = summary.prior_importants.map((prior) => {
+    if (prior.status !== "unresolved") return prior;
+    let description = prior.description;
+    for (let copy = 2; seen.has(findingId(prior.file, description)); copy++) {
+      description = `${prior.description} (${copy})`;
+    }
+    seen.add(findingId(prior.file, description));
+    return { ...prior, description };
+  });
+  const taken = new Set([
+    ...(held ?? []),
+    ...prior_importants.map(({ file, description }) => findingId(file, description)),
+  ]);
+  const findings = summary.findings.map((finding) => {
+    if (finding.tag !== "important") return finding;
+    const base = held ? finding.description : `${finding.description} (${sha.slice(0, 7)})`;
+    let description = base;
+    for (let copy = 2; taken.has(findingId(finding.file, description)); copy++) description = `${base} (${copy})`;
+    taken.add(findingId(finding.file, description));
+    return { ...finding, description };
+  });
+  return { ...summary, findings, prior_importants };
+}
+
+/** Whether the head's `file` holds `line`, indentation aside, once; false when it cannot be read. */
+function onlyOnce(file: string, line: string): boolean {
+  try {
+    // `cat-file blob` runs none of the filters or textconv drivers the head could name.
+    const lines = checkoutGit(["cat-file", "blob", `HEAD:${file}`]).split("\n");
+    return lines.filter((other) => other.trim() === line.trim()).length === 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Takes out the importants a ruling covers (a new one on the same line of code, a carried one
+ * by the finding itself, each comment of it on this PR ruled) and marks the inline comments so
+ * this round's can be ruled.
+ */
+function applyRulings(summary: ReviewSummary, comments: AnchoredComment[], ruled: Ruling[], prNumber: number) {
+  const ids = new Set(
+    ruled.filter(({ pr_number, unanimous }) => unanimous && pr_number === prNumber).map(({ id }) => id),
+  );
+  const fps = new Set(ruled.flatMap(({ fp }) => fp ?? []));
+  const marked = comments.map((comment) => ({
+    ...comment,
+    fp:
+      comment.text && onlyOnce(comment.path, comment.text)
+        ? fingerprint(comment.path, comment.finding.rule, comment.text)
+        : null,
+  }));
+  const found = new Set(marked.filter(({ fp }) => fp !== null && fps.has(fp)).map(({ finding }) => finding));
+  const carried = new Set(openPriors(summary).filter(({ file, description }) => ids.has(findingId(file, description))));
+  return {
+    summary: {
+      ...summary,
+      findings: summary.findings.filter((finding) => !found.has(finding)),
+      prior_importants: summary.prior_importants.filter((prior) => !carried.has(prior)),
+    },
+    anchored: marked
+      .filter(({ finding }) => !found.has(finding))
+      .map(({ fp, ...comment }) => ({
+        ...comment,
+        body: `${findingMarker(findingId(comment.finding.file, comment.finding.description), fp)}\n${comment.body}`,
+      })),
+    suppressed: [...found, ...carried].map(({ file, line, description }) => ({ file, line, description })),
+  };
 }
 
 // The model has had the checkout by now, and the poster runs with the job's
@@ -136,10 +259,8 @@ function prepare(summary: ReviewSummary, mergeBase: string) {
   const unanchored: Finding[] = [];
   for (const finding of summary.findings.filter((candidate) => candidate.tag === "important")) {
     const target = trueLine(finding.line);
-    const anchor =
-      finding.file && target !== null
-        ? resolveAnchor(commentableLines(fileDiff(mergeBase, finding.file)), target)
-        : null;
+    const diff = finding.file && target !== null ? fileDiff(mergeBase, finding.file) : "";
+    const anchor = target !== null ? resolveAnchor(commentableLines(diff), target) : null;
     if (finding.file === null || target === null || anchor === null) {
       unanchored.push(finding);
       continue;
@@ -150,6 +271,7 @@ function prepare(summary: ReviewSummary, mergeBase: string) {
       side: "RIGHT",
       body: commentBody(finding, anchor === target ? null : target),
       finding,
+      text: anchor === target ? addedLine(diff, anchor) : "",
     });
   }
   return { anchored, unanchored };
@@ -294,17 +416,23 @@ function main(): void {
   const parsed =
     stepOutcome === "" || stepOutcome === "success" ? parseSummary(verdictText(env.REVIEW_VERDICT_FILE)) : null;
   const noVerdict = noVerdictReason(parsed, stepOutcome, env.REVIEW_EXECUTION_FILE);
-  const summary = parsed && !noVerdict ? withOwnerCuts(parsed, repository, prNumber) : parsed;
+  let summary = parsed && !noVerdict ? withOwnerCuts(parsed, repository, prNumber) : parsed;
+  const sha = env.REVIEW_COMMIT_SHA ?? "";
+  const dislikes = summary && !noVerdict ? readRulings(repository, prNumber) : null;
+  if (summary && dislikes) summary = describeApart(summary, dislikes.held, sha);
   // A round with no verdict asks for a re-run, which raises any findings it
   // carries again, so anchoring them now would put each one on the diff twice.
-  const { anchored, unanchored } =
+  let { anchored, unanchored } =
     summary && !noVerdict ? prepare(summary, env.REVIEW_MERGE_BASE ?? "") : { anchored: [], unanchored: [] };
+  let suppressed: SuppressedFinding[] = [];
+  if (summary && dislikes) {
+    ({ summary, anchored, suppressed } = applyRulings(summary, anchored, dislikes.ruled, prNumber));
+  }
 
   const runUrl = `https://github.com/${repository}/actions/runs/${runId}`;
   // A quick or area-restricted pass is no merge signal: it keeps the last full
   // verdict in the comment and writes no verdict in the status.
   const partial = env.REVIEW_PARTIAL === "true";
-  const sha = env.REVIEW_COMMIT_SHA ?? "";
 
   let posted = 0;
   let reviewPosted = false;
@@ -323,16 +451,33 @@ function main(): void {
       }
       posted = accepted;
     }
-    const lines = bodyLines(
-      summary,
-      noVerdict,
-      [...unanchored, ...rejected],
-      accepted,
-      positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS),
-    );
+    const lines = [
+      ...bodyLines(
+        summary,
+        noVerdict,
+        [...unanchored, ...rejected],
+        accepted,
+        positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS),
+      ),
+      ...suppressedSection(suppressed),
+    ];
     const notFull = partial ? "partial" : noVerdict ? "no verdict" : null;
+    const counted = dislikes
+      ? [...anchored.map(({ finding }) => finding), ...unanchored, ...openPriors(summary)].map(({ file, description }) =>
+          findingId(file, description),
+        )
+      : [];
+    const at = new Date();
     try {
-      writeSummary(repository, prNumber, { heading: REVIEW_HEADING, lines, runUrl, sha, at: new Date(), notFull });
+      writeSummary(repository, prNumber, {
+        heading: REVIEW_HEADING,
+        lines,
+        runUrl,
+        sha,
+        at,
+        notFull,
+        counted: counted.length > 0 ? countedLine(sha, counted, at) : undefined,
+      });
     } catch {
       warn("could not write the summary comment; posting the verdict as a review");
       const body = [REVIEW_HEADING, "", ...lines, "", `<sub>[review run](${runUrl})</sub>`].join("\n");
@@ -363,6 +508,8 @@ function main(): void {
     const handOff = postedRecordSchema.parse({
       comments_posted: posted,
       prior_importants: noVerdict ? undefined : summary?.prior_importants,
+      findings: dislikes ? summary?.findings : undefined,
+      suppressed_findings: suppressed.length > 0 ? suppressed : undefined,
     });
     writeFileSync(output, `${JSON.stringify(handOff, null, 2)}\n`);
   }

@@ -29,6 +29,19 @@ function setting(profile: string, key: string): string | null {
 }
 
 /**
+ * The logins of `REVIEW_DISLIKE_LOGINS`, lowercased, comma or space separated, each with one
+ * leading `@` dropped. Read as `ready-check` reads them: a login holds no `#` and no quote.
+ */
+export function dislikeLogins(profile: string): string[] {
+  const value = (setting(profile, "REVIEW_DISLIKE_LOGINS") ?? "").split("#")[0];
+  return value
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .map((login) => login.replace(/^@/, ""))
+    .filter(Boolean);
+}
+
+/**
  * The changed lines of a PR under `REVIEW_SMALL_PR_LINES`, lockfiles aside, or
  * null when it gets its review: the key unset or 0, the PR not under it, or a
  * change a line count cannot size (a never-small path

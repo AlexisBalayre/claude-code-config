@@ -182,6 +182,21 @@ describe("the review's one summary comment", () => {
     expect(record(run.edited[0]).round).toBe(2);
   });
 
+  it.each(["partial", "no verdict"] as const)("copies no counted line through a %s round", (notFull) => {
+    const counted = '<!-- review-counted:{"sha":"abc","ids":["a1"],"at":"2026-10-29T10:00:00Z"} -->';
+    const previous = earlier.body.replace("<!-- /full-pass -->", `${counted}\n<!-- /full-pass -->`);
+    const body = summaryBody(previous, {
+      heading: "## Claude code review",
+      lines: ["Nothing to add."],
+      runUrl: "https://example.test/run",
+      sha: "abcdef1234567890abcdef1234567890abcdef12",
+      at: new Date("2026-10-29T11:00:00Z"),
+      notFull,
+    });
+    expect(body).toContain("<!-- full-pass -->\nthe last full verdict\n<!-- /full-pass -->");
+    expect(body).not.toContain("review-counted");
+  });
+
   it("counts the inline comments GitHub took one by one when it refused the batch", () => {
     const run = post(
       { REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks"), finding("leaks")])) },
