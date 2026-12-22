@@ -391,6 +391,11 @@ describe("budgetDecision", () => {
     expect(budgetDecision(rounds(4), 5, null)).toBe("review");
   });
 
+  it("with a budget of one, reviews the first head and holds the next push", () => {
+    expect(budgetDecision([], 1, null)).toBe("review");
+    expect(budgetDecision(rounds(1), 1, null)).toBe("hold");
+  });
+
   it("does not count an errored round", () => {
     expect(budgetDecision([...rounds(4), record({ is_error: true })], 5, null)).toBe("review");
   });
