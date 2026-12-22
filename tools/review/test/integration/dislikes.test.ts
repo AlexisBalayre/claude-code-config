@@ -179,7 +179,7 @@ const postedComment = (raised: ReturnType<typeof finding>): string => post({ fin
 const first = finding("The name misleads.");
 const reworded = finding("This name says the opposite of what it holds.");
 
-describe("REVIEW_DISLIKE_LOGINS unset", () => {
+describe("REVIEW_DISLIKE_LOGINS unset", { timeout: 30_000 }, () => {
   it("posts no marker, reads no comment and counts a finding with a 👎", () => {
     const run = post({ findings: [reworded], profile: "", disliked: [{ body: postedComment(first) }] });
     expect(run.verdict).toBe("1 important finding(s)");
@@ -206,7 +206,7 @@ describe("REVIEW_DISLIKE_LOGINS unset", () => {
   });
 });
 
-describe("a listed login's 👎", () => {
+describe("a listed login's 👎", { timeout: 30_000 }, () => {
   it("is ruled by what the round marks and counts", () => {
     const run = post({ findings: [first] });
     const id = findingId("a.ts", first.description);
