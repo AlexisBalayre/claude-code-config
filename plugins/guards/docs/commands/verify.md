@@ -2,7 +2,7 @@
 
 Event: run before a push
 
-Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, `TYPECHECK_CMD` and `TEST_CMD`.
+Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, [the review tooling's gates](#the-review-toolings-gates) when it touches those, `TYPECHECK_CMD` and `TEST_CMD`.
 The commands (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`) come from the main checkout's `project.env`, never the worktree's own, and a command key left out stays empty: the environment is not consulted.
 The git hooks `pre-commit` and `pre-push` that `setup.sh` writes run the main checkout's `.claude/bin/claude-hooks`, from a worktree too, while `verify`, run by hand, and the session hooks of the `guards` plugin run the checkout's own copy.
 Where there is no main checkout (a separate git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule), the commands and the git hooks' binary are the checkout's own.
@@ -11,6 +11,17 @@ A dirty tree, or a HEAD or tree that changed during the run, stamps nothing.
 With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gates side by side, each in its own checkout.
 The crate's cargo gates always run when the branch touches the crate or a file its tests read: this run never skips them for docs, because `verify-stamp` is a file the worktree's worker can write. Only the lead's run of `verify <commit id>`, below, may skip them.
 A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing: <names>` when the gate's output names a failure: the failing cargo test binaries and, after a colon, up to three failing tests (`+N more` for the rest), else the first `error` or `Diff in` line of the output, else its first line, cut to 160 characters.
+
+## The review tooling's gates
+
+Where the tree holds `tools/review/package.json` and the branch changed `tools/review/` or one of the files listed below, `verify` and `verify <commit id>` also run, under the lock, `pnpm install --dir tools/review --frozen-lockfile`, `pnpm --dir tools/review typecheck` and `pnpm --dir tools/review test`, the commands of the `Review tooling` workflow.
+The files listed are the review and retro workflows, `docs/how-to/use-the-ci-review.md`, `plugins/review/skills/pr-ci-review/SKILL.md` and `plugins/review/agents/review-validator.md`.
+The tests also read `.claude/review-manifest.md`, which does not trigger the gates: an adopter fills it in, and the tests expect the shipped empty one.
+No `project.env` key sets or skips them.
+They need pnpm and the npm registry wherever they run.
+They add no network access to a worker's sandbox, which reaches no registry unless `WORKER_ALLOWED_DOMAINS` names one: a worker commits and asks the lead to run `verify <commit id>`.
+That run executes code the branch controls with the lead's rights: the package's scripts and tests, and the shell those tests take from the review and retro workflows.
+Read the branch's whole diff first, not only `tools/review/`.
 
 # `verify <commit id>`
 
@@ -32,7 +43,7 @@ A docs page is named by the crate when any `.rs` file under `tools/hooks-rs/` `s
 A crate file that cannot be read, or is a link, runs the cargo gates.
 A stamp counts only when its tree is the tree of its commit and its commit is an ancestor of the head.
 No stamped ancestor, a stamps file that cannot be read or a diff that cannot be listed runs the cargo gates.
-`check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD` and `TEST_CMD` still run, and the log holds `crate gates skipped: only docs changed since green tree <tree>.`, naming the green tree it reused, a line that does not start with `verify: `, so a red run's verdict is never that line.
+`check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD` and, where they apply, the review tooling's gates still run, and the log holds `crate gates skipped: only docs changed since green tree <tree>.`, naming the green tree it reused, a line that does not start with `verify: `, so a red run's verdict is never that line.
 A skipped run stamps its own tree as any green run does, in the same format.
 
 The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.

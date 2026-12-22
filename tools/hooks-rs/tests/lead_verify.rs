@@ -664,6 +664,40 @@ fn skips_the_crate_gates_for_docs_alone_on_a_tree_the_lead_stamped_green() {
 }
 
 #[test]
+fn runs_the_tooling_gates_when_the_crate_gates_are_skipped_for_docs() {
+    let fixture = Fixture::new("lead-docs-skip-tooling");
+    executable(
+        &fixture.root().join("bin/pnpm"),
+        "#!/bin/bash\necho \"pnpm $*\" >>\"$STUB_CALLS\"\n",
+    );
+    let first = commit_files(&fixture, &[("tools/review/package.json", "{}\n")]);
+    let out = fixture.verify(&first, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let _ = fs::remove_file(fixture.root().join("calls"));
+    let head = commit_files(&fixture, &[("docs/how-to/use-the-ci-review.md", "text\n")]);
+    let out = fixture.verify(&head, &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        log_of(&fixture, &head).contains("crate gates skipped"),
+        "{}",
+        log_of(&fixture, &head)
+    );
+    let pnpm: Vec<String> = fixture
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("pnpm "))
+        .collect();
+    assert_eq!(
+        pnpm,
+        [
+            "pnpm install --dir tools/review --frozen-lockfile",
+            "pnpm --dir tools/review typecheck",
+            "pnpm --dir tools/review test",
+        ]
+    );
+}
+
+#[test]
 fn runs_the_crate_gates_when_a_path_beyond_the_unread_docs_changed() {
     for path in [
         "src/b.rs",

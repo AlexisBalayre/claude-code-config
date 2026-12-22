@@ -1,5 +1,6 @@
 # Dependencies (tools/review; add your stack's below)
 node_modules/
+# pnpm puts its store in the tree where it cannot write the home one, as in a sandbox.
 .pnpm-store/
 
 # Claude Code local overrides (start from the core plugin's settings.local.json.example)
