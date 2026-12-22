@@ -143,6 +143,8 @@ impl Fixture {
         for (variable, _) in MOVED {
             command.env_remove(variable);
         }
+        // Or the launch reads the user's real settings in place of the fixture's.
+        command.env_remove("CLAUDE_CONFIG_DIR");
         command
     }
 
