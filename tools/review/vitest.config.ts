@@ -1,5 +1,10 @@
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+// The weekly retro is optional in a project that copies this package, and its test reads the
+// workflow at import.
+const retro = existsSync(new URL("../../.github/workflows/review-retro.yml", import.meta.url));
 
 // Self-contained (no shared factory): this package rides along in repos that
 // are not pnpm workspaces. Coverage is not thresholded here; the logic worth
@@ -16,5 +21,6 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["test/**/*.test.ts"],
+    exclude: [...configDefaults.exclude, ...(retro ? [] : ["test/integration/review-retro-workflow.test.ts"])],
   },
 });

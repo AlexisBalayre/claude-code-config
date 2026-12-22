@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "../../../..");
 const WORKFLOW = readFileSync(join(ROOT, ".github/workflows/claude-code-review.yml"), "utf8");
-const HOW_TO = readFileSync(join(ROOT, "docs/how-to/use-the-ci-review.md"), "utf8");
+// A project that copies this package does not copy the how-to.
+const HOW_TO = join(ROOT, "docs/how-to/use-the-ci-review.md");
+const SECRETS = [...new Set([...WORKFLOW.matchAll(/secrets\.([A-Z_]+)/g)].map(([, name]) => name!))].sort();
 
 /** Every step of that name, as its whole text in the workflow. */
 function steps(name: string): string[] {
@@ -124,11 +126,13 @@ describe("the review workflow called from another repository", () => {
     }
   });
 
-  it("is callable, and the how-to's caller grants every permission and secret it uses", () => {
-    const used = [...new Set([...WORKFLOW.matchAll(/secrets\.([A-Z_]+)/g)].map(([, name]) => name!))].sort();
+  it("is callable, and declares every secret it uses", () => {
     const declared = /\n {2}workflow_call:\n {4}secrets:\n((?: {6}.*\n)+)/.exec(WORKFLOW)?.[1] ?? "";
-    expect([...declared.matchAll(/^ {6}([A-Z_]+):$/gm)].map(([, name]) => name!).sort()).toEqual(used);
-    const example = /```yaml\n([\s\S]*?)```/.exec(HOW_TO)?.[1] ?? "";
+    expect([...declared.matchAll(/^ {6}([A-Z_]+):$/gm)].map(([, name]) => name!).sort()).toEqual(SECRETS);
+  });
+
+  it.skipIf(!existsSync(HOW_TO))("gets every permission and secret it uses from the how-to's caller", () => {
+    const example = /```yaml\n([\s\S]*?)```/.exec(readFileSync(HOW_TO, "utf8"))?.[1] ?? "";
     expect(example).toMatch(
       /uses: AlexisBalayre\/claude-code-config\/\.github\/workflows\/claude-code-review\.yml@<[^>]+>/,
     );
@@ -142,7 +146,7 @@ describe("the review workflow called from another repository", () => {
       [...example.matchAll(/^ {6}([a-z-]+): (read|write)$/gm)].map(([, scope, level]) => [scope, level]),
     );
     expect(granted).toEqual(needed);
-    for (const secret of used) {
+    for (const secret of SECRETS) {
       expect(example).toContain(`${secret}: \${{ secrets.${secret} }}`);
     }
   });
