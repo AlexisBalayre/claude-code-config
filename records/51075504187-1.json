@@ -1,0 +1,149 @@
+{
+  "schema_version": 12,
+  "timestamp": "2026-12-22T14:01:03.972Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51075504187",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51075504187",
+  "actor": "AlexisBalayre",
+  "commit_sha": "10bcdf45e4a89d3036a8e27c4f3ab07a6fc0d1af",
+  "source": "pr",
+  "pr_number": 514,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor: correctness on opus; depth lens (>100 lines) for async/lifecycle in drainInbox"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "source and test changes; PR is a fix so test gaps are important"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs/README prose and version bump to check against conventions"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "code added on a full review, ~176 lines"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "ticket #511 read; small checklist of three Done items"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "two test-adequacy importants, no risky code"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "201",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-toasted-delete-untested",
+      "description": "Test adequacy: `toasted.delete(line)` on entry has no test. Revert it and the suite still passes, because no test enters a line that was already toasted and then sees it dropped again.",
+      "body": "**Test adequacy (fix PR).** Deleting `toasted.delete(line)` at [register.tsx:201](https://github.com/AlexisBalayre/claude-code-config/blob/10bcdf45e4a89d3036a8e27c4f3ab07a6fc0d1af/plugins/lead-board/hooks/register.tsx#L201) breaks no test. A line that was dropped and toasted, then entered, and later comes again and is dropped would never toast the second time, because `toasted` still holds it.\n\nNo existing test covers it: `lines an earlier lead saved are toasted once…` only drops, `dropped inbox lines are held, toasted once, and submitted until one enters` ends once the lines enter, and `a line that comes again after a failed delete is still delivered` asserts prompts only.\n\nAdd a test: drop a line (toast), let it enter, feed the same line again with submit dropping, and expect two `lead-inbox: …` toasts.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "177",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-isStoreRead-guard-untested",
+      "description": "Test adequacy: the `isStoreRead &&` guard on the empty-lines `removeSaved` is untested. Drop it and the suite still passes, because no test has `entered` non-empty and an empty drain alongside a failed store read.",
+      "body": "**Test adequacy (fix PR).** The `isStoreRead &&` guard at [register.tsx:177](https://github.com/AlexisBalayre/claude-code-config/blob/10bcdf45e4a89d3036a8e27c4f3ab07a6fc0d1af/plugins/lead-board/hooks/register.tsx#L177) protects lines the failed read did not show: after a failed `store.get`, deleting the key would erase saved lines not seen (the file's own comment says so about writes). Removing the guard breaks no test, because every test with a failing `storeRead` has an empty `entered`, and every test that fills `entered` reads the store successfully.\n\nAdd a test: let a line enter with `storeRemove` failing (so `entered` is non-empty), then make `storeRead` fail on a quiet tick with another line in the store, and expect the key to be left intact.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/test/lead-board.test.tsx",
+      "line": "770",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "Delete the test `lines the store would not take are held and sent`: the later test `a line saved, held and fresh is sent once, at its last place` has the same setup (failing `storeWrite`, a standing-Stop drop, then a successful submit) and already asserts held lines are sent once the Stop clears (-15 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "no adjudicator call before consolidating 2 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.9711768999999998,
+  "duration_ms": 144754,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 7980,
+    "cache_read": 216769,
+    "cache_creation": 45076,
+    "total": 269835
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 16449,
+      "cache_read": 363015,
+      "cache_creation": 130270,
+      "cost_usd": 0.5941685
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 16,
+      "output": 8807,
+      "cache_read": 114247,
+      "cache_creation": 35591,
+      "cost_usd": 0.37700839999999997
+    }
+  ],
+  "permission_denials": []
+}
