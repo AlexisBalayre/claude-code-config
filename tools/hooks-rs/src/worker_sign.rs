@@ -1,6 +1,7 @@
 //! Whether a worker's sandbox leaves it a way to sign its commits.
 
 use crate::common::{claude_dir, git, Config};
+use crate::worker_reads::names_no_path;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -50,6 +51,25 @@ fn real(path: &str) -> PathBuf {
     path.canonicalize().unwrap_or(path)
 }
 
+/// Whether the `excludedCommands` entry `entry` may run a commit outside the sandbox. It has
+/// the syntax of a `Bash(...)` permission rule, where an entry with no `*` is an exact match.
+fn may_commit(entry: &str) -> bool {
+    let entry = match entry.strip_suffix(":*") {
+        Some(prefix) => format!("{prefix} *"),
+        None => entry.to_owned(),
+    };
+    let mut words = entry.split_whitespace();
+    match words.next() {
+        Some("git") => words
+            .next()
+            .is_some_and(|sub| !["clone", "fetch", "ls-remote", "push"].contains(&sub)),
+        // A wildcard that can spell `git`: `*`, `g*`, `git*`.
+        first => first
+            .and_then(|word| word.split_once('*'))
+            .is_some_and(|(literal, _)| "git".starts_with(literal)),
+    }
+}
+
 /// Refuses the launch of a worker that could not sign its commits, and returns a warning when
 /// the launcher cannot settle it. `template` is the worker's settings template, `agent` says
 /// the launch opens an SSH agent's socket, `denied` holds the credential paths it hides from
@@ -65,17 +85,12 @@ pub(crate) fn check(
     if read(&["--type=bool", "--get", "commit.gpgsign"]) != "true" {
         return Ok(None);
     }
-    let format = read(&["--get", "gpg.format"]);
-    let format = if format.is_empty() {
-        "openpgp"
-    } else {
-        &format
-    };
+    let format = read(&["--default=openpgp", "--get", "gpg.format"]);
     let program = match read(&["--get", &format!("gpg.{format}.program")]) {
         program if program.is_empty() && format == "openpgp" => read(&["--get", "gpg.program"]),
         program => program,
     };
-    let stock: &[&str] = match format {
+    let stock: &[&str] = match format.as_str() {
         "ssh" => &["ssh-keygen"],
         "x509" => &["gpgsm"],
         _ => &["gpg", "gpg2"],
@@ -89,7 +104,7 @@ pub(crate) fn check(
         .get("WORKER_EXCLUDED_COMMANDS")
         .split_whitespace()
         .chain(listed(&files, "/sandbox/excludedCommands"))
-        .any(|entry| entry.starts_with("git"))
+        .any(may_commit)
         || template.pointer("/sandbox/enabled") == Some(&Value::Bool(false))
         || files.iter().any(|file| {
             file["env"]
@@ -101,10 +116,7 @@ pub(crate) fn check(
         .split_whitespace()
         .chain(listed(&files, "/sandbox/filesystem/allowRead"))
         .collect();
-    // A glob or a relative path names no folder to compare with.
-    let unnamed = reopened.iter().any(|path| {
-        path.contains(['*', '?', '[']) || !(path.starts_with('/') || path.starts_with("~/"))
-    });
+    let unnamed = reopened.iter().any(|path| names_no_path(path));
     if custom || unseen || unnamed {
         return Ok(None);
     }

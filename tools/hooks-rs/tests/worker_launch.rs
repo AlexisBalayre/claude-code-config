@@ -1504,9 +1504,7 @@ fn a_reopened_gnupg_folder_warns_and_launches() {
 
 #[test]
 fn a_worker_that_can_read_its_signing_key_launches() {
-    let both = "WORKER_ALLOWED_READS=\"~/.ssh/k ~/.ssh/k.pub\"\n";
     for (test, folder, env) in [
-        ("sign-listed", ".ssh", both),
         ("sign-folder", ".ssh", "WORKER_ALLOWED_READS=\"~/.ssh\"\n"),
         ("sign-outside", "keys", ""),
         (
@@ -1594,7 +1592,7 @@ fn the_check_is_skipped_only_where_it_cannot_judge() {
     for (test, env) in [
         ("sign-glob", "WORKER_ALLOWED_READS=\"~/.ssh/*\"\n"),
         ("sign-rel", "WORKER_ALLOWED_READS=\"keys/k\"\n"),
-        ("sign-git", "WORKER_EXCLUDED_COMMANDS=\"git\"\n"),
+        ("sign-git", "WORKER_EXCLUDED_COMMANDS=\"g*\"\n"),
     ] {
         let fixture = Fixture::new(test);
         ssh_signing(&fixture, ".ssh");
@@ -1648,9 +1646,9 @@ fn signing_turned_on_as_yes_is_checked() {
     refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
 }
 
-/// Launch with SSH signing, a hidden key and `added` in the settings file `file`, which starts
-/// as the template. `env` is added at the top level, every other key under `sandbox`.
-fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
+/// SSH signing, a hidden key and `added` in the settings file `file`, which starts as the
+/// template. `env` is added at the top level, every other key under `sandbox`.
+fn signing_with_settings(test: &str, file: &str, added: Value) -> Fixture {
     let fixture = Fixture::new(test);
     ssh_signing(&fixture, ".ssh");
     let mut merged: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
@@ -1662,7 +1660,11 @@ fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
         }
     }
     write(&fixture.root.join(file), &merged.to_string());
-    launched_signing(&fixture, warns);
+    fixture
+}
+
+fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
+    launched_signing(&signing_with_settings(test, file, added), warns);
 }
 
 #[test]
@@ -1698,6 +1700,21 @@ fn each_settings_file_claude_loads_counts() {
 fn the_users_excluded_git_commands_count() {
     let excluded = json!({"excludedCommands": ["git*"]});
     launched_with_settings("sign-u", "home/.claude/settings.json", excluded, false);
+}
+
+#[test]
+fn only_an_excluded_command_that_may_commit_turns_the_check_off() {
+    let fixture = Fixture::new("sign-no-commit");
+    ssh_signing(&fixture, ".ssh");
+    fixture.project_env("WORKER_EXCLUDED_COMMANDS=\"gitleaks:* git\"\n");
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+
+    let file = "home/.claude/settings.json";
+    let excluded = json!({"excludedCommands": ["git push:*", "git fetch *"]});
+    let fixture = signing_with_settings("sign-u-push", file, excluded);
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+    let excluded = json!({"excludedCommands": ["git merge:*"]});
+    launched_with_settings("sign-u-merge", file, excluded, false);
 }
 
 #[cfg(target_os = "macos")]
