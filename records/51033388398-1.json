@@ -1,0 +1,247 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-22T10:38:10.301Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51033388398",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51033388398",
+  "actor": "AlexisBalayre",
+  "commit_sha": "db36dd2ec2099147da113eb3c1c74ae7b47f93aa",
+  "source": "pr",
+  "pr_number": 493,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "mixed",
+  "advisor_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "653-655, 692-702",
+      "description": "When the head's status is a kept verdict, ruled_out accepts the summary's counted ids if the first 7 hex characters of their commit id match `kept_from`. A PR author can make a commit that shares those 7 characters with another (about 2^28 SHA-1 tries). That lets one round's 👎-ruled ids cancel the count of a different round on different code. Together with the existing 7-character test in the review row's `kept` (line 653-655), ready-check and board then pass a head whose verdict still holds real importants. Still open at db36dd2: 001c847 also requires the counted sha to be a commit the bot reviewed on this PR, but the author controls which commits the bot reviews, so a ground commit that was reviewed still passes `judged`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "180-186",
+      "description": "Fingerprint suppression takes rulings from every PR in the repository, closed and fork PRs included. Everything in the fingerprint except the rule slug is chosen by the PR author. So one PR can borrow a 👎 a listed login gave on another PR, in a harmless context, and silence a real important that drops out of the status count and ready-check. The security-model row does not name this reach and says a thread must still be resolved, which is not true for a suppressed finding. The owner replied in the thread that this is approved and documented, but no `review-cut:` or `review-overrule:` line names it.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "91",
+      "description": "Every round lists every review comment the repository has ever had and filters them on the client. On a large repository this can use up the job token's API budget or run past the poster job's timeout, and the round's verdict is lost. The owner replied that it is tracked as #502, but no `review-cut:` line names it.",
+      "status": "unresolved",
+      "resolution": null
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "180-208, 507-513",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "ruling-dropped-from-record",
+      "description": "If a round runs while a 👎 stands, the ruled finding is deleted from the record that the next round carries forward. Removing the 👎 afterwards never brings it back, so a real important stays uncounted. Before any round runs, removing the 👎 does restore the count in `ready-check`.",
+      "body": "**A ruling is written into the record as a deletion, so removing the 👎 cannot undo it once a round has run.**\n\n`applyRulings` removes a ruled finding outright: a carried entry leaves `prior_importants` and a new finding that matches a ruling's fingerprint leaves `findings` ([post-review.script.ts L180-L208](https://github.com/AlexisBalayre/claude-code-config/blob/db36dd2ec2099147da113eb3c1c74ae7b47f93aa/tools/review/src/post-review.script.ts#L180-L208)):\n\n```ts\nfindings: summary.findings.filter((finding) => !found.has(finding)),\nprior_importants: summary.prior_importants.filter((prior) => !carried.has(prior)),\n```\n\nThe hand-off writes those lists into the round's record ([L507-L513](https://github.com/AlexisBalayre/claude-code-config/blob/db36dd2ec2099147da113eb3c1c74ae7b47f93aa/tools/review/src/post-review.script.ts#L507-L513), [review-metrics.script.ts L306-L309](https://github.com/AlexisBalayre/claude-code-config/blob/db36dd2ec2099147da113eb3c1c74ae7b47f93aa/tools/review/src/review-metrics.script.ts#L306-L309)). The finding survives only under `suppressed_findings`, which nothing reads back. The next round rebuilds its prior importants from the prior record's important `findings` and its `prior_importants` ([pr-ci-review SKILL.md L178](https://github.com/AlexisBalayre/claude-code-config/blob/db36dd2ec2099147da113eb3c1c74ae7b47f93aa/plugins/review/skills/pr-ci-review/SKILL.md#L178)).\n\nSequence:\n1. Round 1 posts important X. A listed login gives it a 👎.\n2. Round 2 runs. X leaves the count, the `review-counted` line and the record, and is listed under \"ruled a false positive\".\n3. The owner sees that list, which `suppressedSection` offers so a wrong 👎 \"is catchable\", and removes the 👎.\n4. Round 3 is incremental from round 2's record. X is not in it, so it is not carried, and the delta may never touch X's line.\n5. The status counts no important and `ready-check` passes, though no 👎 rules X.\n\nSo whether a 👎 can be undone depends on whether a round ran in between. Before one, `ready-check` reads reactions live and counts X again. After one, only a full round whose reviewers raise X afresh brings it back. \"Never brings it back\" in the summary above should read \"no incremental round brings it back\".\n\nSame root, second symptom: a ruled carried entry with no fingerprint (no rule, or a line its file holds more than once) is also dropped from the record after one round, so a later full round raises it as new and it blocks until given a fresh 👎. The `dislikes.utils.ts` header ('later rounds, on any PR, suppress it') and the how-to overstate that case.\n\n`carryOwnerCuts` ([owner-cut.utils.ts L78-L98](https://github.com/AlexisBalayre/claude-code-config/blob/db36dd2ec2099147da113eb3c1c74ae7b47f93aa/tools/review/src/owner-cut.utils.ts#L78-L98)) already handles this lifecycle: it keeps a closed entry in `prior_importants` and reopens it when its marker no longer stands.\n\nFix: keep a ruled carried finding in `prior_importants` as a closed entry (for example `resolved` with resolution `ruled`) and reopen it in a later round when `rulings()` no longer returns its comment; or read the prior record's `suppressed_findings` back and restore entries whose ruling no longer stands. Paths the root cause reaches: `post-review.script.ts` L192-L198 (the `found` and `carried` sets and both filters), L507-L513 (the record), L465-L469 and L489 (the counted line and status count), and `review-metrics.script.ts` L306-L309.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "112-118",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unset-project-env-404-warns",
+      "description": "In a repository with no `.claude/project.env`, which the how-to says the review runs without, the contents API returns 404, so every round raises `::warning::could not read REVIEW_DISLIKE_LOGINS; suppressing nothing` although the key is simply unset; a 404 could be read as no logins without a warning (the read is in `dislikes.utils.ts:52-55`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "58-68, 71, 108-112",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unused-ruling-fields",
+      "description": "`Ruling.path`, `Ruling.url` and `Ruling.logins` are never read by `readRulings` or `applyRulings`; drop them, the `path, url: .html_url` jq projection and the matching test-stub lines (about -9 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "51-55",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-wrapper",
+      "description": "`defaultDislikeLogins` has one caller (`readRulings`, post-review.script.ts:114) and only wraps a `gh` contents read around `dislikeLogins`; inline it inside the existing `try` (about -5 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/dislikes.test.ts",
+      "line": "297-300",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-short-line-fingerprint-test",
+      "description": "The test \"fingerprints a short line the head holds once\" covers the same path as \"is ruled by what the round marks and counts\", which already asserts an `fp` on a line the head holds once (`const changed = two;`); `fingerprint` and `onlyOnce` check no line length, so delete the test (-4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/use-the-ci-review.md",
+      "line": "49",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "how-to-no-fingerprint-matched-as-itself",
+      "description": "The how-to says a finding that cites no rule, sits on a line its file holds more than once, or whose comment moved \"is matched only as itself, in the rounds of its own PR\", but `applyRulings` suppresses a new finding only through its fingerprint and id matching applies to carried priors only, so a re-raised new finding without a fingerprint is posted and counted again; say it is dropped only while it is carried from an earlier round of its own PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/use-the-ci-review.md",
+      "line": "77",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "how-to-carried-finding-cross-pr-claim",
+      "description": "The how-to says later rounds \"neither post nor count a finding under the same rule on the same line of the same file, on the PR the 👎 was given on or on any other PR\", but `applyRulings` matches a carried entry only by its id on its own PR (the test \"drops no carried finding on a ruling from another PR\" pins that), so on another PR a carried copy keeps counting; say the cross-PR drop applies only to new findings.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "521-533",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-bot-reviewed-body-and-login",
+      "description": "Test adequacy: `bot_reviewed` deliberately takes every bot review whatever its body, but every review the tests build comes from `common::review()` whose body starts `## Claude code review`, so filtering it by that heading, or building it from `rounds`, still passes; add a kept-verdict case whose bot review at OLD has an empty body, and one with the `github-actions[bot]` login.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "138-162",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-describe-apart-branches",
+      "description": "Test adequacy: `describeApart`'s `prior.status !== \"unresolved\"` early return and its `held === null` branch with two alike new findings (`X (sha7)` then `X (sha7) (2)`) are not reached by any test, since every test uses `status: \"unresolved\"` and the unreadable-comments test passes one finding; add one case for each.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-body.utils.ts",
+      "line": "87",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-disarm-leading-whitespace",
+      "description": "Test adequacy: the disarm regex `^(\\s*)<!--` is pinned only for a body that starts with `<!--` in column 0, so changing it to `^<!--` passes the suite and a body led by a newline, spaces or a tab would be posted as a first line; add an `it.each([\"\\n\", \"  \", \"\\t\"])` case with the profile unset.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/tests/ready_check.rs",
+      "line": "810-846",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the hidden-line format crosses the `tools/review` to `tools/hooks-rs` boundary, and no test runs the two together.",
+      "refutation": "Each side pins the format in its own suite: `dislikes.test.ts` (\"are written as ready-check reads them\") compares `findingMarker` and `countedLine` to exact strings, and the Rust `thread()` and `counted()` fixtures use the same prefixes and keys (`id`/`fp`, `sha`/`ids`/`at`). A change to the writer or to the reader alone fails a test; only editing a side and its own pinned literal together slips through, and testing.md has no rule requiring a cross-package test."
+    }
+  ],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The security-B bypass of fix 001c847 (a ground commit the author gets the bot to review still matches the kept status prefix) was merged into prior important (1) as same root cause and the same fixes, not raised as a new finding; the prior_importants entry carries the added text."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Prior importants (2) and (3) have only a thread reply from the owner, not a `review-cut:` or `review-overrule:` line in a conversation comment, so they stay unresolved under REVIEW.md §2."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The QA reviewer tagged its cross-package test-adequacy gap important; the validator refuted it, so it sits in refuted_findings."
+    },
+    {
+      "component": "platform",
+      "description": "No `.claude/review-manifest.md` exists on origin/main, so reviewers worked without project review rules."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.916489599999996,
+  "duration_ms": 739532,
+  "num_turns": 22,
+  "tokens": {
+    "input": 18,
+    "output": 25524,
+    "cache_read": 626893,
+    "cache_creation": 91165,
+    "total": 743600
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 70,
+      "output": 40697,
+      "cache_read": 1269168,
+      "cache_creation": 210082,
+      "cost_usd": 1.1936648
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 144976,
+      "output": 139819,
+      "cache_read": 5751604,
+      "cache_creation": 439244,
+      "cost_usd": 6.722824800000001
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cat > $TMPDIR/common.txt <<'EOF'\nPR #493 (AlexisBalayre/claude-code-config): \"feat(review): let a listed login's 👎 rule a finding a false positive\". Intent (author's PR body, abridged): REVIEW_DISLIK"
+    }
+  ]
+}
