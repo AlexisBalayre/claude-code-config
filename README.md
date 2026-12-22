@@ -66,7 +66,7 @@ project's commands, conventions, architecture docs, and prunes what the project 
    what that changed in `.claude/settings.json`, and add it again.
    - `mattpocock-skills`: [Matt Pocock's plugin](https://github.com/mattpocock/skills), his skills such as `tdd`, `diagnosing-bugs` and `grilling`, pinned to a tag. A new version arrives only when you move the tag. If you installed `pocock@claude-code-config`, uninstall it: the marketplace no longer lists it.
    - `core`: setup, the PR and issue skills and the proactive review agents.
-   - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt` and `review-retro`, run by hand.
+   - `review`: the `pr-ci-review` skill, seven reviewers, an adjudicator and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt` and `review-retro`, run by hand.
    - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project, which step 1 installed, and refuse blocked calls until that binary is there, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
    - `engineering`: `house-writing-rules`, on top of Matt Pocock's `writing-for-agents`.
 
@@ -131,8 +131,8 @@ around one stack. This one is built on three different bets:
   the loop) enforce formatting, the convention spot-check, file naming, generated-file protection
   and the never-commit-to-`main` rule. An agent cannot talk its way past a hook.
 - **The PR review is a pipeline, not a prompt.** A deterministic preflight resolves the head and
-  the full-vs-incremental mode, seven gated reviewers report, a validator refutes weak findings, and
-  a poster script writes the result. The model has no write channel to your PR, which is both the
+  the full-vs-incremental mode, seven gated reviewers report, an adjudicator gives a second opinion when the
+  findings call for one, a validator refutes weak findings, and a poster script writes the result. The model has no write channel to your PR, which is both the
   injection defense and the reason a dead run still posts "not reviewed".
 
 ## What's inside
@@ -143,7 +143,7 @@ around one stack. This one is built on three different bets:
 | **`project.env`** | 1 | The project profile: format/lint/typecheck/test/install commands, generated paths, file-naming pattern, trunk. Every hook and script reads it; an empty key turns its check off. |
 | **`rules/`** | 2+ | Path-scoped symlinks (core, testing, plus one per project area once adapted) that load `docs/conventions/*.md` only when you touch files matching the doc's `paths:`. |
 | **`plugins/core/`** | 9 | The [`core` plugin](plugins/core/README.md): `adapt-to-project`, `pr-description`, `file-ticket`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
-| **`plugins/review/`** | 11 | The [`review` plugin](plugins/review/README.md): `pr-ci-review` with its 8 `review-*` agents (7 reviewers and a validator), `bugs-hunt` and `review-retro`. |
+| **`plugins/review/`** | 12 | The [`review` plugin](plugins/review/README.md): `pr-ci-review` with its 9 `review-*` agents (7 reviewers, an adjudicator and a validator), `bugs-hunt` and `review-retro`. |
 | **`plugins/guards/`** | 3 | The [`guards` plugin](plugins/guards/README.md): the hooks below, the `comment-pruner` agent one of them dispatches, and the `lead` and `ci-and-agent-config` skills. |
 | **`plugins/engineering/`** | 1 | The [`engineering` plugin](plugins/engineering/README.md): `house-writing-rules`, read on top of Matt Pocock's `writing-for-agents`. General engineering skills (TDD, debugging, grilling, domain modeling, prototyping) come from [his plugin](https://github.com/mattpocock/skills), installed in step 2 of the [Quickstart](#quickstart). |
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |

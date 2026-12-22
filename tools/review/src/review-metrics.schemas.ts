@@ -191,7 +191,7 @@ export const metricsRecordSchema = z.object({
     .number()
     .int()
     .nullable()
-    .describe("The orchestrator's review-adjudicator calls, counted from the execution log; null without a readable one."),
+    .describe("The orchestrator's review-adjudicator calls that did not fail, counted from the execution log; null without a readable one."),
   review_mode: reviewModeSchema,
   incremental_from_sha: z.string().nullable(),
   review_depth: z

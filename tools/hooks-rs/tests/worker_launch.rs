@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 const SETTINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json"));
 const PROMPT: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md"));
+// On one line: tests/verify.rs finds a template include by its `concat!(env!(` prefix.
+#[rustfmt::skip]
+const SKILL: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/../skills/lead/SKILL.md"));
 // A name holding each kind of character the launcher takes.
 const LEAD: &str = "Repo.lead_2-x";
 
@@ -1489,9 +1492,7 @@ fn a_reopened_gnupg_folder_warns_and_launches() {
 
 #[test]
 fn a_worker_that_can_read_its_signing_key_launches() {
-    let both = "WORKER_ALLOWED_READS=\"~/.ssh/k ~/.ssh/k.pub\"\n";
     for (test, folder, env) in [
-        ("sign-listed", ".ssh", both),
         ("sign-folder", ".ssh", "WORKER_ALLOWED_READS=\"~/.ssh\"\n"),
         ("sign-outside", "keys", ""),
         (
@@ -1579,7 +1580,7 @@ fn the_check_is_skipped_only_where_it_cannot_judge() {
     for (test, env) in [
         ("sign-glob", "WORKER_ALLOWED_READS=\"~/.ssh/*\"\n"),
         ("sign-rel", "WORKER_ALLOWED_READS=\"keys/k\"\n"),
-        ("sign-git", "WORKER_EXCLUDED_COMMANDS=\"git\"\n"),
+        ("sign-git", "WORKER_EXCLUDED_COMMANDS=\"g*\"\n"),
     ] {
         let fixture = Fixture::new(test);
         ssh_signing(&fixture, ".ssh");
@@ -1633,9 +1634,9 @@ fn signing_turned_on_as_yes_is_checked() {
     refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
 }
 
-/// Launch with SSH signing, a hidden key and `added` in the settings file `file`, which starts
-/// as the template. `env` is added at the top level, every other key under `sandbox`.
-fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
+/// SSH signing, a hidden key and `added` in the settings file `file`, which starts as the
+/// template. `env` is added at the top level, every other key under `sandbox`.
+fn signing_with_settings(test: &str, file: &str, added: Value) -> Fixture {
     let fixture = Fixture::new(test);
     ssh_signing(&fixture, ".ssh");
     let mut merged: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
@@ -1647,7 +1648,11 @@ fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
         }
     }
     write(&fixture.root.join(file), &merged.to_string());
-    launched_signing(&fixture, warns);
+    fixture
+}
+
+fn launched_with_settings(test: &str, file: &str, added: Value, warns: bool) {
+    launched_signing(&signing_with_settings(test, file, added), warns);
 }
 
 #[test]
@@ -1683,6 +1688,21 @@ fn each_settings_file_claude_loads_counts() {
 fn the_users_excluded_git_commands_count() {
     let excluded = json!({"excludedCommands": ["git*"]});
     launched_with_settings("sign-u", "home/.claude/settings.json", excluded, false);
+}
+
+#[test]
+fn only_an_excluded_command_that_may_commit_turns_the_check_off() {
+    let fixture = Fixture::new("sign-no-commit");
+    ssh_signing(&fixture, ".ssh");
+    fixture.project_env("WORKER_EXCLUDED_COMMANDS=\"gitleaks:* git\"\n");
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+
+    let file = "home/.claude/settings.json";
+    let excluded = json!({"excludedCommands": ["git push:*", "git fetch *"]});
+    let fixture = signing_with_settings("sign-u-push", file, excluded);
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+    let excluded = json!({"excludedCommands": ["git merge:*"]});
+    launched_with_settings("sign-u-merge", file, excluded, false);
 }
 
 #[cfg(target_os = "macos")]
@@ -2450,6 +2470,18 @@ fn the_prompt_checks_the_issue_against_the_trunk_and_shapes_the_plan() {
     }
     // Every worker reads the whole prompt: growing it past this is a decision to take, not drift.
     assert!(PROMPT.len() <= 11_200, "{} bytes", PROMPT.len());
+}
+
+#[test]
+fn the_worker_and_the_lead_take_their_hard_calls_to_a_stronger_subagent() {
+    for (text, kept) in [
+        (PROMPT, "before your plan, when a failure comes back twice and before you change approach, get a second opinion from one Agent call (`subagent_type: Plan`, `model: opus`)"),
+        (PROMPT, "Skip this on Opus or stronger."),
+        (SKILL, "Before you put a worker's plan to the user (§1), clear an audit (§5) or report a PR green (§7), get a second opinion: one Agent call with `subagent_type: Plan` and `model: fable`."),
+        (SKILL, "Skip it when you already run on Fable."),
+    ] {
+        assert!(text.contains(kept), "no {kept:?} in {text}");
+    }
 }
 
 #[test]

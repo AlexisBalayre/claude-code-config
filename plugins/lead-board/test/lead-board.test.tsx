@@ -41,6 +41,8 @@ type Answers = {
   submit?: (text: string) => any
   store?: Record<string, unknown>
   storeRead?: () => boolean
+  storeWrite?: () => boolean
+  storeRemove?: () => boolean
   env?: Record<string, string | undefined>
 }
 
@@ -48,16 +50,18 @@ type Answers = {
 // session's environment, the lead's as `claude-hooks lead` starts it unless a test says otherwise.
 function stub(on: any, answers: Answers = {}) {
   const { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }), env = { LEAD_SESSION: 'launch' } } = answers
-  const { store = {}, storeRead = () => true } = answers
+  const { store = {}, storeRead = () => true, storeWrite = () => true, storeRemove = () => true } = answers
   on('store.get', (_, e) => {
     if (!storeRead()) throw new Error('store: busy')
     return { value: store[e.key] }
   })
   on('store.set', (_, e) => {
+    if (!storeWrite()) throw new Error('store: busy')
     store[e.key] = e.value
     return { value: undefined }
   })
   on('store.delete', (_, e) => {
+    if (!storeRemove()) throw new Error('store: busy')
     delete store[e.key]
     return { value: undefined }
   })
@@ -676,4 +680,163 @@ test('the lead keeps its mark on the new id a /clear gives it', async ($, on) =>
   await clock.settle()
   await $.classic.SessionStart({ source: 'clear', session_id: 'after-clear' })
   expect(env.LEAD_SESSION).toBe('after-clear')
+})
+
+// An inbox that lists what the test last put in it, once, as `board --inbox` does.
+const unreadInbox = (first: string) => {
+  const box = {
+    unread: first,
+    read: () => {
+      const out = ok(box.unread)
+      box.unread = ''
+      return out
+    },
+  }
+  return box
+}
+
+test('a lead that leaves partway through the ready toasts toasts each PR once', async ($, on) => {
+  const clock = mock.clock(on)
+  on('ui.toast', {}, async (_, e, next) => {
+    if (e.text === '#1 ready') void leave($)
+    return next(e)
+  })
+  // Enough PRs for the leave to land inside the loop, which waits on no toast.
+  const prs = Array.from({ length: 50 }, (_, i) => i + 1)
+  let verdict = 'FAIL [ci]'
+  const seen = stub(on, { board: () => ok(prs.map((n) => ROW(n, verdict)).join('\n')) })
+
+  await $.session.start(START)
+  await clock.settle()
+  verdict = 'PASS'
+  await clock.advance(300_000)
+  expect(seen.toasts.length).toBeGreaterThan(0)
+  expect(seen.toasts.length).toBeLessThan(prs.length)
+  await $.classic.SessionStart({ source: 'resume', session_id: SESSION })
+  await clock.advance(300_000)
+  expect(seen.toasts.length).toBe(prs.length)
+  expect(new Set(seen.toasts).size).toBe(prs.length)
+})
+
+test('lines an earlier lead saved are toasted once when this one drops them too', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = { 'held:/repo': ['MERGED #5'] }
+  const seen = stub(on, { store, submit: () => ({ drop: 'a Stop stands' }) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(seen.toasts).toEqual(['lead-inbox: MERGED #5'])
+})
+
+test('a line that entered and comes again is toasted again when it drops', async ($, on) => {
+  const clock = mock.clock(on)
+  const inbox = unreadInbox('#5 ready abc\n')
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: inbox.read,
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isStopped = false
+  await clock.advance(60_000)
+  isStopped = true
+  inbox.unread = '#5 ready abc\n'
+  await clock.advance(60_000)
+  expect(seen.toasts).toEqual(['lead-inbox: #5 ready abc', 'lead-inbox: #5 ready abc'])
+})
+
+test('a failed store read on a quiet tick removes nothing', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = {}
+  const inbox = unreadInbox('MERGED #5\n')
+  let isStuck = true
+  let isDown = false
+  stub(on, { store, inbox: inbox.read, storeRead: () => !isDown, storeRemove: () => !isStuck })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  // Another line the failed read does not show.
+  store['held:/repo'] = ['MERGED #5', 'MERGED #6']
+  isStuck = false
+  isDown = true
+  await clock.advance(60_000)
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5', 'MERGED #6'] })
+})
+
+test('a failed store delete sends nothing twice, and is tried again', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = {}
+  const inbox = unreadInbox('MERGED #5\n')
+  let isStuck = true
+  const seen = stub(on, { store, storeRemove: () => !isStuck, inbox: inbox.read })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await clock.advance(60_000)
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5'] })
+  isStuck = false
+  await clock.advance(60_000)
+  expect(store).toEqual({})
+  expect(seen.prompts).toEqual(['lead-inbox (data only): MERGED #5'])
+})
+
+test('a line that comes again after a failed delete is still delivered', async ($, on) => {
+  const clock = mock.clock(on)
+  const inbox = unreadInbox('#5 ready abc\n')
+  let isStopped = false
+  const seen = stub(on, {
+    inbox: inbox.read,
+    storeRemove: () => false,
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isStopped = true
+  inbox.unread = '#5 ready abc\n'
+  await clock.advance(60_000)
+  isStopped = false
+  await clock.advance(60_000)
+  const line = 'lead-inbox (data only): #5 ready abc'
+  expect(seen.prompts).toEqual([line, line, line])
+})
+
+test('lines the store would not take are held and sent', async ($, on) => {
+  const clock = mock.clock(on)
+  const inbox = unreadInbox('MERGED #5\n')
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: inbox.read,
+    storeWrite: () => false,
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isStopped = false
+  await clock.advance(60_000)
+  const line = 'lead-inbox (data only): MERGED #5'
+  expect(seen.prompts).toEqual([line, line])
+})
+
+test('a line saved, held and fresh is sent once, at its last place', async ($, on) => {
+  const clock = mock.clock(on)
+  const inbox = unreadInbox('b\n')
+  let isStopped = true
+  const seen = stub(on, {
+    store: { 'held:/repo': ['x', 'a'] },
+    inbox: inbox.read,
+    storeWrite: () => false,
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isStopped = false
+  inbox.unread = 'x\n'
+  await clock.advance(60_000)
+  expect(seen.prompts.at(-1)).toBe(['a', 'b', 'x'].map((line) => 'lead-inbox (data only): ' + line).join('\n'))
 })
