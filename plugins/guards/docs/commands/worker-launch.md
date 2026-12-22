@@ -17,7 +17,7 @@ It also exits 2, before it creates anything, when `commit.gpgsign` is on in the 
 A path is hidden when one of the credential paths denied below covers it (the `.env*` and `credentials*` names are not compared) and no `WORKER_ALLOWED_READS` or `sandbox.filesystem.allowRead` entry does.
 An agent socket is `WORKER_SSH_AGENT_SOCK`, or any Unix socket the settings open.
 The `sandbox` keys are read from the worker's settings template, the main checkout's `.claude/settings.json` and `settings.local.json`, and the user's `settings.json`.
-It warns and launches when that folder or a file in it is reopened, as the sandbox opens no socket to `gpg-agent`, and when an agent socket is set but neither the SSH key file nor its `.pub` is readable.
+It warns and launches when `GNUPGHOME` or `~/.gnupg`, or a file in it, is reopened, as the sandbox opens no socket to `gpg-agent`, and when an agent socket is set but neither the SSH key file nor its `.pub` is readable.
 It checks nothing when an excluded command starts with `git`, when the format's `gpg.<format>.program` (or `gpg.program` for `openpgp`) names another program than `gpg`, `gpg2`, `gpgsm` or `ssh-keygen`, when the template disables the sandbox or one of those files sets a `GIT_CONFIG*` variable, when SSH signing names no `user.signingkey`, or when a reopened path is a glob or relative.
 A key passphrase, and which keys the agent holds, are not checked.
 When a reused worktree's `.claude/bin/claude-hooks` is missing or differs from the launcher's binary, a queued launch's too, the launch refreshes it itself: it writes `claude-hooks.new` beside it and renames that over it.

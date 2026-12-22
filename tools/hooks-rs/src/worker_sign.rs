@@ -147,14 +147,10 @@ pub(crate) fn check(
         return Ok(None);
     }
     let file = real(&main.join(&key).display().to_string());
-    // A certificate, `<key>-cert.pub`, shares its key's private file.
-    let private = key
-        .strip_suffix("-cert.pub")
-        .or_else(|| key.strip_suffix(".pub"))
-        .unwrap_or(&key);
+    let stem = key.strip_suffix(".pub").unwrap_or(&key);
     if agent {
         // ssh-keygen needs the public key, from the file named or the `.pub` beside it.
-        let public = real(&main.join(format!("{private}.pub")).display().to_string());
+        let public = real(&main.join(format!("{stem}.pub")).display().to_string());
         return Ok((hidden(&file) && hidden(&public)).then(|| {
             format!(
                 "commit.gpgsign is on and the sandbox hides {}: list it in WORKER_ALLOWED_READS, or the worker may fail to sign",
@@ -162,6 +158,8 @@ pub(crate) fn check(
             )
         }));
     }
+    // A certificate, `<key>-cert.pub`, shares its key's private file.
+    let private = key.strip_suffix("-cert.pub").unwrap_or(stem);
     let private = real(&main.join(private).display().to_string());
     match [file, private].into_iter().find(|path| hidden(path)) {
         Some(path) => refuse(format!(

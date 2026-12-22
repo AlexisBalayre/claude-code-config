@@ -1526,6 +1526,38 @@ fn a_listed_private_key_alone_refuses_without_an_agent() {
     refused_unsigned(&fixture, &["w5-1"], &[".ssh/k.pub. Set"]);
 }
 
+/// Name the certificate `home/.ssh/k-cert.pub` as the signing key.
+fn sign_with_certificate(fixture: &Fixture) {
+    ssh_signing(fixture, ".ssh");
+    write(&fixture.root.join("home/.ssh/k-cert.pub"), "cert");
+    git(
+        &fixture.repo,
+        &["config", "user.signingkey", "~/.ssh/k-cert.pub"],
+    );
+}
+
+#[test]
+fn a_certificate_needs_its_private_key_readable() {
+    let fixture = Fixture::new("sign-cert");
+    sign_with_certificate(&fixture);
+    fixture.project_env("WORKER_ALLOWED_READS=\"~/.ssh/k-cert.pub\"\n");
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k. Set"]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_does_not_read_a_certificates_key_from_the_pub_beside_it() {
+    let fixture = Fixture::new("sign-a-cert");
+    sign_with_certificate(&fixture);
+    let socket = fixture.root.join("s");
+    let _agent = UnixListener::bind(&socket).expect("bind the socket");
+    fixture.project_env(&format!(
+        "WORKER_ALLOWED_READS=\"~/.ssh/k.pub\"\nWORKER_SSH_AGENT_SOCK=\"{}\"\n",
+        socket.display()
+    ));
+    launched_signing(&fixture, true);
+}
+
 #[test]
 fn a_bare_literal_key_and_x509_refuse() {
     let literal = [("gpg.format", "ssh"), ("user.signingkey", "ssh-ed25519 A")];
