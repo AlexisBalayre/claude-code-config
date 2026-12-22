@@ -1562,6 +1562,9 @@ fn a_certificate_needs_its_private_key_readable() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_does_not_read_a_certificates_key_from_the_pub_beside_it() {
+    if sandbox_refuses(Refused::UnixSocket) {
+        return;
+    }
     let fixture = Fixture::new("sign-a-cert");
     sign_with_certificate(&fixture);
     let socket = fixture.root.join("s");
@@ -1686,6 +1689,9 @@ fn the_templates_sandbox_keys_count() {
 
 #[test]
 fn each_settings_file_claude_loads_counts() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     for (test, file) in [
         ("sign-m", "repo/.claude/settings.json"),
         ("sign-m-local", "repo/.claude/settings.local.json"),
@@ -1698,6 +1704,9 @@ fn each_settings_file_claude_loads_counts() {
 
 #[test]
 fn the_users_excluded_git_commands_count() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let excluded = json!({"excludedCommands": ["git*"]});
     launched_with_settings("sign-u", "home/.claude/settings.json", excluded, false);
 }
@@ -1709,6 +1718,9 @@ fn only_an_excluded_command_that_may_commit_turns_the_check_off() {
     fixture.project_env("WORKER_EXCLUDED_COMMANDS=\"gitleaks:* git\"\n");
     refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
 
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let file = "home/.claude/settings.json";
     let excluded = json!({"excludedCommands": ["git push:*", "git fetch *"]});
     let fixture = signing_with_settings("sign-u-push", file, excluded);
