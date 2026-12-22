@@ -1,0 +1,187 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-22T11:51:15.745Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51049378633",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51049378633",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b4d627ba9e61c8edfff117e85d064a4041117065",
+  "source": "pr",
+  "pr_number": 505,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor for a mixed diff; async lifecycle and store persistence logic changed."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor for a mixed diff; the lead claim boundary and persisted inbox text changed."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "About 140 added test lines to check against the new store and lifecycle paths."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Prose in README and lead.md plus the code comments need a check against the code."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One important on store failure handling; not a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "2f0c14caac6c09ee9213eebbe785a30b9b0c998e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "144-148",
+      "description": "Inbox lines read during the drop window are held in memory with no notice; if the lead is never resumed back, they are lost.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "169-178",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redelivery-when-store-delete-fails",
+      "description": "After a submit that entered, the store can still hold the lines just delivered (the delete failed, which is silently ignored, or it was skipped while `held` carried stored lines), so the next tick submits them again, against the docs' 'sent once'; the trigger needs a store I/O failure, and the lines are labelled data-only.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "114-120",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "toast-repeat-after-leave-mid-loop",
+      "description": "If the lead leaves partway through the toast loop, `run` returns without updating `ready`, so any PR already toasted in that run before the leave is toasted again when the lead returns.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "171, 181",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stored-lines-never-toasted",
+      "description": "Lines saved by a lead that left (L171), or whose drop was not toasted because `isLead` was already false (L181), return later as `stored`, not `fresh`; if the next lead's submit also drops they are never toasted, which contradicts lead.md's 'lines that do not enter are each toasted once'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "166-170",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-store-set-failure",
+      "description": "Test adequacy: no test makes `store.set` fail, so dropping `if (!isSaved) held = lines` leaves the suite green and lines are lost when the store write fails and the lead leaves or the submit drops; the stub needs a way to fail `store.set`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "151-157",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-dedup-stored-held-fresh",
+      "description": "Test adequacy: no test repeats a line across stored, held and fresh, so changing the dedup to keep the first copy or to skip `stored` leaves the suite green.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/lead-board/hooks/register.tsx",
+      "line": "227-228",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-claim-source",
+      "description": "Test adequacy: the test `skill` helper derives `source` from `pluginName`, so no case has `source` other than 'plugin' with `pluginName: 'guards'`; dropping `e.source === 'plugin'` leaves the suite green.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Correctness raised the redelivery finding (store delete failure) as important and the validator confirmed the mechanism but rated it minor and not worth blocking merge; its own body rates severity low and needs a store I/O failure, so I consolidated it as a nit per the tag-must-match-body rule."
+    },
+    {
+      "component": "orchestrator",
+      "description": "The QA reviewer's formatting remark on the two new tests and its helper-name remark (`held`) were left out as formatter territory and trivial. The second freshness check passed: HEAD and the PR head were both b4d627ba."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2763636999999999,
+  "duration_ms": 181470,
+  "num_turns": 11,
+  "tokens": {
+    "input": 10,
+    "output": 9366,
+    "cache_read": 227160,
+    "cache_creation": 50173,
+    "total": 286709
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 26,
+      "output": 15587,
+      "cache_read": 295059,
+      "cache_creation": 100669,
+      "cost_usd": 0.5123599000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 32,
+      "output": 17254,
+      "cache_read": 327879,
+      "cache_creation": 70644,
+      "cost_usd": 0.7640038
+    }
+  ],
+  "permission_denials": []
+}
