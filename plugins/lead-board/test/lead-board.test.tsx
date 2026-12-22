@@ -39,6 +39,7 @@ type Answers = {
   board?: () => any
   inbox?: () => any
   submit?: (text: string) => any
+  store?: Record<string, unknown>
   env?: Record<string, string | undefined>
 }
 
@@ -46,6 +47,16 @@ type Answers = {
 // session's environment, the lead's as `claude-hooks lead` starts it unless a test says otherwise.
 function stub(on: any, answers: Answers = {}) {
   const { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }), env = { LEAD_SESSION: 'launch' } } = answers
+  const { store = {} } = answers
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => {
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    delete store[e.key]
+    return { value: undefined }
+  })
   const seen = {
     toasts: [] as string[],
     status: undefined as string | undefined,
@@ -568,7 +579,44 @@ test('a submit that drops after a /resume toasts nothing and sets no status', as
   expect(seen.status).toBeUndefined()
 })
 
-test('the resume a launch with --continue raises at its start keeps the lead', async($, on) => {
+// The store is one per plugin, so each project's lines go under its root.
+test('lines read by a lead that has since left are saved for the project', async ($, on) => {
+  const clock = mock.clock(on)
+  const { gate, release } = held()
+  const store: Record<string, unknown> = {}
+  const seen = stub(on, { store, inbox: () => gate.then(() => ok('MERGED #5\n')) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await leave($)
+  release()
+  await clock.settle()
+  expect(seen.prompts).toEqual([])
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5'] })
+})
+
+test('the next lead delivers the saved lines as data, and keeps those of another project', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = { 'held:/repo': ['MERGED #5'], 'held:/other': ['MERGED #9'] }
+  const seen = stub(on, { store })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): MERGED #5'])
+  expect(store).toEqual({ 'held:/other': ['MERGED #9'] })
+})
+
+test('lines whose submit never entered stay saved', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = {}
+  stub(on, { store, inbox: () => ok('MERGED #5\n'), submit: () => ({ drop: 'a Stop stands' }) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5'] })
+})
+
+test('the resume a launch with --continue raises at its start keeps the lead',async($, on) => {
   const clock = mock.clock(on)
   const env = { LEAD_SESSION: 'launch' }
   const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })

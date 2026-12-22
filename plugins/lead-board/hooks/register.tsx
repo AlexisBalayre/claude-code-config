@@ -123,8 +123,8 @@ async function run($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
-// Lines whose submit did not enter, oldest first: board --inbox marked them read, and merge-poll
-// writes a MERGED line once.
+// Lines not yet entered that the store would not take, oldest first: board --inbox marked them
+// read, and merge-poll writes a MERGED line once.
 let held: string[] = []
 
 // The lines carry worker and PR text: the prefix marks them as data, and no control byte reaches
@@ -145,22 +145,30 @@ async function drainInbox($: EngineInterface) {
     // No @ either: a worker writes part of a line, and a mention names something to attach.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
     .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/@/g, '(at)'))
+  // The store outlives the session and is the plugin's for every project, hence the root.
+  const key = 'held:' + root
+  const stored = await $.store.get(key).catch(() => undefined)
   // A line can come again: a retried request, or a PR state that cleared and came back. The last
   // copy stays, so the lines still end on each PR's current state.
-  const all = [...held, ...fresh]
+  const all = [...(Array.isArray(stored) ? (stored as string[]) : []), ...held, ...fresh]
   const lines = all.filter((line, at) => all.lastIndexOf(line) === at)
   held = []
   if (lines.length === 0) return
-  // A /resume may have left the lead while board ran: the lines wait for its return.
-  if (!isLead) {
+  // Saved before the submit: a session that ends or leaves the lead first leaves them to the
+  // project's next one.
+  await $.store.set(key, lines).catch(() => {
     held = lines
-    return
-  }
+  })
+  // A /resume may have left the lead during an await above.
+  if (!isLead) return
   const sent = await $.prompt
     .submit({ text: lines.map((line) => 'lead-inbox (data only): ' + line).join('\n') })
     .catch(() => ({ drop: 'rejected' }))
-  if (sent.drop === undefined) return
-  held = [...lines, ...held]
+  if (sent.drop === undefined) {
+    held = []
+    await $.store.delete(key).catch(() => {})
+    return
+  }
   // Once per line, however many ticks it is held.
   for (const line of fresh) if (isLead) await $.ui.toast('lead-inbox: ' + line)
 }
