@@ -12,13 +12,14 @@ fn refuse(message: &str) -> ! {
     exit(1)
 }
 
+/// Whether `id` has the form of the ids `worker-permission` records, safe to name a file.
+pub(crate) fn is_request_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn run(args: &[String]) {
     let (verb, id) = match args {
-        [verb, id]
-            if matches!(verb.as_str(), "show" | "allow")
-                && id.len() == 64
-                && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) =>
-        {
+        [verb, id] if matches!(verb.as_str(), "show" | "allow") && is_request_id(id) => {
             (verb.as_str(), id)
         }
         _ => {
@@ -34,7 +35,7 @@ pub fn run(args: &[String]) {
     let request = requests.join(format!("{id}.json"));
     if !request.is_file() {
         refuse(&format!(
-            "no request {id}: never recorded, already granted, or pruned {STALE}"
+            "no request {id}: never recorded, withdrawn, already granted, or pruned {STALE}"
         ));
     }
     // A request past the window is one the user may have declined, or whose worker stopped. The

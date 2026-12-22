@@ -464,8 +464,8 @@ fn watch_notice(main: &Path, work: &Path) {
     }
 }
 
-/// Whether to show the inbox line: any but a `GRANT?` one whose request has closed, granted or
-/// past its window, or already stands in this batch.
+/// Whether to show the inbox line: any but a `GRANT?` one whose request has closed (granted,
+/// withdrawn or past its window) or that already stands in this batch.
 fn still_open<'a>(line: &'a str, requests: &Path, listed: &mut HashSet<&'a str>) -> bool {
     let id = line
         .strip_prefix("GRANT? ")
