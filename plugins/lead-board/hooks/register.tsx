@@ -115,6 +115,8 @@ async function run($: EngineInterface) {
       if (ready === null || ready.has(pr)) continue
       // Left unrecorded, so a lead that comes back still hears of it.
       if (!isLead) return
+      // Recorded one by one: a lead that leaves partway keeps those already toasted.
+      ready.add(pr)
       await $.ui.toast('#' + pr + ' ready')
     }
     ready = now
@@ -127,6 +129,20 @@ async function run($: EngineInterface) {
 // read, and merge-poll writes a MERGED line once.
 let held: string[] = []
 
+// Lines that entered while the store may still hold them: its copies of them are not sent again.
+const entered = new Set<string>()
+
+// Dropped lines already toasted, until they enter.
+const toasted = new Set<string>()
+
+async function removeSaved($: EngineInterface, key: string) {
+  const isRemoved = await $.store.delete(key).then(
+    () => true,
+    () => false,
+  )
+  if (isRemoved) entered.clear()
+}
+
 // A held request can close after its read, withdrawn or granted. Exit 1 is grant's refusal of a
 // closed id; any other failure keeps the line.
 async function dropClosed($: EngineInterface, lines: string[]) {
@@ -136,7 +152,11 @@ async function dropClosed($: EngineInterface, lines: string[]) {
       return !!id && (await claudeHooks($, ['grant', 'show', id])).exitCode === 1
     }),
   )
-  return lines.filter((_, at) => !isClosed[at])
+  return lines.filter((line, at) => {
+    // A retried call lists the same line again: a new request, toasted as one.
+    if (isClosed[at]) toasted.delete(line)
+    return !isClosed[at]
+  })
 }
 
 // The lines carry worker and PR text: the prefix marks them as data, and no control byte reaches
@@ -148,8 +168,9 @@ async function drainInbox($: EngineInterface) {
   const stored = await $.store.get(key).catch(() => {
     isStoreRead = false
   })
+  const saved = (Array.isArray(stored) ? (stored as string[]) : []).filter((line) => !entered.has(line))
   // Before the read, which checks its own lines: what it takes is saved without waiting on these.
-  const kept = await dropClosed($, [...(Array.isArray(stored) ? (stored as string[]) : []), ...held])
+  const kept = await dropClosed($, [...saved, ...held])
   const out = await claudeHooks($, ['board', '--inbox'])
   // The mod is the only reader, so a silent failure would hold every worker request.
   const isRead = out.exitCode === 0
@@ -171,7 +192,7 @@ async function drainInbox($: EngineInterface) {
   const lines = all.filter((line, at) => all.lastIndexOf(line) === at)
   held = []
   if (lines.length === 0) {
-    if (stored !== undefined) await $.store.delete(key).catch(() => {})
+    if (stored !== undefined) await removeSaved($, key)
     return
   }
   // Saved before the submit: a session that ends or leaves the lead first leaves them to the
@@ -183,7 +204,9 @@ async function drainInbox($: EngineInterface) {
       () => true,
       () => false,
     ))
-  if (!isSaved) held = lines
+  // A write that took holds only lines still to send, a line that came again among them.
+  if (isSaved) entered.clear()
+  else held = lines
   // A /resume may have left the lead during an await above.
   if (!isLead) return
   const sent = await $.prompt
@@ -191,11 +214,19 @@ async function drainInbox($: EngineInterface) {
     .catch(() => ({ drop: 'rejected' }))
   if (sent.drop === undefined) {
     held = []
-    if (isStoreRead) await $.store.delete(key).catch(() => {})
+    for (const line of lines) {
+      entered.add(line)
+      toasted.delete(line)
+    }
+    if (isStoreRead) await removeSaved($, key)
     return
   }
-  // Once per line, however many ticks it is held.
-  for (const line of fresh) if (isLead) await $.ui.toast('lead-inbox: ' + line)
+  // Once per line, however many ticks it is held, saved lines included.
+  for (const line of lines) {
+    if (!isLead || toasted.has(line)) continue
+    toasted.add(line)
+    await $.ui.toast('lead-inbox: ' + line)
+  }
 }
 
 // One board row: "#N sha | branch | CI .. | review .. | ready VERDICT [fails] | merge .. | owner ..[ | REVIEW UNSEEN ..]".
