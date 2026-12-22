@@ -12,6 +12,8 @@ Install lines, project scope, updates and pinning: [README, "Updates and pinning
 
 Creates: `.claude/settings.json` entries (`extraKnownMarketplaces`, `enabledPlugins`), written by `claude plugin install --scope project`.
 
+`lead-board`, from the same marketplace, is optional: the PR board and inbox delivery of a [lead session](run-a-lead-and-workers.md). It needs `guards` and its binary. It acts only in the lead, a session `claude-hooks lead` started or one where you typed `/guards:lead`, and there it runs `.claude/bin/claude-hooks` outside the sandbox.
+
 ### Pin the marketplace to a plugin tag
 
 A plugin release is a tag `<plugin>--vX.Y.Z` on the commit of `main` that raised that plugin's version ([ADR 0004](../adr/0004-a-project-is-a-layer-and-releases-are-tagged.md)). The repository's Tags page lists them, newest first. A pin is on the marketplace, so one tag fixes every plugin at that commit: the newest tag holds every release before it.

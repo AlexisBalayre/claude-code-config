@@ -39,6 +39,8 @@ type Answers = {
   board?: () => any
   inbox?: () => any
   submit?: (text: string) => any
+  store?: Record<string, unknown>
+  storeRead?: () => boolean
   env?: Record<string, string | undefined>
 }
 
@@ -46,13 +48,35 @@ type Answers = {
 // session's environment, the lead's as `claude-hooks lead` starts it unless a test says otherwise.
 function stub(on: any, answers: Answers = {}) {
   const { board = () => ok(''), inbox = () => ok(''), submit = (text) => ({ text }), env = { LEAD_SESSION: 'launch' } } = answers
+  const { store = {}, storeRead = () => true } = answers
+  on('store.get', (_, e) => {
+    if (!storeRead()) throw new Error('store: busy')
+    return { value: store[e.key] }
+  })
+  on('store.set', (_, e) => {
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    delete store[e.key]
+    return { value: undefined }
+  })
   const seen = {
     toasts: [] as string[],
     status: undefined as string | undefined,
+    statuses: [] as (string | undefined)[],
+    commands: [] as string[],
     runs: [] as string[],
     prompts: [] as string[],
   }
-  on('command.register', () => ({ value: { command: 'board' } }))
+  on('command.register', (_: any, e: any) => {
+    seen.commands.push(e.name)
+    return { value: { command: e.name } }
+  })
+  // Whatever answers /board where the mod does not.
+  on('command.run', () => ({ text: 'not the mod' }))
+  on('skill.prompt', (_: any, e: any) => ({ text: e.text }))
+  on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/repo' }))
   on('session.id', () => ({ value: SESSION }))
@@ -77,6 +101,7 @@ function stub(on: any, answers: Answers = {}) {
   })
   on('ui.status', (_: any, e: any) => {
     seen.status = e.text
+    seen.statuses.push(e.text)
     return { value: undefined }
   })
   return seen
@@ -393,26 +418,235 @@ for (const [name, mark] of [
   ['unset', undefined],
   ["another session's id", 'the-lead'],
 ] as const) {
-  test(`with LEAD_SESSION ${name}, a session reads no inbox, polls no board and gets no note`, async ($, on) => {
+  test(`with LEAD_SESSION ${name}, the mod does nothing`, async ($, on) => {
     const clock = mock.clock(on)
     const env: Record<string, string | undefined> = { LEAD_SESSION: mark }
-    const seen = stub(on, { env, inbox: () => ok('GRANT? w-1 ab echo hi\n') })
-    on('ui.open', () => ({ value: { isPlaced: true } }))
+    const seen = stub(on, { env, board: () => ok(ROW(5, 'PASS') + '\n'), inbox: () => ok('GRANT? w-1 ab echo hi\n') })
 
     await $.session.start(START)
     await $.classic.SessionStart({ source: 'startup', session_id: SESSION })
     await clock.advance(300_000)
+    expect(await $.command.run({ command: 'board' })).toEqual({ text: 'not the mod' })
+    await clock.settle()
+    expect((await $.prompt.compose(COMPOSE)).sections).toEqual([INTRO])
+    expect(seen.commands).toEqual([])
     expect(seen.runs).toEqual([])
     expect(seen.prompts).toEqual([])
-    expect((await $.prompt.compose(COMPOSE)).sections).toEqual([INTRO])
+    expect(seen.toasts).toEqual([])
+    expect(seen.statuses).toEqual([])
     expect(env.LEAD_SESSION).toBe(mark)
-
-    // /board still works there, and reads no inbox either
-    await $.command.run({ command: 'board' })
-    await clock.settle()
-    expect(seen.runs).toEqual([`${BOARD} in /repo`])
   })
 }
+
+const skill = (name: string, pluginName?: string) =>
+  ({ skill: name, text: 'Lead workers.', frontmatter: {}, source: pluginName ? 'plugin' : 'projectSettings', pluginName }) as const
+
+for (const [name, pluginName] of [
+  ['lead', undefined],
+  ['lead', 'another'],
+  ['guards:lead', undefined],
+  ['guards:ci-and-agent-config', 'guards'],
+] as const) {
+  test(`the ${name} skill of ${pluginName ?? 'the project'} claims no lead`, async ($, on) => {
+    const clock = mock.clock(on)
+    const seen = stub(on, { env: {}, inbox: () => ok('w-1: done\n') })
+
+    await $.session.start(START)
+    expect(await $.skill.prompt(skill(name, pluginName))).toEqual({ text: 'Lead workers.' })
+    await clock.advance(300_000)
+    expect(seen.commands).toEqual([])
+    expect(seen.runs).toEqual([])
+    expect(seen.prompts).toEqual([])
+  })
+}
+
+test('/guards:lead makes a session with no mark the lead', async ($, on) => {
+  const clock = mock.clock(on)
+  const env: Record<string, string | undefined> = {}
+  const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })
+
+  await $.session.start(START)
+  const { text } = await $.skill.prompt(skill('guards:lead', 'guards'))
+  expect(text).toContain('Lead workers.')
+  expect(text).toContain('board --inbox')
+  await clock.advance(60_000)
+  expect(seen.commands).toEqual(['board'])
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+  expect(env.LEAD_SESSION).toBe(SESSION)
+})
+
+test('a session that claims twice is one lead: one command, one inbox read a minute',async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on)
+
+  await $.session.start(START)
+  await $.skill.prompt(skill('guards:lead', 'guards'))
+  await clock.advance(300_000)
+  expect(seen.commands).toEqual(['board'])
+  // Five inbox ticks, and a board read at the claim and one at the poll.
+  expect(seen.runs.filter((run) => run.includes('--inbox')).length).toBe(5)
+  expect(seen.runs.filter((run) => !run.includes('--inbox')).length).toBe(2)
+})
+
+test('a /resume of another session drops the lead, and one back restores it', async ($, on) => {
+  const clock = mock.clock(on)
+  const env = { LEAD_SESSION: 'launch' }
+  const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })
+  const resume = async (from: string, to: string) => {
+    await $.session.end({ reason: 'resume', sessionId: from, resume: { id: from } })
+    await $.classic.SessionStart({ source: 'resume', session_id: to })
+  }
+
+  await $.session.start(START)
+  await clock.settle()
+  await resume(SESSION, 'another')
+  const runs = seen.runs.length
+  await clock.advance(300_000)
+  expect(seen.runs.length).toBe(runs)
+  expect(seen.prompts).toEqual([])
+  expect(seen.status).toBeUndefined()
+  expect(await $.command.run({ command: 'board' })).toEqual({ text: 'not the mod' })
+  expect((await $.prompt.compose(COMPOSE)).sections).toEqual([INTRO])
+  expect(env.LEAD_SESSION).toBe(SESSION)
+
+  await resume('another', SESSION)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+})
+
+// A promise the test settles by hand, to hold a call open across a /resume.
+const held = () => {
+  let release = () => {}
+  const gate = new Promise<void>((done) => (release = done))
+  return { gate, release }
+}
+
+const leave = ($: any) => $.session.end({ reason: 'resume', sessionId: SESSION, resume: { id: SESSION } })
+
+// `run` awaits the clock before its toasts, and `showStatus` before its status.
+for (const [at, call] of [['before its toasts', 1], ['before its status', 2]] as const) {
+  test('a /resume while a board run waits ' + at + ' leaves it silent', async ($, on) => {
+    let waits = -1
+    const { gate, release } = held()
+    on('clock.now', {}, async (_, e, next) => {
+      if (waits >= 0 && ++waits === call) await gate
+      return next(e)
+    })
+    const clock = mock.clock(on)
+    let verdict = 'FAIL [ci]'
+    const seen = stub(on, { board: () => ok(ROW(5, verdict) + '\n') })
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+
+    await $.session.start(START)
+    await clock.settle()
+    verdict = 'PASS'
+    waits = 0
+    await $.command.run({ command: 'board' })
+    await clock.settle()
+    // The run is held at the clock call this case names.
+    expect(waits).toBe(call)
+    const toasts = [...seen.toasts]
+    await leave($)
+    release()
+    await clock.settle()
+    await clock.settle()
+    expect(seen.toasts).toEqual(toasts)
+    expect(seen.status).toBeUndefined()
+  })
+}
+
+test('an inbox read that fails after a /resume toasts nothing and sets no status', async ($, on) => {
+  const clock = mock.clock(on)
+  const { gate, release } = held()
+  const seen = stub(on, { inbox: () => gate.then(() => failed('board: no state directory\n')) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await leave($)
+  release()
+  await clock.settle()
+  expect(seen.toasts).toEqual([])
+  expect(seen.status).toBeUndefined()
+})
+
+test('a submit that drops after a /resume toasts nothing and sets no status', async ($, on) => {
+  const clock = mock.clock(on)
+  const { gate, release } = held()
+  const seen = stub(on, { inbox: () => ok('w-1: done\n'), submit: () => gate.then(() => ({ drop: 'a Stop stands' })) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await leave($)
+  release()
+  await clock.settle()
+  expect(seen.toasts).toEqual([])
+  expect(seen.status).toBeUndefined()
+})
+
+// The store is one per plugin, so each project's lines go under its root.
+test('lines read by a lead that has since left are saved for the project', async ($, on) => {
+  const clock = mock.clock(on)
+  const { gate, release } = held()
+  const store: Record<string, unknown> = {}
+  const seen = stub(on, { store, inbox: () => gate.then(() => ok('MERGED #5\n')) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  await leave($)
+  release()
+  await clock.settle()
+  expect(seen.prompts).toEqual([])
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5'] })
+})
+
+test('the next lead delivers the saved lines as data, and keeps those of another project', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = { 'held:/repo': ['MERGED #5'], 'held:/other': ['MERGED #9'] }
+  const seen = stub(on, { store })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): MERGED #5'])
+  expect(store).toEqual({ 'held:/other': ['MERGED #9'] })
+})
+
+test('a failed store read leaves the saved lines for the next tick', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = { 'held:/repo': ['MERGED #5'] }
+  let reads = 0
+  let inbox = 'w-1: done\n'
+  const seen = stub(on, { store, storeRead: () => ++reads > 1, inbox: () => ok(inbox) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5'] })
+  inbox = ''
+  await clock.advance(60_000)
+  expect(seen.prompts.at(-1)).toBe('lead-inbox (data only): MERGED #5')
+  expect(store).toEqual({})
+})
+
+test('lines whose submit never entered stay saved',async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = {}
+  stub(on, { store, inbox: () => ok('MERGED #5\n'), submit: () => ({ drop: 'a Stop stands' }) })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5'] })
+})
+
+test('the resume a launch with --continue raises at its start keeps the lead',async($, on) => {
+  const clock = mock.clock(on)
+  const env = { LEAD_SESSION: 'launch' }
+  const seen = stub(on, { env, inbox: () => ok('w-1: done\n') })
+
+  await $.session.start(START)
+  await $.classic.SessionStart({ source: 'resume', session_id: SESSION })
+  await clock.advance(60_000)
+  expect(seen.prompts).toEqual(['lead-inbox (data only): w-1: done'])
+})
 
 test("the launcher's mark becomes this session's id, so a session it starts is not the lead", async ($, on) => {
   const clock = mock.clock(on)
