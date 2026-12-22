@@ -80,6 +80,7 @@ describe("the record of a round's tiers and adjudicator calls", () => {
       assistant(agentCall("toolu_1")),
       assistant(agentCall("toolu_2"), "toolu_reviewer"),
       assistant(agentCall("toolu_3", "review:review-validator")),
+      assistant({ ...agentCall("toolu_4"), name: "Skill" }),
       result,
     ];
     expect(record(messages).adjudicator_calls).toBe(1);
