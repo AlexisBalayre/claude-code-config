@@ -3,6 +3,7 @@ use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
+use crate::worker_sign;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
 use regex_lite::Regex;
@@ -837,6 +838,11 @@ pub fn run(args: &[String]) {
     };
     // Before anything is created too.
     let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
+    if let Some(warning) = worker_sign::check(&main, &config, agent.is_some(), &denied_reads)
+        .unwrap_or_else(|error| refuse(&error))
+    {
+        eprintln!("worker-launch: {warning}");
+    }
     // Before anything is created: a worktree or a queue line must not outlive a refusal.
     // Empty keeps the worker with no server. A path is resolved from the main checkout, and a
     // missing file stops the launch: falling back to no server would hide the mistake. The file
