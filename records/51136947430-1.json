@@ -1,0 +1,193 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-22T18:34:36.345Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51136947430",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51136947430",
+  "actor": "AlexisBalayre",
+  "commit_sha": "00db839ca9d1f308b1d891b06a173bc33c883421",
+  "source": "pr",
+  "pr_number": 520,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff: the floor puts correctness on opus at high, and the depth lens applies because the change is over 100 lines."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Test-covered source changed in a fix PR, so the manifest default of sonnet at medium applies."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The change touches docs, the README and code that the written conventions govern."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review that added code, at about 165 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #502 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One important finding in test coverage, not a risky trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "127",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-adequacy-dedupe-unpinned",
+      "description": "Test adequacy: the dedupe by comment_id (`new Map(listed.map(...))`) is not pinned. The mutant `const marked = listed;` has no visible effect in any test I traced.",
+      "body": "**Test adequacy gap.** A PR's own comment appears in both listings whenever it is among the newest 3000, which is every short-history test. Without the dedupe, `candidates` holds it twice, so GraphQL is asked for the same node twice and `found` and `ruled` hold it twice. No assertion notices: `countedIds`, the verdict and `held` are all Set-based, and the only GraphQL assertions check absence. The long-history tests keep the own comment outside the newest window on purpose, so none covers the overlap.\n\nAdd a test that a comment both listings return is asked about once, for example by counting the ids in the `api graphql` call.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/00db839ca9d1f308b1d891b06a173bc33c883421/tools/review/src/dislikes.utils.ts#L127",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "106",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "truncated-notice-at-exact-bound",
+      "description": "`truncated` is set whenever page 30 comes back full, so a repository with exactly 3000 review comments gets the 'older ones suppress nothing' notice though nothing older exists; the doc comment already declares this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/dislikes.test.ts",
+      "line": "469",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "The test \"reads every page of the PR's own comments\" duplicates \"rules by the PR's own comment older than the bound\": the stub's `--paginate` branch returns the whole listing, so the 100 filler comments add no coverage (about -6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/dislikes.test.ts",
+      "line": "476",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "The test \"rules by another PR's comment among the newest\" is covered by \"...on the last page read\" and \"reads a short history in one page\"; only the notice assertion is new, and \"stops after 30 pages\" already makes it (about -5 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/dislikes.test.ts",
+      "line": "119",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "dead-stub-branch",
+      "description": "The `pulls/1/comments` stub has a dead non-paginate arm (`slice='.[:100]'`) and the `pulls/comments` stub has dead defaults (`order=.`, `size=30`), since the source always passes `--paginate` and the sort and per_page query.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/dislikes.test.ts",
+      "line": "98",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "scope-creep",
+      "description": "The `conversation` stub plumbing and the \"conversation past the default output buffer\" test cover the `maxBuffer` behaviour, which this PR only re-comments and does not change (about -14 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "104",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Test adequacy: the `truncated` flag at the exact bound is untested. The mutant `return { lines, truncated: Number(length) === PAGE_SIZE }` after the loop, or a change that returns `truncated: false` at page 30, would still pass the 3000-comment boundary test.",
+      "refutation": "The first mutant is equivalent to the current code, since the post-loop return is reached only after every page was full, so it is no test gap. The second mutant is caught by the existing 3001-comment test, which asserts the notice, and by \"rules by another PR's comment among the newest\". \"reads a short history in one page\" pins `truncated: false` on a short page."
+    }
+  ],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "no adjudicator call returned before consolidating 2 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8867073999999999,
+  "duration_ms": 98501,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 8675,
+    "cache_read": 336219,
+    "cache_creation": 47409,
+    "total": 392317
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 60,
+      "output": 20992,
+      "cache_read": 633396,
+      "cache_creation": 135993,
+      "cost_usd": 0.6844755999999999
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 12,
+      "output": 3918,
+      "cache_read": 86794,
+      "cache_creation": 21293,
+      "cost_usd": 0.20223180000000002
+    }
+  ],
+  "permission_denials": []
+}
