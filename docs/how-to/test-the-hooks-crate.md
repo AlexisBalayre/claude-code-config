@@ -23,7 +23,7 @@ A local tool, not a CI gate. Run it on the file you changed.
 
    `.cargo/mutants.toml` selects nextest. By default cargo-mutants copies only the crate
    directory, which breaks any test that reads a file outside it (`src/push_gate.rs` reads
-   `CARGO_MANIFEST_DIR/../../.claude/settings.json`), so the run mutates the real tree in place and restores it. Do not
+   the `guards` plugin's `hooks/hooks.json`), so the run mutates the real tree in place and restores it. Do not
    edit sources while it runs, and check `git diff` after a run you interrupted: it can leave a
    mutant behind. `-o <dir>` keeps its output out of the tree.
 

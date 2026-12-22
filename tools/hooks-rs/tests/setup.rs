@@ -518,17 +518,61 @@ fn prints_the_claude_md_excludes_line_until_the_local_settings_hold_it() {
 }
 
 /// Logs each call: the real claude would install on the machine running the tests. It refuses a
-/// second add and keeps the first ref, which `$T/at` holds.
+/// second add of a marketplace and keeps the first ref, which `$T/at` holds for Matt Pocock's and
+/// `$T/own` for this one.
 const CLAUDE: &str = r##"#!/bin/sh
 echo "$*" >>"$T/claude.log"
 case "$*" in
   "plugin marketplace add "*)
-    [ ! -e "$T/at" ] || exit 1
-    echo "${4##*#}" >"$T/at" ;;
+    case $4 in mattpocock/*) at=$T/at ;; *) at=$T/own ;; esac
+    [ ! -e "$at" ] || exit 1
+    echo "${4##*#}" >"$at" ;;
   "plugin marketplace list --json")
-    printf '[\n  {\n    "name": "other",\n    "ref": "v1.3.2"\n  },\n  {\n    "name": "mattpocock",\n    "ref": "%s"\n  }\n]\n' "$(cat "$T/at")" ;;
+    printf '[\n  {\n    "name": "other",\n    "ref": "v1.3.2"\n  },\n  {\n    "name": "mattpocock",\n    "ref": "%s"\n  },\n  {\n    "name": "claude-code-config",\n    "ref": "%s"\n  }\n]\n' "$(cat "$T/at" 2>/dev/null)" "$(cat "$T/own" 2>/dev/null)" ;;
 esac
 "##;
+
+#[test]
+fn installs_a_pinned_set_only_from_this_marketplace_at_its_tag() {
+    for (own, code) in [(None, 0), (Some("core--v1.0.0"), 1)] {
+        let repo = Repo::new(&format!("setup-plugins-own-{code}"), Some(0));
+        executable(&repo.path("bin/claude"), CLAUDE);
+        if let Some(own) = own {
+            write(&repo.path("own"), own);
+        }
+        // The source on one line with the tag first, and a second marketplace after it.
+        write(
+            &repo.path("repo/.claude/settings.json"),
+            r#"{ "extraKnownMarketplaces": {
+  "claude-code-config": {
+    "source": { "ref": "core--v1.2.1", "source": "github", "repo": "AlexisBalayre/claude-code-config" }
+  },
+  "mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills", "ref": "v1.3.2" } }
+  },
+  "enabledPlugins": { "core@claude-code-config": true } }
+"#,
+        );
+        let out = run(repo.command("fail", "fail").arg("--plugins"), "");
+        assert_eq!(out.code, code, "{}", out.text());
+        let log = fs::read_to_string(repo.path("claude.log")).expect("read the calls");
+        assert!(
+            log.contains("plugin marketplace add AlexisBalayre/claude-code-config#core--v1.2.1\n"),
+            "{log}"
+        );
+        assert_eq!(
+            log.contains("plugin install core@claude-code-config --scope project\n"),
+            code == 0,
+            "{log}"
+        );
+        assert!(!log.contains("--marketplace"), "{log}");
+        assert_eq!(
+            out.stderr.contains("not registered at core--v1.2.1"),
+            code == 1,
+            "{}",
+            out.text()
+        );
+    }
+}
 
 #[test]
 fn installs_only_from_a_marketplace_registered_at_the_pinned_tag() {

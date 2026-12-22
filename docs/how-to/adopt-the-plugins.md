@@ -12,6 +12,27 @@ Install lines, project scope, updates and pinning: [README, "Updates and pinning
 
 Creates: `.claude/settings.json` entries (`extraKnownMarketplaces`, `enabledPlugins`), written by `claude plugin install --scope project`.
 
+### Pin the marketplace to a plugin tag
+
+A plugin release is a tag `<plugin>--vX.Y.Z` on the commit of `main` that raised that plugin's version ([ADR 0004](../adr/0004-a-project-is-a-layer-and-releases-are-tagged.md)). The repository's Tags page lists them, newest first. A pin is on the marketplace, so one tag fixes every plugin at that commit: the newest tag holds every release before it.
+
+To pin, add the marketplace at the tag before the first install:
+
+```bash
+claude plugin marketplace add AlexisBalayre/claude-code-config#core--v1.2.1
+claude plugin marketplace list --json
+```
+
+The second command must show the tag as that marketplace's `ref`. A marketplace you already added keeps its ref: run `claude plugin marketplace remove claude-code-config`, undo what that changed in `.claude/settings.json`, then add it at the tag and install the plugins again. Commit the `ref` under `extraKnownMarketplaces`, so that every clone takes the same release:
+
+```json
+"claude-code-config": {
+  "source": { "source": "github", "repo": "AlexisBalayre/claude-code-config", "ref": "core--v1.2.1" }
+}
+```
+
+`bash setup.sh --plugins` reads that `ref`: it adds the marketplace at the tag before it installs, and stops when the machine has the marketplace at another ref.
+
 ### The `guards` binary
 
 Until `.claude/bin/claude-hooks` is there, the hooks that block (git, push, frozen and generated paths, file names) refuse every call, including those you make in steps 2 to 7. So if you installed `guards`, install the binary before you use Claude Code in the project, but after step 2: the script hashes the `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` lines of `.claude/project.env` into the git hooks, which refuse to run once those lines change, so copy and fill that file first, in your editor. Then run the plugin's setup script in a plain terminal, not through a session's Bash tool, from the git root:
@@ -204,9 +225,17 @@ Install `guards` at project scope only, and keep the binary out of git (add `.cl
 
 Creates: the `permissions.deny` entries, the `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands` keys and the `sandbox.filesystem.denyWrite` entries in `.claude/settings.json` (written), and the `.gitignore` line (written).
 
-## 7. What stays with you
+## 7. What stays in your project
 
-These are never installed by a plugin; set them up yourself if you want them: other workflows, permissions, the sandbox, `env`, `statusLine` and the rest of `.claude/rules/`.
+No plugin installs these, and no plugin update changes them:
+
+- `.claude/settings.json`: permissions, the sandbox, `env`, `statusLine`, the marketplaces and `enabledPlugins`.
+- `.claude/project.env`: your commands, paths and trunk.
+- `docs/conventions/` and its links in `.claude/rules/`.
+- Workflows and git hooks.
+- Your own skills, agents and hooks, and `.claude/review-manifest.md`, `.claude/spot-checks.tsv` and `.claude/worker/` when you have them.
+
+Why each is there: [The `.claude/` directory](../explanation/claude-directory.md).
 
 ## Check the guide against the workflow
 

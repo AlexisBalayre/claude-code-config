@@ -118,11 +118,13 @@ fn a_clean_merge_keeps_local_edits_and_names_the_new_tag() {
 
 /// The binary reads the worker templates and the lead's board at their template path, ahead of the
 /// vendored copy, so a sync must update the root copy that lookup prefers, not only `vendor/`.
+/// The architecture page is linked by its template path, so it keeps it too.
 #[test]
 fn a_sync_updates_the_root_copy_of_the_worker_templates_and_the_board_in_place() {
     let files = [
         ("plugins/guards/worker/worker-prompt.md", "old\n"),
         ("plugins/lead-board/README.md", "old\n"),
+        ("docs/explanation/claude-directory.md", "old\n"),
         ("plugins/core/README.md", "old\n"),
     ];
     let repo = fixture("sync-plugin-homes", &files);
@@ -137,6 +139,7 @@ fn a_sync_updates_the_root_copy_of_the_worker_templates_and_the_board_in_place()
     for path in [
         "plugins/guards/worker/worker-prompt.md",
         "plugins/lead-board/README.md",
+        "docs/explanation/claude-directory.md",
     ] {
         assert_eq!(repo.read(path).as_deref(), Some("new\n"), "{path}");
         let vendored = format!("vendor/claude-code-config/{path}");
