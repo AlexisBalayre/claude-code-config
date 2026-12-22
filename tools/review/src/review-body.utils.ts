@@ -1,5 +1,11 @@
 import { lineRanges } from "./owner-cut.utils";
-import { type Finding, REVIEWER_AREAS, type RefutedFinding, type ReviewSummary } from "./review-metrics.schemas";
+import {
+  type Finding,
+  REVIEWER_AREAS,
+  type RefutedFinding,
+  type ReviewSummary,
+  type SuppressedFinding,
+} from "./review-metrics.schemas";
 
 /**
  * Renders what the poster submits: the review body, and the line comment for
@@ -77,7 +83,8 @@ function inertFences(markdown: string): string {
 export function commentBody(finding: Finding, relocatedFrom: number | null): string {
   const parts: string[] = [];
   if (relocatedFrom !== null) parts.push(inertFences(`Re: \`${finding.file}:${relocatedFrom}\``), "");
-  parts.push(inertFences(finding.body ?? finding.description));
+  // A comment that opens with a hidden line is read as the poster's own marker.
+  parts.push(inertFences(finding.body ?? finding.description).replace(/^(\s*)<!--/, "$1<!\u200b--"));
   if (finding.suggestion !== null) {
     // Longer than any backtick run in the suggestion, so its code can never
     // close the fence early; a committable one is posted exactly as written.
@@ -161,13 +168,21 @@ export function outcomeDescription(importants: number): string {
   return importants > 0 ? `${importants} important finding(s)` : "no blocking issues";
 }
 
+function placedLine({ file, line, description }: SuppressedFinding): string {
+  const location = file ? `\`${file}${line ? `:${line}` : ""}\`` : "location unrecorded";
+  return `- ${location}${description ? `: ${description}` : ""}`;
+}
+
 function openPriorLines(open: ReviewSummary["prior_importants"]): string[] {
   if (open.length === 0) return [];
-  const locations = open.map((prior) => {
-    const location = prior.file ? `\`${prior.file}${prior.line ? `:${prior.line}` : ""}\`` : "location unrecorded";
-    return `- ${location}${prior.description ? `: ${prior.description}` : ""}`;
-  });
-  return [`${plural(open.length, "earlier important finding")} still open:`, "", ...locations];
+  return [`${plural(open.length, "earlier important finding")} still open:`, "", ...open.map(placedLine)];
+}
+
+/** Shown so a 👎 that silenced a real finding is catchable. */
+export function suppressedSection(suppressed: SuppressedFinding[]): string[] {
+  if (suppressed.length === 0) return [];
+  const label = `${plural(suppressed.length, "finding")} ruled a false positive by 👎`;
+  return detailsBlock(label, suppressed.map(placedLine));
 }
 
 /** `noVerdict` is `noVerdictReason`'s answer for the round: the one rule for whether this body may read as a review. */

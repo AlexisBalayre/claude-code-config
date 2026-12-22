@@ -24,6 +24,21 @@ export function commentableLines(diff: string): number[] {
   return lines;
 }
 
+/** The text of right-side line `line` in a `--unified=0` diff, "" when the diff does not add it. */
+export function addedLine(diff: string, line: number): string {
+  let at = 0;
+  for (const row of diff.split("\n")) {
+    const header = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row);
+    if (header) at = Number(header[1]);
+    // Past the first hunk header, so the `+++` of the file header is not a line.
+    else if (at > 0 && row.startsWith("+")) {
+      if (at === line) return row.slice(1);
+      at += 1;
+    }
+  }
+  return "";
+}
+
 /**
  * The line the comment actually attaches to. GitHub rejects a position outside
  * the diff, so a finding whose true line was never changed is pulled to the

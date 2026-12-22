@@ -1,7 +1,8 @@
 use crate::common::{admin_dir, agent_work, git, Config};
 use crate::pinned::{self, Merge, Pinned};
 use crate::ready_check::{
-    clean, evaluate, gh_json, head_state, sha7, small_skip_set, waived_branches, PR_FIELDS,
+    clean, dislike_logins, evaluate, gh_json, head_state, sha7, small_skip_set, waived_branches,
+    PR_FIELDS,
 };
 use crate::worker_permission::fresh;
 use crate::worker_tree;
@@ -202,6 +203,8 @@ struct Board {
     waived: Vec<String>,
     /// `small_skip_set`, read once, for the first PR that asks.
     small_skip: OnceLock<bool>,
+    /// `dislike_logins`, read once, for the first PR with a 👎 to judge.
+    dislike_logins: OnceLock<Vec<String>>,
 }
 
 impl Board {
@@ -229,9 +232,13 @@ impl Board {
         );
         let pr = &pr;
         let state_read = state.as_ref().unwrap_or(&Value::Null);
-        let report = evaluate(pr, state_read, &self.waived, &|| {
-            *self.small_skip.get_or_init(small_skip_set)
-        });
+        let report = evaluate(
+            pr,
+            state_read,
+            &self.waived,
+            &|| *self.small_skip.get_or_init(small_skip_set),
+            &|| self.dislike_logins.get_or_init(dislike_logins).clone(),
+        );
         let failing: Vec<&str> = report
             .rows
             .iter()
@@ -640,6 +647,7 @@ pub fn run(args: &[String]) {
         statuses: Statuses::read(&work.join("handoffs")),
         waived: waived_branches(),
         small_skip: OnceLock::new(),
+        dislike_logins: OnceLock::new(),
     };
 
     // A row waits on a gh read above all, so each batch of PRs is read at once.

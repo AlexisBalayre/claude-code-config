@@ -98,6 +98,8 @@ const refutedFindingSchema = findingSchema.omit({ body: true, suggestion: true, 
   refutation: z.string().describe("Why validation refuted the finding, grounded in the code."),
 });
 
+const suppressedFindingSchema = priorImportantSchema.pick({ file: true, line: true, description: true });
+
 const processIssueSchema = z.object({
   component: processComponentSchema.describe(
     "The pipeline part that misbehaved; platform covers failures outside any agent.",
@@ -203,6 +205,12 @@ export const metricsRecordSchema = z.object({
   prior_importants: z.array(priorImportantSchema).nullable(),
   findings: z.array(findingSchema).nullable(),
   refuted_findings: z.array(refutedFindingSchema).nullable(),
+  suppressed_findings: z
+    .array(suppressedFindingSchema)
+    .nullable()
+    .describe(
+      "Importants a listed login's 👎 had ruled false positives, so this round took them out of findings and prior_importants; null when it took none.",
+    ),
   process_issues: z.array(processIssueSchema).nullable(),
   comments_posted_actual: z
     .number()
@@ -241,6 +249,10 @@ export const postedRecordSchema = z.object({
   comments_posted: z.number().int(),
   // With the owner's cuts carried: the record takes it over the model's list.
   prior_importants: z.array(priorImportantSchema).optional(),
+  // Only with REVIEW_DISLIKE_LOGINS set: the findings as posted, duplicates merged, so a
+  // duplicate worded otherwise is not carried into the next round, and those a 👎 took out.
+  findings: z.array(findingSchema).optional(),
+  suppressed_findings: z.array(suppressedFindingSchema).optional(),
 });
 
 export type ReviewerArea = z.infer<typeof reviewerAreaSchema>;
@@ -248,6 +260,7 @@ export type ReviewDepth = (typeof REVIEW_DEPTHS)[number];
 export type Finding = z.infer<typeof findingSchema>;
 export type RefutedFinding = z.infer<typeof refutedFindingSchema>;
 export type ReviewSummary = z.infer<typeof reviewSummarySchema>;
+export type SuppressedFinding = z.infer<typeof suppressedFindingSchema>;
 export type ProcessIssue = z.infer<typeof processIssueSchema>;
 export type MetricsRecord = z.infer<typeof metricsRecordSchema>;
 export type Tokens = z.infer<typeof tokensSchema>;

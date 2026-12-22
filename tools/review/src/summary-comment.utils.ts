@@ -39,10 +39,16 @@ function previousRound(body: string): number {
   }
 }
 
+// The poster writes a counted line only in a full round's own block. Copied into a later round,
+// one would read as the bot's own whoever edited it in between, so none is carried over.
 function fullPass(body: string): string[] {
   const start = body.indexOf(FULL_OPEN);
   const end = body.indexOf(FULL_CLOSE, start);
-  return start === -1 || end === -1 ? [] : [body.slice(start, end + FULL_CLOSE.length)];
+  if (start === -1 || end === -1) return [];
+  return body
+    .slice(start, end + FULL_CLOSE.length)
+    .split("\n")
+    .filter((line) => !line.includes("<!-- review-counted:"));
 }
 
 export interface Round {
@@ -56,6 +62,8 @@ export interface Round {
    * round without one), which leaves the last full verdict in place.
    */
   notFull: "partial" | "no verdict" | null;
+  /** The hidden line of a full verdict: see `countedLine`. */
+  counted?: string;
 }
 
 export function summaryBody(previous: string | null, round: Round): string {
@@ -77,6 +85,6 @@ export function summaryBody(previous: string | null, round: Round): string {
     "",
     ...(round.notFull
       ? [`### Latest pass (${round.notFull})`, "", ...block, "", ...fullPass(previous ?? "")]
-      : [FULL_OPEN, ...block, FULL_CLOSE]),
+      : [FULL_OPEN, ...block, ...(round.counted ? [round.counted] : []), FULL_CLOSE]),
   ].join("\n");
 }

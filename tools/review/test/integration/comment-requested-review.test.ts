@@ -194,6 +194,19 @@ describe("an earlier important a round left unresolved", () => {
   });
 });
 
+describe("the findings the poster hands to the record", () => {
+  it("are recorded as posted, with the ones it suppressed", () => {
+    const posted = join(mkdtempSync(join(tmpdir(), "review-posted-")), "posted.json");
+    const suppressed_findings = [{ file: "a.ts", line: "2", description: "ruled" }];
+    writeFileSync(posted, JSON.stringify({ comments_posted: 0, findings: [], suppressed_findings }));
+    const { record } = runScript("review-metrics.script.ts", {
+      REVIEW_VERDICT_FILE: verdictFile(verdict([IMPORTANT])),
+      REVIEW_POSTED_INPUT: posted,
+    });
+    expect(JSON.parse(record)).toMatchObject({ findings: [], suppressed_findings });
+  });
+});
+
 describe("an owner cut, across later rounds", () => {
   const cut = { file: "src/a.ts", line: "10", description: "cut to #400", status: "resolved", resolution: "cut" };
   // Composed, so no file holds a marker line a worker could not have written.
