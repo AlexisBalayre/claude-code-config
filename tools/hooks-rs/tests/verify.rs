@@ -357,11 +357,11 @@ fn the_hooks_workflow_leaves_the_guards_pages_out() {
     ));
 }
 
-// The crate's tests run setup.sh, read the settings, the shipped list, the move-to-the-plugins
-// page, the adopter guide, the README's Quickstart and the Hooks, review, PR size, Quality and
-// Template release workflows as they run, and compile in files of plugins/guards/worker/ and the
-// review package's kept-verdict line and summary comment, so a change to one of these alone can
-// turn them red.
+// The crate's tests run setup.sh, read the settings, the files tracked under .claude/, the shipped
+// list, the move-to-the-plugins page, the adopter guide, the README's Quickstart and the Hooks,
+// review, PR size, Quality, Template release and Plugin tag workflows as they run, and compile in
+// files of plugins/guards/worker/ and the review package's kept-verdict line and summary comment,
+// so a change to one of these alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
@@ -371,6 +371,8 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".claude-plugin/shipped.txt",
         "docs/how-to/move-to-the-plugins.md",
         ".claude/settings.json",
+        ".claude/agents/new.md",
+        ".github/workflows/plugin-tag.yml",
         "plugins/guards/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",
         ".github/workflows/claude-code-review.yml",
@@ -461,7 +463,7 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
     // Neighbours of the paths that do run them.
     repo.commit(&[
         ("docs/a.md", "text\n"),
-        (".claude/settings.json.orig", "{}\n"),
+        (".claude-other/settings.json", "{}\n"),
         ("plugins/guards/docs/commands/verify.md", "text\n"),
         (".github/workflows/other.yml", "on: push\n"),
     ]);

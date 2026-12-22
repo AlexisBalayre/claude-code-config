@@ -1,0 +1,72 @@
+name: Plugin tag
+
+# Tags one plugin's release, <plugin>--vX.Y.Z, on the trunk commit that last changed the version in
+# its plugin.json, so that a project can pin the marketplace to it. Only when someone runs this
+# workflow on the trunk.
+on:
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: Plugin to tag (a folder under plugins/)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the commit to tag can be old.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check
+        id: check
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+        run: |
+          # GIT_TRUNK of .claude/project.env; a workflow cannot read that file here.
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "ERROR: plugin releases are tagged from main, not $GITHUB_REF." >&2
+            exit 1
+          fi
+          manifest=plugins/$PLUGIN/.claude-plugin/plugin.json
+          if [[ ! $PLUGIN =~ ^[a-z][a-z-]*$ ]] || [ ! -f "$manifest" ]; then
+            echo "ERROR: '$PLUGIN' is no plugin under plugins/." >&2
+            exit 1
+          fi
+          version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$manifest")
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: $manifest has no X.Y.Z version." >&2
+            exit 1
+          fi
+          # --first-parent: the commit on main, not the branch commit that a merge brought.
+          sha=$(git log -1 --first-parent --format=%H -G'^ *"version":' -- "$manifest")
+          echo "$PLUGIN--v$version at $sha"
+          { echo "tag=$PLUGIN--v$version"; echo "sha=$sha"; } >>"$GITHUB_OUTPUT"
+
+  tag:
+    name: Tag
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The API refuses a tag that exists. No checkout: nothing of the repository runs with a
+      # token that writes to it.
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"

@@ -67,6 +67,7 @@ Present in one message: the detected stack, the proposed `.claude/project.env` v
 - `docs/explanation/security-model.md`: from the auth middleware, secret loading and input validation code. Mark unverified properties as open questions, never as guarantees.
 - `docs/glossary.md`: the 5-15 domain nouns that recur across modules, defined as the code uses them.
 - `docs/README.md`: list the area docs you created.
+- `.claude/review-manifest.md`, only when the automated PR review is wanted and the project has rules every CI reviewer must apply whatever files a change touches: a `# Review manifest` heading, then each rule as a short obligation, since each reviewer reads every line. State the security controls (each as the sanctioned form and what it replaces: the auth guard a sensitive route uses, the input schema every endpoint has, where secrets are read, what never reaches the logger) and what is not a finding here. The review reads the file from the default branch, so a rule applies once it merges.
 
 ## 7. Prune
 
@@ -75,9 +76,9 @@ Present a keep-or-delete table for each set below that the repository holds and 
 | Set | Delete when |
 | :-- | :---------- |
 | CI review pipeline: `.github/workflows/claude-code-review.yml`, `.github/workflows/review-retro.yml`, `tools/review/`, the `review` plugin (its `enabledPlugins` line in `.claude/settings.json`) | the repo is not on GitHub, or the user doesn't want automated PR review |
-| This template's own marketplace: `.claude-plugin/`, `plugins/core/` and `plugins/engineering/`, never the rest of `plugins/` | `.claude-plugin/marketplace.json` is present and named `claude-code-config`, as in a "Use this template" copy: the project installs these plugins from the `AlexisBalayre/claude-code-config` marketplace; rewrite the Plugins section of `.claude/README.md` to say so |
+| This template's own marketplace: `.claude-plugin/`, `plugins/core/` and `plugins/engineering/`, never the rest of `plugins/` | `.claude-plugin/marketplace.json` is present and named `claude-code-config`, as in a "Use this template" copy: the project installs these plugins from the `AlexisBalayre/claude-code-config` marketplace; rewrite the Plugins section of `docs/explanation/claude-directory.md` to say so |
 
-Then drop the matching keys from `.env.example` and update every catalog: the counts and trees in `.claude/README.md` and `README.md`.
+Then drop the matching keys from `.env.example` and update every catalog: the counts and trees in `docs/explanation/claude-directory.md` and `README.md`.
 
 ## 8. Verify
 

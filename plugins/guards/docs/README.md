@@ -28,8 +28,8 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 
 **Configure / disable:** an empty value in `project.env` turns its check off, and
 `"guards@claude-code-config": false` under `enabledPlugins` in `.claude/settings.json` turns every hook off,
-except in a worker: `worker-launch` still loads the main checkout's copy of the plugin. To add a hook, see
-[`.claude/README.md`](../../../.claude/README.md) ("New hook").
+except in a lead and its workers: `lead` and `worker-launch` still load the main checkout's copy of the
+plugin. To add a hook, see [The `.claude/` directory](../../../docs/explanation/claude-directory.md) ("New hook").
 
 **Source:** the binary is built from [`tools/hooks-rs`](../../../tools/hooks-rs). The git hooks
 `setup.sh` installs run its `pre-commit` and `pre-push` from the main checkout's copy, from a

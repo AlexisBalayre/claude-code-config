@@ -23,6 +23,102 @@ project's commands, conventions, architecture docs, and prunes what the project 
 
 ---
 
+## Quickstart
+
+1. **Copy the template into your repo.**
+   ```bash
+   git clone https://github.com/AlexisBalayre/claude-code-config.git
+   cd claude-code-config
+   cp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/
+   # the hooks crate builds its worker templates, and the lead finds its board, in these two plugins
+   mkdir -p ../your-repo/plugins && cp -R plugins/guards plugins/lead-board ../your-repo/plugins/
+   # optional: the CI review pipeline
+   cp -R .github tools ../your-repo/
+   ```
+   Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
+   it aside: the next step merges its content. The copy overwrites a `setup.sh` at its root, so
+   rename that one first. Then install the git hooks and fetch the `claude-hooks` binary the hooks run, for
+   Linux on x86_64 or aarch64, or macOS on Apple silicon or Intel:
+   ```bash
+   cd ../your-repo && bash setup.sh
+   ```
+   It also prints the `lead` and `workers` shell functions, which start a lead session and open the
+   workers' tmux session. `bash setup.sh --shortcuts` writes them to `.claude/bin/shortcuts.sh` and
+   adds one `source` line for that file, once, to your `~/.zshrc` (zsh) or to the startup file
+   bash reads (`~/.bashrc`; on macOS the first of `~/.bash_profile`, `~/.bash_login` and
+   `~/.profile` that exists, else `~/.bash_profile`); without the flag no startup file is touched. From the main checkout, while your `.claude/settings.local.json` lacks it, setup also prints the `claudeMdExcludes` line to add there (it writes nothing). On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
+   builds the binary with cargo, or prints the `cargo build` line when cargo is missing.
+2. **Install the plugins.** The copied `.claude/settings.json` names both marketplaces and enables
+   the set, but wires no hook: **until the plugins are installed, no guard runs.** Install them once
+   in each clone with `bash setup.sh --plugins`, from your repo's main checkout. It installs what
+   `.claude/settings.json` enables, at project scope; with the whole set, it runs:
+   ```bash
+   claude plugin marketplace add mattpocock/skills#v1.3.2
+   claude plugin install mattpocock-skills@mattpocock --scope project
+   claude plugin install core --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install review --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install guards --marketplace AlexisBalayre/claude-code-config --scope project
+   claude plugin install engineering --marketplace AlexisBalayre/claude-code-config --scope project
+   ```
+   A `mattpocock` marketplace you already have keeps its own ref, and the install takes that one.
+   By hand, check after the add that `claude plugin marketplace list --json` shows it at `v1.3.2`
+   (`setup.sh` checks this itself). If not, run `claude plugin marketplace remove mattpocock`, undo
+   what that changed in `.claude/settings.json`, and add it again.
+   - `mattpocock-skills`: [Matt Pocock's plugin](https://github.com/mattpocock/skills), his skills such as `tdd`, `diagnosing-bugs` and `grilling`, pinned to a tag. A new version arrives only when you move the tag. If you installed `pocock@claude-code-config`, uninstall it: the marketplace no longer lists it.
+   - `core`: setup, the PR and issue skills and the proactive review agents.
+   - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt` and `review-retro`, run by hand.
+   - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project, which step 1 installed, and refuse blocked calls until that binary is there, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
+   - `engineering`: `house-writing-rules`, on top of Matt Pocock's `writing-for-agents`.
+
+   The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Later changes to them reach your copy with [`claude-hooks template-sync`](docs/how-to/sync-template-releases.md), or, for a private fork or mirror, [`scripts/upstream-sync.sh`](docs/how-to/upstream-sync.md).
+
+   **Updates and pinning.** The copied `.claude/settings.json` holds both marketplaces and the set.
+   Add `"autoUpdate": true` there if you want this template's plugins to update by themselves:
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "claude-code-config": {
+         "source": { "source": "github", "repo": "AlexisBalayre/claude-code-config" },
+         "autoUpdate": true
+       },
+       "mattpocock": {
+         "source": { "source": "github", "repo": "mattpocock/skills", "ref": "v1.3.2" }
+       }
+     },
+     "enabledPlugins": {
+       "core@claude-code-config": true,
+       "review@claude-code-config": true,
+       "guards@claude-code-config": true,
+       "engineering@claude-code-config": true,
+       "mattpocock-skills@mattpocock": true
+     }
+   }
+   ```
+   Auto-update is off by default for third-party marketplaces and runs in interactive sessions
+   only. A merge to `main` is a release, so with it on you run new plugin code from `main`. To review
+   a release first, leave auto-update off, or pin the marketplace to a plugin tag, such as
+   `core--v1.2.1` (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`). The tag
+   fixes every plugin of the marketplace at that commit
+   ([which tag to pin](docs/how-to/adopt-the-plugins.md#pin-the-marketplace-to-a-plugin-tag)); the
+   `vX.Y.Z` and `template-vX.Y.Z` tags are not plugin releases. A headless `claude -p` run updates
+   explicitly, one plugin per call: `claude plugin update core@claude-code-config`.
+3. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
+   `/core:adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
+   every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule
+   loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
+   the skills and agents the project can't use (no database, no GitHub PR review...).
+   Re-run it whenever the project grows a new area. The git hooks pin `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` as step 1 found them, so run `bash setup.sh` again in that worktree before the first commit, and in the main checkout after the merge.
+4. **Opt into your tools.** Copy [`settings.local.json.example`](plugins/core/skills/adapt-to-project/settings.local.json.example)
+   from your clone of the template to your repo's `.claude/settings.local.json` (gitignored) and add
+   your personal permissions / MCP servers.
+5. **Personalize.** Copy `.env.example` to `.env` (gitignored) and fill in your
+   tracker's ticket prefix.
+
+Until `.claude/project.env` names a command, every hook no-ops, so nothing breaks before the
+project is adapted.
+
+---
+
 ## Why this one
 
 Most published Claude Code configs are a personal `CLAUDE.md` plus a pile of commands, shaped
@@ -53,7 +149,7 @@ around one stack. This one is built on three different bets:
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
 
 The full architecture — what loads when, the context budget, and how to extend each layer — is
-documented in **[`.claude/README.md`](.claude/README.md)**. For what each skill and agent does,
+documented in **[`docs/explanation/claude-directory.md`](docs/explanation/claude-directory.md)**. For what each skill and agent does,
 see the README of its plugin under **[`plugins/`](plugins/)**.
 
 ```
@@ -79,7 +175,7 @@ to read-only tools and a sandboxed shell, which is both the prompt-injection def
 delivery guarantee (a dead run still posts "not reviewed").
 The deterministic half lives in **[`tools/review/`](tools/review/)** (preflight, schema,
 poster, metrics — with the design and threat model in its README); each run's record is
-appended to a `ci/review-metrics` orphan branch that the `/review-retro` skill mines to
+appended to a `ci/review-metrics` orphan branch that the `/review:review-retro` skill mines to
 improve the pipeline itself, by hand or weekly from
 [`review-retro.yml`](.github/workflows/review-retro.yml), which only opens a PR.
 
@@ -157,100 +253,6 @@ hook blocks `checkout -b`/pushes on `main`, `.claude/bin/claude-hooks worktree-c
 up an isolated checkout under `.worktrees/`, the quality hook gates every response, and subagents can
 run in their own worktree. Read the full loop in **[`docs/workflow.md`](docs/workflow.md)**.
 
-## Quickstart
-
-1. **Copy the template into your repo.**
-   ```bash
-   git clone https://github.com/AlexisBalayre/claude-code-config.git
-   cd claude-code-config
-   cp -R .claude AGENTS.md CLAUDE.md docs setup.sh ../your-repo/
-   # the hooks crate builds its worker templates, and the lead finds its board, in these two plugins
-   mkdir -p ../your-repo/plugins && cp -R plugins/guards plugins/lead-board ../your-repo/plugins/
-   # optional: the CI review pipeline
-   cp -R .github tools ../your-repo/
-   ```
-   Merge `.gitignore` entries by hand. If the repo already has a `CLAUDE.md` or `AGENTS.md`, keep
-   it aside: the next step merges its content. The copy overwrites a `setup.sh` at its root, so
-   rename that one first. Then install the git hooks and fetch the `claude-hooks` binary the hooks run, for
-   Linux on x86_64 or aarch64, or macOS on Apple silicon or Intel:
-   ```bash
-   cd ../your-repo && bash setup.sh
-   ```
-   It also prints the `lead` and `workers` shell functions, which start a lead session and open the
-   workers' tmux session. `bash setup.sh --shortcuts` writes them to `.claude/bin/shortcuts.sh` and
-   adds one `source` line for that file, once, to your `~/.zshrc` (zsh) or to the startup file
-   bash reads (`~/.bashrc`; on macOS the first of `~/.bash_profile`, `~/.bash_login` and
-   `~/.profile` that exists, else `~/.bash_profile`); without the flag no startup file is touched. From the main checkout, while your `.claude/settings.local.json` lacks it, setup also prints the `claudeMdExcludes` line to add there (it writes nothing). On another platform, or when no release matches the checkout's `tools/hooks-rs`, it
-   builds the binary with cargo, or prints the `cargo build` line when cargo is missing.
-2. **Install the plugins.** The copied `.claude/settings.json` names both marketplaces and enables
-   the set, but wires no hook: **until the plugins are installed, no guard runs.** Install them once
-   in each clone with `bash setup.sh --plugins`, from your repo's main checkout. It installs what
-   `.claude/settings.json` enables, at project scope; with the whole set, it runs:
-   ```bash
-   claude plugin marketplace add mattpocock/skills#v1.3.2
-   claude plugin install mattpocock-skills@mattpocock --scope project
-   claude plugin install core --marketplace AlexisBalayre/claude-code-config --scope project
-   claude plugin install review --marketplace AlexisBalayre/claude-code-config --scope project
-   claude plugin install guards --marketplace AlexisBalayre/claude-code-config --scope project
-   claude plugin install engineering --marketplace AlexisBalayre/claude-code-config --scope project
-   ```
-   A `mattpocock` marketplace you already have keeps its own ref, and the install takes that one.
-   By hand, check after the add that `claude plugin marketplace list --json` shows it at `v1.3.2`
-   (`setup.sh` checks this itself). If not, run `claude plugin marketplace remove mattpocock`, undo
-   what that changed in `.claude/settings.json`, and add it again.
-   - `mattpocock-skills`: [Matt Pocock's plugin](https://github.com/mattpocock/skills), his skills such as `tdd`, `diagnosing-bugs` and `grilling`, pinned to a tag. A new version arrives only when you move the tag. If you installed `pocock@claude-code-config`, uninstall it: the marketplace no longer lists it.
-   - `core`: setup, the PR and issue skills and the proactive review agents.
-   - `review`: the `pr-ci-review` skill, seven reviewers and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt` and `review-retro`, run by hand.
-   - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project, which step 1 installed, and refuse blocked calls until that binary is there, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
-   - `engineering`: `house-writing-rules`, on top of Matt Pocock's `writing-for-agents`.
-
-   The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Later changes to them reach your copy with [`claude-hooks template-sync`](docs/how-to/sync-template-releases.md), or, for a private fork or mirror, [`scripts/upstream-sync.sh`](docs/how-to/upstream-sync.md).
-
-   **Updates and pinning.** The copied `.claude/settings.json` holds both marketplaces and the set.
-   Add `"autoUpdate": true` there if you want this template's plugins to update by themselves:
-   ```json
-   {
-     "extraKnownMarketplaces": {
-       "claude-code-config": {
-         "source": { "source": "github", "repo": "AlexisBalayre/claude-code-config" },
-         "autoUpdate": true
-       },
-       "mattpocock": {
-         "source": { "source": "github", "repo": "mattpocock/skills", "ref": "v1.3.2" }
-       }
-     },
-     "enabledPlugins": {
-       "core@claude-code-config": true,
-       "review@claude-code-config": true,
-       "guards@claude-code-config": true,
-       "engineering@claude-code-config": true,
-       "mattpocock-skills@mattpocock": true
-     }
-   }
-   ```
-   Auto-update is off by default for third-party marketplaces and runs in interactive sessions
-   only. A merge to `main` is a release, so with it on you run new plugin code from `main`. To review
-   a release first, leave auto-update off, or pin the marketplace to a tag
-   (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`). No tag carries the
-   plugins yet: the `vX.Y.Z` tags in this repository are `claude-hooks` binary releases and the
-   `template-vX.Y.Z` tags mark the files the plugins cannot carry, so a pin waits for the first
-   plugin tag. A headless `claude -p` run updates explicitly, one plugin per call:
-   `claude plugin update core@claude-code-config`.
-3. **Adapt it.** In a worktree of your repo (`.claude/bin/claude-hooks worktree-create adapt-claude-config`), run
-   `/core:adapt-to-project`. It surveys the codebase, confirms the detected stack with you, then fills
-   every `TODO(adapt)` slot: `.claude/project.env`, `AGENTS.md`, `docs/conventions/` plus one rule
-   loader per area, the architecture/security/glossary docs, and `CODEOWNERS`. It ends by pruning
-   the skills and agents the project can't use (no database, no GitHub PR review...).
-   Re-run it whenever the project grows a new area. The git hooks pin `LINT_CMD`, `INSTALL_CMD`, `DEPS_LOCKFILES` and `DEPS_DIRS` as step 1 found them, so run `bash setup.sh` again in that worktree before the first commit, and in the main checkout after the merge.
-4. **Opt into your tools.** Copy [`settings.local.json.example`](plugins/core/skills/adapt-to-project/settings.local.json.example)
-   from your clone of the template to your repo's `.claude/settings.local.json` (gitignored) and add
-   your personal permissions / MCP servers.
-5. **Personalize.** Copy `.env.example` to `.env` (gitignored) and fill in your
-   tracker's ticket prefix.
-
-Until `.claude/project.env` names a command, every hook no-ops, so nothing breaks before the
-project is adapted.
-
 ## Fine-tuning per project
 
 Everything project-specific lives in a few well-known places, so tuning is editing, not rewiring:
@@ -282,19 +284,18 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 ├── setup.sh                   # fetches .claude/bin/claude-hooks and installs the pre-commit and pre-push git hooks that run it (once per clone, again after a pull that changes tools/hooks-rs or .claude/template.lock; `--shortcuts` also installs the lead and workers shell functions, `--plugins` the enabled plugins)
 ├── scripts/
 │   └── upstream-sync.sh       # merges the template's main into a private fork or mirror, as a draft PR
-├── .claude/
-│   ├── README.md              # architecture deep-dive (start here)
+├── .claude/                   # only what a plugin cannot carry
 │   ├── settings.json          # permissions, sandbox, status line and the plugins to enable
 │   ├── project.env            # project profile read by hooks and scripts
-│   ├── rules/
+│   └── rules/                 # path-scoped links to docs/conventions/
 └── docs/
     ├── README.md              # Diátaxis index
     ├── glossary.md            # shared vocabulary
     ├── workflow.md            # the worktree-first loop
     ├── conventions/           # source of truth linked from rules/ (core, testing, + areas)
     ├── reference/             # architecture.md
-    ├── explanation/           # security-model.md, claude-code-practices.md
-    └── adr/                   # decision records (none shipped)
+    ├── explanation/           # claude-directory.md (the architecture), security-model.md, ...
+    └── adr/                   # decision records
 ```
 
 ## Make it yours
@@ -302,8 +303,8 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 - **New area or stack change?** Re-run `/core:adapt-to-project` with a focus, e.g.
   `/core:adapt-to-project the new mobile app`.
 - **Don't want a rule/skill/agent?** Delete the file. Each piece is independent.
-- **Add your own?** [`.claude/README.md`](.claude/README.md) has an "Adding new extensions"
-  recipe for every layer, and the `house-writing-rules` skill covers writing new skills.
+- **Add your own?** [`docs/explanation/claude-directory.md`](docs/explanation/claude-directory.md)
+  has an "Adding new extensions" recipe for every layer, and the `house-writing-rules` skill covers writing new skills.
 
 ## Acknowledgments & sources
 
