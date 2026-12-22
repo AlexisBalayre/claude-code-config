@@ -838,9 +838,17 @@ pub fn run(args: &[String]) {
     };
     // Before anything is created too.
     let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
-    if let Some(warning) = worker_sign::check(&main, &config, agent.is_some(), &denied_reads)
-        .unwrap_or_else(|error| refuse(&error))
-    {
+    let read = |file: &str, built_in: &str| {
+        template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
+    };
+    let settings = read(
+        "worker-settings.json",
+        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
+    );
+    let mut settings: Value = serde_json::from_str(&settings)
+        .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
+    let signing = worker_sign::check(&main, &config, &settings, agent.is_some(), &denied_reads);
+    if let Some(warning) = signing.unwrap_or_else(|error| refuse(&error)) {
         eprintln!("worker-launch: {warning}");
     }
     // Before anything is created: a worktree or a queue line must not outlive a refusal.
@@ -987,9 +995,6 @@ pub fn run(args: &[String]) {
         refuse(&format!("a {name} window is already open"))
     }
 
-    let read = |file: &str, built_in: &str| {
-        template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
-    };
     let prompt = read(
         "worker-prompt.md",
         include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-prompt.md")),
@@ -1007,13 +1012,6 @@ pub fn run(args: &[String]) {
             "worker-prompt.md holds {names}, which this binary cannot fill; run `bash setup.sh` to update the binary"
         ))
     }
-    let settings = read(
-        "worker-settings.json",
-        include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
-    );
-    let mut settings: Value = serde_json::from_str(&settings)
-        .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
-
     let trees = format!("{root}/.worktrees/");
     let mut siblings = worktrees(&main, &trees);
     siblings.sort();
