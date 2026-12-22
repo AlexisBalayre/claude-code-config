@@ -207,6 +207,7 @@ pub fn gates(
         "docs/how-to/use-the-ci-review.md",
         "plugins/review/skills/pr-ci-review/SKILL.md",
         "plugins/review/agents/review-validator.md",
+        "plugins/review/agents/review-adjudicator.md",
     ];
     if Path::new("tools/review/package.json").is_file() && changed(base, &read_by_tooling) {
         steps.extend(

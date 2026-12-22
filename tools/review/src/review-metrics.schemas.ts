@@ -185,11 +185,11 @@ export const metricsRecordSchema = z.object({
   reviewers_skipped: z.array(reviewerAreaSchema).describe("Derived: the reviewer areas absent from reviewers_spawned."),
   reviewer_tiers: z.array(reviewerTierSchema).nullable(),
   diff_type: diffTypeSchema.nullable().describe("The preflight's, not the model's echo; null when it could not size the diff."),
-  advisor_calls: z
+  adjudicator_calls: z
     .number()
     .int()
     .nullable()
-    .describe("The orchestrator's advisor calls, counted from the execution log; null without a readable one."),
+    .describe("The orchestrator's review-adjudicator calls, counted from the execution log; null without a readable one."),
   review_mode: reviewModeSchema,
   incremental_from_sha: z.string().nullable(),
   review_depth: z

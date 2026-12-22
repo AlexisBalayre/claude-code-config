@@ -222,8 +222,8 @@ the request, so `@claude review, thanks` is a plain review.
 | `@claude review deep` | every area the change touches; two `correctness` and two `security` instances; `simplicity` on Opus; the orchestrator at high effort |
 | `@claude review security qa` | only the named areas (`correctness`, `security`, `qa`, `perf`, `quality`, `simplicity`) |
 
-**Models and limits.** The orchestrator runs Sonnet with an Opus advisor, which it calls once before
-consolidating when a reviewer reports an important finding or two disagree. It picks each reviewer's
+**Models and limits.** The orchestrator runs on Sonnet and asks an Opus subagent once, before
+consolidating, when a reviewer reports an important finding or two disagree. It picks each reviewer's
 model and effort from the diff. Unless the diff is docs-only or tests-only, `security` runs on Opus
 at high effort and `correctness` on Opus at medium or high. Each area gets one instance;
 `correctness` and `security` get a second past about 800 changed lines or 15 files. A docs-only or

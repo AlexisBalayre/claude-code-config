@@ -336,29 +336,18 @@ pub(crate) fn passed(args: &[String], flag: &str) -> bool {
         .any(|arg| arg == flag || arg.starts_with(&joined))
 }
 
-/// The `--advisor` and `--model` arguments a launch adds from `config`'s `(key, default)` pairs:
-/// none when `args` pass `--model`, and no advisor when they pass one or it is `off` or the
-/// model itself.
-// An advisor must be at least as capable as the model it advises, so a model the caller picked
-// gets none.
+/// The `--model` argument a launch adds from `config`'s `key`, or `default`: none when `args`
+/// pass one.
 pub(crate) fn model_args(
     config: &Config,
     args: &[String],
-    model: (&str, &str),
-    advisor: (&str, &str),
+    key: &str,
+    default: &str,
 ) -> Vec<String> {
-    let mut added = Vec::new();
-    if !passed(args, "--model") {
-        let (model, advisor) = (
-            or_default(config, model.0, model.1),
-            or_default(config, advisor.0, advisor.1),
-        );
-        if !passed(args, "--advisor") && advisor != "off" && advisor != model {
-            added.extend(["--advisor".to_owned(), advisor]);
-        }
-        added.extend(["--model".to_owned(), model]);
+    if passed(args, "--model") {
+        return Vec::new();
     }
-    added
+    vec!["--model".to_owned(), or_default(config, key, default)]
 }
 
 fn extend<T: Into<Value>>(settings: &mut Value, path: &[&str], items: Vec<T>) {
@@ -1373,14 +1362,9 @@ pub fn run(args: &[String]) {
             .replace("@REPO@", &repo),
     );
 
-    // The cheap tier with a stronger advisor for the hard calls, unless the lead names a model:
-    // most tickets need no more.
-    let model = model_args(
-        &config,
-        &extra,
-        ("WORKER_MODEL", "sonnet"),
-        ("WORKER_ADVISOR", "opus"),
-    );
+    // The cheap tier unless the lead names a model: most tickets need no more, and the worker
+    // prompt sends the hard calls to a stronger subagent.
+    let model = model_args(&config, &extra, "WORKER_MODEL", "sonnet");
     // The local review's agents live in the review plugin, the worker's own skills
     // (address-review-comments, pr-description, resolve-merge-conflicts) in core and
     // the house writing rules in engineering. A worker loads them from the main checkout;

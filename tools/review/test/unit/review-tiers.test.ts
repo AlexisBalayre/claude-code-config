@@ -8,10 +8,16 @@ const workflow = read(".github/workflows/claude-code-review.yml");
 const skill = read("plugins/review/skills/pr-ci-review/SKILL.md");
 
 describe("the orchestrator's model", () => {
-  it("is Sonnet with an Opus advisor, at high effort on a deep request only", () => {
+  it("is Sonnet, at high effort on a deep request only", () => {
     expect(workflow).toContain('--model "claude-sonnet-5-5"');
-    expect(workflow).toContain('--advisor "claude-opus-5-5"');
     expect(workflow).toContain("--effort ${{ needs.review-gate.outputs.depth == 'deep' && 'high' || 'medium' }}");
+  });
+
+  it("asks an Opus adjudicator for its second opinion, and no run takes an advisor", () => {
+    expect(read("plugins/review/agents/review-adjudicator.md")).toMatch(/^model: opus\neffort: medium$/m);
+    expect(skill).toContain("Call `review:review-adjudicator` before you consolidate when a reviewer returned an `important`, or two reviewers disagree");
+    expect(workflow).not.toContain("--advisor");
+    expect(read("tools/review/src/review-eval.script.ts")).not.toContain("--advisor");
   });
 
   it("gets the preflight's diff type, as the metrics step does", () => {
