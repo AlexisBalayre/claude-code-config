@@ -1,0 +1,256 @@
+{
+  "schema_version": 11,
+  "timestamp": "2026-12-22T11:57:58.320Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51049869632",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51049869632",
+  "actor": "AlexisBalayre",
+  "commit_sha": "9025abff9ecc78076f73e9dbaa7981023adbb449",
+  "source": "pr",
+  "pr_number": 510,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor; launcher logic and settings semantics, depth lens"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "301 test lines added; fix PR so test adequacy gaps are important"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "doc prose and conventions audit"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "504 changed lines, under the 1000-line opus gate"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "small ticket with three Done items"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "three test-adequacy importants, no risky code"
+    }
+  ],
+  "diff_type": "mixed",
+  "advisor_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "86-90",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-git-config-skip",
+      "description": "The skip for a settings-file `env` key named GIT_CONFIG* has no test: deleting the clause leaves the suite green.",
+      "body": "The `GIT_CONFIG*` skip in `unseen` is a documented branch (\"checks nothing ... with a `GIT_CONFIG*` variable set\"), but no test in `tools/hooks-rs/tests/worker_launch.rs` sets an `env.GIT_CONFIG_*` key in any settings file. Deleting the clause would make a worker whose settings set `GIT_CONFIG_GLOBAL` get checked, and possibly refused, against a config the launcher cannot see. The suite would still pass.\n\nAdd a case through `launched_with_settings` (or a sibling) that puts `{\"env\": {\"GIT_CONFIG_GLOBAL\": \"/x\"}}` at the top level of the template, with the hidden `.ssh` key and no agent, and assert it launches.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9025abff9ecc78076f73e9dbaa7981023adbb449/tools/hooks-rs/src/worker_sign.rs#L86-L90",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "108-110",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-allow-all-unix-sockets",
+      "description": "The `allowAllUnixSockets` clause that counts as an agent has no test: only `allowUnixSockets` is exercised.",
+      "body": "The `/sandbox/network/allowAllUnixSockets` clause sets `agent`, but `the_templates_sandbox_keys_count` exercises only `allowUnixSockets` (`sign-t-sock`). Deleting this clause leaves `sign-t-sock` green, because the other branch still sets `agent`. A worker that reaches every socket would then be falsely refused.\n\nAdd `launched_with_settings(\"sign-t-allsock\", template, json!({\"network\": {\"allowAllUnixSockets\": true}}), true)` to that test.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9025abff9ecc78076f73e9dbaa7981023adbb449/tools/hooks-rs/src/worker_sign.rs#L108-L110",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "16-18",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-settings-sources",
+      "description": "The main checkout's `.claude/settings.json` and `settings.local.json` are never tested as sources, and the user's file is tested only for `excludedCommands`.",
+      "body": "`settings_files` reads four sources, and the docs promise them. The tests write only the template and `home/.claude/settings.json`, and the latter only for `excludedCommands` (`sign-u`). Dropping `main/.claude/settings.json` or `main/.claude/settings.local.json` from the list leaves the suite green. So does dropping the user's file for `allowRead`, `enabled`, sockets or `env`.\n\nAdd cases such as `launched_with_settings(\"sign-m\", \"repo/.claude/settings.local.json\", json!({\"filesystem\": {\"allowRead\": [\"~/.ssh\"]}}), false)`. Add the same for `repo/.claude/settings.json`, and one for `allowRead` in `home/.claude/settings.json`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/9025abff9ecc78076f73e9dbaa7981023adbb449/tools/hooks-rs/src/worker_sign.rs#L16-L18",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "11-24",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-claude-dir-lookup",
+      "description": "settings_files hand-rolls the CLAUDE_CONFIG_DIR/HOME lookup instead of crate::common::claude_dir(), which treats an empty CLAUDE_CONFIG_DIR as unset; with it exported empty the user's settings are missed and a worker that could sign may be refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "10",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "managed-settings-not-read",
+      "description": "Managed settings (/etc/claude-code/managed-settings.json and managed-settings.d) are not read, so a managed allowRead or excludedCommands entry is invisible and a worker that could sign may be refused; the doc's list of sources omits them too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "103",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unix-sockets-on-linux",
+      "description": "A non-empty allowUnixSockets counts as an agent on every OS, though worker_launch.rs's agent_socket says the Linux sandbox does not honour that list, so on Linux a hidden key can launch silently when it cannot sign (a false launch, the pre-PR behaviour).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-launch.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs-gnupg-warning-accuracy",
+      "description": "The doc says it warns when GNUPGHOME or ~/.gnupg is reopened, but the code warns on any non-refused openpgp/x509 launch, reopened or not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-launch.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs-stock-program-list",
+      "description": "The doc lists gpg, gpg2, gpgsm and ssh-keygen as stock for every format, but the code accepts only the program matching the format in use (e.g. gpg.ssh.program=gpg counts as custom and skips the check).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "11",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unclear-doc-comment",
+      "description": "The settings_files doc comment is unclear: project.env is not read there, and it does not say that the template is appended last or that order is irrelevant.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1576-1599",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-tests",
+      "description": "Several tests repeat one branch: the git-excluded-command rows (sign-excluded, sign-git, sign-t-git), the two macOS agent tests that build the same fixture, a_hidden_gnupg_folder_refuses (a subset of the GNUPGHOME table test), and sign-gpg-program (a repeat of sign-program); folding them into tables would cut roughly 40 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_sign.rs",
+      "line": "1-171",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-path-helpers",
+      "description": "`real` (~ expansion plus canonicalize) and the glob/relative `unnamed` predicate copy worker_launch.rs:308 and worker_reads.rs:117-126; a shared helper would remove the third copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "1576-1599",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-skip-branches",
+      "description": "Untested branches remain: glob characters `?` and `[`, a relative user.signingkey, the Linux agent-true paths (the agent tests are macOS-only), and gpg.x509.program or gpg.openpgp.program as custom programs.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "The qa reviewer did not Read a file in tools/hooks-rs/tests/, so docs/conventions/testing.md was never injected and its findings cite no convention. The validator re-read the test file and confirmed all three findings."
+    },
+    {
+      "component": "orchestrator",
+      "description": "No review manifest exists on origin/main; reviewers were briefed without one. The security reviewer was not spawned: the change adds a launcher pre-check that only reads local settings and exits, with no new trust boundary. Perf was not spawned: no hot path is listed."
+    },
+    {
+      "component": "orchestrator",
+      "description": "no advisor call before consolidating 3 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.2401258000000004,
+  "duration_ms": 414883,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 11081,
+    "cache_read": 273114,
+    "cache_creation": 46698,
+    "total": 330905
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 46,
+      "output": 26128,
+      "cache_read": 455174,
+      "cache_creation": 159418,
+      "cost_usd": 0.7754814
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 56,
+      "output": 35300,
+      "cache_read": 1528477,
+      "cache_creation": 90545,
+      "cost_usd": 1.4646443999999998
+    }
+  ],
+  "permission_denials": []
+}
