@@ -729,6 +729,43 @@ test('lines an earlier lead saved are toasted once when this one drops them too'
   expect(seen.toasts).toEqual(['lead-inbox: MERGED #5'])
 })
 
+test('a line that entered and comes again is toasted again when it drops', async ($, on) => {
+  const clock = mock.clock(on)
+  const inbox = unreadInbox('#5 ready abc\n')
+  let isStopped = true
+  const seen = stub(on, {
+    inbox: inbox.read,
+    submit: (text) => (isStopped ? { drop: 'a Stop stands' } : { text }),
+  })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  isStopped = false
+  await clock.advance(60_000)
+  isStopped = true
+  inbox.unread = '#5 ready abc\n'
+  await clock.advance(60_000)
+  expect(seen.toasts).toEqual(['lead-inbox: #5 ready abc', 'lead-inbox: #5 ready abc'])
+})
+
+test('a failed store read on a quiet tick removes nothing', async ($, on) => {
+  const clock = mock.clock(on)
+  const store: Record<string, unknown> = {}
+  const inbox = unreadInbox('MERGED #5\n')
+  let isStuck = true
+  let isDown = false
+  stub(on, { store, inbox: inbox.read, storeRead: () => !isDown, storeRemove: () => !isStuck })
+
+  await $.session.start(START)
+  await clock.advance(60_000)
+  // Another line the failed read does not show.
+  store['held:/repo'] = ['MERGED #5', 'MERGED #6']
+  isStuck = false
+  isDown = true
+  await clock.advance(60_000)
+  expect(store).toEqual({ 'held:/repo': ['MERGED #5', 'MERGED #6'] })
+})
+
 test('a failed store delete sends nothing twice, and is tried again', async ($, on) => {
   const clock = mock.clock(on)
   const store: Record<string, unknown> = {}
