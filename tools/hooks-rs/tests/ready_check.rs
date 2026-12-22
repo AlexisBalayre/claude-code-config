@@ -880,9 +880,43 @@ fn still_counts_what_no_thumbs_down_ruled() {
 fn subtracts_from_a_kept_verdict_the_ids_counted_on_the_commit_it_names() {
     let threads = [thread(RULED, &["octo"])];
     let kept = format!("Verdict kept from {}; {ONE}", &OLD[..7]);
-    let fixture = counted("rc-ruled-kept", &kept, OLD, &[RULED], &threads, LISTED);
+    let mut fixture = counted("rc-ruled-kept", &kept, OLD, &[RULED], &threads, LISTED);
+    fixture.pr["reviews"] = json!([
+        review("2026-10-29T09:00:00Z", OLD),
+        review("2026-10-29T10:00:00Z", PR_HEAD)
+    ]);
     let rows = fixture.rows("importants");
     assert!(rows[0].starts_with("PASS "), "{rows:?}");
+}
+
+/// The status holds 7 characters of the kept commit, which another commit can share: the counted
+/// line's sha must be the full id of a commit the bot reviewed.
+#[test]
+fn subtracts_from_a_kept_verdict_only_when_a_bot_review_is_at_the_commit_counted() {
+    let threads = [thread(RULED, &["octo"])];
+    let kept = format!("Verdict kept from {}; {ONE}", &OLD[..7]);
+    let shares_the_prefix = format!("{}{}", &OLD[..7], "f".repeat(33));
+    let at_old = review("2026-10-29T09:00:00Z", OLD);
+    let at_head = review("2026-10-29T10:00:00Z", PR_HEAD);
+    let mut by_someone = review("2026-10-29T09:00:00Z", OLD);
+    by_someone["author"]["login"] = json!("mallory");
+    for (counted_at, reviews) in [
+        (OLD, vec![at_head.clone()]),
+        (OLD, vec![by_someone, at_head.clone()]),
+        (shares_the_prefix.as_str(), vec![at_old, at_head]),
+    ] {
+        let mut fixture = counted(
+            "rc-kept-prefix",
+            &kept,
+            counted_at,
+            &[RULED],
+            &threads,
+            LISTED,
+        );
+        fixture.pr["reviews"] = json!(reviews);
+        let rows = fixture.rows("importants");
+        assert!(rows[0].starts_with("FAIL "), "{counted_at}: {rows:?}");
+    }
 }
 
 #[test]

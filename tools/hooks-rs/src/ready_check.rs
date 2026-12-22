@@ -518,15 +518,24 @@ pub(crate) fn evaluate(
     // could not be written, by a bot review whose body opens with the poster's heading: the
     // reviews that only carry inline comments do not open with it. The comment can be older than
     // the last 100 comments, or newer than the first 100, so both ends are read.
+    let by_bot = |review: &&Value| {
+        ["github-actions", "github-actions[bot]"]
+            .contains(&text(&review["author"]["login"]).as_str())
+    };
+    // The commits GitHub records a review of the bot on, whatever the review's body.
+    let bot_reviewed: Vec<String> = pr["reviews"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(by_bot)
+        .map(|review| text(&review["commit"]["oid"]))
+        .collect();
     let mut rounds: Vec<(String, String)> = pr["reviews"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|review| {
-            ["github-actions", "github-actions[bot]"]
-                .contains(&text(&review["author"]["login"]).as_str())
-                && text(&review["body"]).starts_with("## Claude code review")
-        })
+        .filter(by_bot)
+        .filter(|review| text(&review["body"]).starts_with("## Claude code review"))
         .map(|review| (text(&review["submittedAt"]), text(&review["commit"]["oid"])))
         .collect();
     let fell_back = rounds.iter().map(|round| round.0.clone()).max();
@@ -693,7 +702,12 @@ pub(crate) fn evaluate(
         Some(count) if count > 0 => ruled_out(
             &state["pullRequest"],
             count,
-            |sha| sha == head || kept_from == Some(sha7(sha)),
+            // The status names a kept commit by 7 characters, which another commit can share:
+            // the counted line's full sha must also be one the bot reviewed.
+            |sha| {
+                sha == head
+                    || (kept_from == Some(sha7(sha)) && bot_reviewed.iter().any(|oid| oid == sha))
+            },
             fell_back.as_deref().unwrap_or_default(),
             logins,
         ),
