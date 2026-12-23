@@ -38,8 +38,9 @@ const PROMPT_PLACEHOLDERS: [&str; 9] = [
 
 // A settings.json is a few kilobytes.
 const SETTINGS_LIMIT: u64 = 1 << 20;
-// Claude Code reads local files for it; far past that, it is hung.
-const PLUGIN_LIST_LIMIT: Duration = Duration::from_secs(30);
+// Claude Code reads local files for it; far past that, it is hung. It runs under the queue's
+// lock, so it stays well below QUEUE_WAIT: a hung list must not fail the launch waiting behind.
+const PLUGIN_LIST_LIMIT: Duration = Duration::from_secs(10);
 
 const TITLE_WAIT: Duration = Duration::from_secs(5);
 
@@ -53,7 +54,8 @@ const QUEUE: &str = "launch/queue.txt";
 const QUEUE_LOCK: &str = "launch/queue.lock";
 const QUEUE_NEXT: &str = "queue.txt.new";
 
-// A launch holds the queue's lock for a few seconds, a tick for as long as all of its launches.
+// A launch holds the queue's lock for a few seconds, up to PLUGIN_LIST_LIMIT more when the plugin
+// list hangs, a tick for as long as all of its launches.
 const QUEUE_WAIT: Duration = Duration::from_secs(30);
 
 // Set by a tick on the launch it spawns: the tick holds the queue's lock and removes the line.
