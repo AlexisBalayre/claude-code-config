@@ -93,15 +93,25 @@ export function verdictLink(repository: string, runId: string, pr: string | numb
   return `https://github.com/${repository}/actions/runs/${runId}?pr=${pr}`;
 }
 
-/**
- * The verdict a head's `claude-review` status carries, from the combined status
- * of `GET commits/<sha>/status`, or null unless that status is `success` with a
- * description and was posted for `pr`: anything else is no verdict to copy.
- */
-export function successVerdict(combinedStatus: unknown, pr: string): string | null {
+/** The `claude-review` status of `GET commits/<sha>/status`, or null unless it was posted for `pr`. */
+function ownReview(combinedStatus: unknown, pr: string): { state?: unknown; description?: unknown } | null {
   const statuses = (combinedStatus as { statuses?: unknown } | null)?.statuses;
   if (!Array.isArray(statuses)) return null;
   const review = statuses.find((status) => status?.context === "claude-review");
-  if (review?.state !== "success" || typeof review.description !== "string") return null;
-  return String(review.target_url).endsWith(`?pr=${pr}`) ? review.description : null;
+  return String(review?.target_url).endsWith(`?pr=${pr}`) ? review : null;
+}
+
+export function ownReviewState(combinedStatus: unknown, pr: string): string | null {
+  const state = ownReview(combinedStatus, pr)?.state;
+  return typeof state === "string" ? state : null;
+}
+
+/**
+ * The verdict a head's `claude-review` status carries, or null unless that status
+ * is `success` with a description and was posted for `pr`: anything else is no
+ * verdict to copy.
+ */
+export function successVerdict(combinedStatus: unknown, pr: string): string | null {
+  const review = ownReview(combinedStatus, pr);
+  return review?.state === "success" && typeof review.description === "string" ? review.description : null;
 }

@@ -378,8 +378,8 @@ function setCommitStatus(
 
 /**
  * A partial pass is no review of the head, so one with no `claude-review` status
- * is marked pending. A status already there keeps its reason, and one that cannot
- * be read is left alone.
+ * is marked pending, and so is one whose status was posted for another PR. Any
+ * other status keeps its reason, and one that cannot be read is left alone.
  */
 function markUnreviewed(repository: string, prNumber: number, sha: string): void {
   let found = "";
@@ -388,7 +388,9 @@ function markUnreviewed(repository: string, prNumber: number, sha: string): void
       "api",
       `repos/${repository}/commits/${sha}/status?per_page=100`,
       "--jq",
-      '[.statuses[] | select(.context == "claude-review")] | length',
+      // A link that names no PR is not known to be another's (the base-change workflow posts one).
+      '[.statuses[] | select(.context == "claude-review") | .target_url // ""' +
+        ` | select((test("[?]pr=[0-9]+$") | not) or endswith("?pr=${prNumber}"))] | length`,
     ]).trim();
   } catch {
     // Unreadable, like any other answer that is not a count.

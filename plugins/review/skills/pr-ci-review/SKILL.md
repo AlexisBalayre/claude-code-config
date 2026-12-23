@@ -100,7 +100,7 @@ Coverage is already transparent without you: the review body states which areas 
 - `Depth: quick` spawns `correctness`, plus `security` when its row above gates it in and `qa`, briefed on Test adequacy alone, when its row above gates it in on a fix (§5), one instance each.
 - `Depth: deep` spawns every area its row gates in, gives `correctness` and `security` two instances whatever the size (the cap), and runs `simplicity` on opus.
 
-A quick or area-restricted round is **partial**: CI marks it from the `Depth:` and `Areas:` lines (you report nothing extra), posts its findings but leaves the `claude-review` verdict to a full pass (a head with no status turns `pending`), and the next preflight never diffs from its record. Review the full change all the same: a partial round narrows who looks, not what they read.
+A quick or area-restricted round is **partial**: CI marks it from the `Depth:` and `Areas:` lines (you report nothing extra), posts its findings but leaves the `claude-review` verdict to a full pass (a head with no status, or one posted for another PR, turns `pending`), and the next preflight never diffs from its record. Review the full change all the same: a partial round narrows who looks, not what they read.
 
 ## 5. Brief and spawn in parallel
 

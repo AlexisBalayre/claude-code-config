@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { preflight } from "../fixtures/preflight-run";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 
@@ -111,5 +112,21 @@ describe("the preflight on a rebase push", () => {
     const posts = postsOnRebase(2, { REVIEW_MAX_ROUNDS: "1" });
     expect(posts).toHaveLength(1);
     expect(posts[0]).toContain("this PR used its 1 review round;");
+  });
+});
+
+describe("the preflight on a push past the budget", () => {
+  const overBudget = (headState: string, headPr: number) =>
+    preflight({ trigger: "synchronize", reviewed: "completed", headState, headPr, env: { REVIEW_MAX_ROUNDS: "1" } });
+
+  it.each(["success", "failure"])("holds a head whose %s was posted for another PR", (state) => {
+    const { posts } = overBudget(state, 2);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toContain("state=pending");
+    expect(posts[0]).toContain("this PR used its 1 review round;");
+  });
+
+  it.each(["success", "failure"])("keeps a head's %s posted for this PR", (state) => {
+    expect(overBudget(state, 1)).toMatchObject({ skip: true, posts: [] });
   });
 });

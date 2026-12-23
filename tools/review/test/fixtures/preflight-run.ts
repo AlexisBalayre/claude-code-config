@@ -25,7 +25,7 @@ export interface Run {
   /** A record of an earlier round of the PR: one that errored, or one that completed. */
   reviewed?: "errored" | "completed";
   headState?: string;
-  /** The PR the head's `success` was posted for. */
+  /** The PR the head's status was posted for. */
   headPr?: number;
   /** Origin has no `ci/review-metrics` yet. */
   noMetrics?: boolean;
@@ -34,10 +34,11 @@ export interface Run {
    * only rebases, or one that only rewrites the line of its round's nit.
    */
   push?: "rebase" | "minor";
+  env?: Record<string, string>;
 }
 
 /** What the preflight does with PR 1: whether it skips, and the statuses it posts. */
-export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, noMetrics, push }: Run) {
+export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, noMetrics, push, env }: Run) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const work = join(dir, "work");
   const git = (...args: string[]) => {
@@ -145,6 +146,7 @@ esac
       REVIEW_COMMENT: "",
       REVIEW_BEFORE_SHA: before,
       REVIEW_AFTER_SHA: before && head,
+      ...env,
     },
   });
   const output = readFileSync(join(dir, "output"), "utf8");
