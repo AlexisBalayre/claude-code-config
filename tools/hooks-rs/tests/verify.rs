@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, hook, run, write, Output, TempDir};
+use common::{git, hook, run, sandbox_refuses, write, Output, Refused, TempDir};
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -104,6 +104,14 @@ impl Repo {
 
 fn last_line(out: &Output) -> &str {
     out.stderr.lines().last().unwrap_or_default()
+}
+
+#[test]
+fn runs_the_suites_without_the_worker_marker() {
+    let repo = Repo::with_env("no-marker", "TEST_CMD=\"! printenv AGENT_WORKER\"\n");
+    let mut command = hook("verify");
+    let out = run(repo.env(&mut command).env("AGENT_WORKER", "w-1"), "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
 }
 
 #[test]
@@ -298,6 +306,10 @@ fn runs_the_crate_gates_under_the_lock_before_the_suites_when_the_range_touches_
 /// Assert that a change to `path` alone runs the crate's gates, in verify and in the Hooks
 /// workflow.
 fn assert_crate_input(test: &str, path: &str) {
+    // Only this path is left out, so the callers' other paths still run in a worker's sandbox.
+    if path == ".claude/settings.json" && sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     // Tests run at once and may share a path, and a scratch directory is named by this alone.
     let repo = Repo::new(&format!("{test}-{}", path.replace('/', "-")));
     repo.commit(&[("tools/hooks-rs/Cargo.toml", "[package]\n")]);

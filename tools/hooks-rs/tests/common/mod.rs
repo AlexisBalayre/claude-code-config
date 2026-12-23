@@ -63,15 +63,59 @@ pub struct Output {
 
 // The environment is emptied because a test run started from a git hook inherits GIT_DIR,
 // which would point every git call at the real repository, and because the hooks fall back
-// to the environment for a key project.env leaves out.
+// to the environment for a key project.env leaves out. TMPDIR stays: a worker's sandbox refuses the
+// temp folder the hooks would use without it.
 pub fn isolated(program: &str) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .envs(std::env::var_os("TMPDIR").map(|dir| ("TMPDIR", dir)));
     command
+}
+
+/// What a worker's sandbox refuses that some tests cannot do without.
+pub enum Refused {
+    ClaudeSettings,
+    UnixSocket,
+}
+
+/// Whether this test must be left unrun: only in a worker's own run, never in CI, and only once
+/// the operation has been tried and refused. It says so on the real stderr, which the test harness
+/// does not capture, since it reports a test that returns early as passed.
+pub fn sandbox_refuses(refused: Refused) -> bool {
+    let worker = std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty());
+    if !worker || std::env::var_os("CI").is_some() {
+        return false;
+    }
+    let dir = TempDir::new("probe");
+    let (operation, tried) = match refused {
+        Refused::ClaudeSettings => {
+            let claude = dir.path().join(".claude");
+            std::fs::create_dir(&claude).expect("make the probe directory");
+            (
+                "writing .claude/settings.json",
+                std::fs::write(claude.join("settings.json"), "{}\n"),
+            )
+        }
+        Refused::UnixSocket => (
+            "binding a unix socket",
+            std::os::unix::net::UnixListener::bind(dir.path().join("s")).map(drop),
+        ),
+    };
+    let denied = tried.is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
+    if denied {
+        let test = std::thread::current();
+        let name = test.name().unwrap_or("a test");
+        // One write, so the harness's own lines cannot land inside it.
+        let line = format!("SKIPPED {name}: the sandbox refuses {operation}\n");
+        std::io::stderr()
+            .write_all(line.as_bytes())
+            .expect("say the test is skipped");
+    }
+    denied
 }
 
 /// Build a call of one hook subcommand, with no project dir and no user git config.
@@ -424,6 +468,9 @@ impl TmuxServer {
             );
             return None;
         };
+        if sandbox_refuses(Refused::UnixSocket) {
+            return None;
+        }
         let server = TmuxServer {
             tmux,
             socket: socket.to_path_buf(),
@@ -847,7 +894,9 @@ pub fn merge_fixture(root: &Path, branch: &str) -> MergeFixture {
     let url = origin.display().to_string();
     git(&main, &["remote", "add", "origin", &url]);
     write(&main.join(".gitignore"), ".worktrees/\n");
-    write(&main.join(".claude/settings.json"), "{}\n");
+    // A file under .claude/ for worker-merge to leave to the lead: not the settings, which a
+    // worker's sandbox refuses to write anywhere.
+    write(&main.join(".claude/tracked"), "{}\n");
     write(&main.join("f"), "a\n");
     git(&main, &["add", "-A"]);
     git(&main, &["commit", "-qm", "a"]);

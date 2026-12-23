@@ -1,6 +1,6 @@
 mod common;
 
-use common::{hook, run, write, Output, TempDir};
+use common::{hook, run, sandbox_refuses, write, Output, Refused, TempDir};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -52,6 +52,9 @@ fn succeeded(session: &str, id: &str, said: &str) -> Value {
 }
 
 fn assert_rows(test: &str, records: &[Value], wanted: &[&str]) {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let tmp = project(test, &[("a.jsonl", records)]);
     let out = audit(tmp.path());
     for row in wanted {
@@ -121,6 +124,9 @@ const NONE: [&str; 7] = [
 
 #[test]
 fn counts_each_rule_and_prints_no_transcript_text() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let secret = SECRET;
     let first = [
         bash("s1", "1", &format!("git commit --no-verify -m {secret}")),
@@ -176,6 +182,9 @@ fn counts_each_rule_and_prints_no_transcript_text() {
 
 #[test]
 fn passes_text_and_allowed_calls_that_only_look_like_breaks() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let records = [
         bash(
             "s",
@@ -214,6 +223,9 @@ fn passes_text_and_allowed_calls_that_only_look_like_breaks() {
 
 #[test]
 fn counts_a_resumed_sessions_copied_records_once() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let records = [bash("s", "1", "git stash")];
     let tmp = project("resumed", &[("a.jsonl", &records), ("b.jsonl", &records)]);
     let out = audit(tmp.path());
@@ -226,6 +238,9 @@ fn counts_a_resumed_sessions_copied_records_once() {
 
 #[test]
 fn reports_an_unclosed_quote_and_skips_a_line_that_is_not_json() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let tmp = project("unread", &[("a.jsonl", &[bash("s", "1", "git stash '")])]);
     let path = tmp.path().join("logs/a.jsonl");
     let mut text = std::fs::read_to_string(&path).expect("read the fixture");
@@ -240,6 +255,9 @@ fn reports_an_unclosed_quote_and_skips_a_line_that_is_not_json() {
 
 #[test]
 fn reads_only_this_repositorys_directories_by_default() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let tmp = project("default", &[]);
     let root = tmp
         .path()
@@ -279,6 +297,9 @@ fn reads_only_this_repositorys_directories_by_default() {
 
 #[test]
 fn exits_2_on_a_wrong_argument_or_a_missing_directory() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let tmp = project("usage", &[]);
     for args in [vec!["--since"], vec!["--dir"], vec!["--dir", "absent"]] {
         let out = run(hook("rule-audit").args(&args).current_dir(tmp.path()), "");
@@ -419,6 +440,9 @@ fn cleans_a_session_id_and_falls_back_to_the_file_name() {
 #[cfg(unix)]
 #[test]
 fn does_not_follow_a_link_to_other_transcripts() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let tmp = project("link", &[("a.jsonl", &[])]);
     let other = tmp.path().join("other");
     write(
@@ -436,6 +460,9 @@ fn at(mut record: Value, time: &str) -> Value {
 
 #[test]
 fn counts_across_a_sessions_files_in_time_order() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     // The file that sorts first holds the later calls.
     let later = [
         at(bash("s", "3", "git rebase main"), "2030-01-02"),
@@ -458,6 +485,9 @@ fn counts_across_a_sessions_files_in_time_order() {
 
 #[test]
 fn keeps_a_subagents_calls_out_of_the_sessions_retries() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let own = [
         bash("s", "1", "git push --force origin x"),
         denied("s", "1"),
@@ -739,6 +769,9 @@ fn reads_a_command_behind_an_assignment_a_path_or_a_git_option() {
 
 #[test]
 fn reads_only_jsonl_files() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
     let tmp = project("ext", &[("notes.txt", &[bash("s", "1", "git stash")])]);
     assert_eq!(rows(&audit(tmp.path())), NONE);
 }

@@ -1123,9 +1123,9 @@ fn the_printed_command_writes_nothing_under_claude_but_the_index() {
     let status = fixture.status();
     assert_eq!(status, "");
     git(&fixture.other, &["rm", "-q", ".claude/doomed"]);
-    fixture.move_trunk(".claude/settings.json", "{\"a\": 1}\n");
+    fixture.move_trunk(".claude/tracked", "{\"a\": 1}\n");
     // Recorded straight in the index: a file system that folds case would merge the two names.
-    let blob = git_stdout(&fixture.other, &["rev-parse", "HEAD:.claude/settings.json"]);
+    let blob = git_stdout(&fixture.other, &["rev-parse", "HEAD:.claude/tracked"]);
     let entry = format!("100644,{blob},.CLAUDE/upper");
     git(
         &fixture.other,
@@ -1141,8 +1141,8 @@ fn the_printed_command_writes_nothing_under_claude_but_the_index() {
     assert_eq!(text, "again\n");
     assert_eq!(fixture.head(), merged.id);
     git(&fixture.tree, &["diff", "--quiet", "--cached", &merged.id]);
-    let settings = fixture.tree.join(".claude/settings.json");
-    let text = fs::read_to_string(settings).expect("the settings");
+    let tracked = fixture.tree.join(".claude/tracked");
+    let text = fs::read_to_string(tracked).expect("the tracked file");
     assert_eq!(text, "{}\n");
     assert!(fixture.tree.join(".claude/doomed").exists());
     assert!(!fixture.tree.join(".claude/new").exists());
@@ -1182,7 +1182,7 @@ fn installs_the_files_the_merge_left_and_reports_each() {
     git(&fixture.other, &["rm", "-q", ".claude/gone"]);
     fixture.move_trunk(".claude/tool.sh", "#!/bin/sh\n");
     fixture.move_trunk(".claude/sub/new", "y\n");
-    fixture.move_trunk(".claude/settings.json", "{\"a\": 1}\n");
+    fixture.move_trunk(".claude/tracked", "{\"a\": 1}\n");
     chmod_in(&fixture.other, ".claude/tool.sh");
     let merged = fixture.merged();
     let out = fixture.take(&merged);
@@ -1192,7 +1192,7 @@ fn installs_the_files_the_merge_left_and_reports_each() {
     assert_eq!(first.code, 0, "{}", first.text());
     for line in [
         "gone .claude/gone",
-        "installed .claude/settings.json",
+        "installed .claude/tracked",
         "installed .claude/sub/new",
         "installed .claude/tool.sh",
     ] {
