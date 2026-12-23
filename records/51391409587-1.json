@@ -1,0 +1,124 @@
+{
+  "schema_version": 16,
+  "timestamp": "2026-12-23T17:16:55.530Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51391409587",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51391409587",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dc381c7f9c87ca92da80d9b55ea138ab1a417001",
+  "source": "pr",
+  "pr_number": 544,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "561-562",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "record-score-without-shown-comment",
+      "description": "The run record can hold a score the summary comment never showed: `confidence_score` and `impact` are written from `scored` even when `writeSummary` threw and the fallback review also failed to post, so the record breaks its own schema definition ('the score the summary comment shows'). Record the score only after `writeSummary` returns.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "56",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-impact-enum",
+      "description": "`Impact` is exported but only used in this file, and the low/medium/high enum is spelled again in `stateSchema` and the `IMPACT` map when `impactSchema` in review-metrics.schemas.ts already defines it; export that schema, derive the type with `z.infer`, and drop the local copies.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/score-header.test.ts",
+      "line": "541",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-forged-state-test",
+      "description": "The test 'lets no quoted text set or change the score it carries' covers the same rule as 'reads no state from below its own line' (line 586), and each declares its own copy of the long `forged` string; the two could be merged or share the literal. The line-541 test is the only one that routes the forged line through a finding's text, so cut with care.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The invocation's record schema has no `confidence_score` or `impact` field, although the pr-ci-review skill (§9) lists both, so this round could not report a score or impact. The reviewers found no important finding, so the score would have been uncapped."
+    },
+    {
+      "component": "orchestrator",
+      "description": "No `.claude/review-manifest.md` exists on origin/main, so the reviewers were briefed without a manifest. That is the normal no-manifest case."
+    },
+    {
+      "component": "orchestrator",
+      "description": "qa, perf and security were not spawned. The only tests changed are the new integration test for the tooling, and no trust boundary or hot path is touched. The tooling reads only the bot's own comment line and checks it with a zod schema, so security was judged unneeded. This is a routine skip."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0998354000000001,
+  "duration_ms": 115675,
+  "num_turns": 16,
+  "tokens": {
+    "input": 12,
+    "output": 5698,
+    "cache_read": 304905,
+    "cache_creation": 55396,
+    "total": 366011
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 36,
+      "output": 10657,
+      "cache_read": 463611,
+      "cache_creation": 137315,
+      "cost_usd": 0.5793846000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 22,
+      "output": 8441,
+      "cache_read": 337364,
+      "cache_creation": 56814,
+      "cost_usd": 0.5204508
+    }
+  ],
+  "permission_denials": []
+}
