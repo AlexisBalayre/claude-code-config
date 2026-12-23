@@ -8,6 +8,7 @@ import {
   findingId,
   findingMarker,
   fingerprint,
+  MAX_COMMENTS,
   type Ruling,
   rulings,
 } from "./dislikes.utils";
@@ -61,7 +62,7 @@ function warn(message: string): void {
 // and gh are pointed back at the checkout; unset (tests, a local run), they
 // inherit the working directory.
 function gh(args: string[], input?: string): string {
-  // The listing of every marked comment outgrows the default buffer.
+  // The read of the PR's conversation, every body unfiltered, can outgrow the default buffer.
   const maxBuffer = 256 * 1024 * 1024;
   return execFileSync("gh", args, { encoding: "utf8", input, cwd: process.env.GITHUB_WORKSPACE, maxBuffer });
 }
@@ -105,10 +106,14 @@ interface AnchoredComment {
 }
 
 /**
- * The repository's 👎 rulings and the ids the PR's marked comments hold, or null when
- * `REVIEW_DISLIKE_LOGINS` is unset. A read that fails suppresses nothing and knows no id.
+ * The repository's 👎 rulings, the ids the PR's marked comments hold and whether older comments
+ * went unread, or null when `REVIEW_DISLIKE_LOGINS` is unset. A read that fails suppresses
+ * nothing and knows no id.
  */
-function readRulings(repository: string, prNumber: number): { ruled: Ruling[]; held: string[] | null } | null {
+function readRulings(
+  repository: string,
+  prNumber: number,
+): { ruled: Ruling[]; held: string[] | null; truncated: boolean } | null {
   let logins: string[];
   try {
     logins = defaultDislikeLogins(repository, gh);
@@ -118,11 +123,12 @@ function readRulings(repository: string, prNumber: number): { ruled: Ruling[]; h
   }
   if (logins.length === 0) return null;
   try {
-    const { ruled, marked } = rulings(repository, logins, gh);
-    return { ruled, held: marked.flatMap(({ pr_number, id }) => (pr_number === prNumber && id ? [id] : [])) };
+    const { ruled, marked, truncated } = rulings(repository, prNumber, logins, gh);
+    const held = marked.flatMap(({ pr_number, id }) => (pr_number === prNumber && id ? [id] : []));
+    return { ruled, held, truncated };
   } catch {
     warn("could not read the 👎 on earlier findings; suppressing nothing");
-    return { ruled: [], held: null };
+    return { ruled: [], held: null, truncated: false };
   }
 }
 
@@ -460,6 +466,12 @@ function main(): void {
         positiveInt(env.REVIEW_MAX_MINORS, DEFAULT_MAX_MINORS),
       ),
       ...suppressedSection(suppressed),
+      ...(dislikes?.truncated
+        ? [
+            "",
+            `👎 rulings were read from the newest ${MAX_COMMENTS} review comments of the repository and this PR's own; older ones suppress nothing.`,
+          ]
+        : []),
     ];
     const notFull = partial ? "partial" : noVerdict ? "no verdict" : null;
     const counted = dislikes

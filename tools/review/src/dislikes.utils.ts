@@ -85,20 +85,46 @@ const reactorsSchema = z.object({
   }),
 });
 
+const PAGE_SIZE = 100;
+// A round's read of the repository's history must not grow with it: the job has a timeout.
+const MAX_PAGES = 30;
+export const MAX_COMMENTS = MAX_PAGES * PAGE_SIZE;
+
 /**
- * Every finding of the repository ruled by a listed login, and every marked one, ruled or not.
- * A comment someone other than the bot edited rules nothing. Throws when GitHub cannot be read.
+ * The marked lines of the repository's newest review comments, at most `MAX_COMMENTS` of them;
+ * `truncated` when the last page read was full.
  */
-export function rulings(repository: string, logins: string[], gh: Gh) {
-  const listed = gh(["api", "--paginate", `repos/${repository}/pulls/comments?per_page=100`, "--jq", MARKED]);
-  const marked = listed
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const { marker, ...comment } = JSON.parse(line);
-      const [, id, fp] = MARKER.exec(marker) ?? [];
-      return { ...comment, id, fp: fp ?? null };
-    });
+function newestMarked(repository: string, gh: Gh) {
+  const lines: string[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const query = `sort=created&direction=desc&per_page=${PAGE_SIZE}&page=${page}`;
+    // The page's own length first: the filter drops comments, so its lines cannot tell a short page.
+    const [length, ...found] = gh(["api", `repos/${repository}/pulls/comments?${query}`, "--jq", `length, (${MARKED})`])
+      .split("\n")
+      .filter(Boolean);
+    lines.push(...found);
+    if (Number(length) < PAGE_SIZE) return { lines, truncated: false };
+  }
+  return { lines, truncated: true };
+}
+
+/**
+ * The findings a listed login ruled, and every marked one, ruled or not: those of the PR and of
+ * the repository's newest comments. A comment someone other than the bot edited rules nothing.
+ * Throws when GitHub cannot be read.
+ */
+export function rulings(repository: string, prNumber: number, logins: string[], gh: Gh) {
+  const newest = newestMarked(repository, gh);
+  // The PR's own in full: one left unread could lend its id to a new finding, or make a ruling unanimous.
+  const comments = `repos/${repository}/pulls/${prNumber}/comments?per_page=${PAGE_SIZE}`;
+  const own = gh(["api", "--paginate", comments, "--jq", MARKED]);
+  const listed = [...newest.lines, ...own.split("\n").filter(Boolean)].map((line) => {
+    const { marker, ...comment } = JSON.parse(line);
+    const [, id, fp] = MARKER.exec(marker) ?? [];
+    return { ...comment, id, fp: fp ?? null };
+  });
+  // Both listings can hold a comment, and a page moves when one is posted during the read.
+  const marked = [...new Map(listed.map((comment) => [comment.comment_id, comment])).values()];
   const candidates = marked.filter(({ down }) => down > 0);
   const found: Omit<Ruling, "unanimous">[] = [];
   for (let start = 0; start < candidates.length; start += 100) {
@@ -118,5 +144,5 @@ export function rulings(repository: string, logins: string[], gh: Gh) {
   const ruledComments = new Set(found.map(({ comment_id }) => comment_id));
   const open = new Set(marked.filter(({ comment_id }) => !ruledComments.has(comment_id)).map(key));
   const ruled: Ruling[] = found.map((ruling) => ({ ...ruling, unanimous: !open.has(key(ruling)) }));
-  return { ruled, marked };
+  return { ruled, marked, truncated: newest.truncated };
 }
