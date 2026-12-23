@@ -66,7 +66,7 @@ The workflow then takes a run whose author GitHub names an owner, a member or a 
 
 ## Read the summary comment
 
-The comment opens with a confidence score out of 5, an impact tag, a merge verdict and the counts of important, minor and refuted findings. The score is the model's, held to 3 while an important finding blocks. A round that judged no score shows the last one as `carried from round N on <commit>`. After a round with no verdict, or a partial pass on a head no full round judged, the verdict reads `not reviewed at this head`. A head no model reviewed (held, or past the round limit) leaves the comment as it was, so check the commit the score names.
+The comment opens with a confidence score out of 5, an impact tag, a merge verdict and the counts of important, minor and refuted findings. The score is the model's, held to 3 while an important finding blocks. A round that judged no score shows the last one as `carried from round N on <commit>`. After a round with no verdict, or a partial pass on a head no full round judged, the verdict reads `not reviewed at this head`. A head the review skips (held, or past the round limit) leaves the comment as it was, so check the commit the score names.
 
 ## How many pushes it reviews
 

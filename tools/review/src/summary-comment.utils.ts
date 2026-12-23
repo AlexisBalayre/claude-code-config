@@ -136,8 +136,7 @@ function header(state: State, round: Round, number: number): string[] {
   const { score, counts, head } = state;
   const blocking = counts?.important ?? 0;
   // A round with no full verdict of its own says nothing of a head no full round judged.
-  const unreviewed = round.notFull !== null && (!round.tally || !round.sha || head !== round.sha);
-  const notReviewed = unreviewed && (!round.tally || blocking === 0);
+  const notReviewed = round.notFull !== null && (!round.tally || !round.sha || head !== round.sha);
   const value = score && heldScore(score.value, blocking);
   let title = "not yet scored";
   if (score) {

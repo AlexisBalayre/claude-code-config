@@ -15,8 +15,8 @@ summary comment the poster edits each round, plus a `claude-review` commit statu
 That comment opens with a confidence score out of 5, an impact tag, a merge verdict and the counts
 of important, minor and refuted findings. An important holds the score to 3. A round that judged no
 score shows the last one, marked as carried with its round and head; a round with no verdict, or a
-partial pass on a head no full round judged, never reads "safe to merge". A round where no model
-runs (a held head, a kept verdict, a spent budget) leaves the comment as it was.
+partial pass on a head no full round judged, never reads "safe to merge". A round the preflight
+skips (a held head, a kept verdict, a spent budget) leaves the comment as it was.
 A review is posted only to carry the inline comments, with a one-line body, or the whole verdict when
 the comment cannot be written. A quick or area-restricted pass, or a round with no verdict, writes the
 comment's "Latest pass" block and keeps the last full verdict; a partial pass also marks a head

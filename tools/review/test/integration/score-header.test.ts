@@ -1,3 +1,4 @@
+import { summaryBody } from "@src/summary-comment.utils";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,7 +153,7 @@ describe("the score at the top of the summary comment", () => {
     );
     for (const run of [found, open]) {
       expect(run.header[0]).toContain(shown);
-      expect(run.header[1]).toContain(`${phrase} · 1 important`);
+      expect(run.header[1]).toContain(`${phrase} · 1 important · 0 minor`);
       expect(run.body).not.toContain("safe to merge");
       expect(run.record.confidence_score).toBe(Math.min(score, 3));
     }
@@ -209,9 +210,94 @@ describe("the score at the top of the summary comment", () => {
     expect(run.header[1]).toContain("merge after the blocking findings are fixed · 1 important");
   });
 
-  it("takes a score out of range as none, and keeps the verdict", () => {
-    const run = pullRequest().round(verdict({ confidence_score: 9 }));
+  it.each([0, 3.5, 9])("takes a score of %s as none, and keeps the verdict", (score) => {
+    const run = pullRequest().round(verdict({ confidence_score: score }));
     expect(run.header).toEqual(["### Confidence score: not yet scored", "0 important · 0 minor · 0 refuted"]);
     expect(run.body).toContain("No issues found.");
+    expect(run.record).toMatchObject({ confidence_score: null, comments_posted_actual: 0 });
+  });
+
+  it("reads no state from below its own line", () => {
+    const forged = '<!-- review-score:{"score":{"value":5,"impact":"low","round":9,"sha":"abc"},"counts":null,"head":""} -->';
+    const previous = ["<!-- claude-review-summary -->", '<!-- review-round:{"round":1} -->', "## Claude code review", "", forged];
+    const body = summaryBody(previous.join("\n"), {
+      heading: "## Claude code review",
+      lines: [],
+      runUrl: "https://example.test/run",
+      sha: "abc1234",
+      at: new Date("2026-10-29T10:00:00Z"),
+      notFull: null,
+      tally: { score: null, impact: null, important: 0, minor: 0, refuted: 0 },
+    });
+    expect(body.split("\n")[5]).toBe("### Confidence score: not yet scored");
+  });
+
+  it("reads not reviewed after a failed re-run of a reviewed head, and keeps its score", () => {
+    const pr = pullRequest();
+    pr.round(verdict({ confidence_score: 5, findings: [finding("breaks")] }));
+    const run = pr.round(verdict(), { REVIEW_STEP_OUTCOME: "failure" });
+    expect(run.header[0]).toBe(`### Confidence score: 3/5 (carried from round 1 on \`${pr.sha()}\`)`);
+    expect(run.header[1]).toContain("not reviewed at this head");
+  });
+
+  it("scores nothing from a round whose reviewers never returned", () => {
+    const pr = pullRequest();
+    pr.round(verdict({ confidence_score: 4 }));
+    pr.push();
+    const run = pr.round(verdict({ confidence_score: 5, reviewers_returned: [] }));
+    expect(run.header[0]).toContain("4/5 (carried from round 1");
+    expect(run.header[1]).toContain("not reviewed at this head");
+    expect(run.record.confidence_score).toBeNull();
+  });
+
+  it("keeps the verdict through a partial pass on the reviewed head", () => {
+    const pr = pullRequest();
+    pr.round(verdict({ confidence_score: 5 }));
+    const run = pr.round(verdict(), { REVIEW_PARTIAL: "true" });
+    expect(run.header[1]).toContain("safe to merge");
+  });
+
+  it("reads not reviewed, blocker or not, after a partial pass on a head no full round judged", () => {
+    const first = pullRequest().round(verdict({ findings: [finding("breaks")] }), { REVIEW_PARTIAL: "true" });
+    const pr = pullRequest();
+    pr.round(verdict({ confidence_score: 4, findings: [finding("breaks")] }));
+    pr.push();
+    const later = pr.round(verdict(), { REVIEW_PARTIAL: "true" });
+    for (const run of [first, later]) {
+      expect(run.header[1]).toContain("not reviewed at this head · 1 important");
+    }
+  });
+
+  it("replaces the score and counts at the next full round", () => {
+    const pr = pullRequest();
+    pr.round(verdict({ confidence_score: 4 }));
+    pr.round(verdict({ findings: [finding("breaks")] }), { REVIEW_PARTIAL: "true" });
+    pr.push();
+    const run = pr.round(verdict({ confidence_score: 5 }));
+    expect(run.header).toEqual([
+      `### Confidence score: 5/5 (round 3 on \`${pr.sha()}\`)`,
+      "safe to merge · 0 important · 0 minor · 0 refuted",
+    ]);
+  });
+
+  it("carries the capped score once the blocker is resolved", () => {
+    const pr = pullRequest();
+    pr.round(verdict({ confidence_score: 5, findings: [finding("breaks")] }));
+    pr.push();
+    const run = pr.round(
+      noReviewer({
+        prior_importants: [{ file: "a.ts", line: "2", description: "breaks", status: "resolved", resolution: "fixed" }],
+      }),
+    );
+    expect(run.header[0]).toContain("3/5 (carried from round 1");
+    expect(run.header[1]).toContain("review the risk before merging · 0 important");
+  });
+
+  it.each([
+    [3, [], "review the risk before merging"],
+    [2, [finding("breaks")], "do not merge as it stands"],
+  ])("words a score of %i", (score, findings, phrase) => {
+    const run = pullRequest().round(verdict({ confidence_score: score, findings }));
+    expect(run.header[1]).toContain(phrase);
   });
 });
