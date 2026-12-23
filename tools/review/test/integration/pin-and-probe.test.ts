@@ -7,9 +7,7 @@ import { describe, expect, it } from "vitest";
 const BIN = resolve(import.meta.dirname, "../../bin");
 const WORKFLOW = readFileSync(resolve(import.meta.dirname, "../../../../.github/workflows/claude-code-review.yml"), "utf8");
 
-const RETRO = readFileSync(resolve(import.meta.dirname, "../../../../.github/workflows/review-retro.yml"), "utf8");
-
-const scratch =() => mkdtempSync(join(tmpdir(), "probe-"));
+const scratch = () => mkdtempSync(join(tmpdir(), "probe-"));
 
 /** A directory holding the named stand-in commands, each a bash script. */
 function stubs(commands: Record<string, string>): string {
@@ -134,13 +132,6 @@ describe("the pin", () => {
     const used = /uses: anthropics\/claude-code-action@([0-9a-f]{40})/.exec(WORKFLOW)?.[1];
     expect(used).toBeDefined();
     expect(/PINNED_ACTION_SHA: ([0-9a-f]{40})/.exec(WORKFLOW)?.[1]).toBe(used);
-  });
-
-  it("is the release the retro installs and runs", () => {
-    const pin = (text: string) => text.match(/CLAUDE_(URL|SHA256): \S+/g);
-    expect(pin(WORKFLOW)).toHaveLength(2);
-    expect(pin(RETRO)).toEqual(pin(WORKFLOW));
-    expect(RETRO).toContain("path_to_claude_code_executable: ${{ env.CLAUDE_PINNED }}");
   });
 });
 

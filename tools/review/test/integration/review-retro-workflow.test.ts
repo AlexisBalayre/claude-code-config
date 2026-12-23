@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -108,6 +108,44 @@ esac
     created: existsSync(join(stub, "created")) ? readFileSync(join(stub, "created"), "utf8") : "",
   };
 }
+
+describe("the retro's Claude Code", () => {
+  const root = resolve(import.meta.dirname, "../../../..");
+
+  it("is the release the review pins", () => {
+    // Read here, not in pin-and-probe.test.ts: only this file is left out where the retro is absent.
+    const review = readFileSync(join(root, ".github/workflows/claude-code-review.yml"), "utf8");
+    const pin = (text: string) => text.match(/CLAUDE_(URL|SHA256): \S+/g);
+    expect(pin(review)).toHaveLength(2);
+    expect(pin(WORKFLOW)).toEqual(pin(review));
+  });
+
+  it("is installed read-only and handed to the action", () => {
+    const source = mkdtempSync(join(tmpdir(), "release-"));
+    write(join(source, "package/claude"), "#!/bin/sh\n");
+    const tarball = join(source, "claude.tgz");
+    execFileSync("tar", ["-czf", tarball, "-C", source, "package"]);
+    const sha256 = execFileSync("shasum", ["-a", "256", tarball], { encoding: "utf8" }).split(" ")[0]!;
+    // curl's stand-in: copies the fixture to the path after -o.
+    const bin = mkdtempSync(join(tmpdir(), "curl-"));
+    writeFileSync(join(bin, "curl"), `#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; cp "${tarball}" "$2"\n`, { mode: 0o755 });
+    const temp = mkdtempSync(join(tmpdir(), "temp-"));
+    const env = join(temp, "env");
+
+    const result = step("Pin Claude Code", root, {
+      PATH: `${bin}:${process.env.PATH}`,
+      RUNNER_TEMP: temp,
+      GITHUB_ENV: env,
+      CLAUDE_URL: "unused",
+      CLAUDE_SHA256: sha256,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(env, "utf8")).toBe(`CLAUDE_PINNED=${temp}/claude-code/package/claude\n`);
+    expect(statSync(join(temp, "claude-code")).mode & 0o222).toBe(0);
+    expect(jobs.retro).toContain("path_to_claude_code_executable: ${{ env.CLAUDE_PINNED }}");
+  });
+});
 
 describe("the retro's gate", () => {
   const gate = (repo: string, prs: Pr[], runs: number[]) => {

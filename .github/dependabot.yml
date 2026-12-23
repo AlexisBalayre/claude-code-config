@@ -1,7 +1,8 @@
-# Daily, not weekly: the claude-code-action pin also fixes the Claude Code
-# version the CI review runs (the action hardcodes it), and the action cuts a
-# release within minutes of each Claude Code release. Dependabot rewrites the
-# SHA and its `# vX.Y.Z` comment together.
+# Daily, not weekly: claude-code-action cuts a release within minutes of each
+# Claude Code release. Dependabot rewrites the SHA and its `# vX.Y.Z` comment
+# together. It does not move the Claude Code the review and the retro run: their
+# `Pin Claude Code` steps name it by hand, and a test fails a bump of the action
+# until the review's step is revisited.
 # The 7-day cooldown lets a compromised release surface before it runs with
 # the review's secrets, so a bump trails its release by a week. Security
 # updates skip the cooldown.
