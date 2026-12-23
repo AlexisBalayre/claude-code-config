@@ -45,6 +45,8 @@ const processComponentSchema = z.enum([
 
 const reviewModeSchema = z.enum(["full", "incremental"]);
 
+const impactSchema = z.enum(["low", "medium", "high"]);
+
 const priorImportantSchema = z.object({
   file: z.string().nullable().describe("Repo-relative file path from the prior record."),
   line: z.string().nullable().describe("Line number or range from the prior record."),
@@ -147,6 +149,17 @@ export const reviewSummarySchema = z.object({
   process_issues: z
     .array(processIssueSchema)
     .describe("Problems in the review process itself, not the code. Empty when it ran clean."),
+  confidence_score: z
+    .number()
+    .nullish()
+    .describe(
+      "1 to 5, how safe the whole PR is to merge as it stands: 5 safe, 3 merge after the important findings are fixed or, with none, review the risk first, 1 do not merge. Null when no reviewer was spawned.",
+    ),
+  impact: impactSchema
+    .nullish()
+    .describe(
+      "How much of the product a regression in the whole PR would reach: low for docs, tests, tooling and one screen, medium for one feature or service path, high for auth, billing, data, a shared library or every user. Null when no reviewer was spawned.",
+    ),
 });
 
 const tokensSchema = z.object({
@@ -205,6 +218,12 @@ export const metricsRecordSchema = z.object({
   prior_importants: z.array(priorImportantSchema).nullable(),
   findings: z.array(findingSchema).nullable(),
   refuted_findings: z.array(refutedFindingSchema).nullable(),
+  confidence_score: z
+    .number()
+    .int()
+    .nullable()
+    .describe("The score the summary comment shows, capped at 3 under a blocking finding; null when the round judged none."),
+  impact: impactSchema.nullable(),
   suppressed_findings: z
     .array(suppressedFindingSchema)
     .nullable()
@@ -277,6 +296,8 @@ export const postedRecordSchema = z.object({
   // duplicate worded otherwise is not carried into the next round, and those a 👎 took out.
   findings: z.array(findingSchema).optional(),
   suppressed_findings: z.array(suppressedFindingSchema).optional(),
+  confidence_score: z.number().int().optional(),
+  impact: impactSchema.optional(),
 });
 
 export type ReviewerArea = z.infer<typeof reviewerAreaSchema>;

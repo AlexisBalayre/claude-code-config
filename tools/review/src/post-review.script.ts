@@ -33,7 +33,15 @@ import {
   reviewSummarySchema,
   type SuppressedFinding,
 } from "./review-metrics.schemas";
-import { type Round, SUMMARY_FILTER, summaryBody, summaryComment } from "./summary-comment.utils";
+import {
+  heldScore,
+  judgedScore,
+  type Round,
+  SUMMARY_FILTER,
+  summaryBody,
+  summaryComment,
+  type Tally,
+} from "./summary-comment.utils";
 
 /**
  * Writes the round's verdict to the pull request. By design this is the
@@ -454,6 +462,20 @@ function main(): void {
   // verdict in the comment and writes no verdict in the status.
   const partial = env.REVIEW_PARTIAL === "true";
 
+  const importants = anchored.length + unanchored.length + (noVerdict ? 0 : openPriors(summary).length);
+  const tally: Tally | null =
+    summary && !noVerdict
+      ? {
+          score: judgedScore(summary.confidence_score),
+          impact: summary.impact ?? null,
+          important: importants,
+          minor: summary.findings.filter((finding) => finding.tag !== "important").length,
+          refuted: summary.refuted_findings.length,
+        }
+      : null;
+  // A partial pass shows no score of its own, so its record holds none.
+  const scored = partial ? null : tally;
+
   let posted = 0;
   let reviewPosted = false;
   try {
@@ -502,6 +524,7 @@ function main(): void {
         sha,
         at,
         notFull,
+        tally,
         counted: counted.length > 0 ? countedLine(sha, counted, at) : undefined,
       });
     } catch {
@@ -512,7 +535,6 @@ function main(): void {
     reviewPosted = true;
     process.stdout.write(`posted the review of #${prNumber} with ${posted} inline comment(s)\n`);
   } finally {
-    const importants = anchored.length + unanchored.length + (noVerdict ? 0 : openPriors(summary).length);
     const failure = noVerdict ?? (reviewPosted ? null : "the review could not be posted");
     // The status speaks for the head's full review alone. A partial success
     // would turn a failed full review green, a partial failure a passed one red.
@@ -536,6 +558,8 @@ function main(): void {
       prior_importants: noVerdict ? undefined : summary?.prior_importants,
       findings: dislikes ? summary?.findings : undefined,
       suppressed_findings: suppressed.length > 0 ? suppressed : undefined,
+      confidence_score: scored?.score != null ? heldScore(scored.score, importants) : undefined,
+      impact: scored?.score != null ? (scored.impact ?? undefined) : undefined,
     });
     writeFileSync(output, `${JSON.stringify(handOff, null, 2)}\n`);
   }
