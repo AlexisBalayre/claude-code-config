@@ -55,6 +55,7 @@ cat "$FAKE/title.json"
 "#;
 
 const CLAUDE: &str = r#"#!/bin/sh
+if [ "$1" = plugin ]; then cat "$FAKE/plugins.json" 2>/dev/null || echo '[]'; exit; fi
 pwd -P > "$FAKE/cwd"
 printf '%s\n' "$AGENT_WORKER" "$AGENT_WORK" "$AGENT_GH_REPO" "$AGENT_APPROVED_PLANS" "$AGENT_WORKTREE" "$AGENT_LEAD" > "$FAKE/env"
 printf '%s\n' "$@" > "$FAKE/claude.args"
@@ -2134,6 +2135,65 @@ fn a_launch_that_would_leave_the_worker_without_guards_is_refused() {
         !log.iter().any(|call| call.contains("new-window")),
         "claude was started: {log:?}"
     );
+}
+
+/// Settings that enable two plugins no folder of the main checkout holds.
+const FROM_INSTALLS: &str = r#"{"enabledPlugins":
+{"guards@claude-code-config": true, "review@claude-code-config": true}}"#;
+
+#[test]
+fn a_worker_loads_the_installs_of_the_plugins_the_main_checkout_has_no_folder_for() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    let fixture = guarded("installed-plugins", FROM_INSTALLS, &[]);
+    write(&fixture.repo.join(".claude/settings.json"), FROM_INSTALLS);
+    let mut rows = Vec::new();
+    let installs = ["guards", "review"].map(|name| {
+        let folder = fixture.root.join("cache").join(name);
+        write(&folder.join(".claude-plugin/plugin.json"), "{}");
+        rows.push(serde_json::json!({
+            "id": format!("{name}@claude-code-config"), "scope": "project", "enabled": true,
+            "installPath": folder, "projectPath": fixture.repo,
+        }));
+        folder.display().to_string()
+    });
+    write(
+        &fixture.root.join("plugins.json"),
+        &Value::from(rows).to_string(),
+    );
+    fixture.settings(&["w5-1"]);
+    let [guards, review] = &installs;
+    assert_eq!(plugin_dirs(&fixture.claude_args()), [review, guards]);
+}
+
+#[test]
+fn a_launch_whose_plugin_list_is_unreadable_is_refused() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    let fixture = guarded("plugin-list", FROM_PLUGIN, &[]);
+    write(&fixture.root.join("plugins.json"), "no list\n");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("claude plugin list"), "{}", out.stderr);
+}
+
+#[test]
+fn a_worktree_with_no_settings_is_refused_when_the_main_checkout_enables_guards() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    let fixture = Fixture::new("guards-uncommitted");
+    let guards = fixture
+        .repo
+        .join("plugins/guards/.claude-plugin/plugin.json");
+    write(&guards, "{}");
+    write(&fixture.repo.join(".claude/settings.json"), FROM_PLUGIN);
+    fixture.worktree("issue-1");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(out.stderr.contains("unguarded"), "{}", out.stderr);
 }
 
 #[test]
