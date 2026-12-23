@@ -9,7 +9,7 @@ const skill = read("plugins/review/skills/pr-ci-review/SKILL.md");
 
 describe("the orchestrator's model", () => {
   it("is Sonnet, at high effort on a deep request only", () => {
-    expect(workflow).toContain('--model "claude-sonnet-5-5"');
+    expect(workflow).toContain('--model "claude-sonnet-5-6"');
     expect(workflow).toContain("--effort ${{ needs.review-gate.outputs.depth == 'deep' && 'high' || 'medium' }}");
   });
 

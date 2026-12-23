@@ -95,8 +95,9 @@ export function positiveInt(raw: string | undefined, fallback: number): number {
  * review of a head (REVIEW.md section 1); an errored record is no verdict and
  * did not complete, so it is not counted, while a quick or area-restricted one
  * was still paid for. Over budget, a head whose `claude-review` status is
- * already a verdict keeps it: the run that gave it may not have persisted its
- * record yet, so the records alone cannot tell that the head was reviewed.
+ * already a verdict posted for this PR keeps it: the run that gave it may not
+ * have persisted its record yet, so the records alone cannot tell that the head
+ * was reviewed.
  */
 export function budgetDecision(
   records: PriorRecord[],
@@ -105,6 +106,20 @@ export function budgetDecision(
 ): "review" | "hold" | "keep" {
   if (records.filter((record) => !record.is_error).length < budget) return "review";
   return headState === "success" || headState === "failure" ? "keep" : "hold";
+}
+
+/**
+ * What a push gets. With `REVIEW_HOLD_READY_PUSHES` set it buys no round, and only
+ * a `success` stands for a review: a `failure` says to re-run, not how to ask.
+ */
+export function pushDecision(
+  records: PriorRecord[],
+  budget: number,
+  headState: string | null,
+  hold: boolean,
+): "review" | "hold" | "keep" | "held" {
+  if (!hold) return budgetDecision(records, budget, headState);
+  return headState === "success" ? "keep" : "held";
 }
 
 /**

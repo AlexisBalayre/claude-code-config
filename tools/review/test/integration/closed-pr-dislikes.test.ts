@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -23,11 +23,37 @@ interface Comment {
   author?: string;
 }
 
+/** A finding as a run record of the PR holds it. */
+const finding = (area = "quality", tag = "important", description = "The name misleads.") => ({
+  file: "a.ts",
+  description,
+  area,
+  tag,
+});
+
+/** A checkout whose metrics branch holds one record of PR 10 per list of findings. */
+function workspace(records: (object[] | null)[]): string {
+  const repo = mkdtempSync(join(tmpdir(), "metrics-"));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, env, stdio: "pipe" });
+  git("init", "-q");
+  mkdirSync(join(repo, "records"));
+  records.forEach((findings, run) =>
+    writeFileSync(join(repo, `records/${run}.json`), JSON.stringify({ pr_number: 10, findings }, null, 2)),
+  );
+  git("add", "-A");
+  git("commit", "-q", "--allow-empty", "-m", "c");
+  git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
+  return repo;
+}
+
 /**
  * Runs the script with `gh` stubbed: `profile` is the default branch's project.env, null when it
  * has none, and `stored` the comment ids already recorded. Calls are logged as `<arguments>`, a
  * PUT's body goes to `puts`, and calls matching `refuse` fail with `refusal`. With `lost`, a
- * PUT is committed and then fails.
+ * PUT is committed and then fails. With `blind`, no file can be looked up once a PUT was sent.
+ * With `twice`, the listing holds each comment twice. `records` are PR 10's on the metrics branch.
  */
 function record({
   comments = [] as Comment[],
@@ -37,6 +63,9 @@ function record({
   refusal = "gh: Server Error (HTTP 500)",
   refusals = 99,
   lost = false,
+  blind = false,
+  twice = false,
+  records = [] as (object[] | null)[],
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "closed-pr-dislikes-"));
   const listed = comments.map(({ by = ["octo"], body = BODY, author = "github-actions[bot]" }, index) => ({
@@ -63,7 +92,7 @@ function record({
     ]),
   );
   if (profile !== null) writeFileSync(join(dir, "profile"), `${profile}\n`);
-  writeFileSync(join(dir, "comments"), JSON.stringify(listed));
+  writeFileSync(join(dir, "comments"), JSON.stringify(twice ? [...listed, ...listed] : listed));
   writeFileSync(join(dir, "nodes"), JSON.stringify(nodes));
   for (const id of stored) writeFileSync(join(dir, `stored-${id}`), "");
   writeFileSync(
@@ -85,6 +114,7 @@ case "$*" in
     [ -z "$LOST" ] || { id=\${4##*dislikes/}; : > "$dir/stored-\${id%.json}"; echo "$REFUSAL" >&2; exit 1; } ;;
   *contents/dislikes/*)
     id=\${2##*dislikes/}; id=\${id%%.json*}
+    if [ -n "$BLIND" ] && grep -q -- '-X PUT' "$dir/gh.log"; then echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; fi
     [ -f "$dir/stored-$id" ] || { echo "${NOT_FOUND}" >&2; exit 1; }
     echo sha ;;
   *pulls/comments\\?*)
@@ -106,10 +136,12 @@ esac
         ...process.env,
         PATH: `${dir}:${process.env.PATH ?? ""}`,
         GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_WORKSPACE: workspace(records),
         REFUSE: refuse,
         REFUSAL: refusal,
         REFUSALS: String(refusals),
         LOST: lost ? "1" : "",
+        BLIND: blind ? "1" : "",
       },
     },
   );
@@ -120,7 +152,7 @@ esac
     const { branch, content } = JSON.parse(line);
     return { branch, record: dislikeRecordSchema.parse(JSON.parse(Buffer.from(content, "base64").toString("utf8"))) };
   });
-  return { status: result.status, calls, puts, queries: lines("queries") };
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, calls, puts, queries: lines("queries") };
 }
 
 describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
@@ -173,6 +205,29 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
     expect(run.puts).toEqual([]);
   });
 
+  it.each<[string, (object[] | null)[]]>([
+    ["the important finding the comment marks", [[finding()]]],
+    ["that finding, beside a failed run's record", [[finding()], null]],
+    ["that finding, held by two rounds' records", [[finding()], [finding()]]],
+    ["the important finding, not a nit worded the same", [[finding("perf", "nit"), finding()]]],
+  ])("takes the area from %s", (_case, records) => {
+    const run = record({ comments: [{}], records });
+    expect(run.puts[0]!.record.area).toBe("quality");
+    expect(run.stdout).not.toContain("::warning::");
+  });
+
+  it.each<[string, object[][]]>([
+    ["no record of the PR", []],
+    ["no finding worded as the comment's", [[finding("quality", "important", "Another defect.")]]],
+    ["records that disagree", [[finding()], [finding("perf")]]],
+    ["the description on another file", [[{ ...finding(), file: "b.ts" }]]],
+  ])("records no area, and warns, with %s", (_case, records) => {
+    const run = record({ comments: [{}], records });
+    expect(run.status).toBe(0);
+    expect(run.puts[0]!.record.area).toBeNull();
+    expect(run.stdout).toContain("::warning::no reviewer area for comment 1");
+  });
+
   it("leaves a file already there as it is", () => {
     const run = record({ comments: [{}, {}], stored: [1] });
     expect(run.puts.map(({ record }) => record.comment_id)).toEqual([2]);
@@ -191,10 +246,25 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
     expect(run.puts).toHaveLength(1);
   });
 
-  it("fails when the write is refused every time", () => {
-    const run = record({ comments: [{}], refuse: "-X PUT" });
+  it("fails with the write's error when it is refused every time, the lookups after it failing too", () => {
+    const run = record({ comments: [{}], refuse: "-X PUT", refusal: "gh: Conflict (HTTP 409)", blind: true });
     expect(run.status).not.toBe(0);
     expect(run.calls.filter((call) => call.includes("-X PUT"))).toHaveLength(5);
+    expect(run.stderr).toContain("HTTP 409");
+    expect(run.stderr).not.toContain("HTTP 502");
+  });
+
+  it("records a comment the listing holds twice once", () => {
+    const run = record({ comments: [{}], twice: true });
+    expect(run.status).toBe(0);
+    expect(run.puts).toHaveLength(1);
+  });
+
+  it("says so when it read only the newest comments", () => {
+    // The stub serves the whole listing as every page, so one full page is a history past the bound.
+    const run = record({ comments: Array.from({ length: 100 }, () => ({ body: "LGTM", by: [] })) });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("::warning::only the newest 3000 review comments were read");
   });
 
   it("takes a write whose response was lost as done", () => {

@@ -64,9 +64,13 @@ The workflow then takes a run whose author GitHub names an owner, a member or a 
 - Re-running one job of a run another writer started is skipped: re-run all jobs.
 - The review cut and overrule comments count only from the repository's owner. GitHub may name no user as the owner in an organisation repository, and then they do nothing there.
 
+## Read the summary comment
+
+The comment opens with a confidence score out of 5, an impact tag, a merge verdict and the counts of important, minor and refuted findings. The score is the model's, held to 3 while an important finding blocks. A round that judged no score shows the last one as `carried from round N on <commit>`. After a round with no verdict, or a partial pass on a head no full round judged, the verdict reads `not reviewed at this head`. A head the review skips (held, or past the round limit) leaves the comment as it was, so check the commit the score names.
+
 ## How many pushes it reviews
 
-A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
+A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment, unless the head already holds a verdict posted for this PR; another PR's verdict on a shared commit turns `pending`. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
 
 ```bash
 gh variable set REVIEW_MAX_ROUNDS --body 1
@@ -75,6 +79,19 @@ gh variable set REVIEW_MAX_ROUNDS --body 1
 With `1`, a push is reviewed only while the PR has had no round. A value of `0`, or one that is not a whole number, counts as 5.
 
 A push never cancels a running review: it waits behind it, and a later push replaces the waiting run.
+
+## Hold each push for a comment
+
+Off by default. Set the key in `.claude/project.env` on your default branch:
+
+```bash
+REVIEW_HOLD_READY_PUSHES="true"
+```
+
+A push to a ready PR then starts no model review, before the first round too: the new head gets a pending `claude-review` status that says to comment `@claude review`. Opening a PR and marking it ready are reviewed as before, so a PR put back to draft is reviewed when it is marked ready again. A push that only rebases, or only fixes the minors of a clean round, still keeps its verdict, as does a head whose `success` for this PR already stands (a reviewed head left `failure` is held); another PR's `success` on a shared commit turns `pending`. A small PR under `REVIEW_SMALL_PR_LINES` with no round keeps its `Not reviewed (small)` status. Two limits:
+
+- A push still cancels an `@claude review` run that is waiting, and nothing then reviews the new head until you post the comment again.
+- A push that lands while a review is starting can stop that run, and the new head is held: comment again.
 
 ## Rule a finding a false positive
 
@@ -112,12 +129,12 @@ jobs:
     uses: AlexisBalayre/claude-code-config/.github/workflows/claude-review-dislikes.yml@<full commit sha> # <release tag>
 ```
 
-- **What.** Each inline finding of a merged or closed PR with a 👎 from a login in `REVIEW_DISLIKE_LOGINS`, given before or after it closed, becomes one file, `dislikes/<comment id>.json`, on `ci/review-metrics`: the PR, the comment, the finding's file, id and text, and who gave the 👎 and when. With the key unset, nothing is recorded.
+- **What.** Each inline finding of a merged or closed PR with a 👎 from a login in `REVIEW_DISLIKE_LOGINS`, given before or after it closed, becomes one file, `dislikes/<comment id>.json`, on `ci/review-metrics`: the PR, the comment, the finding's file, id, reviewer area and text, and who gave the 👎 and when. With the key unset, nothing is recorded.
 - **When.** On your cron, here Mondays at 06:30 UTC, and on `gh workflow run claude-review-dislikes.yml`. A run from another branch is skipped.
 - **Once.** A file is never rewritten: a 👎 taken back, or one another login adds later, changes nothing.
 - **Limits.** Only inline comments posted while the key was set count, among the repository's newest 3000 review comments; the run warns when it stopped there. GitHub can delay a scheduled run, and turns a public repository's schedules off after 60 days without activity.
 
-Nothing reads these files yet.
+The weekly review retro (`review-retro.yml`) reads these files and counts each as a false positive against its finding's reviewer area.
 
 ## Optional files
 

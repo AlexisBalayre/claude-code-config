@@ -1,0 +1,160 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
+
+// The machine's own git config (signing, hooks) stays out of the fixture.
+const GIT_ENV = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.com",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.com",
+};
+
+export interface Run {
+  trigger?: string;
+  /** Files the default branch holds beside `src/a.ts`. */
+  main?: Record<string, string>;
+  /** Files of the PR's base, when it is not the default branch. */
+  base?: Record<string, string>;
+  change?: (git: (...args: string[]) => void, write: (files: Record<string, string>) => void, work: string) => void;
+  /** A record of an earlier round of the PR: one that errored, or one that completed. */
+  reviewed?: "errored" | "completed";
+  headState?: string;
+  /** The PR the head's status was posted for. */
+  headPr?: number;
+  /** Origin has no `ci/review-metrics` yet. */
+  noMetrics?: boolean;
+  /**
+   * A second push after `change`, whose old head has a success verdict: one that
+   * only rebases, or one that only rewrites the line of its round's nit.
+   */
+  push?: "rebase" | "minor";
+  env?: Record<string, string>;
+}
+
+/** What the preflight does with PR 1: whether it skips, and the statuses it posts. */
+export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, noMetrics, push, env }: Run) {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-"));
+  const work = join(dir, "work");
+  const git = (...args: string[]) => {
+    execFileSync("git", args, { cwd: work, env: { ...process.env, ...GIT_ENV } });
+  };
+  const revParse = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
+  const write = (files: Record<string, string>) => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(work, path)), { recursive: true });
+      writeFileSync(join(work, path), text);
+    }
+  };
+  const commit = () => {
+    git("add", "-A");
+    git("commit", "-q", "--allow-empty", "-m", "c");
+  };
+  const storeRecord = (round: Record<string, unknown>) => {
+    git("checkout", "-q", "--orphan", "metrics");
+    git("rm", "-rqf", ".");
+    write({ "records/1.json": JSON.stringify({ pr_number: 1, timestamp: "1", ...round }, null, 2) });
+    commit();
+    git("push", "-q", "-f", "origin", "metrics:ci/review-metrics");
+  };
+  const init = (...args: string[]) => {
+    execFileSync("git", ["init", "-q", "-b", "main", ...args], { env: { ...process.env, ...GIT_ENV } });
+  };
+  init("--bare", join(dir, "origin.git"));
+  init(work);
+  git("remote", "add", "origin", join(dir, "origin.git"));
+  write({ "src/a.ts": "a\n", ".claude/skills/s.md": "s\n", ...main });
+  commit();
+  git("push", "-q", "origin", "main", ...(noMetrics ? [] : ["main:ci/review-metrics"]));
+  if (reviewed) {
+    storeRecord({ commit_sha: "0".repeat(40), is_error: reviewed === "errored" });
+    git("checkout", "-q", "main");
+  }
+  const baseRef = base ? "stack" : "main";
+  if (base) {
+    git("checkout", "-q", "-b", "stack");
+    write(base);
+    commit();
+    git("push", "-q", "origin", "stack");
+  }
+  git("checkout", "-q", "-b", "pr");
+  change ? change(git, write, work) : write({ "src/a.ts": "a\nb\nc\n" });
+  commit();
+  let before = "";
+  if (push) {
+    before = revParse();
+    git("push", "-q", "origin", "pr");
+  }
+  if (push === "rebase") {
+    git("checkout", "-q", "main");
+    write({ "other.txt": "moved\n" });
+    commit();
+    git("push", "-q", "origin", "main");
+    git("checkout", "-q", "pr");
+    git("rebase", "-q", "main");
+  }
+  if (push === "minor") {
+    const findings = [{ tag: "nit", file: "src/a.ts", line: "2" }];
+    storeRecord({ commit_sha: before, is_error: false, findings, prior_importants: [] });
+    git("checkout", "-q", "pr");
+    write({ "src/a.ts": "a\nB\nc\n" });
+    commit();
+  }
+  git("fetch", "-q", "origin");
+  const head = revParse();
+  const log = join(dir, "gh.log");
+  const status = headState ? `${headState}\\tno blocking issues` : "";
+  const verdict = { context: "claude-review", state: "success", description: "no blocking issues", target_url: "u?pr=1" };
+  const headStatus = { statuses: headState ? [{ ...verdict, state: headState, target_url: `u?pr=${headPr}` }] : [] };
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh
+echo "$*" >> "${log}"
+case "$*" in
+  *headRefOid*) echo '{"headRefOid":"${head}"}' ;;
+  *baseRefName*) echo '{"baseRefName":"${baseRef}"}' ;;
+  *commits/${before || "none"}/status"?per_page=100") echo '${JSON.stringify({ statuses: [verdict] })}' ;;
+  *commits/${head}/status"?per_page=100") echo '${JSON.stringify(headStatus)}' ;;
+  # One full page: the default 30 statuses could leave claude-review out.
+  */commits/*/status"?per_page=100"*) printf '${status}\\n' ;;
+esac
+`,
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  writeFileSync(join(dir, "output"), "");
+  spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/review-preflight.script.ts")], {
+    cwd: PACKAGE_DIR,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: {
+      ...process.env,
+      ...GIT_ENV,
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
+      GITHUB_WORKSPACE: work,
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_RUN_ID: "1",
+      GITHUB_OUTPUT: join(dir, "output"),
+      GITHUB_WORKFLOW_REF: "",
+      REVIEW_DEFAULT_BRANCH: "main",
+      REVIEW_PR_NUMBER: "1",
+      REVIEW_TRIGGER: trigger,
+      REVIEW_COMMENT: "",
+      REVIEW_BEFORE_SHA: before,
+      REVIEW_AFTER_SHA: before && head,
+      ...env,
+    },
+  });
+  const output = readFileSync(join(dir, "output"), "utf8");
+  return {
+    skip: output.includes("skip=true"),
+    reviews: output.includes("mode_line=Mode: full"),
+    posts: readFileSync(log, "utf8")
+      .split("\n")
+      .filter((call) => call.includes("--method POST")),
+  };
+}

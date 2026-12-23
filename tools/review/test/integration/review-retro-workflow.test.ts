@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -48,14 +48,22 @@ function commit(repo: string, day: number): void {
   git(repo, ["commit", "-q", "--allow-empty", "-m", "c"], { GIT_COMMITTER_DATE: date(day) });
 }
 
-/** A checkout whose metrics branch holds its `init` commit, then one record per `[day, pr_number]`. */
-function checkout(records: [number, number | null][] | null, initDay = 1): string {
+/**
+ * A checkout whose metrics branch holds its `init` commit, then one record per `[day, pr_number]`
+ * and one dislike per day of `dislikes`.
+ */
+function checkout(records: [number, number | null][] | null, initDay = 1, dislikes: number[] = []): string {
   const repo = mkdtempSync(join(tmpdir(), "retro-"));
   git(repo, ["init", "-q", "-b", "main"]);
   commit(repo, initDay);
   if (records === null) return repo;
-  for (const [day, pr_number] of records) {
-    write(join(repo, `records/${day}.json`), JSON.stringify({ pr_number }));
+  const files: [number, string, number | null][] = [
+    ...records.map(([day, pr]): [number, string, number | null] => [day, `records/${day}.json`, pr]),
+    ...dislikes.map((day): [number, string, number] => [day, `dislikes/${day}.json`, 99]),
+  ];
+  // In day order: the cutoff stops git's walk at the first commits older than it.
+  for (const [day, path, pr_number] of files.sort(([a], [b]) => a - b)) {
+    write(join(repo, path), JSON.stringify({ pr_number }));
     commit(repo, day);
   }
   git(repo, ["update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD"]);
@@ -109,6 +117,44 @@ esac
   };
 }
 
+describe("the retro's Claude Code", () => {
+  const root = resolve(import.meta.dirname, "../../../..");
+
+  it("is the release the review pins", () => {
+    // Read here, not in pin-and-probe.test.ts: only this file is left out where the retro is absent.
+    const review = readFileSync(join(root, ".github/workflows/claude-code-review.yml"), "utf8");
+    const pin = (text: string) => text.match(/CLAUDE_(URL|SHA256): \S+/g);
+    expect(pin(review)).toHaveLength(2);
+    expect(pin(WORKFLOW)).toEqual(pin(review));
+  });
+
+  it("is installed read-only and handed to the action", () => {
+    const source = mkdtempSync(join(tmpdir(), "release-"));
+    write(join(source, "package/claude"), "#!/bin/sh\n");
+    const tarball = join(source, "claude.tgz");
+    execFileSync("tar", ["-czf", tarball, "-C", source, "package"]);
+    const sha256 = execFileSync("shasum", ["-a", "256", tarball], { encoding: "utf8" }).split(" ")[0]!;
+    // curl's stand-in: copies the fixture to the path after -o.
+    const bin = mkdtempSync(join(tmpdir(), "curl-"));
+    writeFileSync(join(bin, "curl"), `#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; cp "${tarball}" "$2"\n`, { mode: 0o755 });
+    const temp = mkdtempSync(join(tmpdir(), "temp-"));
+    const env = join(temp, "env");
+
+    const result = step("Pin Claude Code", root, {
+      PATH: `${bin}:${process.env.PATH}`,
+      RUNNER_TEMP: temp,
+      GITHUB_ENV: env,
+      CLAUDE_URL: "unused",
+      CLAUDE_SHA256: sha256,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(env, "utf8")).toBe(`CLAUDE_PINNED=${temp}/claude-code/package/claude\n`);
+    expect(statSync(join(temp, "claude-code")).mode & 0o222).toBe(0);
+    expect(jobs.retro).toContain("path_to_claude_code_executable: ${{ env.CLAUDE_PINNED }}");
+  });
+});
+
 describe("the retro's gate", () => {
   const gate = (repo: string, prs: Pr[], runs: number[]) => {
     const result = step("Decide whether there is something to mine", repo, {}, prs, runs);
@@ -160,15 +206,20 @@ describe("the retro's gate", () => {
 describe("the retro's evidence", () => {
   // The second cutoff is half a day after record 5: a day back takes it in, and leaves out record 4.
   it.each([
-    ["0", ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"]],
-    [String(Number(epoch(5)) + 43_200), ["5.json", "6.json"], ["11.json"]],
-  ])("holds the records of a retro dated %s, their PRs and the earlier retros", (since, records, prs) => {
-    const repo = checkout([
-      [2, 10],
-      [4, 12],
-      [5, 11],
-      [6, null],
-    ]);
+    ["0", [3, 7], ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"], ["3.json", "7.json"]],
+    [String(Number(epoch(5)) + 43_200), [3, 7], ["5.json", "6.json"], ["11.json"], ["7.json"]],
+    ["0", [], ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"], []],
+  ])("holds the evidence of a retro dated %s, with 👎 on days %j", (since, days, records, prs, dislikes) => {
+    const repo = checkout(
+      [
+        [2, 10],
+        [4, 12],
+        [5, 11],
+        [6, null],
+      ],
+      1,
+      days,
+    );
     // No files checked out: a runner's default branch holds no records/.
     const work = mkdtempSync(join(tmpdir(), "evidence-"));
     git(work, ["clone", "-q", "--no-checkout", repo, "."]);
@@ -180,6 +231,7 @@ describe("the retro's evidence", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(readdirSync(join(work, ".review-retro/records")).sort()).toEqual(records);
     expect(readdirSync(join(work, ".review-retro/prs")).sort()).toEqual(prs);
+    expect(readdirSync(join(work, ".review-retro/dislikes")).sort()).toEqual(dislikes);
     expect(JSON.parse(readFileSync(join(work, ".review-retro/retro-prs.json"), "utf8"))).toHaveLength(1);
   });
 });
@@ -290,7 +342,8 @@ describe("the retro's write access", () => {
   it("gives the model file tools only", () => {
     const args = /claude_args: \|\n((?: {12}.*\n)+)/.exec(jobs.retro!)![1]!;
     expect(args.trim().split("\n").map((line) => line.trim()).filter((line) => !line.startsWith("--json-schema"))).toEqual([
-      '--model "claude-opus-5-5"',
+      '--model "claude-opus-5-6"',
+      "--effort medium",
       "--permission-mode dontAsk",
       '--tools "Read,Glob,Grep,Edit,Write"',
       '--allowedTools "StructuredOutput,Edit(./plugins/review/**),Edit(./tools/review/**)"',
