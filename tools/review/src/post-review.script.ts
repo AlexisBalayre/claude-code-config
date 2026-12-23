@@ -25,7 +25,7 @@ import {
   outcomeDescription,
   suppressedSection,
 } from "./review-body.utils";
-import { noVerdictReason, verdictText } from "./review-completeness.utils";
+import { executionLog, noVerdictReason, verdictText } from "./review-completeness.utils";
 import {
   type Finding,
   postedRecordSchema,
@@ -433,6 +433,9 @@ function main(): void {
   const parsed =
     stepOutcome === "" || stepOutcome === "success" ? parseSummary(verdictText(env.REVIEW_VERDICT_FILE)) : null;
   const noVerdict = noVerdictReason(parsed, stepOutcome, env.REVIEW_EXECUTION_FILE);
+  if (stepOutcome === "success" && !executionLog(env.REVIEW_EXECUTION_FILE)) {
+    warn("no readable execution log; whether the review could read the PR is unchecked");
+  }
   let summary = parsed && !noVerdict ? withOwnerCuts(parsed, repository, prNumber) : parsed;
   const sha = env.REVIEW_COMMIT_SHA ?? "";
   const dislikes = summary && !noVerdict ? readRulings(repository, prNumber) : null;
