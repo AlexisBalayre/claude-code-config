@@ -1,0 +1,174 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T17:49:03.330Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51398320496",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51398320496",
+  "actor": "AlexisBalayre",
+  "commit_sha": "03deec488d159c439d401eb3ccfe4c20c47a9bf8",
+  "source": "pr",
+  "pr_number": 546,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor: correctness on opus at medium or higher"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs and conventions audit on a small mixed diff"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "new integration tests and a moved harness"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "code added on a full review under 1,000 changed lines"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "ticket #534 read on a full review"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/how-to/use-the-ci-review.md",
+      "line": "89",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs-accuracy",
+      "description": "The how-to says a head \"already reviewed for this PR\" keeps its verdict, but under the hold only a `success` is kept; a `failure` head is held with a pending status.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "44-51",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "core.md §Comments",
+      "description": "The `holdReadyPushes` docstring ends \"null is a value this reader cannot take\" without saying null means the value is unreadable (and the caller then warns and reviews); say \"null when the value cannot be read\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/hold-ready-pushes.test.ts",
+      "line": "1",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "missing-test-hold-with-small-pr",
+      "description": "No test combines REVIEW_HOLD_READY_PUSHES with REVIEW_SMALL_PR_LINES, so moving the hold ahead of skipSmallPr would pass the suite despite the docs saying a small PR with no round keeps its `Not reviewed (small)` status.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "110-121",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "altitude-single-caller-helper",
+      "description": "`pushDecision` has one caller and only forwards to `budgetDecision` when the hold is off; inline the hold branch where `spend` is computed (about -14 +3 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "97-101",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "altitude-single-caller-helper",
+      "description": "`ownSuccessState` turns a `successVerdict(...) !== null` boolean into a `\"success\" | null` string that `pushDecision` compares back to `\"success\"`; inline it at its single call (about -5 +1 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/opt-ins.utils.ts",
+      "line": "44-51",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-speculative-null",
+      "description": "`holdReadyPushes` returns `boolean | null` only to let `holdSet` warn on an unreadable value; returning `=== \"true\"` would drop the null branch (about -4 +1 lines) at the cost of that operator warning.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.0492834999999998,
+  "duration_ms": 65922,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 7348,
+    "cache_read": 188948,
+    "cache_creation": 58606,
+    "total": 254912
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 50,
+      "output": 16033,
+      "cache_read": 471497,
+      "cache_creation": 161402,
+      "cost_usd": 0.6989937000000002
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 18,
+      "output": 3940,
+      "cache_read": 221439,
+      "cache_creation": 45426,
+      "cost_usd": 0.35028980000000004
+    }
+  ],
+  "permission_denials": []
+}
