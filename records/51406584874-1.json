@@ -1,0 +1,125 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T18:29:38.674Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51406584874",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51406584874",
+  "actor": "AlexisBalayre",
+  "commit_sha": "68eb0934cce3ad980e043ff3f1748ed5769f7603",
+  "source": "pr",
+  "pr_number": 554,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff, logic in preflight and post-review; the floor sets opus at medium."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, comments and the version bump need checking against the conventions."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/rebase-only.utils.ts",
+      "line": "101",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "status-ownership-mismatch",
+      "description": "The preflight's `ownReview` treats a `claude-review` status whose link has no `?pr=` as foreign, while post-review's `markUnreviewed` leaves such a status alone. A pre-#434 verdict on a PR past `REVIEW_MAX_ROUNDS` is now held (replaced by pending) on opened/reopened events, where it was kept before. This is the safe direction and `@claude review` recovers it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "137-138",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "shared-head-small-pr",
+      "description": "`skipSmallPr` still reads `headReviewState`, which ignores which PR posted the status, so another PR's verdict on a shared commit makes a small PR get a review instead of the small-PR skip. It costs only a review round and is outside this PR's stated scope.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/rebase-only.utils.ts",
+      "line": "108",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "missing-unit-test",
+      "description": "The new `ownReviewState` export has no unit test in `rebase-only-utils.test.ts`, so its null-body and non-string-state cases are untested. It is exercised only through the preflight integration tests.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5271163999999999,
+  "duration_ms": 64084,
+  "num_turns": 6,
+  "tokens": {
+    "input": 6,
+    "output": 2916,
+    "cache_read": 110338,
+    "cache_creation": 38211,
+    "total": 151471
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 16,
+      "output": 4795,
+      "cache_read": 172819,
+      "cache_creation": 57284,
+      "cost_usd": 0.26579040000000004
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 4578,
+      "cache_read": 202155,
+      "cache_creation": 25851,
+      "cost_usd": 0.261326
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git log --oneline -S \"?pr=${pr}\" -- tools/review/src/rebase-only.utils.ts"
+    }
+  ]
+}
