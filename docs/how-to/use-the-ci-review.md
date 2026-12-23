@@ -64,6 +64,10 @@ The workflow then takes a run whose author GitHub names an owner, a member or a 
 - Re-running one job of a run another writer started is skipped: re-run all jobs.
 - The review cut and overrule comments count only from the repository's owner. GitHub may name no user as the owner in an organisation repository, and then they do nothing there.
 
+## Read the summary comment
+
+The comment opens with a confidence score out of 5, an impact tag, a merge verdict and the counts of important, minor and refuted findings. The score is the model's, held to 3 while an important finding blocks. A round that judged no score shows the last one as `carried from round N on <commit>`. After a round with no verdict, or a partial pass on a head no full round judged, the verdict reads `not reviewed at this head`. A head no model reviewed (held, or past the round limit) leaves the comment as it was, so check the commit the score names.
+
 ## How many pushes it reviews
 
 A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
