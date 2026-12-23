@@ -7,11 +7,11 @@ import {
   findingId,
   findingMarker,
   fingerprint,
+  listedLogins,
   MAX_COMMENTS,
   type Ruling,
   rulings,
 } from "./dislikes.utils";
-import { dislikeLogins } from "./opt-ins.utils";
 import { carryOwnerCuts, standingMarkers } from "./owner-cut.utils";
 import { positiveInt } from "./preflight.utils";
 import { storedRecords } from "./prior-records.utils";
@@ -25,7 +25,7 @@ import {
   outcomeDescription,
   suppressedSection,
 } from "./review-body.utils";
-import { noVerdictReason, verdictText } from "./review-completeness.utils";
+import { executionLog, noVerdictReason, verdictText } from "./review-completeness.utils";
 import {
   type Finding,
   postedRecordSchema,
@@ -124,9 +124,7 @@ function readRulings(
 ): { ruled: Ruling[]; held: string[] | null; truncated: boolean } | null {
   let logins: string[];
   try {
-    // The default branch's profile: the contents API with no `ref`.
-    const content = gh(["api", `repos/${repository}/contents/.claude/project.env`, "--jq", ".content"]);
-    logins = dislikeLogins(Buffer.from(content, "base64").toString("utf8"));
+    logins = listedLogins(repository, gh);
   } catch {
     warn("could not read REVIEW_DISLIKE_LOGINS; suppressing nothing");
     return null;
@@ -443,6 +441,9 @@ function main(): void {
   const parsed =
     stepOutcome === "" || stepOutcome === "success" ? parseSummary(verdictText(env.REVIEW_VERDICT_FILE)) : null;
   const noVerdict = noVerdictReason(parsed, stepOutcome, env.REVIEW_EXECUTION_FILE);
+  if (stepOutcome === "success" && !executionLog(env.REVIEW_EXECUTION_FILE)) {
+    warn("no readable execution log; whether the review could read the PR is unchecked");
+  }
   let summary = parsed && !noVerdict ? withOwnerCuts(parsed, repository, prNumber) : parsed;
   const sha = env.REVIEW_COMMIT_SHA ?? "";
   const dislikes = summary && !noVerdict ? readRulings(repository, prNumber) : null;
