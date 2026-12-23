@@ -1,0 +1,242 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T19:33:38.235Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51418901425",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51418901425",
+  "actor": "AlexisBalayre",
+  "commit_sha": "672da38b50fb8c779c479b8db33dc5aecb473210",
+  "source": "pr",
+  "pr_number": 566,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff with a shell wrapper, launch ordering and secret handling in the worker launcher; carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Token handling and sandbox write denies are a trust boundary; floor for a mixed diff."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New source paths with new integration tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Several doc and config prose changes to check against the code."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Closes issue #556, which has five Done items."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One important finding, a test-coverage gap."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "358-360, 364",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "untested-token-file-guard",
+      "description": "`Test adequacy:` two refusals in `token_file` are only partly pinned or not reached.",
+      "body": "**Test adequacy: two refusals in `token_file` are only partly pinned or not reached.**\n\n1. **Non-UTF-8 path guard (lines 358-360).** No test reaches `its path is not UTF-8`. Using `to_string_lossy()` on both paths would leave the suite green. A UTF-8 path that links to a file with a non-UTF-8 name reaches this branch on Linux. The `plugins/review` QA rule tags an unpinned guard as important.\n2. **One-word guard (line 364), secondary.** The `two` case fails if the guard is removed. Weakening `all(u8::is_ascii_graphic)` to `!any(u8::is_ascii_whitespace)` would still pass, so a token with a BOM or a control byte could get through.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/672da38b50fb8c779c479b8db33dc5aecb473210/tools/hooks-rs/src/worker_launch.rs#L358-L367\n\nIn `a_token_source_that_gives_no_token_stops_the_launch`:\n\n```rust\nwrite(&fixture.root.join(\"bom\"), \"\\u{feff}fake-one\");\n// in the case list\n(at(\"bom\"), \"more than one word\"),\n```\n\nFor the path guard, a Linux-only case (macOS refuses such names):\n\n```rust\n#[cfg(target_os = \"linux\")]\n{\n    let target = fixture.root.join(OsStr::from_bytes(b\"tok\\xff\"));\n    std::fs::write(&target, FAKE_TOKEN).expect(\"write the token\");\n    symlink(&target, fixture.root.join(\"odd\")).expect(\"link to the token\");\n    fixture.project_env(&format!(\"WORKER_GH_TOKEN_FILE=\\\"{}\\\"\\n\", at(\"odd\")));\n    let out = fixture.launch(&[\"w5-1\"]);\n    refused(&fixture, &out);\n    assert!(out.text().contains(\"not UTF-8\"), \"{}\", out.text());\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "89",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "token-wrapper-argv-untested",
+      "description": "`Test adequacy:` with a token set, the whole claude command now goes through `exec \"$@\"` in `WITH_TOKEN`, and no test checks the argv claude receives on that path. The mutant `shift; exec $@` (quotes dropped) passes every token test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1492-1496",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "resolved-token-path-untested",
+      "description": "No test pins that the window reads the resolved token path: the mutant `.flat_map(|[file, _]| ...)`, which reads the path as written, passes because the happy-path test uses no link and the deny test checks only the settings.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1234, 1257",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "gh-config-deny-only-with-token",
+      "description": "`gh-config` is write-denied only when the launch has a token, unlike the `LEAD_ONLY` entries of the state directory. If the state directory is writable to workers (`AGENT_WORK` under `/tmp` or a `WORKER_ALLOWED_WRITES` entry), a worker launched without the key could plant `gh-config/config.yml` as a link, which a later token launch would overwrite outside the sandbox, or plant a `hosts.yml` that unsandboxed hooks then use. The default setup is safe; adding `gh-config` to `LEAD_ONLY` closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1433-1439",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "shared-gh-config-rewritten-in-place",
+      "description": "Every token launch rewrites the shared `gh-config/config.yml` in place (`std::fs::write` truncates first), so a `gh` that a running worker starts in that window reads an empty config and fails once. Writing only when the content differs avoids it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "22",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "token-file-location-bound-undocumented",
+      "description": "The docs leave out that the token file must sit at a path no worker can write, since the launch follows links: the deny names only the path as written and its final target, not intermediate links or parents. It matters only for a file under `/tmp`, `WORKER_ALLOWED_WRITES`, `handoffs/` or the worktree; the same sentence is missing from `worker-launch.md` and the `project.env` comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-launch.md",
+      "line": "30",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-gh-allowed-reads-prose",
+      "description": "The settings paragraph still says without qualification that a worker that runs `gh` needs its `config.yml` and `hosts.yml` in `WORKER_ALLOWED_READS`, which is no longer true with `WORKER_GH_TOKEN_FILE` set and could lead a reader to reopen their own login file to the worker.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "137",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-gh-allowed-reads-prose",
+      "description": "The `WORKER_ALLOWED_READS` comment still lists what `gh` needs, with both `~/.config/gh` files in its example, without saying a worker with `WORKER_GH_TOKEN_FILE` set needs neither.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "4628-4656",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-second-launch-in-test",
+      "description": "`an_empty_token_file_key_leaves_the_launch_as_it_was` launches twice to compare an unset key with `WORKER_GH_TOKEN_FILE=\"\"`, but `Config::get` returns \"\" for both, so one direct launch with the same assertions would do (about -22 +11).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "346-353",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-home-expansion",
+      "description": "`token_file` copies the `~/` expansion match from `agent_socket`, and `worker_sign::real` does the same expansion; a shared `expand` helper would serve all three (about -12 +8).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "4659, 4666",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-empty-token-case",
+      "description": "In `a_token_source_that_gives_no_token_stops_the_launch`, the `empty` and `blank` cases hit the same \"it is empty\" arm; the `empty` file and its row can be dropped.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.9090259000000014,
+  "duration_ms": 248055,
+  "num_turns": 24,
+  "tokens": {
+    "input": 18,
+    "output": 20970,
+    "cache_read": 597695,
+    "cache_creation": 101793,
+    "total": 720476
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 82,
+      "output": 53619,
+      "cache_read": 1633716,
+      "cache_creation": 426772,
+      "cost_usd": 1.9193450999999997
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 34,
+      "output": 23396,
+      "cache_read": 584249,
+      "cache_creation": 280955,
+      "cost_usd": 1.9896808000000001
+    }
+  ],
+  "permission_denials": []
+}
